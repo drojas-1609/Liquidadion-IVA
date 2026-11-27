@@ -312,6 +312,7 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/payroll-f931/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-activities/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-cost-adjustments/route.ts": ["PUT"],
+  "app/api/periods/[id]/iibb-cost-splits/route.ts": ["PUT"],
   "app/api/periods/[id]/route.ts": ["DELETE"],
   "app/api/periods/[id]/close/route.ts": ["POST"],
   "app/api/periods/[id]/reopen/route.ts": ["POST"],
