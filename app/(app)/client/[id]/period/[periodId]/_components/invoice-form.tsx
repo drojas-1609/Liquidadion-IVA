@@ -7,6 +7,7 @@ import { formatPeriodLabel } from "@/lib/period";
 import { TURIVA_SECTION_ID } from "@/lib/turiva-setting";
 import { resolveInvoiceFormOptions, type InvoiceFormContext, type Option } from "@/lib/invoice-form-options";
 import { CounterpartyArcaLookup } from "./counterparty-arca-lookup";
+import { CounterpartyRecordLookup } from "./counterparty-record-lookup";
 import {
     INITIAL_FORM_STATE,
     INVOICE_EDIT_TEXT,
@@ -337,6 +338,17 @@ export function InvoiceForm(props: InvoiceFormProps) {
                     textField("docNumber", docNumberLabel(sel.docType), { autoComplete: "off" }, sel.docType === null ? "Elegí primero el tipo de documento." : null)
                 )}
 
+                {/* Ficha del proveedor o cliente (módulo Comprobantes): nombre y condición frente al IVA. */}
+                <CounterpartyRecordLookup
+                    clientId={clientId}
+                    docType={sel.docType}
+                    docNumber={state.fields.docNumber}
+                    disabled={loading || clientBlocked}
+                    onApply={(rec) => {
+                        onField("counterpartyName", rec.name);
+                        if (rec.vatConditionCode !== null && sel.counterpartyCondition === null) onSelect("counterpartyCondition", String(rec.vatConditionCode));
+                    }}
+                />
                 {/* Consulta de ARCA: sólo con documento 80 y CUIT válido (el componente no se muestra en otro caso). */}
                 <CounterpartyArcaLookup
                     docType={sel.docType}

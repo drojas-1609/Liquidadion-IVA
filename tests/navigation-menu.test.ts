@@ -30,6 +30,8 @@ describe("menú lateral por módulos", () => {
       { label: "Crear el primer período", href: "/client/c1/period/new" },
       { section: "Comprobantes", label: "Comprobantes de ventas", href: "/client/c1/comprobantes?libro=ventas" },
       { section: "Comprobantes", label: "Comprobantes de compras", href: "/client/c1/comprobantes?libro=compras" },
+      { section: "Comprobantes", label: "Proveedores", href: "/client/c1/contrapartes?tipo=proveedores" },
+      { section: "Comprobantes", label: "Clientes", href: "/client/c1/contrapartes?tipo=clientes" },
       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: "/client/c1/iibb" },
     ]);
     const ec = g.find((x) => x.key === "contabilidad")!.items.find((i) => i.label === "Estados contables")!;

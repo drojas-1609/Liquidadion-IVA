@@ -237,6 +237,7 @@ model Client {
   iibbPrincipalActivityCode String? @db.VarChar(12)
   posActivities    ClientPosActivity[]
   iibbProviders    ClientIibbProvider[]
+  counterparties   ClientCounterparty[]
   iibbRateYears    ClientIibbRateYear[]
   grossIncomeYears ClientGrossIncomeYear[]
   chartAccounts    ChartAccount[]
@@ -1511,4 +1512,26 @@ model ArcaPeriodSetting {
   period Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@unique([periodId, organizationId])
+}
+
+/// Ficha de un proveedor o cliente del cliente (módulo Comprobantes, decisión del
+/// estudio 28/11/2026): nombre y condición frente al IVA que se usan en las
+/// cargas futuras. Al editarla se puede corregir lo ya cargado en períodos
+/// ABIERTOS (los cerrados no se tocan). Una ficha por documento.
+model ClientCounterparty {
+  id               String   @id @default(cuid())
+  organizationId   String
+  clientId         String
+  docType          Int
+  docNumber        String   @db.VarChar(20)
+  name             String   @db.VarChar(200)
+  vatConditionCode Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  updatedById      String?  @db.Uuid
+
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
+
+  @@unique([clientId, docType, docNumber])
+  @@index([organizationId])
 }

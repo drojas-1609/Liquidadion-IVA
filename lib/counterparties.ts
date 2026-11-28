@@ -1,0 +1,79 @@
+import "server-only";
+import type { PrismaClient } from "@prisma/client";
+import { pageWindow } from "./pagination";
+import { supplierAccountCuit } from "./supplier-purchase-account";
+
+/**
+ * Proveedores y clientes del cliente (módulo Comprobantes): una fila por
+ * documento de contraparte, armada con sus comprobantes de TODOS los períodos y
+ * con la ficha guardada (ClientCounterparty) cuando existe. Lectura pura.
+ */
+export interface CounterpartyRow {
+    docType: number;
+    docNumber: string;
+    /** Nombre de la ficha, o el del comprobante más reciente. */
+    name: string;
+    vatConditionCode: number | null;
+    hasRecord: boolean;
+    recordUpdatedAt: string | null;
+    invoices: number;
+    lastDate: string | null;
+    /** Nombres distintos con que figura en los comprobantes (para detectar diferencias). */
+    namesInInvoices: number;
+    purchaseAccount: string | null;
+}
+
+export async function listCounterparties(
+    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount">,
+    scope: { organizationId: string; clientId: string },
+    category: "SALES" | "PURCHASES",
+    query: string,
+    requestedPage: number,
+) {
+    const where = { organizationId: scope.organizationId, clientId: scope.clientId, category, counterpartyDocType: { not: null }, counterpartyDocNumber: { not: null } };
+    const groups = await db.invoice.groupBy({
+        by: ["counterpartyDocType", "counterpartyDocNumber"],
+        where,
+        _count: { _all: true },
+        _max: { voucherDate: true },
+    });
+    const names = await db.invoice.groupBy({ by: ["counterpartyDocType", "counterpartyDocNumber", "counterpartyName"], where, _max: { voucherDate: true } });
+    const records = await db.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId } });
+    const accounts = category === "PURCHASES"
+        ? await db.supplierPurchaseAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { supplierCuit: true, account: true } })
+        : [];
+    const key = (t: number, n: string) => `${t}|${n}`;
+    const recordBy = new Map(records.map((r) => [key(r.docType, r.docNumber), r]));
+    const accountBy = new Map(accounts.map((a) => [a.supplierCuit, a.account]));
+    const namesBy = new Map<string, { name: string; at: number }[]>();
+    for (const n of names) {
+        const k = key(n.counterpartyDocType as number, n.counterpartyDocNumber as string);
+        namesBy.set(k, [...(namesBy.get(k) ?? []), { name: (n.counterpartyName ?? "").trim(), at: n._max.voucherDate?.getTime() ?? 0 }]);
+    }
+
+    let rows: CounterpartyRow[] = groups.map((g) => {
+        const docType = g.counterpartyDocType as number, docNumber = g.counterpartyDocNumber as string;
+        const k = key(docType, docNumber);
+        const rec = recordBy.get(k);
+        const seen = (namesBy.get(k) ?? []).filter((n) => n.name !== "").sort((a, b) => b.at - a.at);
+        return {
+            docType, docNumber,
+            name: rec?.name ?? seen[0]?.name ?? "",
+            vatConditionCode: rec?.vatConditionCode ?? null,
+            hasRecord: rec !== undefined,
+            recordUpdatedAt: rec?.updatedAt.toISOString() ?? null,
+            invoices: g._count._all,
+            lastDate: g._max.voucherDate ? g._max.voucherDate.toISOString().slice(0, 10) : null,
+            namesInInvoices: new Set(seen.map((n) => n.name)).size,
+            purchaseAccount: category === "PURCHASES" ? accountBy.get(supplierAccountCuit(docType, docNumber) ?? "") ?? null : null,
+        };
+    });
+    const q = query.trim().toLocaleLowerCase("es-AR");
+    if (q) {
+        const digits = q.replace(/\D/g, "");
+        rows = rows.filter((r) => r.name.toLocaleLowerCase("es-AR").includes(q) || (digits !== "" && r.docNumber.includes(digits)));
+    }
+    rows.sort((a, b) => a.name.localeCompare(b.name, "es-AR") || a.docNumber.localeCompare(b.docNumber));
+    const window = pageWindow(requestedPage, rows.length);
+    return { rows: rows.slice(window.skip, window.skip + window.pageSize), window, total: rows.length };
+}
