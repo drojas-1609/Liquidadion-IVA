@@ -32,6 +32,14 @@ describe("compras: tipos 039 y 112", () => {
     });
 });
 
+describe("compras: tipo 099 (comisiones bancarias)", () => {
+    it("neto + IVA 21 % + percepción de IVA: se importa con crédito computable", () => {
+        const p = run([row({ code: 99, pos: 1, number: 14554, total: "85560.00", computableCredit: "14490.00", vatPerception: "2070.00", rates: { "21": ["69000.00", "14490.00"] } })]);
+        expect(p.rows[0].status).toBe("OK");
+        expect(p.rows[0].model!.vatLines[0].vatAmount.toFixed(2)).toBe("14490.00");
+    });
+});
+
 describe("compras: IVA informado distinto del calculado", () => {
     const tique = row({ code: 81, total: "1210.35", computableCredit: "210.35", rates: { "21": ["1000.00", "210.35"] } });
     it("sin la corrección queda para revisar; con ella se registra el informado y queda la nota", () => {

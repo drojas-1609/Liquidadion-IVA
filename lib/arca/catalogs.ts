@@ -209,6 +209,11 @@ export interface VoucherTypeEntry {
  * 112 "TIQUE NOTA DE CREDITO A" (RG 4.290, art. 3; tablas de ARCA): clase A,
  * como 081, sin etiqueta heredada ni fila en la matriz de carga manual: entran
  * por la importación (decisión del estudio, 28/11/2026).
+ * 099: lo usa el Banco de la Nación Argentina para las comisiones del resumen
+ * de cuenta (neto, IVA 21 % y percepción de IVA RG 2.408), registradas así en
+ * el Libro IVA Digital presentado (dato del estudio, 28/11/2026). Se trata como
+ * clase A con IVA discriminado, sólo por importación. La denominación literal
+ * de la Tabla 3 no se pudo verificar todavía: queda el rótulo genérico.
  */
 export const VOUCHER_TYPES: readonly VoucherTypeEntry[] = [
     { code: 1, label: "FACTURAS A", letter: "A", kind: "INVOICE", legacyLabel: "FC A", source: SOURCE_LID_TABLAS },
@@ -229,6 +234,7 @@ export const VOUCHER_TYPES: readonly VoucherTypeEntry[] = [
     { code: 39, label: "OTROS COMPROBANTES A QUE CUMPLAN CON LA R.G. N° 1415", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 63, label: "LIQUIDACIONES A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 81, label: "TIQUE FACTURA A CONTROLADORES FISCALES", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 99, label: "OTROS COMPROBANTES (099)", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 112, label: "TIQUE NOTA DE CREDITO A", letter: "A", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 195, label: "FACTURA CLASE “T”", letter: "T", kind: "INVOICE", legacyLabel: "FC T", source: SOURCE_LID_TABLAS },
     { code: 196, label: "NOTA DE DÉBITO CLASE “T”", letter: "T", kind: "DEBIT_NOTE", legacyLabel: "ND T", source: SOURCE_LID_TABLAS },
