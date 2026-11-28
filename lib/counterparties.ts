@@ -68,6 +68,16 @@ export async function listCounterparties(
             purchaseAccount: category === "PURCHASES" ? accountBy.get(supplierAccountCuit(docType, docNumber) ?? "") ?? null : null,
         };
     });
+    // Fichas dadas de alta en este libro que todavía no tienen comprobantes.
+    const listed = new Set(rows.map((r) => key(r.docType, r.docNumber)));
+    for (const rec of records) {
+        if (rec.category !== category || listed.has(key(rec.docType, rec.docNumber))) continue;
+        rows.push({
+            docType: rec.docType, docNumber: rec.docNumber, name: rec.name, vatConditionCode: rec.vatConditionCode, hasRecord: true,
+            recordUpdatedAt: rec.updatedAt.toISOString(), invoices: 0, lastDate: null, namesInInvoices: 0,
+            purchaseAccount: category === "PURCHASES" ? accountBy.get(supplierAccountCuit(rec.docType, rec.docNumber) ?? "") ?? null : null,
+        });
+    }
     const q = query.trim().toLocaleLowerCase("es-AR");
     if (q) {
         const digits = q.replace(/\D/g, "");

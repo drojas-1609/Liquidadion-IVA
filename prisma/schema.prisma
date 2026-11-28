@@ -1526,6 +1526,21 @@ model ClientCounterparty {
   docNumber        String   @db.VarChar(20)
   name             String   @db.VarChar(200)
   vatConditionCode Int?
+  /// Libro con que se dio de alta la ficha (SALES | PURCHASES): ubica en el listado las fichas sin comprobantes.
+  category         String?  @db.VarChar(10)
+  address          String?  @db.VarChar(200)
+  /// Jurisdicción (código de Convenio Multilateral 901–924, lib/iibb/jurisdictions).
+  province         String?  @db.VarChar(3)
+  locality         String?  @db.VarChar(100)
+  phone            String?  @db.VarChar(50)
+  email            String?  @db.VarChar(200)
+  /// Días de vencimiento de sus comprobantes.
+  dueDays          Int?
+  /// Cuenta contrapartida (Proveedores / Deudores) del plan de cuentas del cliente (código).
+  contraAccountCode String? @db.VarChar(20)
+  /// Datos guardados sin uso en la liquidación (decisión del estudio 28/11/2026):
+  /// { defaultPerception, gananciasRetention, sussRetention, iibbBsAsRetention } (texto).
+  withholdings     Json?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   updatedById      String?  @db.Uuid

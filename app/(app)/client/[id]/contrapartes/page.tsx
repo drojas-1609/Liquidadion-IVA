@@ -8,7 +8,6 @@ import { normalizeSearch } from "@/lib/invoice-search";
 import { formatIsoDate } from "@/lib/format";
 import { DOCUMENT_TYPES, VAT_CONDITIONS } from "@/lib/arca/catalogs";
 import { listCounterparties } from "@/lib/counterparties";
-import { CounterpartyEditor } from "./counterparty-editor";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +38,6 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
     const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...over }).toString();
     const docLabel = (t: number) => DOCUMENT_TYPES.find((d) => d.code === t)?.label ?? `Tipo ${t}`;
     const conditionLabel = (c: number | null) => (c === null ? "Sin informar" : VAT_CONDITIONS.find((v) => v.code === c)?.label ?? String(c));
-    const conditions = VAT_CONDITIONS.map((c) => ({ code: c.code, label: c.label }));
 
     return (
         <div className="container">
@@ -63,6 +61,7 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 </label>
                 <button type="submit" className="btn btn-primary">Buscar</button>
                 <span className="muted">{total.toLocaleString("es-AR")} {providers ? "proveedores" : "clientes"}</span>
+                {canEdit && <Link className="btn btn-secondary" href={`${base}/ficha?tipo=${providers ? "proveedores" : "clientes"}`}>{providers ? "Nuevo proveedor" : "Nuevo cliente"}</Link>}
             </form>
 
             <div className="card" style={{ padding: 0, overflowX: "auto" }}>
@@ -96,19 +95,9 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                                 <td className="nowrap">{r.lastDate ? formatIsoDate(r.lastDate) : "—"}</td>
                                 {providers && <td>{r.purchaseAccount ?? <span className="muted">—</span>}</td>}
                                 <td>
-                                    {canEdit ? (
-                                        <CounterpartyEditor
-                                            key={`${r.docType}-${r.docNumber}`}
-                                            clientId={id}
-                                            category={category}
-                                            docType={r.docType}
-                                            docNumber={r.docNumber}
-                                            name={r.name}
-                                            vatConditionCode={r.vatConditionCode}
-                                            recordUpdatedAt={r.recordUpdatedAt}
-                                            conditions={conditions}
-                                        />
-                                    ) : <span className="muted text-sm">Sólo lectura</span>}
+                                    <Link className="btn btn-secondary" href={`${base}/ficha?${new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", docType: String(r.docType), doc: r.docNumber })}`}>
+                                        {canEdit ? (r.hasRecord ? "Editar ficha" : "Completar ficha") : "Ver ficha"}
+                                    </Link>
                                 </td>
                             </tr>
                         ))}

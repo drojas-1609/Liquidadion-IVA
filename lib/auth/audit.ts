@@ -241,7 +241,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // source: MANUAL / IMPORT. Un IMPORT eliminado deja además InvoiceImportDeletion (sin datos de la contraparte).
   "invoice.delete": ["periodId", "category", "voucherCode", "pointOfSale", "number", "source"],
   // Sin nombre ni número de documento: sólo conteos.
-  "counterparty.update": ["category", "docType", "created", "periods", "renamed", "conditionSet", "conditionSkipped"],
+  "counterparty.update": ["category", "docType", "created", "periods", "renamed", "conditionSet", "conditionSkipped", "purchaseAccount", "iibbProvider"],
   // Sin importes, CUIT, documento ni nombre de la contraparte.
   "invoice.move_period": ["fromPeriodId", "toPeriodId", "voucherCode", "pointOfSale", "number", "source"],
   // SÓLO el código de resultado. NUNCA el CUIT consultado, la respuesta de ARCA, tokens ni credenciales.

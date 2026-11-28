@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { requireAuthenticatedProfile, requireClientAccess, parseJsonBody, withApiAuthz } from "@/lib/auth/authz";
 import { ROLES_READ, ROLES_UPDATE } from "@/lib/auth/roles";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
@@ -53,8 +55,18 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const input = parsed.data;
     const docWhere = { organizationId, clientId, category: input.category, counterpartyDocType: input.docType, counterpartyDocNumber: input.docNumber };
 
+    // Una ficha nueva puede no tener comprobantes todavía (proveedor o cliente que se da de alta antes).
     const touched = await prisma.invoice.findMany({ where: docWhere, select: { periodId: true, period: { select: { status: true } } } });
-    if (touched.length === 0) throw new NotFoundError(COUNTERPARTY_MESSAGES.notFound);
+    const supplierCuit = input.category === "PURCHASES" ? supplierAccountCuit(input.docType, input.docNumber) : null;
+    if ((input.purchaseAccount !== undefined || input.iibb !== undefined) && supplierCuit === null) throw new ValidationError("el CUIT del proveedor no es válido", "docNumber");
+    if (input.iibb && input.iibb.activityCode !== "") {
+        const acts = await prisma.clientActivity.findMany({ where: { clientId, organizationId }, select: { code: true } });
+        if (!acts.some((a) => a.code === input.iibb!.activityCode)) throw new ValidationError("la actividad debe ser una actividad de IIBB del cliente", "iibb");
+    }
+    if (input.contraAccountCode !== null) {
+        const acc = await prisma.chartAccount.findFirst({ where: { clientId, organizationId, code: input.contraAccountCode, imputable: true, active: true }, select: { id: true } });
+        if (!acc) throw new ValidationError("la cuenta contable no existe en el plan de cuentas del cliente o no es imputable", "contraAccountCode");
+    }
     const openPeriods = input.applyToInvoices
         ? [...new Set(touched.filter((t) => !isPeriodClosed(t.period.status)).map((t) => t.periodId))].sort()
         : [];
@@ -71,11 +83,32 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if ((existing?.updatedAt.toISOString() ?? null) !== (input.expectedUpdatedAt === null ? null : new Date(input.expectedUpdatedAt).toISOString())) {
             throw new ConflictError(COUNTERPARTY_MESSAGES.stale);
         }
+        const profile = {
+            name: input.name, vatConditionCode: input.vatConditionCode, address: input.address, province: input.province, locality: input.locality,
+            phone: input.phone, email: input.email, dueDays: input.dueDays, contraAccountCode: input.contraAccountCode,
+            withholdings: input.withholdings === null ? Prisma.DbNull : (input.withholdings as Prisma.InputJsonValue), updatedById: profileId,
+        };
         const record = existing
-            ? await tx.clientCounterparty.update({ where: { id: existing.id }, data: { name: input.name, vatConditionCode: input.vatConditionCode, updatedById: profileId } })
-            : await tx.clientCounterparty.create({
-                data: { organizationId, clientId, docType: input.docType, docNumber: input.docNumber, name: input.name, vatConditionCode: input.vatConditionCode, updatedById: profileId },
-            });
+            ? await tx.clientCounterparty.update({ where: { id: existing.id }, data: profile })
+            : await tx.clientCounterparty.create({ data: { ...profile, organizationId, clientId, category: input.category, docType: input.docType, docNumber: input.docNumber } });
+
+        // Cuenta de compras del proveedor: la misma que usa la importación (SupplierPurchaseAccount).
+        if (input.purchaseAccount !== undefined && supplierCuit !== null) {
+            const pk = { organizationId_clientId_supplierCuit: { organizationId, clientId, supplierCuit } };
+            if (input.purchaseAccount === null) await tx.supplierPurchaseAccount.deleteMany({ where: { organizationId, clientId, supplierCuit } });
+            else await tx.supplierPurchaseAccount.upsert({ where: pk, create: { organizationId, clientId, supplierCuit, account: input.purchaseAccount }, update: { account: input.purchaseAccount } });
+        }
+        // Prestador para la base de IIBB por diferencia: el mismo dato que edita el perfil del cliente.
+        if (input.iibb !== undefined && supplierCuit !== null) {
+            if (input.iibb === null) await tx.clientIibbProvider.deleteMany({ where: { organizationId, clientId, cuit: supplierCuit } });
+            else {
+                await tx.clientIibbProvider.upsert({
+                    where: { clientId_cuit: { clientId, cuit: supplierCuit } },
+                    create: { organizationId, clientId, cuit: supplierCuit, name: input.name, activityCode: input.iibb.activityCode, mode: input.iibb.mode, rateMap: Prisma.DbNull },
+                    update: { name: input.name, activityCode: input.iibb.activityCode, mode: input.iibb.mode, rateMap: Prisma.DbNull },
+                });
+            }
+        }
 
         let renamed = 0, conditionSet = 0, conditionSkipped = 0;
         if (openPeriods.length > 0) {
@@ -106,7 +139,10 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
         }
         await recordAudit(tx, {
             organizationId, actorProfileId: profileId, action: "counterparty.update", targetType: "Client", targetId: clientId,
-            metadata: { category: input.category, docType: input.docType, created: !existing, periods: openPeriods.length, renamed, conditionSet, conditionSkipped },
+            metadata: {
+                category: input.category, docType: input.docType, created: !existing, periods: openPeriods.length, renamed, conditionSet, conditionSkipped,
+                purchaseAccount: input.purchaseAccount !== undefined, iibbProvider: input.iibb === undefined ? "unchanged" : input.iibb === null ? "removed" : input.iibb.mode,
+            },
         });
         return { updatedAt: record.updatedAt.toISOString(), renamed, conditionSet, conditionSkipped, closedPeriodsSkipped: new Set(touched.filter((t) => isPeriodClosed(t.period.status)).map((t) => t.periodId)).size };
     }, { maxWait: 5000, timeout: 10000 });
