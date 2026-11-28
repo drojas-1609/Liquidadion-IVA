@@ -77,7 +77,7 @@ describe("voucherSign — ÚNICA regla de signo contable", () => {
   });
 
   it("código fuera del catálogo -> lanza (nunca asume un signo)", () => {
-    for (const code of [0, 4, 64, 201, 999, Number.NaN]) {
+    for (const code of [0, 42, 44, 997, 999, Number.NaN]) {
       expect(() => voucherSign(code), String(code)).toThrow(UnknownCatalogCodeError);
     }
   });
@@ -317,7 +317,7 @@ describe("normalizeInvoiceRow — lectura compatible", () => {
 
   it("modelada con código fuera del catálogo -> lanza (falla cerrado)", () => {
     const model = modelOf();
-    expect(() => normalizeInvoiceRow({ ...legacyColumnsFor(model), ...model, voucherCode: 201 })).toThrow(
+    expect(() => normalizeInvoiceRow({ ...legacyColumnsFor(model), ...model, voucherCode: 998 })).toThrow(
       UnknownCatalogCodeError,
     );
   });

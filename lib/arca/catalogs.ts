@@ -24,6 +24,17 @@ export const SOURCE_LID_TABLAS: OfficialSource = {
     retrievedAt: "2026-09-25",
 };
 
+/**
+ * Lista de tipos de comprobante del alta de compras de Portal IVA (Libro IVA
+ * Digital), según capturas del estudio del 28/11/2026. La URL es la página de
+ * tablas del sistema de ARCA; la denominación sale de la lista de Portal IVA.
+ */
+export const SOURCE_PORTAL_IVA_TIPOS: OfficialSource = {
+    document: "Portal IVA – Libro Compras: tipos de comprobante del alta (capturas del estudio, 28/11/2026)",
+    url: "https://www.arca.gob.ar/fe/ayuda/tablas.asp",
+    retrievedAt: "2026-11-28",
+};
+
 /** "Libro IVA Digital R.G. N° 4597 – Especificaciones", revisión 30/07/2025. */
 export const SOURCE_LID_ESPECIFICACIONES: OfficialSource = {
     document: "Libro IVA Digital R.G. N° 4597 – Especificaciones (Revisión 30/07/2025)",
@@ -216,29 +227,114 @@ export interface VoucherTypeEntry {
  * de la Tabla 3 no se pudo verificar todavía: queda el rótulo genérico.
  */
 export const VOUCHER_TYPES: readonly VoucherTypeEntry[] = [
+    // Tipos de compras del alta de Portal IVA (capturas del estudio, 28/11/2026). Clase de los que no la
+    // tienen en el nombre: decisión del estudio (033/331/332/037/038/070/090/099 → A; 083/110 → B; 022 → E).
     { code: 1, label: "FACTURAS A", letter: "A", kind: "INVOICE", legacyLabel: "FC A", source: SOURCE_LID_TABLAS },
     { code: 2, label: "NOTAS DE DEBITO A", letter: "A", kind: "DEBIT_NOTE", legacyLabel: "ND A", source: SOURCE_LID_TABLAS },
     { code: 3, label: "NOTAS DE CREDITO A", letter: "A", kind: "CREDIT_NOTE", legacyLabel: "NC A", source: SOURCE_LID_TABLAS },
+    { code: 4, label: "RECIBO A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 5, label: "NOTA DE VENTA AL CONTADO A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 6, label: "FACTURAS B", letter: "B", kind: "INVOICE", legacyLabel: "FC B", source: SOURCE_LID_TABLAS },
     { code: 7, label: "NOTAS DE DEBITO B", letter: "B", kind: "DEBIT_NOTE", legacyLabel: "ND B", source: SOURCE_LID_TABLAS },
     { code: 8, label: "NOTAS DE CREDITO B", letter: "B", kind: "CREDIT_NOTE", legacyLabel: "NC B", source: SOURCE_LID_TABLAS },
+    { code: 9, label: "RECIBO B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 10, label: "NOTA DE VENTA AL CONTADO B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 11, label: "FACTURAS C", letter: "C", kind: "INVOICE", legacyLabel: "FC C", source: SOURCE_LID_TABLAS },
     { code: 12, label: "NOTAS DE DEBITO C", letter: "C", kind: "DEBIT_NOTE", legacyLabel: "ND C", source: SOURCE_LID_TABLAS },
     { code: 13, label: "NOTAS DE CREDITO C", letter: "C", kind: "CREDIT_NOTE", legacyLabel: "NC C", source: SOURCE_LID_TABLAS },
+    { code: 15, label: "RECIBO C", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 16, label: "NOTA DE VENTA AL CONTADO C", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 17, label: "LIQUIDACIÓN DE SERVICIOS PÚBLICOS CLASE A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 18, label: "LIQUIDACIÓN DE SERVICIOS PÚBLICOS CLASE B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 19, label: "FACTURAS DE EXPORTACION", letter: "E", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 20, label: "NOTAS DE DEBITO POR OPERACIONES CON EL EXTERIOR", letter: "E", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 21, label: "NOTAS DE CREDITO POR OPERACIONES CON EL EXTERIOR", letter: "E", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 22, label: "FACTURA - PERMISO EXPORTACIÓN SIMPLIFICADO - DTO. 855/97", letter: "E", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 23, label: "COMPROBANTE A DE COMPRA PRIMARIA PARA EL SECTOR PESQUERO MARÍTIMO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 24, label: "COMPROBANTE A DE CONSIGNACIÓN PRIMARIA PARA EL SECTOR PESQUERO MARÍTIMO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 25, label: "COMPROBANTE B DE COMPRA PRIMARIA PARA EL SECTOR PESQUERO MARÍTIMO", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 26, label: "COMPROBANTE B DE CONSIGNACIÓN PRIMARIA PARA EL SECTOR PESQUERO MARÍTIMO", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 27, label: "LIQUIDACIÓN ÚNICA COMERCIAL IMPOSITIVA CLASE A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 28, label: "LIQUIDACIÓN ÚNICA COMERCIAL IMPOSITIVA CLASE B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 33, label: "LIQUIDACIÓN PRIMARIA DE GRANOS", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 34, label: "COMPROBANTE A DEL ANEXO I, APARTADO A, INC. F), RG 1415", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 35, label: "COMPROBANTE B DEL ANEXO I, APARTADO A, INC. F), RG 1415", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 36, label: "COMPROBANTE C DEL ANEXO I, APARTADO A, INC. F), RG 1415", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 37, label: "NOTA DE DÉBITO O DOCUMENTO EQUIVALENTE QUE CUMPLE CON LA RG 1415", letter: "A", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 38, label: "NOTA DE CRÉDITO O DOCUMENTO EQUIVALENTE QUE CUMPLE CON LA RG 1415", letter: "A", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 39, label: "OTROS COMPROBANTES A QUE CUMPLAN CON LA R.G. N° 1415", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 40, label: "OTRO COMPROBANTE B QUE CUMPLE CON LA RG 1415", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 41, label: "OTRO COMPROBANTE C QUE CUMPLE CON LA RG 1415", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 43, label: "NOTA DE CRÉDITO LIQUIDACIÓN ÚNICA COMERCIAL IMPOSITIVA CLASE B", letter: "B", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 45, label: "NOTA DE DÉBITO LIQUIDACIÓN ÚNICA COMERCIAL IMPOSITIVA CLASE A", letter: "A", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 46, label: "NOTA DE DÉBITO LIQUIDACIÓN ÚNICA COMERCIAL IMPOSITIVA CLASE B", letter: "B", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 48, label: "NOTA DE CRÉDITO LIQUIDACIÓN ÚNICA COMERCIAL IMPOSITIVA CLASE A", letter: "A", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 50, label: "RECIBO FACTURA A RÉGIMEN DE FACTURA DE CRÉDITO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 51, label: "FACTURAS M", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 52, label: "NOTAS DE DEBITO M", letter: "M", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_LID_TABLAS },
     { code: 53, label: "NOTAS DE CREDITO M", letter: "M", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_LID_TABLAS },
-    { code: 39, label: "OTROS COMPROBANTES A QUE CUMPLAN CON LA R.G. N° 1415", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 54, label: "RECIBO M / RECIBO A CON LEYENDA \"OPERACIÓN SUJETA A RETENCIÓN\"", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 55, label: "NOTA DE VENTA AL CONTADO M / NOTA DE VENTA AL CONTADO A CON LEYENDA \"OPERACIÓN SUJETA A RETENCIÓN\"", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 56, label: "COMPROBANTE M / COMPROBANTE A CON LEYENDA \"OPERACIÓN SUJETA A RETENCIÓN\" DEL ANEXO I, APARTADO A, INC. F), RG 1415", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 57, label: "OTROS COMPROBANTES M / OTROS COMPROBANTES A CON LEYENDA \"OPERACIÓN SUJETA A RETENCIÓN\" QUE CUMPLAN CON LA RG 1415", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 58, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO M / CUENTA DE VENTA Y LÍQUIDO PRODUCTO A CON LEYENDA \"OPERACIÓN SUJETA A RETENCIÓN\"", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 59, label: "LIQUIDACIÓN M / LIQUIDACIÓN A CON LEYENDA \"OPERACIÓN SUJETA A RETENCIÓN\"", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 60, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 61, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 63, label: "LIQUIDACIONES A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 64, label: "LIQUIDACIÓN B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 68, label: "LIQUIDACIÓN C", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 70, label: "RECIBO FACTURA DE CRÉDITO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 81, label: "TIQUE FACTURA A CONTROLADORES FISCALES", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
-    { code: 99, label: "OTROS COMPROBANTES (099)", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 82, label: "TIQUE FACTURA B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 83, label: "TIQUE", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 90, label: "NOTA DE CRÉDITO OTRO COMPROBANTE QUE NO CUMPLE CON LA RG 1415 Y SUS MODIF.", letter: "A", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 99, label: "OTRO COMPROBANTE QUE NO CUMPLE CON LA RG 1415 Y SUS MODIF.", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 109, label: "TIQUE C", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 110, label: "TIQUE NOTA DE CRÉDITO", letter: "B", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 111, label: "TIQUE FACTURA C", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 112, label: "TIQUE NOTA DE CREDITO A", letter: "A", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_LID_TABLAS },
+    { code: 113, label: "TIQUE NOTA DE CRÉDITO B", letter: "B", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 114, label: "TIQUE NOTA DE CRÉDITO C", letter: "C", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 115, label: "TIQUE NOTA DE DÉBITO A", letter: "A", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 116, label: "TIQUE NOTA DE DÉBITO B", letter: "B", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 117, label: "TIQUE NOTA DE DÉBITO C", letter: "C", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 118, label: "TIQUE FACTURA M", letter: "M", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 119, label: "TIQUE NOTA DE CRÉDITO M", letter: "M", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 120, label: "TIQUE NOTA DE DÉBITO M", letter: "M", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 150, label: "LIQUIDACIÓN DE COMPRA PRIMARIA PARA EL SECTOR TABACALERO A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 151, label: "LIQUIDACIÓN DE COMPRA PRIMARIA PARA EL SECTOR TABACALERO B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 157, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO A - SECTOR AVÍCOLA", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 158, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO B - SECTOR AVÍCOLA", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 159, label: "LIQUIDACIÓN DE COMPRA A - SECTOR AVÍCOLA", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 161, label: "LIQUIDACIÓN DE COMPRA DIRECTA A - SECTOR AVÍCOLA", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 162, label: "LIQUIDACIÓN DE COMPRA DIRECTA B - SECTOR AVÍCOLA", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 164, label: "LIQUIDACIÓN DE VENTA DIRECTA A - SECTOR AVÍCOLA", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 166, label: "LIQUIDACIÓN DE CONTRATACIÓN DE CRIANZA POLLOS PARRILLEROS A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 167, label: "LIQUIDACIÓN DE CONTRATACIÓN DE CRIANZA POLLOS PARRILLEROS B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 169, label: "LIQUIDACIÓN DE CRIANZA POLLOS PARRILLEROS A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 171, label: "LIQUIDACIÓN DE COMPRA DE CAÑA DE AZÚCAR A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 172, label: "LIQUIDACIÓN DE COMPRA DE CAÑA DE AZÚCAR B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 180, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO A - SECTOR PECUARIO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 182, label: "CUENTA DE VENTA Y LÍQUIDO PRODUCTO B - SECTOR PECUARIO", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 183, label: "LIQUIDACIÓN DE COMPRA A - SECTOR PECUARIO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 186, label: "LIQUIDACIÓN DE COMPRA DIRECTA A - SECTOR PECUARIO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 188, label: "LIQUIDACIÓN DE COMPRA DIRECTA B - SECTOR PECUARIO", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 190, label: "LIQUIDACIÓN DE VENTA DIRECTA A - SECTOR PECUARIO", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
     { code: 195, label: "FACTURA CLASE “T”", letter: "T", kind: "INVOICE", legacyLabel: "FC T", source: SOURCE_LID_TABLAS },
     { code: 196, label: "NOTA DE DÉBITO CLASE “T”", letter: "T", kind: "DEBIT_NOTE", legacyLabel: "ND T", source: SOURCE_LID_TABLAS },
     { code: 197, label: "NOTA DE CRÉDITO CLASE “T”", letter: "T", kind: "CREDIT_NOTE", legacyLabel: "NC T", source: SOURCE_LID_TABLAS },
+    { code: 201, label: "FACTURA DE CRÉDITO ELECTRÓNICA MIPYMES (FCE) A", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 202, label: "NOTA DE DÉBITO ELECTRÓNICA MIPYMES (FCE) A", letter: "A", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 203, label: "NOTA DE CRÉDITO ELECTRÓNICA MIPYMES (FCE) A", letter: "A", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 206, label: "FACTURA DE CRÉDITO ELECTRÓNICA MIPYMES (FCE) B", letter: "B", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 207, label: "NOTA DE DÉBITO ELECTRÓNICA MIPYMES (FCE) B", letter: "B", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 208, label: "NOTA DE CRÉDITO ELECTRÓNICA MIPYMES (FCE) B", letter: "B", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 211, label: "FACTURA DE CRÉDITO ELECTRÓNICA MIPYMES (FCE) C", letter: "C", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 212, label: "NOTA DE DÉBITO ELECTRÓNICA MIPYMES (FCE) C", letter: "C", kind: "DEBIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 213, label: "NOTA DE CRÉDITO ELECTRÓNICA MIPYMES (FCE) C", letter: "C", kind: "CREDIT_NOTE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 331, label: "LIQUIDACIÓN SECUNDARIA DE GRANOS", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
+    { code: 332, label: "CERTIFICACIÓN ELECTRÓNICA (GRANOS)", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
 ];
 
 /** 063 "LIQUIDACIONES A" (ver VOUCHER_TYPES): sólo compras, sin intermediario. */
@@ -248,8 +344,17 @@ export const VOUCHER_LIQUIDACIONES_A = 63;
  * Códigos del catálogo que sólo entran por la importación (sin carga manual en
  * esta etapa): el alta manual y el contrato de la API los rechazan.
  */
-export const IMPORT_ONLY_VOUCHER_CODES: ReadonlySet<number> = new Set([VOUCHER_LIQUIDACIONES_A]);
+export const IMPORT_ONLY_VOUCHER_CODES: ReadonlySet<number> = new Set([
+    VOUCHER_LIQUIDACIONES_A, 39, 99, 112,
+    ...VOUCHER_TYPES.filter((v) => v.source === SOURCE_PORTAL_IVA_TIPOS).map((v) => v.code),
+]);
 export const IMPORT_ONLY_VOUCHER_MESSAGE = "063 (Liquidaciones A) sólo entra por la importación: no tiene carga manual en esta etapa";
+/** Mensaje del rechazo de la carga manual para un código que sólo entra por la importación. */
+export function importOnlyVoucherMessage(code: number): string {
+    if (code === VOUCHER_LIQUIDACIONES_A) return IMPORT_ONLY_VOUCHER_MESSAGE;
+    const vt = VOUCHER_TYPES.find((v) => v.code === code);
+    return `${String(code).padStart(3, "0")}${vt ? ` (${vt.label})` : ""} sólo entra por la importación: no tiene carga manual en esta etapa`;
+}
 
 // ── Tipos de documento ────────────────────────────────────────────────────
 

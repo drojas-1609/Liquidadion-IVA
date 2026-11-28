@@ -166,7 +166,7 @@ describe("lib/liquidation-calc — Fase A: modelo contable", () => {
   });
 
   it("código fuera del catálogo en una fila modelada -> falla cerrado", () => {
-    expect(() => computeLiquidation(period([modeled("SALES", 201, "1", "0")]))).toThrow(/catálogo oficial/);
+    expect(() => computeLiquidation(period([modeled("SALES", 998, "1", "0")]))).toThrow(/catálogo oficial/);
   });
 });
 

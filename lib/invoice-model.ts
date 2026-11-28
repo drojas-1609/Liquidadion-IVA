@@ -5,7 +5,7 @@ import {
     VAT_RATES,
     VOUCHER_TYPES,
     IMPORT_ONLY_VOUCHER_CODES,
-    IMPORT_ONLY_VOUCHER_MESSAGE,
+    importOnlyVoucherMessage,
     DOC_TYPE_CUIT,
     CURRENCY_PESOS,
     RULE_PURCHASES_BC_NO_VAT_LINES,
@@ -395,7 +395,7 @@ export interface VoucherModelInput {
 export function modelFromVoucher(input: VoucherModelInput): ManualModelResult {
     const vt = VOUCHER_TYPES.find((v) => v.code === input.voucherCode);
     if (!vt) return { ok: false, field: "voucherCode", error: "tipo de comprobante fuera del catálogo oficial" };
-    if (IMPORT_ONLY_VOUCHER_CODES.has(vt.code)) return { ok: false, field: "voucherCode", error: IMPORT_ONLY_VOUCHER_MESSAGE };
+    if (IMPORT_ONLY_VOUCHER_CODES.has(vt.code)) return { ok: false, field: "voucherCode", error: importOnlyVoucherMessage(vt.code) };
     const expectedSection: LidSection = vt.letter === "T" ? "TURIVA" : "GENERAL";
     if (input.lidSection !== expectedSection) {
         return {
