@@ -286,3 +286,18 @@ describe("buildTaxUpdateInput — edición", () => {
     if (!r.ok) expect(r.error).toBe(EXPECTED_UPDATED_AT_ERROR);
   });
 });
+
+describe("percepción de una nota de crédito: importe negativo (decisión del estudio, 28/11/2026)", () => {
+  const detail = { nature: "PERCEPTION", regimeCode: 493, agentCuit: "30-70308853-4", voucherTypeCode: 3, voucherNumber: "0000006100013480" };
+  it("negativo con naturaleza percepción y tipo 3 -> válido", () => {
+    const r = buildTaxInput({ ...create, type: "PERCEPCION IVA", amount: "-618.76", ...detail });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.data.amount.toFixed(2)).toBe("-618.76");
+  });
+  it("negativo sin tipo 3, sin naturaleza o en una retención -> 422 amount; cero -> 422", () => {
+    expectField(buildTaxInput({ ...create, type: "PERCEPCION IVA", amount: "-618.76", ...detail, voucherTypeCode: 1 }), "amount");
+    expectField(buildTaxInput({ ...create, type: "PERCEPCION IVA", amount: "-618.76" }), "amount");
+    expectField(buildTaxInput({ ...create, amount: "-1.00" }), "amount");
+    expectField(buildTaxInput({ ...create, amount: "0" }), "amount");
+  });
+});

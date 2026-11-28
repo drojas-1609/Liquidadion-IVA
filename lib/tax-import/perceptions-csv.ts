@@ -74,9 +74,11 @@ export function parsePerceptionsCsv(bytes: Uint8Array): PerceptionsParse {
         else raise("ERROR", "tipo de comprobante inválido");
         if (/^[0-9A-Za-z]{1,20}(-[0-9A-Za-z]+)?$/.test(vnumber) && vnumber.length <= 20) row.voucherNumber = vnumber;
         else raise("ERROR", "número de comprobante inválido");
-        const a = parseTaxAmount(amount);
+        // Percepción de una nota de crédito (tipo 3): ARCA la informa negativa (observado el 28/11/2026).
+        const negative = amount.startsWith("-") && row.voucherTypeCode === 3;
+        const a = parseTaxAmount(negative ? amount.slice(1) : amount);
         if (a) {
-            row.amount = a.value;
+            row.amount = negative ? a.value.negated() : a.value;
             row.integerAmount = a.integer;
         }
         else raise("ERROR", "importe inválido (positivo, sin separador de miles, hasta 2 decimales)");
