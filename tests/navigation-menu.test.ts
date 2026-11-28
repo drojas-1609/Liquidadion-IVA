@@ -28,6 +28,8 @@ describe("menú lateral por módulos", () => {
     const g = buildClientMenu({ clientId: "c1", periodId: null, hasIva: true });
     expect(g.find((x) => x.key === "impuestos")!.items).toEqual([
       { label: "Crear el primer período", href: "/client/c1/period/new" },
+      { section: "Comprobantes", label: "Comprobantes de ventas", href: "/client/c1/comprobantes?libro=ventas" },
+      { section: "Comprobantes", label: "Comprobantes de compras", href: "/client/c1/comprobantes?libro=compras" },
       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: "/client/c1/iibb" },
     ]);
     const ec = g.find((x) => x.key === "contabilidad")!.items.find((i) => i.label === "Estados contables")!;
