@@ -1,6 +1,6 @@
 "use client";
 
-import { hasRoundingDifference, hasSmallReportedVatDifference, hasZeroRateWithoutCode } from "@/lib/libro-iva-import/rounding";
+import { hasExemptSaleWithoutCode, hasRoundingDifference, hasSmallReportedVatDifference, hasZeroRateWithoutCode } from "@/lib/libro-iva-import/rounding";
 import { OPERATION_CODES } from "@/lib/arca/catalogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -173,7 +173,7 @@ async function toBase64(file: File): Promise<string> {
 
 
 /** Correcciones elegidas por la persona en la importación manual (las mismas que admite la automática). */
-type ManualCorrections = { acceptRounding?: true; acceptReportedVat?: true; zeroRateOperationCode?: string };
+type ManualCorrections = { acceptRounding?: true; acceptReportedVat?: true; zeroRateOperationCode?: string; exemptSaleOperationCode?: string };
 export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMode }: { clientId: string; periodId: string; turivaIncluded: boolean; prorationMode: string }) {
     const router = useRouter();
     const [category, setCategory] = useState<Category>("SALES");
@@ -588,6 +588,18 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                             <input type="checkbox" checked={corrections.acceptReportedVat === true} disabled={busy}
                                 onChange={(e) => applyCorrections({ ...corrections, acceptReportedVat: e.target.checked || undefined })} />{" "}
                             Registrar el IVA informado en el comprobante cuando difiere del calculado (neto × alícuota) en hasta $1 por alícuota (queda la nota en el comprobante).
+                        </label>
+                    )}
+                    {(corrections.exemptSaleOperationCode || preview.rows.some((r) => hasExemptSaleWithoutCode(r.messages))) && (
+                        <label className="field" style={{ display: "block", marginBottom: "var(--spacing-sm)" }}>
+                            Código de operación para las ventas B exentas o no gravadas sin código:{" "}
+                            <select value={corrections.exemptSaleOperationCode ?? ""} disabled={busy}
+                                onChange={(e) => applyCorrections({ ...corrections, exemptSaleOperationCode: e.target.value || undefined })}>
+                                <option value="">Sin asignar (siguen para revisar)</option>
+                                {OPERATION_CODES.filter((c) => c.code !== "0").map((c) => (
+                                    <option key={c.code} value={c.code}>{`${c.code} — ${c.salesLabel}`}</option>
+                                ))}
+                            </select>
                         </label>
                     )}
                     {(corrections.zeroRateOperationCode || preview.rows.some((r) => hasZeroRateWithoutCode(r.messages))) && (

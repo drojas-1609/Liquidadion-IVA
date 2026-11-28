@@ -73,3 +73,14 @@ describe("compras: neto gravado al 0 % sin código de operación", () => {
         expect(con.rows[0].model!.operationCode).toBe("N");
     });
 });
+
+describe("detección de ventas B exentas sin código de operación (selector de la importación manual)", () => {
+    it("reconoce el mensaje real de build.ts", async () => {
+        const { hasExemptSaleWithoutCode } = await import("@/lib/libro-iva-import/rounding");
+        const p = parsePortalDownload(portalCsv("SALES", [{ date: "2026-10-10", code: 6, pos: 4, number: 10, docType: 99, doc: "0", name: "CONSUMIDOR FINAL", total: "1000.00", exempt: "1000.00" } as SynthPortalRow]), "SALES");
+        const sales = (corrections?: ImportCorrections) => buildImportPreview({ ...ctx(corrections), category: "SALES" }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.totalColumnNotes });
+        expect(hasExemptSaleWithoutCode(sales().rows[0].messages)).toBe(true);
+        const ok = sales({ exemptSaleOperationCode: "E" }).rows[0];
+        expect([ok.status, ok.model!.operationCode]).toEqual(["OK", "E"]);
+    });
+});

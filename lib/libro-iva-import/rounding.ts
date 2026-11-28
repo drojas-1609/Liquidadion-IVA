@@ -19,3 +19,7 @@ export const hasSmallReportedVatDifference = (messages: readonly string[]) => me
 /** Neto gravado al 0 % sin código de operación (corrección zeroRateOperationCode). */
 export const ZERO_RATE_MESSAGE_RE = /neto gravado al 0 %|alícuota 0% sin código de operación/;
 export const hasZeroRateWithoutCode = (messages: readonly string[]) => messages.some((m) => ZERO_RATE_MESSAGE_RE.test(m));
+
+/** Venta B exenta o no gravada sin código de operación (corrección exemptSaleOperationCode). */
+export const EXEMPT_SALE_MESSAGE_RE = /venta B exenta o no gravada/;
+export const hasExemptSaleWithoutCode = (messages: readonly string[]) => messages.some((m) => EXEMPT_SALE_MESSAGE_RE.test(m));
