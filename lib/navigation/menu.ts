@@ -61,6 +61,8 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
             items: p
                 ? [
                       { label: "Período", href: `${c}/period/${p}` },
+                      { section: "Comprobantes", label: "Comprobantes de ventas", href: `${c}/comprobantes?libro=ventas` },
+                      { section: "Comprobantes", label: "Comprobantes de compras", href: `${c}/comprobantes?libro=compras` },
                       { section: "IVA", label: "Libro IVA ventas", href: `${c}/period/${p}/sales` },
                       { section: "IVA", label: "Libro IVA compras", href: `${c}/period/${p}/purchases` },
                       { section: "IVA", label: "Liquidación de IVA", href: `${c}/period/${p}/liquidation` },
@@ -73,6 +75,8 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                   ]
                 : [
                       { label: "Crear el primer período", href: `${c}/period/new` },
+                      { section: "Comprobantes", label: "Comprobantes de ventas", href: `${c}/comprobantes?libro=ventas` },
+                      { section: "Comprobantes", label: "Comprobantes de compras", href: `${c}/comprobantes?libro=compras` },
                       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
                   ],
         });

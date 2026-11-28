@@ -40,6 +40,8 @@ export const AUDIT_ACTIONS = [
   // Corrección de comprobantes manuales (PATCH / DELETE /api/invoices/[id])
   "invoice.update",
   "invoice.delete",
+  // Cambio de período IVA de una compra (POST /api/invoices/[id]/period, módulo Comprobantes)
+  "invoice.move_period",
   // Importación masiva del Libro IVA Digital (TXT de comprobantes y alícuotas):
   // una fila por confirmación, con conteos y huella de los archivos. Se escribe
   // en la MISMA transacción que los comprobantes: si existe, la operación
@@ -236,6 +238,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   ],
   // source: MANUAL / IMPORT. Un IMPORT eliminado deja además InvoiceImportDeletion (sin datos de la contraparte).
   "invoice.delete": ["periodId", "category", "voucherCode", "pointOfSale", "number", "source"],
+  // Sin importes, CUIT, documento ni nombre de la contraparte.
+  "invoice.move_period": ["fromPeriodId", "toPeriodId", "voucherCode", "pointOfSale", "number", "source"],
   // SÓLO el código de resultado. NUNCA el CUIT consultado, la respuesta de ARCA, tokens ni credenciales.
   "arca.cuit_lookup": ["result"],
   // Corrección de retenciones/percepciones. `typeBefore` sale de la fila
