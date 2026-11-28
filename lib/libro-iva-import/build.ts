@@ -65,6 +65,12 @@ export interface ImportRow {
     model: InvoiceModelData | null;
     /** Total informado en el archivo (campo "Importe total de la operación"). */
     informedTotal: Prisma.Decimal | null;
+    /**
+     * Registros leídos del archivo (comprobante y sus alícuotas), para guardar la
+     * fila como pendiente de importación (lib/libro-iva-import/pending). Ausente
+     * en las líneas ilegibles. Nunca se expone en la vista previa serializada.
+     */
+    raw?: { voucher: ParsedRecord; aliquots: ParsedRecord[] };
 }
 
 export interface SectionTotals {
@@ -675,6 +681,7 @@ export function buildImportPreview(ctx: PreviewContext, vouchers: ParsedFile, al
         const taken = !byLine && seen.has(k) ? [] : mine;
         if (byLine || !seen.has(k)) byKey.delete(lk);
         buildRow(ctx, vouchers.turiva, rec, taken, d);
+        d.row.raw = { voucher: rec, aliquots: taken };
         d.row.notes.push(...(extras.rowNotes?.get(rec.line) ?? []));
         if (seen.has(k)) d.raise("ERROR", "comprobante repetido en el archivo");
         seen.add(k);
