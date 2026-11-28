@@ -361,6 +361,16 @@ describe("F.2051: retenciones, percepciones y percepciones aduaneras", () => {
         expect(() => writeF2051Files([{ ...records[0], certificateNumber: null }])).toThrow(ExportFormatError);
         expect(() => writeF2051Files([{ ...records[2], customsDocument: "27-001-IC04-123456-O" }])).toThrow(/despacho/);
         expect(() => writeF2051Files([{ ...records[1], amount: D("0") }])).toThrow(ExportFormatError);
+        // Negativa sólo en la percepción de una nota de crédito (tipo 3).
+        expect(() => writeF2051Files([{ ...records[1], amount: D("-10") }])).toThrow(ExportFormatError);
+    });
+    it("percepción de una nota de crédito (tipo 3): negativa, como en el CSV de ARCA; resta del total", () => {
+        const nc = { ...records[1], id: "p2", amount: D("-50"), voucherTypeCode: 3, voucherNumber: "0000006100013480" };
+        const { files, totals } = writeF2051Files([records[1], nc]);
+        expect(Buffer.from(byName(files, F2051_FILE_NAMES.PERCEPTIONS)).toString("latin1")).toBe(
+            `493;${CUIT_AGENT};;2027-01-12;1;00003-00000007;200,00\r\n493;${CUIT_AGENT};;2027-01-12;3;0000006100013480;-50,00`,
+        );
+        expect(totals.perceptions.toFixed(2)).toBe("150.00");
     });
 });
 

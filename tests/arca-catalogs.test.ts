@@ -29,8 +29,7 @@ import {
   SOURCE_LEY_26565,
   SOURCE_MONOTRIBUTO_PROMOVIDO,
   SOURCE_FE_TABLA_COMPROBANTES,
-  type OfficialSource,
-} from "@/lib/arca/catalogs";
+  type OfficialSource, IMPORT_ONLY_VOUCHER_CODES, importOnlyVoucherMessage } from "@/lib/arca/catalogs";
 
 const OFFICIAL_HOSTS = new Set(["www.arca.gob.ar", "www.afip.gob.ar", "biblioteca.afip.gob.ar"]);
 
@@ -93,18 +92,41 @@ describe("lib/arca/catalogs — contenido verificado", () => {
     ]);
   });
 
-  it("comprobantes: 001–003, 006–008, 011–013, 019–021, 051–053, 063, 081 y clase T 195–197 (sin FCE, 064, 068 ni otros no verificados)", () => {
-    expect(VOUCHER_TYPES.map((v) => v.code)).toEqual([1, 2, 3, 6, 7, 8, 11, 12, 13, 19, 20, 21, 51, 52, 53, 63, 81, 195, 196, 197]);
+  it("comprobantes: Tabla 3 (001–003, 006–008, 011–013, 019–021, 039, 051–053, 063, 081, 112, clase T) más la lista de compras de Portal IVA (28/11/2026)", () => {
+    const codes = VOUCHER_TYPES.map((v) => v.code);
+    expect(codes).toEqual([...codes].sort((a, b) => a - b));
+    expect(new Set(codes).size).toBe(codes.length);
+    for (const c of [1, 2, 3, 6, 7, 8, 11, 12, 13, 19, 20, 21, 39, 51, 52, 53, 63, 81, 112, 195, 196, 197]) expect(codes).toContain(c);
+    // Tipos de compras de Portal IVA (capturas del estudio): todos presentes y sólo por importación.
+    const portal = [4, 5, 9, 10, 15, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 33, 34, 35, 36, 37, 38, 40, 41, 43, 45, 46, 48, 50, 54, 55, 56, 57, 58, 59,
+      60, 61, 64, 68, 70, 82, 83, 90, 99, 109, 110, 111, 113, 114, 115, 116, 117, 118, 119, 120, 150, 151, 157, 158, 159, 161, 162, 164, 166, 167, 169,
+      171, 172, 180, 182, 183, 186, 188, 190, 201, 202, 203, 206, 207, 208, 211, 212, 213, 331, 332];
+    for (const c of portal) {
+      expect(codes, String(c)).toContain(c);
+      expect(IMPORT_ONLY_VOUCHER_CODES.has(c), String(c)).toBe(true);
+    }
+    for (const c of [39, 63, 112]) expect(IMPORT_ONLY_VOUCHER_CODES.has(c)).toBe(true);
     for (const v of VOUCHER_TYPES) {
       expect(["A", "B", "C", "E", "M", "T"]).toContain(v.letter);
       expect(["INVOICE", "DEBIT_NOTE", "CREDIT_NOTE"]).toContain(v.kind);
     }
-    for (const v of VOUCHER_TYPES.filter((x) => ["A", "B", "C", "M"].includes(x.letter) && x.code !== 81 && x.code !== 63)) {
+    for (const v of VOUCHER_TYPES.filter((x) => [1, 2, 3, 6, 7, 8, 11, 12, 13, 51, 52, 53].includes(x.code))) {
       expect(v.label).toMatch(/^(FACTURAS|NOTAS DE DEBITO|NOTAS DE CREDITO) [ABCM]$/);
     }
-    // 064 (Liquidaciones B) y 068 (Liquidación C) no se agregan en esta etapa.
-    expect(VOUCHER_TYPES.map((v) => v.code)).not.toContain(64);
-    expect(VOUCHER_TYPES.map((v) => v.code)).not.toContain(68);
+    // Clase de los tipos sin letra en el nombre (decisión del estudio, 28/11/2026).
+    const letter = (c: number) => VOUCHER_TYPES.find((v) => v.code === c)?.letter;
+    for (const c of [33, 331, 332, 37, 38, 70, 90, 99]) expect(letter(c), String(c)).toBe("A");
+    for (const c of [83, 110]) expect(letter(c), String(c)).toBe("B");
+    expect(letter(22)).toBe("E");
+  });
+
+  it("039, 099 y 112: clase A, sin etiqueta heredada, sólo por importación", () => {
+    const pick = (code: number) => { const t = VOUCHER_TYPES.find((v) => v.code === code); return t && [t.letter, t.kind, t.label, t.legacyLabel]; };
+    expect(pick(39)).toEqual(["A", "INVOICE", "OTROS COMPROBANTES A QUE CUMPLAN CON LA R.G. N° 1415", null]);
+    expect(pick(112)).toEqual(["A", "CREDIT_NOTE", "TIQUE NOTA DE CREDITO A", null]);
+    expect(pick(99)).toEqual(["A", "INVOICE", "OTRO COMPROBANTE QUE NO CUMPLE CON LA RG 1415 Y SUS MODIF.", null]);
+    expect(importOnlyVoucherMessage(63)).toMatch(/^063 \(Liquidaciones A\)/);
+    expect(importOnlyVoucherMessage(82)).toBe("082 (TIQUE FACTURA B) sólo entra por la importación: no tiene carga manual en esta etapa");
   });
 
   it("063: Liquidaciones A, clase A, factura, sin etiqueta heredada (Tabla 3, denominación literal)", () => {
@@ -119,9 +141,6 @@ describe("lib/arca/catalogs — contenido verificado", () => {
     expect(t && [t.code, t.letter, t.kind, t.label, t.legacyLabel]).toEqual([81, "A", "INVOICE", "TIQUE FACTURA A CONTROLADORES FISCALES", null]);
     expect(t?.source.url).toContain("Libro-IVA-Digital-Tablas-del-Sistema");
     expectOfficial(SOURCE_RG_3561_ANEXO_II, "RG 3561 Anexo II");
-    // 082 (Tique Factura B) y 083 (Tique) quedan fuera en esta etapa.
-    expect(VOUCHER_TYPES.map((v) => v.code)).not.toContain(82);
-    expect(VOUCHER_TYPES.map((v) => v.code)).not.toContain(83);
   });
 
   it("019–021 y 051–053: denominación técnica literal de la Tabla 3 y SIN etiqueta heredada", () => {
@@ -137,7 +156,7 @@ describe("lib/arca/catalogs — contenido verificado", () => {
       [53, "M", "CREDIT_NOTE", "NOTAS DE CREDITO M", null],
     ]);
     // Los códigos admitidos por el contrato anterior conservan su etiqueta.
-    for (const v of VOUCHER_TYPES.filter((x) => ["A", "B", "C", "T"].includes(x.letter) && x.code !== 81 && x.code !== 63)) {
+    for (const v of VOUCHER_TYPES.filter((x) => ["A", "B", "C", "T"].includes(x.letter) && !IMPORT_ONLY_VOUCHER_CODES.has(x.code) && x.code !== 81)) {
       expect(typeof v.legacyLabel, String(v.code)).toBe("string");
     }
   });
@@ -190,17 +209,10 @@ describe("lib/arca/catalogs — contenido verificado", () => {
     for (const o of OPERATION_CODES) expectOfficial(o.source, `operación ${o.code}`);
   });
 
-  it("clase de cada comprobante coherente con su denominación oficial", () => {
+  it("clase y tipo de cada comprobante coherentes con su denominación oficial", () => {
     for (const v of VOUCHER_TYPES.filter((x) => x.letter !== "T")) {
-      const expected = v.label.startsWith("FACTURAS") || v.label.startsWith("TIQUE FACTURA") || v.label.startsWith("LIQUIDACIONES")
-        ? "INVOICE"
-        : v.label.startsWith("NOTAS DE DEBITO")
-          ? "DEBIT_NOTE"
-          : "CREDIT_NOTE";
+      const expected = /NOTAS? DE CR[EÉ]DITO/.test(v.label) ? "CREDIT_NOTE" : /NOTAS? DE D[EÉ]BITO/.test(v.label) ? "DEBIT_NOTE" : "INVOICE";
       expect(v.kind, String(v.code)).toBe(expected);
-      // 019–021 (clase E) tienen denominaciones oficiales que no terminan en la letra.
-      // 081: "TIQUE FACTURA A CONTROLADORES FISCALES" (literal de la Tabla 3).
-      if (["A", "B", "C", "M"].includes(v.letter) && v.code !== 81) expect(v.label.endsWith(v.letter), String(v.code)).toBe(true);
     }
   });
 

@@ -8,7 +8,7 @@ import { LEGACY_INITIAL_IIBB_RATE } from "./legacy-iibb-rate";
 import { normalizeContactEmail, normalizeContactPhone, validateIibbProfile, type IibbProfileData } from "./client-profile";
 import { isValidPeriodMonth, isValidPeriodYear, periodYearRange } from "./period";
 import type { InvoiceCategory, InvoiceModelData } from "./invoice-model";
-import { IMPORT_ONLY_VOUCHER_CODES, IMPORT_ONLY_VOUCHER_MESSAGE, VAT_CONDITIONS, VOUCHER_TYPES, type VoucherVariant } from "./arca/catalogs";
+import { IMPORT_ONLY_VOUCHER_CODES, importOnlyVoucherMessage, VAT_CONDITIONS, VOUCHER_TYPES, type VoucherVariant } from "./arca/catalogs";
 import { isTaxRecordType, type TaxRecordType } from "./tax-types";
 
 /**
@@ -188,7 +188,7 @@ export function buildInvoiceInputV2(body: unknown): InputResult<InvoiceV2Data> {
   if (!VOUCHER_TYPES.some((v) => v.code === voucherCode)) {
     return fail("voucherCode", "tipo de comprobante fuera del catálogo oficial");
   }
-  if (IMPORT_ONLY_VOUCHER_CODES.has(voucherCode)) return fail("voucherCode", IMPORT_ONLY_VOUCHER_MESSAGE);
+  if (IMPORT_ONLY_VOUCHER_CODES.has(voucherCode)) return fail("voucherCode", importOnlyVoucherMessage(voucherCode));
 
   let voucherVariant: VoucherVariant | null = null;
   if (b.voucherVariant !== undefined && b.voucherVariant !== null) {
@@ -427,6 +427,11 @@ export interface TaxUpdateData extends TaxFieldsData {
   expectedUpdatedAt: Date;
 }
 
+/** Tipo «nota de crédito» de la tabla de comprobantes del F.2051. */
+export const CREDIT_NOTE_F2051 = 3;
+export const TAX_NEGATIVE_AMOUNT_MESSAGE =
+  "un importe negativo sólo corresponde a una percepción de una nota de crédito (naturaleza percepción y tipo de comprobante 3)";
+
 /**
  * Reglas comunes de alta y edición. La pertenencia de la fecha al mes/año del
  * período NO se controla acá: requiere el Period leído bajo el bloqueo.
@@ -439,9 +444,11 @@ function parseTaxFields(b: Record<string, unknown>): InputResult<TaxFieldsData> 
   if (!nonEmptyString(b.type)) return fail("type", "tipo requerido");
   if (!isTaxRecordType(b.type)) return fail("type", "tipo fuera del catálogo de retenciones/percepciones");
 
-  const amount = parseMoney(b.amount, { allowNegative: false });
+  // Negativo sólo para la percepción de una nota de crédito (tipo 3 del F.2051): así la informa
+  // ARCA en el CSV de percepciones impositivas (decisión del estudio, 28/11/2026). Se valida abajo.
+  const amount = parseMoney(b.amount, { allowNegative: true });
   if (!amount.ok) return fail("amount", amount.error);
-  if (!amount.value.greaterThan(0)) return fail("amount", "el importe debe ser mayor que cero");
+  if (amount.value.isZero()) return fail("amount", "el importe no puede ser cero");
 
   let description: string | null;
   if (b.description === undefined || b.description === null) description = null;
@@ -455,6 +462,9 @@ function parseTaxFields(b: Record<string, unknown>): InputResult<TaxFieldsData> 
 
   const detail = parseTaxDetail(b, b.type);
   if (!detail.ok) return detail;
+  if (amount.value.isNegative() && !(detail.data.nature === "PERCEPTION" && detail.data.voucherTypeCode === CREDIT_NOTE_F2051)) {
+    return fail("amount", TAX_NEGATIVE_AMOUNT_MESSAGE);
+  }
   return { ok: true, data: { date, type: b.type, amount: amount.value, description, ...detail.data } };
 }
 

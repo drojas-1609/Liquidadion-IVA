@@ -97,6 +97,11 @@ describe("Percepciones de IVA: descarga de ARCA (forma observada, 8 campos, sin 
         [o.regime ?? "493", o.f2 ?? "0", o.agent ?? AGENT, o.inter ?? "", o.date ?? "2027-10-15", o.type ?? "1", o.nro ?? "0007000000012345", o.amount ?? "1234.56"].join(";");
     const file = (lines: string[]) => new TextEncoder().encode(lines.join("\n") + "\n");
 
+    it("nota de crédito (tipo 3) con importe negativo: se lee negativa; negativa con otro tipo, error", () => {
+        const p = parsePerceptionsCsv(file([line({ type: "3", amount: "-618.76" }), line({ nro: "0007000000012399", amount: "-10.00" })]));
+        expect(p.rows.map((r) => [r.status, r.amount?.toFixed(2) ?? null])).toEqual([["OK", "-618.76"], ["ERROR", null]]);
+    });
+
     it("lee la forma observada (punto decimal) y también la coma del diseño publicado", () => {
         const p = parsePerceptionsCsv(file([line(), line({ nro: "0007000000012346", amount: "10,50" })]));
         expect(p.fileErrors).toEqual([]);

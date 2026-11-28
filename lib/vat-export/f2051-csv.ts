@@ -76,7 +76,9 @@ export function writeF2051Files(records: ExportTaxRecord[]): F2051Result {
             tr = tr.plus(r.amount);
         } else if (r.nature === "PERCEPTION") {
             per.push([int(r.regimeCode, "régimen"), cuit(r.agentCuit, "CUIT del agente"), cuit(r.intermediaryCuit, "CUIT intermediario", true),
-                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(r.voucherNumber, "número de comprobante"), positive(r.amount)].join(";"));
+                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(r.voucherNumber, "número de comprobante"),
+                // Percepción de una nota de crédito (tipo 3): negativa, como la informa ARCA en su CSV.
+                r.voucherTypeCode === 3 && r.amount.isNegative() ? signed(r.amount) : positive(r.amount)].join(";"));
             tp = tp.plus(r.amount);
         } else if (r.nature === "CUSTOMS_PERCEPTION") {
             if (r.customsDocument === null || !CUSTOMS_RE.test(r.customsDocument)) throw new ExportFormatError("liquidación o despacho con formato 99-999-XXXX-999999-X");

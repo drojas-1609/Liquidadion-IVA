@@ -15,7 +15,11 @@ export function parseMisRetencionesText(bytes: Uint8Array, kind: "RETENTIONS" | 
     } catch {
         text = new TextDecoder("windows-1252").decode(bytes);
     }
-    const [header, ...lines] = text.split(/\r?\n/).filter((line) => line.trim());
+    // Las líneas vacías del medio no se descartan en silencio: en la descarga de 10/2026 ARCA dejó
+    // vacía la fila de una nota de crédito (observado el 28/11/2026); se informan para revisión.
+    const all = text.split(/\r?\n/);
+    while (all.length > 0 && !all[all.length - 1].trim()) all.pop();
+    const [header, ...lines] = all;
     const columns = header?.split("\t").map((field) => field.trim()) ?? [];
     if (columns.length !== 15 || columns[14] !== "" || !HEADER.every((field, i) => field === columns[i])) {
         return { rows: [], fileErrors: ["El encabezado no corresponde a Exportar a Texto de Mis Retenciones."] };
@@ -28,6 +32,10 @@ export function parseMisRetencionesText(bytes: Uint8Array, kind: "RETENTIONS" | 
             agentCuit: null, intermediaryCuit: null, date: null, voucherTypeCode: null,
             voucherNumber: null, certificateNumber: null, amount: null, integerAmount: false,
         };
+        if (!line.trim()) {
+            raise(row, "ERROR", "Línea vacía en la descarga: ARCA puede haber omitido un movimiento (por ejemplo, una nota de crédito). Verificalo contra el CSV de percepciones o Mis Retenciones y cargalo a mano si falta.");
+            return row;
+        }
         const fields = line.split("\t").map((field) => field.trim());
         if (fields.length !== 15 || fields[14] !== "") {
             raise(row, "ERROR", "La fila no coincide con las columnas del archivo.");
@@ -53,6 +61,9 @@ export function parseMisRetencionesText(bytes: Uint8Array, kind: "RETENTIONS" | 
         else raise(row, "ERROR", "Número de comprobante inválido.");
         if (voucher === "FACTURA") row.voucherTypeCode = 1;
         else if (voucher === "ORDEN DE PAGO") row.voucherTypeCode = 6;
+        // «OTRO COMPROBANTE» = tipo 5: así lo informa ARCA para los mismos movimientos en el CSV de
+        // percepciones impositivas (Banco Nación, aseguradoras; 10/2026, observado el 28/11/2026).
+        else if (voucher === "OTRO COMPROBANTE") row.voucherTypeCode = 5;
         else raise(row, "REVIEW", "La descripción del comprobante requiere revisión.");
         if (kind === "RETENTIONS") {
             if (/^[0-9A-Za-z-]{1,40}$/.test(certificate)) row.certificateNumber = certificate;

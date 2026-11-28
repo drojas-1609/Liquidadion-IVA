@@ -166,10 +166,10 @@ describe("vista previa: vínculo comprobante–alícuotas, errores por fila y co
     });
     it("datos faltantes o ambiguos quedan para revisión: código no admitido, moneda extranjera, rango agrupado, despacho", () => {
         // 082 (Tique Factura B) sigue fuera del catálogo.
-        const p = salesPreview([sale({ code: 82, number: 1, aliquotCount: 1 }), sale({ number: 2, currency: "DOL", exchangeRate: "1000000000" }), sale({ number: 3, numberTo: 9 })],
-            [sAli({ code: 82, number: 1 }), sAli({ number: 2 }), sAli({ number: 3 })]);
+        const p = salesPreview([sale({ code: 997, number: 1, aliquotCount: 1 }), sale({ number: 2, currency: "DOL", exchangeRate: "1000000000" }), sale({ number: 3, numberTo: 9 })],
+            [sAli({ code: 997, number: 1 }), sAli({ number: 2 }), sAli({ number: 3 })]);
         expect(p.rows.map((r) => r.status)).toEqual(["REVIEW", "REVIEW", "REVIEW"]);
-        expect(p.rows[0].messages[0]).toMatch(/082 no admitido/);
+        expect(p.rows[0].messages[0]).toMatch(/997 no admitido/);
         const q = purchasesPreview([purchase({ customsDispatch: "26001IC04000001A" })], [pAli()]);
         expect(q.rows[0].status).toBe("REVIEW");
     });
@@ -183,7 +183,11 @@ describe("vista previa: vínculo comprobante–alícuotas, errores por fila y co
         const two = purchasesPreview([purchase({ total: "2315.00", aliquotCount: 2, computableCredit: "100.00" })], [pAli(), pAli({ rate: 4, vat: "105.00" })], direct);
         expect(two.rows[0].status).toBe("REVIEW");
         const global = purchasesPreview([purchase()], [pAli()], ctx({ category: "PURCHASES", settings: { creditProrationMode: "GLOBAL", globalCoefficient: new Prisma.Decimal("0.5") } }));
-        expect(global.rows[0].status).toBe("REVIEW");
+        // Prorrateo global (criterio del estudio, 27/11/2026): todo el IVA va al prorrateo, sin computable propio.
+        expect(global.rows[0].status).toBe("OK");
+        expect(global.rows[0].model!.vatLines[0].creditAllocation).toBe("GLOBAL_PRORATION");
+        const mixed = purchasesPreview([purchase()], [pAli()], ctx({ category: "PURCHASES", settings: { creditProrationMode: "DIRECT_AND_GLOBAL", globalCoefficient: new Prisma.Decimal("0.5") } }));
+        expect(mixed.rows[0].status).toBe("REVIEW");
         const over = purchasesPreview([purchase({ computableCredit: "300.00" })], [pAli()]);
         expect(over.rows[0].status).toBe("ERROR");
     });

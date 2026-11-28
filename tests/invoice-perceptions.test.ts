@@ -54,6 +54,36 @@ describe("conciliación de percepciones de las compras", () => {
         ]);
     });
 
+    it("ARCA la informa con otro número (otro comprobante, sin punto de venta): manda la de ARCA por agente e importe", () => {
+        const own = rec({ id: "own", invoiceId: "inv1", fromInvoice: true, amount: d("2070.00"), voucherNumber: "00001-00014554" });
+        const arca = rec({ id: "txt", amount: d("2070.00"), voucherNumber: "0000000000014554" });
+        const i = inv({ voucherCode: 99, pointOfSale: 1, number: 14554, vatPerceptionAmount: d("2070.00") });
+        expect(planInvoicePerceptions([i], [own, arca], null)).toEqual([
+            { kind: "delete", recordId: "own" },
+            { kind: "link", recordId: "txt", invoiceId: "inv1" },
+        ]);
+        // Sin la tomada del comprobante: se vincula y no se crea nada.
+        expect(planInvoicePerceptions([i], [arca], null)).toEqual([{ kind: "link", recordId: "txt", invoiceId: "inv1" }]);
+    });
+
+    it("mismo agente e importe en dos comprobantes y dos informadas: se aparean por fecha; con distinta cantidad, no", () => {
+        const i1 = inv({ id: "a", number: 146825, vatPerceptionAmount: d("5064.02"), voucherDate: new Date("2026-10-27T00:00:00Z") });
+        const i2 = inv({ id: "b", number: 146826, vatPerceptionAmount: d("5064.02"), voucherDate: new Date("2026-10-27T00:00:00Z") });
+        const r1 = rec({ id: "t1", amount: d("5064.02"), voucherNumber: "0000000000108669", date: new Date("2026-10-21T00:00:00Z") });
+        const r2 = rec({ id: "t2", amount: d("5064.02"), voucherNumber: "0000000000108670", date: new Date("2026-10-21T00:00:00Z") });
+        expect(planInvoicePerceptions([i1, i2], [r1, r2], null)).toEqual([
+            { kind: "link", recordId: "t1", invoiceId: "a" },
+            { kind: "link", recordId: "t2", invoiceId: "b" },
+        ]);
+        const only = planInvoicePerceptions([i1, i2], [r1], null);
+        expect(only.map((x) => x.kind)).toEqual(["create", "create"]);
+    });
+
+    it("otro importe del mismo agente: no se concilia por importe", () => {
+        const [a] = planInvoicePerceptions([inv({ voucherCode: 99, pointOfSale: 1, number: 14554, vatPerceptionAmount: d("2070.00") })], [rec({ amount: d("2070.01"), voucherNumber: "0000000000014554" })], null);
+        expect(a.kind).toBe("create");
+    });
+
     it("ya vinculada a ARCA: no cambia nada (idempotente)", () => {
         expect(planInvoicePerceptions([inv()], [rec({ invoiceId: "inv1" })], null)).toEqual([]);
     });

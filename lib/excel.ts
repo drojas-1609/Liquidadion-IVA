@@ -59,6 +59,7 @@ export const generateLiquidationExcel = (data: LiquidationData) => {
         ["Crédito fiscal por compras", n(data.iva.creditPurchases)],
         ["Crédito Fiscal por Contribuciones a la Seguridad Social - Anexo I Ley 27.541", n(data.iva.creditSocialSecurityAnnexI)],
         ["Crédito Fiscal por Contribuciones a la Seguridad Social - Art. 91 Ley 27.467", n(data.iva.creditSocialSecurityArt91)],
+        ...(new Prisma.Decimal(data.iva.creditTurIva).isZero() ? [] : [["Crédito Fiscal por TurIVA", n(data.iva.creditTurIva)]]),
         ["Total del crédito fiscal del período", n(data.iva.credit)],
         ["Saldo técnico a favor del contribuyente del período anterior", n(data.iva.previousTechnicalBalance)],
         ["Saldo técnico a favor de ARCA", n(data.iva.technicalBalanceArca)],
@@ -76,7 +77,12 @@ export const generateLiquidationExcel = (data: LiquidationData) => {
         ...(data.iibb.byActivity ?? []).map((l) => [
             `   Actividad ${l.code ?? "sin asignar"} · ${l.description} (base ${l.base} × ${l.rate}%)`,
             n(l.tax),
-            l.rateSource === "FALLBACK" ? "Sin alícuota informada: se usó la alícuota de respaldo" : l.rateSource === "EXEMPT" ? "Exenta" : "",
+            [
+                l.rateSource === "FALLBACK" ? "Sin alícuota informada: se usó la alícuota de respaldo" : l.rateSource === "EXEMPT" ? "Exenta" : "",
+                l.difference
+                    ? `Base por diferencia (criterio del estudio): ventas ${l.difference.sales} − prestadores ${l.difference.providers}${Number(l.difference.adjustment) !== 0 ? ` − ajuste ${l.difference.adjustment}` : ""}${l.difference.clamped ? " (negativa: se tomó 0)" : ""}`
+                    : "",
+            ].filter((x) => x !== "").join(" · "),
         ]),
         ...(data.iibb.additionals ?? []).map((a) => [`Adicionales: ${a.label}`, n(a.amount), "Alícuota adicional por actividad sobre la misma base; suma al saldo (débitos «Adicionales» de la DDJJ)"]),
         ...(data.iibb.minimum
