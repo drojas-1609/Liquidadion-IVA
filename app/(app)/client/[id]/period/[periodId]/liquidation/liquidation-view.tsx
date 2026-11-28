@@ -123,6 +123,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     ["Crédito fiscal por compras", r.iva.creditPurchases],
                     ...(r.iva.creditSocialSecurityAnnexI.isZero() ? [] : [[VAT_CREDIT_ADJUSTMENT_LABELS.LEY_27541_ANEXO_I, r.iva.creditSocialSecurityAnnexI] as const]),
                     ...(r.iva.creditSocialSecurityArt91Declared.isZero() ? [] : [[VAT_CREDIT_ADJUSTMENT_LABELS.LEY_27467_ART_91, r.iva.creditSocialSecurityArt91] as const]),
+                    ...(r.iva.creditTurIva.isZero() ? [] : [["Crédito fiscal por TurIVA", r.iva.creditTurIva] as const]),
                     ["Total del crédito fiscal del período", r.iva.credit],
                     ["Saldo técnico a favor del contribuyente del período anterior", r.iva.previousTechnicalBalance],
                 ].map(([label, value]) => (

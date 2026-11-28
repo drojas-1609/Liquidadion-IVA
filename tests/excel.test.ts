@@ -20,6 +20,8 @@ const sampleData = {
     globalProrationVat: "0.00",
     creditSocialSecurityAnnexI: "0.00",
     creditSocialSecurityArt91Declared: "0.00",
+    creditTurIva: "0.00",
+    globalProrationVatCreditNotes: "0.00",
     creditSocialSecurityArt91: "0.00",
     previousTechnicalBalance: "0.00",
     balance: "9450.00",

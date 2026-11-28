@@ -237,6 +237,10 @@ export interface LiquidationDTO {
     creditProrated: string;
     /** IVA sujeto a prorrateo global (base del prorrateo). */
     globalProrationVat: string;
+    /** Parte de las notas de crédito (≤ 0), restituida completa. */
+    globalProrationVatCreditNotes: string;
+    /** Crédito fiscal por TurIVA. */
+    creditTurIva: string;
     creditSocialSecurityAnnexI: string;
     creditSocialSecurityArt91Declared: string;
     creditSocialSecurityArt91: string;
@@ -279,6 +283,8 @@ export function serializeLiquidation(r: LiquidationResult): LiquidationDTO {
       creditDirect: money(r.iva.creditDirect),
       creditProrated: money(r.iva.creditProrated),
       globalProrationVat: money(r.iva.globalProrationVat),
+      globalProrationVatCreditNotes: money(r.iva.globalProrationVatCreditNotes),
+      creditTurIva: money(r.iva.creditTurIva),
       creditSocialSecurityAnnexI: money(r.iva.creditSocialSecurityAnnexI),
       creditSocialSecurityArt91Declared: money(r.iva.creditSocialSecurityArt91Declared),
       creditSocialSecurityArt91: money(r.iva.creditSocialSecurityArt91),

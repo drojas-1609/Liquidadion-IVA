@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { D, sum, sub, roundMoney } from "./decimal";
+import { CODES_T } from "./arca/voucher-matrix";
 import { iibbByActivity, type IibbActivityConfig, type IibbActivityLine, type IibbSaleSlice, type IibbActivityResult } from "./iibb/activity-base";
 import {
   normalizeInvoiceRow,
@@ -26,16 +27,25 @@ import {
  *  - Débito fiscal   = Σ_ventas  signo × IVA liquidado (totalVatAmount)
  *  - Crédito directo = Σ_compras signo × directComputableVatCreditAmount
  *                      (líneas DIRECT_COMPUTABLE; DIRECT_NON_COMPUTABLE aporta 0)
- *  - Prorrateo       = HALF_UP(coeficiente global × Σ_compras signo × IVA de
- *                      las líneas GLOBAL_PRORATION, 2) — UNA vez, sobre el
- *                      total del PERÍODO. Sin coeficiente -> falla cerrada.
+ *  - Prorrateo       = HALF_UP(coeficiente global × Σ IVA de las líneas
+ *                      GLOBAL_PRORATION de facturas y notas de débito, 2) — UNA
+ *                      vez, sobre el total del PERÍODO — − IVA COMPLETO de las
+ *                      notas de crédito con líneas GLOBAL_PRORATION (la operación
+ *                      se canceló: se restituye todo el crédito, como el Portal
+ *                      IVA, «Crédito Fiscal Computable a Restituir Global»;
+ *                      criterio del estudio 28/11/2026). Sin coeficiente -> falla cerrada.
  *  - Crédito por compras = crédito directo + prorrateo
  *  - Ajustes al crédito fiscal por contribuciones a la Seguridad Social
  *    (importe COMPUTABLE que carga el estudio; la app no calcula porcentajes):
  *      · Ley 27.467 art. 91: antes que los demás créditos y hasta el débito
  *        fiscal del período (el excedente no se computa: no genera saldo a favor).
  *      · Ley 27.541 art. 21 y Anexo I: se suma al crédito, sin tope.
- *  - Total del crédito fiscal = compras + art. 91 aplicado + Anexo I
+ *  - Crédito fiscal por TurIVA (período «Incluido en el Régimen TurIVA»):
+ *    Σ_ventas signo × IVA de los comprobantes clase «T» (195/196/197). El IVA
+ *    facturado y no cobrado al turista se declara como «TurIVA» (RG conjunta
+ *    3971 AFIP y 566/2016 MT, art. 14) y el Portal IVA lo suma al crédito
+ *    («Operaciones que generan Crédito Fiscal por TurIVA»), sin prorrateo.
+ *  - Total del crédito fiscal = compras + art. 91 aplicado + Anexo I + TurIVA
  *  - Saldo técnico (F.2051, Determinación del impuesto) =
  *      débito − crédito − saldo técnico a favor del período anterior.
  *    Positivo: a favor de ARCA. Negativo: a favor del contribuyente; se
@@ -119,7 +129,7 @@ export interface LiquidationResult {
   purchases: LiquidationTotals;
   iva: {
     debit: Prisma.Decimal;
-    /** Total del crédito fiscal del período = creditPurchases + ajustes aplicados. */
+    /** Total del crédito fiscal del período = creditPurchases + ajustes aplicados + TurIVA. */
     credit: Prisma.Decimal;
     /** Crédito por compras = creditDirect + creditProrated. */
     creditPurchases: Prisma.Decimal;
@@ -127,6 +137,10 @@ export interface LiquidationResult {
     creditProrated: Prisma.Decimal;
     /** IVA sujeto a prorrateo global (con signo). */
     globalProrationVat: Prisma.Decimal;
+    /** Parte de las notas de crédito (≤ 0): se restituye completa, sin coeficiente. */
+    globalProrationVatCreditNotes: Prisma.Decimal;
+    /** Crédito fiscal por TurIVA (IVA de los comprobantes clase «T»; 0 sin TurIVA). */
+    creditTurIva: Prisma.Decimal;
     /** Ley 27.541 Anexo I: computable cargado (sin tope). */
     creditSocialSecurityAnnexI: Prisma.Decimal;
     /** Ley 27.467 art. 91: computable cargado. */
@@ -234,12 +248,15 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   if (purchases.some((p) => p.globalProrationVat === null)) {
     throw new Error("Liquidación: faltan las líneas de IVA de las compras (vatLines no cargadas).");
   }
-  const globalProrationVat = sum(purchases.map((p) => p.globalProrationVat as Prisma.Decimal));
+  const globalVats = purchases.map((p) => p.globalProrationVat as Prisma.Decimal);
+  const globalProrationVat = sum(globalVats);
+  // Notas de crédito (signo negativo): se restituye el IVA completo, sin coeficiente.
+  const globalProrationVatCreditNotes = sum(globalVats.filter((v) => v.isNegative()));
   let ivaCreditProrated = D("0");
   if (purchases.some((p) => p.hasGlobalProrationLines === true)) {
     const coefficient = globalCoefficientOf(period.vatSettings);
     if (coefficient === null) throw new MissingGlobalProrationCoefficientError();
-    ivaCreditProrated = computeProratedCredit(coefficient, globalProrationVat);
+    ivaCreditProrated = computeProratedCredit(coefficient, sub(globalProrationVat, globalProrationVatCreditNotes)).plus(globalProrationVatCreditNotes);
   }
   const ivaCreditPurchases = ivaCreditDirect.plus(ivaCreditProrated);
 
@@ -257,7 +274,11 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   const debitCap = ivaDebit.isNegative() ? D("0") : ivaDebit;
   const art91 = art91Declared.greaterThan(debitCap) ? debitCap : art91Declared;
 
-  const ivaCredit = sum([ivaCreditPurchases, art91, annexI]);
+  const creditTurIva = period.vatSettings?.turivaIncluded === true
+    ? sum(sales.filter((s) => s.voucherCode !== null && (CODES_T as readonly number[]).includes(s.voucherCode)).map((s) => s.vatDebit))
+    : D("0");
+
+  const ivaCredit = sum([ivaCreditPurchases, art91, annexI, creditTurIva]);
   const previous = period.vatSettings?.previousTechnicalBalance ?? D("0");
   if (previous.isNegative()) throw new Error("Liquidación: saldo técnico anterior negativo.");
   const ivaBalance = sub(sub(ivaDebit, ivaCredit), previous);
@@ -328,6 +349,8 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
       creditDirect: ivaCreditDirect,
       creditProrated: ivaCreditProrated,
       globalProrationVat,
+      globalProrationVatCreditNotes,
+      creditTurIva,
       creditSocialSecurityAnnexI: annexI,
       creditSocialSecurityArt91Declared: art91Declared,
       creditSocialSecurityArt91: art91,

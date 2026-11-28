@@ -368,7 +368,9 @@ describe("secuencias con TurIVA", () => {
     setWorld([stored("inv_t", saleT)], { turivaIncluded: true });
     expect((await patchInvoice("inv_t", { ...saleT, netAmount: "1500" })).status).toBe(200);
     expect(lockTargets()).toEqual(["Period:p_a", "Invoice:inv_t"]);
-    expectParity();
+    // Paridad salvo el crédito fiscal por TurIVA: sólo el modelo nuevo conoce la clase «T».
+    expect(liquidate()).toMatchObject({ debit: "315.00", credit: "315.00", balance: "0.00" });
+    expect(money(computeLiquidation(periodFromWorld(true) as any))).toEqual({ ...liquidate(), credit: "0.00", balance: "315.00" });
   });
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */

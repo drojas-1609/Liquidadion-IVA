@@ -246,3 +246,8 @@ Leerlo antes de volver a trabajar en el flujo correspondiente.
 - **Qué pasó:** la casilla «Aceptar diferencias de redondeo» de la importación manual nunca se mostraba.
 - **Causa:** la condición buscaba el mensaje con una expresión escrita a mano que no contemplaba el importe calculado entre «componentes» y «(diferencia …)»; se probó la lógica del servidor pero no la condición de la pantalla.
 - **Regla:** las condiciones de pantalla que dependen de un texto del servidor van en una función compartida (lib) con una prueba que usa el mensaje REAL generado por el servidor, no uno copiado a mano.
+
+## 2026-11-28 · Saldo técnico 10/2026 distinto del presentado en Portal IVA
+- **Qué pasó:** con ventas y compras idénticas a ARCA, el saldo técnico de la app difería en $1.704.700,75 y las percepciones en $28.722,31.
+- **Causa:** (1) el motor no tenía el «Crédito Fiscal por TurIVA» (IVA de los comprobantes clase «T»); (2) con prorrateo global, las notas de crédito de compras se prorrateaban en vez de restituir su IVA completo como hace el Portal; (3) el coeficiente cargado (0,5132) tenía menos decimales que el usado por ARCA; (4) siete percepciones del TXT no se cruzaron con las tomadas del comprobante porque ARCA las informa con otro número (otro comprobante, sin punto de venta).
+- **Regla:** antes de dar por cerrado un período se compara la vista previa del Portal IVA renglón por renglón (débito, crédito computable, restituciones, TurIVA, ajustes, percepciones). Ante percepciones duplicadas manda SIEMPRE la importada de ARCA (cruce por número y, si no, por agente e importe exacto). El coeficiente se carga con todos sus decimales.

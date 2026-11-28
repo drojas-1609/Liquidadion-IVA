@@ -11,6 +11,11 @@ import { voucherType } from "./invoice-model";
  *    si los importes difieren, el control de la presentación lo avisa. Si ARCA
  *    no la informó, se crea el registro desde el comprobante (`fromInvoice`). Si
  *    después llega de ARCA, la de ARCA reemplaza a la tomada del comprobante.
+ *    Si el número no coincide (ARCA la informa con otro número, sin punto de
+ *    venta o como «otro comprobante»), se concilia por mismo agente e importe
+ *    exacto: ante duplicados manda SIEMPRE la importada de ARCA (criterio del
+ *    estudio, 28/11/2026). Con varias del mismo agente e importe se aparean sólo
+ *    si hay tantas informadas como comprobantes; si no, quedan como están.
  *  - Percepción de IIBB: se crea el registro desde el comprobante, imputado a la
  *    jurisdicción sede del cliente.
  *  - Notas de crédito: no se crea nada automáticamente (el signo de la
@@ -100,6 +105,8 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
     const actions: PerceptionAction[] = [];
     const byId = new Map(invoices.map((i) => [i.id, i]));
     const taken = new Set<string>();
+    /** Percepciones de IVA sin coincidencia por número: se concilian por agente e importe al final. */
+    const byAmount: { inv: PerceptionInvoice; linked: PerceptionRecord | undefined; date: Date; f2051Type: number; agentCuit: string }[] = [];
 
     // Registros vinculados a comprobantes que ya no existen o ya no tienen la percepción.
     for (const r of records) {
@@ -135,15 +142,11 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                     if (linked) actions.push({ kind: "delete", recordId: linked.id });
                     actions.push({ kind: "link", recordId: reported.id, invoiceId: inv.id });
                     taken.add(reported.id);
-                } else if (linked) {
-                    if (!linked.amount.equals(inv.vatPerceptionAmount) || linked.date.getTime() !== date.getTime()) {
-                        actions.push({ kind: "update", recordId: linked.id, amount: inv.vatPerceptionAmount, date });
-                    }
+                } else if (agentCuit !== null && records.some((r) => r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE
+                    && r.nature === "PERCEPTION" && r.agentCuit === agentCuit && r.amount.equals(inv.vatPerceptionAmount as Prisma.Decimal))) {
+                    byAmount.push({ inv, linked, date, f2051Type, agentCuit });
                 } else {
-                    actions.push({
-                        kind: "create", invoiceId: inv.id, type: IVA_PERCEPTION_TYPE, amount: inv.vatPerceptionAmount, date,
-                        agentCuit, voucherTypeCode: f2051Type, voucherNumber: f2051VoucherNumber(inv.pointOfSale, inv.number), jurisdictionCode: null,
-                    });
+                    pushFromInvoice(actions, inv, linked, date, f2051Type, agentCuit);
                 }
             }
         }
@@ -183,7 +186,46 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
             }
         }
     }
+    // ── IVA: conciliación por agente e importe (sin coincidencia por número) ──
+    const groups = new Map<string, typeof byAmount>();
+    for (const p of byAmount) {
+        const key = `${p.agentCuit}|${(p.inv.vatPerceptionAmount as Prisma.Decimal).toFixed(2)}`;
+        groups.set(key, [...(groups.get(key) ?? []), p]);
+    }
+    for (const group of groups.values()) {
+        const { agentCuit } = group[0];
+        const amount = group[0].inv.vatPerceptionAmount as Prisma.Decimal;
+        const candidates = records.filter((r) =>
+            r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE && r.nature === "PERCEPTION"
+            && r.agentCuit === agentCuit && r.amount.equals(amount));
+        if (candidates.length === group.length) {
+            const invs = [...group].sort((a, b) => a.date.getTime() - b.date.getTime() || a.inv.number - b.inv.number);
+            const recs = [...candidates].sort((a, b) => a.date.getTime() - b.date.getTime() || (a.voucherNumber ?? "").localeCompare(b.voucherNumber ?? ""));
+            invs.forEach((p, i) => {
+                if (p.linked) actions.push({ kind: "delete", recordId: p.linked.id });
+                actions.push({ kind: "link", recordId: recs[i].id, invoiceId: p.inv.id });
+                taken.add(recs[i].id);
+            });
+        } else {
+            for (const p of group) pushFromInvoice(actions, p.inv, p.linked, p.date, p.f2051Type, p.agentCuit);
+        }
+    }
     return actions;
+}
+
+/** La percepción de IVA queda tomada del comprobante (`fromInvoice`): crea o actualiza. */
+function pushFromInvoice(actions: PerceptionAction[], inv: PerceptionInvoice, linked: PerceptionRecord | undefined, date: Date, f2051Type: number, agentCuit: string | null): void {
+    const amount = inv.vatPerceptionAmount as Prisma.Decimal;
+    if (linked) {
+        if (!linked.amount.equals(amount) || linked.date.getTime() !== date.getTime()) {
+            actions.push({ kind: "update", recordId: linked.id, amount, date });
+        }
+    } else {
+        actions.push({
+            kind: "create", invoiceId: inv.id, type: IVA_PERCEPTION_TYPE, amount, date,
+            agentCuit, voucherTypeCode: f2051Type, voucherNumber: f2051VoucherNumber(inv.pointOfSale, inv.number), jurisdictionCode: null,
+        });
+    }
 }
 
 export type OtherTaxesKind = "IIBB_PERCEPTION" | "INTERNAL_TAXES" | "OTHER";

@@ -197,6 +197,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         `  Crédito fiscal por compras: ${money(det.creditPurchases)}`,
         `  Crédito Fiscal Contrib. Seg. Soc. – Anexo I Ley 27.541 (computable): ${money(det.creditSocialSecurityAnnexI)}`,
         `  Crédito Fiscal Contrib. Seg. Soc. – Art. 91 Ley 27.467 (aplicado): ${money(det.creditSocialSecurityArt91)}`,
+        `  Crédito Fiscal por TurIVA: ${money(det.creditTurIva)}`,
         `  Total del crédito fiscal: ${money(det.credit)}`,
         `  Saldo técnico a favor del contribuyente del período anterior: ${money(det.previousTechnicalBalance)}`,
         `  Saldo técnico a favor de ARCA: ${money(det.technicalBalanceArca)}`,
@@ -248,10 +249,10 @@ export function buildPackage(input: PackageInput): PackageResult {
             ? [
                 "Libro Compras → CF Computable Global (prorrateo):",
                 `  Crédito computable con asignación directa: ${money(det.creditDirect)}`,
-                `  Crédito computable determinado por prorrateo: ${money(det.creditProrated)}`,
-                `  Crédito computable global: ${money(det.creditDirect.plus(det.creditProrated))}`,
+                `  Crédito computable determinado por prorrateo (facturas y notas de débito): ${money(det.creditProrated.minus(det.globalProrationVatCreditNotes))}`,
+                `  Crédito computable global: ${money(det.creditDirect.plus(det.creditProrated).minus(det.globalProrationVatCreditNotes))}`,
                 `  Crédito no computable global: ${money(det.globalProrationVat.minus(det.creditProrated))}`,
-                "  Crédito computable a restituir: revisar en ARCA (la aplicación no lo determina).",
+                `  Crédito computable a restituir global (notas de crédito, IVA completo): ${money(det.globalProrationVatCreditNotes.negated())}`,
                 "",
             ]
             : []),

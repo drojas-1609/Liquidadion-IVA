@@ -81,6 +81,8 @@ export interface VatPosition {
     creditPurchases: Decimalish;
     creditSocialSecurityAnnexI: Decimalish;
     creditSocialSecurityArt91: Decimalish;
+    /** Crédito fiscal por TurIVA (ausente = 0). */
+    creditTurIva?: Decimalish;
     previousTechnicalBalance: Decimalish;
     technicalBalanceInFavor: Decimalish;
     withholdings: Decimalish;
@@ -113,6 +115,7 @@ export function buildVatEntry(iva: VatPosition, month: number, year: number): Dr
             line({ role: "VAT_FREE_BALANCE" }, "D", iva.freeBalanceInFavor, "Saldo de libre disponibilidad a favor"),
             line({ role: "VAT_CREDIT" }, "H", iva.creditPurchases, "Crédito fiscal por compras"),
             line({ role: "VAT_CREDIT" }, "H", ss, "Crédito fiscal por contribuciones a la Seguridad Social"),
+            line({ role: "VAT_CREDIT" }, "H", iva.creditTurIva ?? "0", "Crédito fiscal por TurIVA"),
             line({ role: "VAT_TECH_BALANCE" }, "H", iva.previousTechnicalBalance, "Saldo técnico a favor del período anterior"),
             line({ role: "VAT_FREE_BALANCE" }, "H", iva.previousFreeBalance, "Libre disponibilidad del período anterior"),
             line({ role: "VAT_RETENTIONS" }, "H", iva.withholdings, "Retenciones de IVA sufridas"),

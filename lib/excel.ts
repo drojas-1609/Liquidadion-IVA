@@ -59,6 +59,7 @@ export const generateLiquidationExcel = (data: LiquidationData) => {
         ["Crédito fiscal por compras", n(data.iva.creditPurchases)],
         ["Crédito Fiscal por Contribuciones a la Seguridad Social - Anexo I Ley 27.541", n(data.iva.creditSocialSecurityAnnexI)],
         ["Crédito Fiscal por Contribuciones a la Seguridad Social - Art. 91 Ley 27.467", n(data.iva.creditSocialSecurityArt91)],
+        ...(new Prisma.Decimal(data.iva.creditTurIva).isZero() ? [] : [["Crédito Fiscal por TurIVA", n(data.iva.creditTurIva)]]),
         ["Total del crédito fiscal del período", n(data.iva.credit)],
         ["Saldo técnico a favor del contribuyente del período anterior", n(data.iva.previousTechnicalBalance)],
         ["Saldo técnico a favor de ARCA", n(data.iva.technicalBalanceArca)],
