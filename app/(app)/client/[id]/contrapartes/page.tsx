@@ -62,6 +62,7 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 <button type="submit" className="btn btn-primary">Buscar</button>
                 <span className="muted">{total.toLocaleString("es-AR")} {providers ? "proveedores" : "clientes"}</span>
                 {canEdit && <Link className="btn btn-secondary" href={`${base}/ficha?tipo=${providers ? "proveedores" : "clientes"}`}>{providers ? "Nuevo proveedor" : "Nuevo cliente"}</Link>}
+                <Link className="btn btn-secondary" href={`${base}/saldos`}>Saldos por ficha</Link>
             </form>
 
             <div className="card" style={{ padding: 0, overflowX: "auto" }}>
