@@ -71,8 +71,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (!result.replayed && read.parsed.dateTo) {
         const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
         const [year, month] = read.parsed.dateTo.split("-");
+        // Extracto mensual (hasta 40 días, p. ej. 30/09 al 30/10): el mes del cierre. Trimestral: el rango.
+        const days = (Date.parse(read.parsed.dateTo) - Date.parse(read.parsed.dateFrom ?? read.parsed.dateTo)) / 86_400_000;
         const from = (read.parsed.dateFrom ?? read.parsed.dateTo).slice(0, 7);
-        const period = from === `${year}-${month}` ? `${year}-${month}` : `${from} A ${year}-${month}`;
+        const period = days <= 40 ? `${year}-${month}` : `${from} A ${year}-${month}`;
         await backupAfterImport(prisma, {
             organizationId, clientId: id, periodId: null, year: Number(year), bank: fa?.label ?? read.parsed.institution,
             category: "BANCOS", source: "bank-statement", description: `EXTRACTO ${period}`, originalName: "extracto.pdf", bytes, profileId,
