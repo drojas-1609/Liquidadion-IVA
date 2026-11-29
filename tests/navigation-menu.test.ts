@@ -33,6 +33,7 @@ describe("menú lateral por módulos", () => {
       { section: "Comprobantes", label: "Proveedores", href: "/client/c1/contrapartes?tipo=proveedores" },
       { section: "Comprobantes", label: "Clientes", href: "/client/c1/contrapartes?tipo=clientes" },
       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: "/client/c1/iibb" },
+      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: "/client/c1/iibb/cm-ventas" },
     ]);
     const ec = g.find((x) => x.key === "contabilidad")!.items.find((i) => i.label === "Estados contables")!;
     expect(ec.href).toBeUndefined();
@@ -43,7 +44,7 @@ describe("menú lateral por módulos", () => {
     const items = buildClientMenu({ clientId: "c1", periodId: "p1", hasIva: true }).find((x) => x.key === "impuestos")!.items;
     const of = (sec: string) => items.filter((i) => i.section === sec).map((i) => i.label);
     expect(of("IVA")).toEqual(["Libro IVA ventas", "Libro IVA compras", "Liquidación de IVA", "Presentación ARCA", "Importar Libro IVA Digital"]);
-    expect(of("Ingresos Brutos")).toEqual(["Liquidación de IIBB", "Ventas por actividad", "Alícuotas e ingresos anuales"]);
+    expect(of("Ingresos Brutos")).toEqual(["Liquidación de IIBB", "Ventas por actividad", "Alícuotas e ingresos anuales", "Ventas por jurisdicción (CM)"]);
     expect(items.find((i) => i.label === "Liquidación de IIBB")!.href).toBe("/client/c1/period/p1/iibb-liquidation");
   });
 
@@ -52,6 +53,7 @@ describe("menú lateral por módulos", () => {
     expect(activeHref("/client/c1/period/p1/sales/new", g)).toBe("/client/c1/period/p1/sales");
     expect(activeHref("/client/c1/period/p1", g)).toBe("/client/c1/period/p1");
     expect(activeHref("/client/c1/journal", g)).toBe("/client/c1/journal");
+    expect(activeHref("/client/c1/iibb/cm-ventas", g)).toBe("/client/c1/iibb/cm-ventas");
     expect(activeHref("/settings", g)).toBeNull();
   });
 });
