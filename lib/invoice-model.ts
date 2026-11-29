@@ -532,7 +532,8 @@ export interface NormalizedInvoice {
     grossIncomeTaxBase: Prisma.Decimal;
 }
 
-function isModeled(r: InvoiceRowLike): boolean {
+/** ¿Comprobante con el modelo completo? Si no, se liquida (y se asienta) como heredado. */
+export function isModeled(r: InvoiceRowLike): boolean {
     return (
         r.voucherCode != null &&
         r.taxedNetAmount != null &&

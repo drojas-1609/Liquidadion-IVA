@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { D, sum, ZERO } from "../decimal";
 import { computeLiquidation } from "../liquidation-calc";
 import { loadPeriodLiquidationInput } from "../liquidation-totals";
-import { voucherSign } from "../invoice-model";
+import { isModeled, voucherSign } from "../invoice-model";
 import { ensureRoleAccount } from "../bank-statements/service";
 import { counterpartAccount } from "../bank-statements/match";
 import { resolveCandidate } from "../account-rules-defaults";
@@ -36,7 +36,7 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
         tx.invoice.findMany({
             where: { organizationId: scope.organizationId, periodId, category },
             select: {
-                voucherCode: true, netAmount: true, vatAmount: true, totalAmount: true, purchaseAccount: true,
+                category: true, grossIncomeTaxBaseAmount: true, voucherCode: true, netAmount: true, vatAmount: true, totalAmount: true, purchaseAccount: true,
                 counterpartyDocType: true, counterpartyDocNumber: true, counterpartyName: true,
                 taxedNetAmount: true, totalVatAmount: true, directComputableVatCreditAmount: true, netWithoutVatBreakdownAmount: true,
                 nonTaxedAmount: true, exemptAmount: true, vatPerceptionAmount: true, nationalPerceptionAmount: true, iibbPerceptionAmount: true,
@@ -78,8 +78,8 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
             sources[res.source]++;
             const expenseAccountId = (res.code && byCode.get(res.code)?.id) || suspenseId;
             const counterparty = counterpartyOf(inv.counterpartyDocType, inv.counterpartyDocNumber, inv.counterpartyName);
-            if (inv.voucherCode === null || inv.voucherTotalAmount === null) {
-                // Comprobante heredado (sin modelo): neto + IVA + resto, como normalizeInvoiceRow.
+            if (!isModeled(inv) || inv.voucherCode === null) {
+                // Comprobante heredado o modelado a medias: neto + IVA + resto, con el mismo criterio que la liquidación (isModeled / normalizeInvoiceRow).
                 const net = z(inv.netAmount), vat = z(inv.vatAmount), total = z(inv.totalAmount);
                 return { sign: 1, counterparty, expenseAccountId, taxedNet: net, netWithoutVat: ZERO, nonTaxed: ZERO, exempt: ZERO, totalVat: vat, directComputable: vat, globalVat: ZERO, vatPerception: ZERO, nationalPerception: ZERO, iibbPerception: ZERO, municipalPerception: ZERO, internalTaxes: ZERO, otherTaxes: total.minus(net).minus(vat), total };
             }
@@ -112,7 +112,7 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
 
     const rows: SaleRow[] = invoices.map((inv) => {
         const counterparty = counterpartyOf(inv.counterpartyDocType, inv.counterpartyDocNumber, inv.counterpartyName);
-        if (inv.voucherCode === null || inv.voucherTotalAmount === null) {
+        if (!isModeled(inv) || inv.voucherCode === null) {
             const net = z(inv.netAmount), vat = z(inv.vatAmount), total = z(inv.totalAmount);
             return { sign: 1, counterparty, taxedNet: net, netWithoutVat: ZERO, nonTaxed: ZERO, exempt: ZERO, totalVat: vat, collectedTaxes: total.minus(net).minus(vat), total };
         }
