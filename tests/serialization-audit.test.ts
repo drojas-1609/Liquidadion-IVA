@@ -33,6 +33,8 @@ const EXPECTED = {
   "app/api/invoices/[id]/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   "app/api/invoices/[id]/detail/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   // Ficha de proveedor o cliente: devuelve token y conteos (sin decimales).
+  // Reglas de sugerencia de cuentas: devuelve sólo el id (sin decimales).
+  "app/api/clients/[id]/account-rules/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/counterparties/route.ts": { models: [], serializer: null },
   // Sugerencia de cuentas con IA: devuelve códigos y nombres de cuentas (sin decimales).
   "app/api/clients/[id]/counterparties/suggest-account/route.ts": { models: [], serializer: null },

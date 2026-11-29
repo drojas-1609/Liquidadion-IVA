@@ -251,3 +251,8 @@ Leerlo antes de volver a trabajar en el flujo correspondiente.
 - **Qué pasó:** con ventas y compras idénticas a ARCA, el saldo técnico de la app difería en $1.704.700,75 y las percepciones en $28.722,31.
 - **Causa:** (1) el motor no tenía el «Crédito Fiscal por TurIVA» (IVA de los comprobantes clase «T»); (2) con prorrateo global, las notas de crédito de compras se prorrateaban en vez de restituir su IVA completo como hace el Portal; (3) el coeficiente cargado (0,5132) tenía menos decimales que el usado por ARCA; (4) siete percepciones del TXT no se cruzaron con las tomadas del comprobante porque ARCA las informa con otro número (otro comprobante, sin punto de venta).
 - **Regla:** antes de dar por cerrado un período se compara la vista previa del Portal IVA renglón por renglón (débito, crédito computable, restituciones, TurIVA, ajustes, percepciones). Ante percepciones duplicadas manda SIEMPRE la importada de ARCA (cruce por número y, si no, por agente e importe exacto). El coeficiente se carga con todos sus decimales.
+
+## 2026-11-29 · Mismo código de cuenta, distinta cuenta según el modelo
+- **Qué pasó:** la primera versión de la tabla de sugerencias apuntaba a «5.01.01.02» para fletes; en el plan del modelo B ese código es «Cargas sociales (personal operativo)». Se detectó al contrastar la tabla con el plan real de un cliente en la base de pruebas, antes de entregar.
+- **Causa:** se tomó el código del modelo A dando por hecho que los dos modelos numeran igual.
+- **Regla:** las reglas predeterminadas que apuntan a cuentas del plan se definen por NOMBRE y se resuelven contra el plan de cada cliente; siempre se contrastan con un plan real de cada modelo antes de entregar.

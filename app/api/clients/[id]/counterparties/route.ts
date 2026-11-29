@@ -87,6 +87,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             name: input.name, vatConditionCode: input.vatConditionCode, address: input.address, province: input.province, locality: input.locality,
             phone: input.phone, email: input.email, dueDays: input.dueDays, contraAccountCode: input.contraAccountCode,
             withholdings: input.withholdings === null ? Prisma.DbNull : (input.withholdings as Prisma.InputJsonValue), updatedById: profileId,
+            ...(input.arcaActivities !== undefined ? { arcaActivities: input.arcaActivities.length === 0 ? Prisma.DbNull : (input.arcaActivities as unknown as Prisma.InputJsonValue) } : {}),
         };
         const record = existing
             ? await tx.clientCounterparty.update({ where: { id: existing.id }, data: profile })

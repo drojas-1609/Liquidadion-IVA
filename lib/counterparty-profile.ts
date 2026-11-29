@@ -1,7 +1,7 @@
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { supplierAccountCuit } from "./supplier-purchase-account";
-import type { WithholdingsData } from "./counterparty-input";
+import type { ArcaActivity, WithholdingsData } from "./counterparty-input";
 
 /** Datos de la ficha para la pantalla (todo en texto, listo para el formulario). */
 export interface CounterpartyProfileView {
@@ -23,6 +23,8 @@ export interface CounterpartyProfileView {
     purchaseAccount: string;
     /** Prestador para la base de IIBB por diferencia (null si no lo es). */
     iibb: { activityCode: string; mode: string } | null;
+    /** Actividades de ARCA guardadas en la ficha (vacío si nunca se consultó). */
+    arcaActivities: ArcaActivity[];
     invoices: number;
 }
 
@@ -70,6 +72,7 @@ export async function loadCounterpartyProfile(
         withholdings: w && typeof w === "object" && !Array.isArray(w) ? (w as WithholdingsData) : {},
         purchaseAccount: account?.account ?? "",
         iibb: provider ? { activityCode: provider.activityCode, mode: provider.mode } : null,
+        arcaActivities: arcaActivitiesOf(rec?.arcaActivities),
         invoices,
     };
     return {
@@ -78,4 +81,10 @@ export async function loadCounterpartyProfile(
         accounts: accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` })),
         supplierWithCuit: cuit !== null,
     };
+}
+
+/** Lee las actividades guardadas en la ficha (JSON) descartando lo que no tenga forma válida. */
+export function arcaActivitiesOf(v: unknown): ArcaActivity[] {
+    if (!Array.isArray(v)) return [];
+    return v.filter((a): a is ArcaActivity => typeof a === "object" && a !== null && typeof (a as ArcaActivity).code === "string" && typeof (a as ArcaActivity).description === "string");
 }

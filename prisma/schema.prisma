@@ -244,6 +244,7 @@ model Client {
   journalEntries   JournalEntry[]
   documentBackups  DocumentBackup[]
   jurisdictions    ClientJurisdiction[]
+  accountRules     ClientAccountRule[]
   activities       ClientActivity[]
 
   organizationId String
@@ -1585,6 +1586,9 @@ model ClientCounterparty {
   /// Datos guardados sin uso en la liquidación (decisión del estudio 28/11/2026):
   /// { defaultPerception, gananciasRetention, sussRetention, iibbBsAsRetention } (texto).
   withholdings     Json?
+  /// Actividades informadas por el padrón de ARCA al consultar el CUIT desde la ficha:
+  /// [{ code, description }] (nomenclador de ARCA). Base de la sugerencia de cuentas.
+  arcaActivities   Json?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   updatedById      String?  @db.Uuid
@@ -1592,5 +1596,27 @@ model ClientCounterparty {
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
 
   @@unique([clientId, docType, docNumber])
+  @@index([organizationId])
+}
+
+/// Regla del cliente para sugerir cuentas en la ficha de proveedores y clientes:
+/// actividad de ARCA (código o prefijo de 2 a 6 dígitos) → cuenta del plan del
+/// cliente. Tiene prioridad sobre la tabla predeterminada (lib/account-rules-defaults.ts).
+/// `field`: IMPUTATION (cuenta de compras) | COUNTERPART (contrapartida).
+model ClientAccountRule {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  category       String   @db.VarChar(10)
+  activityPrefix String   @db.VarChar(6)
+  field          String   @db.VarChar(12)
+  accountCode    String   @db.VarChar(20)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  createdById    String?  @db.Uuid
+
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
+
+  @@unique([clientId, category, activityPrefix, field])
   @@index([organizationId])
 }
