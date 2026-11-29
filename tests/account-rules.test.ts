@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { suggestByRules, type RulesInput } from "@/lib/account-rules";
-import { DEFAULT_PURCHASE_RULES } from "@/lib/account-rules-defaults";
+import { DEFAULT_PURCHASE_RULES, resolveCandidate } from "@/lib/account-rules-defaults";
+import { CHART_MODELS, chartModelAccounts, isImputableCode } from "@/lib/accounting/chart-models";
 import { parseAccountRuleInput } from "@/lib/account-rule-input";
 import { parseCounterpartyInput } from "@/lib/counterparty-input";
 
@@ -108,4 +109,37 @@ describe("parseCounterpartyInput: actividades de ARCA", () => {
     expect(parseCounterpartyInput({ ...ok, arcaActivities: [{ code: "abc", description: "x" }] })).toMatchObject({ ok: false, field: "arcaActivities" });
     expect(parseCounterpartyInput({ ...ok, arcaActivities: "x" })).toMatchObject({ ok: false, field: "arcaActivities" });
   });
+});
+
+describe("resolveCandidate: nombre exacto antes que comienzo del nombre", () => {
+    it("«Tasas municipales» resuelve al gasto, no al pasivo «… a pagar» de código menor", () => {
+        const plan = [
+            { code: "2.04.04.01", name: "Tasas municipales a pagar" },
+            { code: "5.03.01.09", name: "Tasas municipales" },
+        ];
+        expect(resolveCandidate(["Tasas municipales"], plan)?.code).toBe("5.03.01.09");
+    });
+
+    it("sin nombre exacto usa el comienzo del nombre (la de código menor) y respeta el orden de candidatas", () => {
+        const plan = [
+            { code: "5.04.01.01", name: "Gastos y comisiones bancarias y de billeteras" },
+            { code: "5.03.01.11", name: "Gastos varios" },
+        ];
+        expect(resolveCandidate(["Gastos y comisiones bancarias"], plan)?.code).toBe("5.04.01.01");
+        expect(resolveCandidate(["Comisiones de tarjetas", "Gastos varios"], plan)?.code).toBe("5.03.01.11");
+        expect(resolveCandidate(["Inexistente"], plan)).toBeNull();
+    });
+
+    it("con los planes modelo reales, ninguna fila de la tabla cae en pasivo, patrimonio o ingresos; la 84 va a 5.03.01.09", () => {
+        for (const model of CHART_MODELS) {
+            const plan = chartModelAccounts(model).filter((a) => isImputableCode(a.code));
+            for (const rule of DEFAULT_PURCHASE_RULES) {
+                const acc = resolveCandidate(rule.accounts, plan);
+                expect(acc, `${model} · ${rule.prefix}`).not.toBeNull();
+                expect(acc!.code[0], `${model} · ${rule.prefix} → ${acc!.code} ${acc!.name}`).toMatch(/^[15]$/);
+            }
+            const r84 = DEFAULT_PURCHASE_RULES.find((r) => r.prefix === "84")!;
+            expect(resolveCandidate(r84.accounts, plan)).toMatchObject({ code: "5.03.01.09", name: "Tasas municipales" });
+        }
+    });
 });
