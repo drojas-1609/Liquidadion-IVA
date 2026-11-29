@@ -262,6 +262,10 @@ model Client {
   importDeletions InvoiceImportDeletion[]
   // Usuarias con alcance SELECTED que pueden ver este cliente.
   memberAccess    MembershipClient[]
+  financialAccounts FinancialAccount[]
+  bankStatements  BankStatement[]
+  bankMovements   BankMovement[]
+  movementRules   MovementRule[]
 
   @@unique([organizationId, cuit])
   // Tarea 3B: habilita que (id, organizationId) sea destino de FK compuesta
@@ -1180,12 +1184,16 @@ model JournalLine {
   debit          Decimal         @default(0) @db.Decimal(15, 2)
   credit         Decimal         @default(0) @db.Decimal(15, 2)
   memo           String?         @db.VarChar(200)
+  /// Ficha de la contraparte (pagos y cobros por ficha; saldo de Proveedores/Deudores por contraparte).
+  counterpartyId String?
 
-  entry   JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  account ChartAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  entry        JournalEntry        @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account      ChartAccount        @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  counterparty ClientCounterparty? @relation(fields: [counterpartyId], references: [id], onDelete: SetNull)
 
   @@unique([entryId, position])
   @@index([accountId])
+  @@index([counterpartyId])
   @@index([organizationId])
 }
 
@@ -1594,6 +1602,9 @@ model ClientCounterparty {
   updatedById      String?  @db.Uuid
 
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
+  journalLines  JournalLine[]
+  bankMovements BankMovement[]
+  movementRules MovementRule[]
 
   @@unique([clientId, docType, docNumber])
   @@index([organizationId])
@@ -1618,5 +1629,136 @@ model ClientAccountRule {
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
 
   @@unique([clientId, category, activityPrefix, field])
+  @@index([organizationId])
+}
+
+/// Cuenta bancaria o billetera del cliente (módulo Pagos y conciliación). Cada una
+/// apunta a su cuenta del plan (código), así varios bancos no comparten el rol BANK.
+model FinancialAccount {
+  id               String   @id @default(cuid())
+  organizationId   String
+  clientId         String
+  /// BANK | WALLET
+  kind             String   @db.VarChar(10)
+  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO
+  format           String   @db.VarChar(20)
+  label            String   @db.VarChar(80)
+  /// CBU/CVU o número de cuenta (sólo dígitos) para reconocer el extracto.
+  accountRef       String   @db.VarChar(30)
+  /// Código de la cuenta del plan del cliente (imputable y activa).
+  chartAccountCode String   @db.VarChar(20)
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?  @db.Uuid
+
+  client     Client          @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  statements BankStatement[]
+  movements  BankMovement[]
+  rules      MovementRule[]
+
+  @@unique([clientId, format, accountRef])
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+/// Extracto cargado (PDF leído y validado por la cadena de saldos). El PDF no se guarda.
+model BankStatement {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  clientId           String
+  financialAccountId String
+  format             String   @db.VarChar(20)
+  /// sha256 del PDF: volver a subir el mismo archivo no duplica.
+  sha256             String   @db.Char(64)
+  dateFrom           DateTime @db.Date
+  dateTo             DateTime @db.Date
+  opening            Decimal  @db.Decimal(15, 2)
+  closing            Decimal  @db.Decimal(15, 2)
+  inflows            Decimal  @db.Decimal(15, 2)
+  outflows           Decimal  @db.Decimal(15, 2)
+  movementCount      Int
+  /// Movimientos nuevos (los ya cargados por un extracto superpuesto se omiten).
+  newMovementCount   Int
+  createdAt          DateTime @default(now())
+  createdById        String?  @db.Uuid
+
+  client           Client           @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  financialAccount FinancialAccount @relation(fields: [financialAccountId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  movements        BankMovement[]
+
+  @@unique([clientId, sha256])
+  @@index([financialAccountId, dateFrom])
+  @@index([organizationId])
+}
+
+/// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
+model BankMovement {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  clientId           String
+  financialAccountId String
+  statementId        String
+  date               DateTime @db.Date
+  seq                Int
+  description        String   @db.VarChar(500)
+  reference          String?  @db.VarChar(40)
+  /// Con signo: positivo = entrada, negativo = salida.
+  amount             Decimal  @db.Decimal(15, 2)
+  balance            Decimal  @db.Decimal(15, 2)
+  /// sha256(cuenta|fecha|importe|saldo|referencia|n° de repetición): deduplica extractos superpuestos.
+  fingerprint        String   @db.Char(64)
+  /// PENDING | SUGGESTED | CONFIRMED
+  status             String   @default("PENDING") @db.VarChar(10)
+  /// COUNTERPARTY | ACCOUNT | OWN_TRANSFER
+  target             String?  @db.VarChar(15)
+  counterpartyId     String?
+  /// Cuenta del plan (código) cuando se imputa a cuenta, o la contrapartida usada.
+  accountCode        String?  @db.VarChar(20)
+  /// RULE | CUIT | NAME | DEFAULT | MANUAL | OWN
+  matchSource        String?  @db.VarChar(10)
+  ruleId             String?
+  updatedAt          DateTime @updatedAt
+  updatedById        String?  @db.Uuid
+
+  client           Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  financialAccount FinancialAccount    @relation(fields: [financialAccountId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  statement        BankStatement       @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  counterparty     ClientCounterparty? @relation(fields: [counterpartyId], references: [id], onDelete: SetNull)
+  rule             MovementRule?       @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@unique([financialAccountId, fingerprint])
+  @@index([financialAccountId, date])
+  @@index([statementId])
+  @@index([counterpartyId])
+  @@index([organizationId])
+}
+
+/// Regla aprendida para imputar movimientos: texto normalizado contenido en la
+/// descripción → ficha o cuenta del plan.
+model MovementRule {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  clientId           String
+  /// null = todas las cuentas del cliente.
+  financialAccountId String?
+  /// IN | OUT | ANY
+  direction          String   @db.VarChar(3)
+  /// Texto normalizado (mayúsculas, sin tildes ni signos) que debe contener la descripción.
+  pattern            String   @db.VarChar(120)
+  /// COUNTERPARTY | ACCOUNT | OWN_TRANSFER
+  target             String   @db.VarChar(15)
+  counterpartyId     String?
+  accountCode        String?  @db.VarChar(20)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  createdById        String?  @db.Uuid
+
+  client           Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  financialAccount FinancialAccount?   @relation(fields: [financialAccountId], references: [id], onDelete: Cascade)
+  counterparty     ClientCounterparty? @relation(fields: [counterpartyId], references: [id], onDelete: Cascade)
+  movements        BankMovement[]
+
+  @@unique([clientId, direction, pattern])
   @@index([organizationId])
 }
