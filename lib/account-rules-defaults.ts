@@ -11,9 +11,12 @@
  * Cada regla lista cuentas candidatas POR NOMBRE (no por código: el mismo
  * código tiene otra cuenta en cada modelo, p. ej. 5.01.01.02 es «Fletes y
  * acarreos sobre compras» en el A y «Cargas sociales (personal operativo)» en
- * el B). Se usa la primera candidata cuyo nombre sea el comienzo del nombre de
- * una cuenta imputable y activa del cliente (sin tildes ni mayúsculas); si hay
- * varias, la de código menor. Si ninguna existe, la regla no sugiere nada.
+ * el B). Se usa la primera candidata que exista en el plan del cliente (cuentas
+ * imputables y activas, sin tildes ni mayúsculas): primero por nombre EXACTO y,
+ * si no hay, por comienzo del nombre (la de código menor). Así «Tasas
+ * municipales» va al gasto 5.03.01.09 y no al pasivo «Tasas municipales a
+ * pagar» (2.04.04.01), que también empieza igual y tiene código menor.
+ * Si ninguna existe, la regla no sugiere nada.
  * Las reglas del cliente (ClientAccountRule) tienen prioridad.
  *
  * PROPUESTA PARA REVISIÓN DEL ESTUDIO: no es norma; es un criterio contable
@@ -64,12 +67,19 @@ export const DEFAULT_COUNTERPART: Readonly<Record<"SALES" | "PURCHASES", { label
 
 const norm = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
-/** Primera candidata (por nombre) que exista en el plan; a igual nombre, la de código menor. */
+const byCode = (x: { code: string }, y: { code: string }) => x.code.localeCompare(y.code, "es", { numeric: true });
+
+/**
+ * Primera candidata (por nombre) que exista en el plan: gana el nombre exacto;
+ * si no hay, el que empieza con la candidata. A igual criterio, la de código menor.
+ */
 export function resolveCandidate<A extends { code: string; name: string }>(candidates: readonly string[], accounts: readonly A[]): A | null {
     for (const c of candidates) {
         const want = norm(c);
-        const hits = accounts.filter((a) => norm(a.name).startsWith(want)).sort((x, y) => x.code.localeCompare(y.code, "es", { numeric: true }));
-        if (hits.length > 0) return hits[0];
+        const exact = accounts.filter((a) => norm(a.name) === want).sort(byCode);
+        if (exact.length > 0) return exact[0];
+        const prefix = accounts.filter((a) => norm(a.name).startsWith(want)).sort(byCode);
+        if (prefix.length > 0) return prefix[0];
     }
     return null;
 }
