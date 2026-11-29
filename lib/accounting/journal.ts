@@ -9,7 +9,7 @@ import type { AccountRole } from "./chart-models";
  * importe cero no se graban. Todo asiento debe cuadrar (Debe = Haber).
  */
 
-export const JOURNAL_KINDS = ["VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT"] as const;
+export const JOURNAL_KINDS = ["VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT", "BANK_STATEMENT"] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
 export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
     VAT_POSITION: "Liquidación de IVA",
@@ -18,6 +18,7 @@ export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
     PAYROLL_F931: "Cargas sociales F.931",
     UNION_SLIP: "Boleta sindical",
     UNION_PAYMENT: "Pago de boleta sindical",
+    BANK_STATEMENT: "Extracto bancario",
 };
 
 /** Línea por rol (asientos automáticos) o por cuenta elegida (cuenta de pago). */
@@ -27,6 +28,8 @@ export interface DraftLine {
     debit: Prisma.Decimal;
     credit: Prisma.Decimal;
     memo: string;
+    /** Ficha de la contraparte (pagos y cobros por ficha). */
+    counterpartyId?: string | null;
 }
 
 export interface DraftEntry {

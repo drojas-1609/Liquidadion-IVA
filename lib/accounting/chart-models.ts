@@ -29,6 +29,7 @@ export const ACCOUNT_ROLES = [
     "SALES_TAXED", "SALES_EXEMPT", "FAL_INCOME",
     "INTERNAL_TAXES_COST", "SALARIES_EXPENSE", "SOCIAL_SECURITY_EXPENSE", "IIBB_EXPENSE",
     "BANK_FEES", "IDCB_EXPENSE", "TAX_INTEREST",
+    "INTERNAL_TRANSFER", "SUSPENSE",
 ] as const;
 export type AccountRole = (typeof ACCOUNT_ROLES)[number];
 
@@ -47,6 +48,7 @@ export const ACCOUNT_ROLE_LABEL: Record<AccountRole, string> = {
     INTERNAL_TAXES_COST: "Impuestos internos sobre compras", SALARIES_EXPENSE: "Sueldos y jornales",
     SOCIAL_SECURITY_EXPENSE: "Cargas sociales", IIBB_EXPENSE: "Impuesto sobre los Ingresos Brutos",
     BANK_FEES: "Gastos y comisiones bancarias", IDCB_EXPENSE: "Impuesto a los débitos y créditos (no computable)", TAX_INTEREST: "Intereses y recargos fiscales",
+    INTERNAL_TRANSFER: "Fondos en tránsito entre cuentas propias", SUSPENSE: "Partidas pendientes de imputación",
 };
 
 export interface ModelAccount { code: string; name: string; role?: AccountRole }
@@ -63,6 +65,8 @@ const ASSETS_HEAD: ModelAccount[] = [
     { code: "1.01.05.01", name: "Billetera virtual Mercado Pago", role: "WALLET" },
     { code: "1.01.06.01", name: "Cuenta comitente — saldo en pesos", role: "BROKER" },
     { code: "1.01.06.02", name: "Cuenta comitente — saldo en moneda extranjera" },
+    { code: "1.01.07.01", name: "Fondos en tránsito entre cuentas propias", role: "INTERNAL_TRANSFER" },
+    { code: "1.01.08.01", name: "Partidas pendientes de imputación", role: "SUSPENSE" },
     { code: "1.02", name: "Inversiones" },
     { code: "1.02.01.01", name: "Plazos fijos" },
     { code: "1.02.01.02", name: "Fondos comunes de inversión" },
