@@ -17,6 +17,7 @@ type Raw = string | string[] | undefined;
 const one = (v: Raw) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 const ZERO = new Prisma.Decimal(0);
+const REGISTRATIONS: Record<string, string> = { LOCAL: "local", SIMPLIFICADO: "régimen simplificado", EXENTO: "exento", NO_INSCRIPTO: "no inscripto", CONVENIO_MULTILATERAL: "Convenio Multilateral" };
 const REASONS = { NO_DOCUMENT: "Sin documento", NO_RECORD: "Sin ficha", NO_PROVINCE: "Ficha sin provincia" } as const;
 
 /**
@@ -35,10 +36,15 @@ export default async function CmSalesPage({ params, searchParams }: { params: Pr
         const fallback = years.includes(currentFiscalYear() - 1) ? currentFiscalYear() - 1 : years[0] ?? currentFiscalYear() - 1;
         const year = Number.isInteger(asked) && years.includes(asked) ? asked : fallback;
         const report = await loadCmSalesReport(prisma, { organizationId, clientId: id, year });
-        return { clientName: client.name, years, year, report };
+        const reg = await prisma.client.findFirst({ where: { id, organizationId }, select: { iibbRegistration: true } });
+        return { clientName: client.name, years, year, report, registration: reg?.iibbRegistration ?? null };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { clientName, years, year, report } = guard.data;
+    const { clientName, years, year, report, registration } = guard.data;
+    const isCm = registration === "CONVENIO_MULTILATERAL";
+    // Local (u otra inscripción no CM): ventas a compradores con ficha en otra jurisdicción, para revisar.
+    const outside = report.recordBuyers.filter((b) => !report.jurisdictions.includes(b.code));
+    const outsideTotal = outside.reduce((a, b) => a.plus(b.amount), ZERO);
     const base = `/client/${id}/iibb/cm-ventas`;
     const docLabel = (t: number | null) => (t === null ? "" : DOCUMENT_TYPES.find((d) => d.code === t)?.label ?? `Tipo ${t}`);
     const pct = (s: { toFixed: (n: number) => string } | null) => (s === null ? "—" : `${(Number(s.toFixed(6)) * 100).toFixed(4).replace(".", ",")} %`);
@@ -50,10 +56,10 @@ export default async function CmSalesPage({ params, searchParams }: { params: Pr
                 <Link href={`/client/${id}/iibb`} style={{ color: "var(--secondary)", fontSize: "0.875rem", display: "inline-block", marginBottom: "var(--spacing-xs)" }}>
                     &larr; Ingresos Brutos
                 </Link>
-                <h1>Ventas por jurisdicción del comprador (Convenio Multilateral)</h1>
+                <h1>Ventas por jurisdicción del comprador</h1>
                 <p className="muted">
                     {clientName} · año calendario {year} ({report.periods} {report.periods === 1 ? "período" : "períodos"} IVA). Ingresos sin IVA: gravado, no gravado y exento; las notas de crédito restan.
-                    Es un insumo para el coeficiente de ingresos (art. 2 del Convenio): no calcula el coeficiente unificado ni modifica las liquidaciones.
+                    {isCm ? "Es un insumo para el coeficiente de ingresos (art. 2 del Convenio): no calcula el coeficiente unificado ni modifica las liquidaciones." : "Solo lectura: no modifica las liquidaciones."}
                 </p>
             </div>
 
@@ -63,6 +69,12 @@ export default async function CmSalesPage({ params, searchParams }: { params: Pr
                 ))}
             </nav>
 
+{isCm ? (<>
+            <div className="card" style={{ marginBottom: "var(--spacing-md)" }}>
+                <p className="text-sm" style={{ margin: 0 }}>
+                    Criterio de atribución (art. 2 y RG CA 14/2017): los ingresos entre ausentes van al domicilio del adquirente. Las ventas o servicios concretados entre presentes en la jurisdicción del cliente corresponden a esa jurisdicción aunque el comprador sea de otra provincia: este reporte no distingue la modalidad, así que revisá esos casos antes de usar los porcentajes.
+                </p>
+            </div>
             <div className="card" style={{ marginBottom: "var(--spacing-md)" }}>
                 <p style={{ margin: 0 }}>
                     La jurisdicción sale de la provincia de la ficha del cliente comprador. Las ventas sin ficha, sin provincia o sin documento se atribuyen al domicilio del contribuyente
@@ -135,6 +147,38 @@ export default async function CmSalesPage({ params, searchParams }: { params: Pr
                     </table>
                 </section>
             )}
+            </>) : (<>
+            <div className="card" style={{ marginBottom: "var(--spacing-md)" }}>
+                <p style={{ margin: 0 }}>
+                    El cliente no está inscripto en Convenio Multilateral{registration ? ` (inscripción IIBB: ${REGISTRATIONS[registration] ?? registration})` : " (inscripción IIBB sin cargar)"}: todas las ventas se declaran en {domicile ? <strong>{domicile}</strong> : "su jurisdicción"} y no corresponde calcular coeficientes.
+                    Total de ventas del año: <strong>{formatMoney(report.total.toFixed(2))}</strong>.
+                </p>
+            </div>
+            {outside.length > 0 && (
+                <section className="card" role="note" style={{ marginBottom: "var(--spacing-md)", borderLeft: "4px solid var(--warning, #b7791f)" }}>
+                    <h2 style={{ marginTop: 0 }}>Revisar: ventas a compradores de otras jurisdicciones</h2>
+                    <p className="text-sm">
+                        {outside.length} {outside.length === 1 ? "comprador tiene" : "compradores tienen"} en su ficha una provincia distinta de la del cliente, por {formatMoney(outsideTotal.toFixed(2))}.
+                        Si la venta o el servicio se concretó en la jurisdicción del cliente (entre presentes), sigue siendo IIBB local.
+                        Si fue entre ausentes (internet, aplicaciones, teléfono, correo) y hay gastos o presencia digital en la jurisdicción del comprador, podría corresponder Convenio Multilateral (art. 1, último párrafo; RG CA 5/2021). Lo decide el profesional.
+                    </p>
+                    <table className="table">
+                        <thead><tr><th>Comprador</th><th>Documento</th><th>Provincia (ficha)</th><th style={{ textAlign: "right" }}>Comprobantes</th><th style={{ textAlign: "right" }}>Importe</th></tr></thead>
+                        <tbody>
+                            {outside.map((b) => (
+                                <tr key={`${b.docType}|${b.docNumber}`}>
+                                    <td>{b.name || "—"}</td>
+                                    <td>{`${docLabel(b.docType)} ${b.docNumber}`}</td>
+                                    <td>{jurisdictionLabel(b.code)}</td>
+                                    <td style={{ textAlign: "right" }}>{b.count}</td>
+                                    <td style={{ textAlign: "right" }}>{formatMoney(b.amount.toFixed(2))}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </section>
+            )}
+            </>)}
         </div>
     );
 }

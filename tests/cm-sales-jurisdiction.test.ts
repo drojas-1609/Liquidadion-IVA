@@ -35,6 +35,9 @@ describe("attributeSalesByJurisdiction (Convenio Multilateral, art. 2: ventas po
     const reasons = Object.fromEntries(r.domicileBuyers.map((b) => [b.docNumber ?? "-", b.reason]));
     expect(reasons).toEqual({ "20222222223": "NO_PROVINCE", "20333333334": "NO_RECORD", "-": "NO_DOCUMENT" });
     expect(r.domicileBuyers.find((b) => b.reason === "NO_DOCUMENT")!.amount.toFixed(2)).toBe("150.00");
+    expect(r.recordBuyers).toHaveLength(1);
+    expect(r.recordBuyers[0]).toMatchObject({ docNumber: "20111111112", code: "904", count: 2 });
+    expect(r.recordBuyers[0].amount.toFixed(2)).toBe("900.00");
   });
 
   it("sin jurisdicción sede: lo no atribuible queda en «Sin jurisdicción»", () => {

@@ -23,7 +23,7 @@ const MODELED: Prisma.InvoiceWhereInput = {
 export async function loadCmSalesReport(
     db: Pick<PrismaClient, "invoice" | "period" | "clientCounterparty" | "clientJurisdiction">,
     scope: { organizationId: string; clientId: string; year: number },
-): Promise<CmSalesReport & { periods: number }> {
+): Promise<CmSalesReport & { periods: number; jurisdictions: string[] }> {
     const where: Prisma.InvoiceWhereInput = { organizationId: scope.organizationId, category: "SALES", period: { clientId: scope.clientId, year: scope.year } };
     const [periods, modeled, legacy, records, hq] = await Promise.all([
         db.period.count({ where: { organizationId: scope.organizationId, clientId: scope.clientId, year: scope.year } }),
@@ -68,5 +68,5 @@ export async function loadCmSalesReport(
     // Domicilio del cliente: su jurisdicción sede; si no marcó sede y tiene una
     // sola jurisdicción (contribuyente local), esa.
     const domicile = hq.find((j) => j.isHeadquarters)?.jurisdictionCode ?? (hq.length === 1 ? hq[0].jurisdictionCode : null);
-    return { ...attributeSalesByJurisdiction(groups, provinceByDoc, domicile), periods };
+    return { ...attributeSalesByJurisdiction(groups, provinceByDoc, domicile), periods, jurisdictions: hq.map((j) => j.jurisdictionCode) };
 }

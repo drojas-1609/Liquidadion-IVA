@@ -56,12 +56,24 @@ export interface DomicileBuyer {
     reason: "NO_DOCUMENT" | "NO_RECORD" | "NO_PROVINCE";
 }
 
+export interface RecordBuyer {
+    docType: number;
+    docNumber: string;
+    name: string;
+    /** Provincia de la ficha (código CM). */
+    code: string;
+    amount: Prisma.Decimal;
+    count: number;
+}
+
 export interface CmSalesReport {
     rows: JurisdictionRow[];
     total: Prisma.Decimal;
     headquarters: string | null;
     /** Compradores atribuidos por domicilio, de mayor a menor importe (para completar la ficha). */
     domicileBuyers: DomicileBuyer[];
+    /** Compradores atribuidos por la provincia de su ficha, de mayor a menor importe. */
+    recordBuyers: RecordBuyer[];
 }
 
 export function attributeSalesByJurisdiction(
@@ -76,6 +88,7 @@ export function attributeSalesByJurisdiction(
         return b;
     };
     const buyers = new Map<string, DomicileBuyer>();
+    const recBuyers = new Map<string, RecordBuyer>();
 
     for (const g of groups) {
         const signed = g.voucherCode === null ? g.amount : g.amount.times(voucherSign(g.voucherCode));
@@ -84,6 +97,9 @@ export function attributeSalesByJurisdiction(
         const province = key !== null ? provinceByDoc.get(key) : undefined;
         if (province) {
             bucket(province).byRecord.push(signed);
+            const rb = recBuyers.get(key as string);
+            if (rb) { rb.amount = rb.amount.plus(signed); rb.count += g.count; if (!rb.name && g.name) rb.name = g.name.trim(); }
+            else recBuyers.set(key as string, { docType: g.docType as number, docNumber: (g.docNumber as string).trim(), name: (g.name ?? "").trim(), code: province, amount: signed, count: g.count });
             continue;
         }
         bucket(headquarters).byDomicile.push(signed);
@@ -115,7 +131,8 @@ export function attributeSalesByJurisdiction(
     });
     rows.sort((a, b) => b.total.comparedTo(a.total) || (a.code ?? "999").localeCompare(b.code ?? "999"));
     const domicileBuyers = [...buyers.values()].sort((a, b) => b.amount.abs().comparedTo(a.amount.abs()));
-    return { rows, total: total ?? ZERO, headquarters, domicileBuyers };
+    const recordBuyers = [...recBuyers.values()].sort((a, b) => b.amount.abs().comparedTo(a.amount.abs()));
+    return { rows, total: total ?? ZERO, headquarters, domicileBuyers, recordBuyers };
 }
 
 export function docKey(docType: number, docNumber: string): string {
