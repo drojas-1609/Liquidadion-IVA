@@ -394,7 +394,7 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
 
     const counts = preview?.reconciliation.statusCounts;
     const partial = counts ? counts.ERROR + counts.REVIEW > 0 : false;
-    const canConfirm = !tracking && !!preview && preview.periodOpen && preview.fileErrors.length === 0 && (counts?.OK ?? 0) > 0 && (!partial || acceptPartial);
+    const canConfirm = !tracking && !!preview && preview.periodOpen && preview.fileErrors.length === 0 && ((counts?.OK ?? 0) > 0 || partial) && (!partial || acceptPartial);
 
     return (
         <div>
@@ -559,6 +559,7 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                         Se importan <strong>{preview.reconciliation.importable.CONSOLIDATED.count}</strong> comprobantes con IVA <strong>{preview.reconciliation.importable.CONSOLIDATED.vat}</strong>
                         {counts.REVIEW > 0 && <>; quedan para revisar <strong>{counts.REVIEW}</strong> con IVA <strong>{preview.reconciliation.notImported.REVIEW.vat}</strong></>}
                         {counts.ERROR > 0 && <>; con error <strong>{counts.ERROR}</strong></>}.
+                        {partial && <> Las filas para revisar y con error quedan guardadas en <a href="#pendientes">Pendientes de importación</a> para corregirlas después.</>}
                     </p>
                     {(preview.deletedCount > 0 || reimportDeleted) && (
                         <label className="check" style={{ marginBottom: "var(--spacing-sm)" }}>

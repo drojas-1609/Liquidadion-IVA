@@ -8,10 +8,12 @@ export const dynamic = "force-dynamic";
 
 // Alta de compra: OWNER / ADMIN / ACCOUNTANT / OPERATOR (ROLES_CREATE). VIEWER ve el aviso
 // de permisos; período de otra organización, de otro cliente o inexistente -> 404.
-export default async function NewPurchasePage({ params }: { params: Promise<{ id: string; periodId: string }> }) {
+export default async function NewPurchasePage({ params, searchParams }: { params: Promise<{ id: string; periodId: string }>; searchParams?: Promise<{ pendiente?: string | string[] }> }) {
     const { id, periodId } = await params;
+    const raw = (await searchParams)?.pendiente;
+    const pendingId = typeof raw === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(raw) ? raw : undefined;
 
-    const guard = await guardPage(() => loadInvoiceFormContext(id, periodId));
+    const guard = await guardPage(() => loadInvoiceFormContext(id, periodId, { pendingId, direction: "PURCHASES" }));
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     // Período cerrado: aviso en lugar del formulario (la API rechaza igual).
     const { periodClosed, ...form } = guard.data;

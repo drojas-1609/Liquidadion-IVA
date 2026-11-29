@@ -33,6 +33,7 @@ import {
     UNIDENTIFIED_LEGENDS,
     type UnidentifiedSaleState,
 } from "@/lib/invoice-form-client";
+import type { InvoiceFormState } from "@/lib/invoice-form-client";
 
 export interface InvoiceFormProps {
     direction: "SALES" | "PURCHASES";
@@ -46,6 +47,8 @@ export interface InvoiceFormProps {
     turivaIncluded: boolean;
     /** Presente sólo en la edición (PATCH); ausente = alta (POST). */
     edit?: InvoiceEditFormProps;
+    /** Alta precargada desde una fila pendiente de importación. */
+    prefill?: { state: InvoiceFormState; note: string };
 }
 
 const LABEL_STYLE = { display: "block", marginBottom: "var(--spacing-xs)", fontWeight: 500 } as const;
@@ -76,7 +79,7 @@ const ID: Record<SelectionKey | FieldKey, string> = {
 };
 
 export function InvoiceForm(props: InvoiceFormProps) {
-    const { direction, clientId, periodId, clientName, period, clientConditionCode, turivaIncluded, edit } = props;
+    const { direction, clientId, periodId, clientName, period, clientConditionCode, turivaIncluded, edit, prefill } = props;
     const router = useRouter();
     const text = edit ? { ...INVOICE_FORM_TEXT[direction], ...INVOICE_EDIT_TEXT[direction] } : INVOICE_FORM_TEXT[direction];
     const listHref = invoiceListHref(direction, clientId, periodId);
@@ -86,7 +89,7 @@ export function InvoiceForm(props: InvoiceFormProps) {
         () => ({ direction, clientConditionCode, turivaIncluded, period: { month: period.month, year: period.year } }),
         [direction, clientConditionCode, turivaIncluded, period.month, period.year],
     );
-    const [state, setState] = useState(() => (edit ? initialEditState(ctx, edit.initial) : INITIAL_FORM_STATE));
+    const [state, setState] = useState(() => (edit ? initialEditState(ctx, edit.initial) : prefill ? initialEditState(ctx, prefill.state) : INITIAL_FORM_STATE));
     const options = useMemo(() => resolveInvoiceFormOptions(ctx, state.selection), [ctx, state.selection]);
     const [loading, setLoading] = useState(false);
     const [feedback, setFeedback] = useState<InvoiceErrorFeedback | null>(null);
@@ -251,6 +254,7 @@ export function InvoiceForm(props: InvoiceFormProps) {
                 noValidate
                 style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--spacing-md)" }}
             >
+                {prefill && <div role="status" style={INFO_STYLE}>{prefill.note}</div>}
                 {clientBlocked && (
                     <div role="alert" style={ALERT_STYLE}>
                         No se pueden cargar comprobantes para este cliente: su condición fiscal no es una de las admitidas

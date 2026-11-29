@@ -32,6 +32,8 @@ const EXPECTED = {
   // PATCH devuelve el Invoice corregido serializado; DELETE responde 204 sin cuerpo.
   "app/api/invoices/[id]/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   "app/api/invoices/[id]/detail/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
+  // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.
+  "app/api/import-pending/[id]/route.ts": { models: [], serializer: null },
   // Cambio de período IVA de una compra: devuelve sólo id, periodId y updatedAt (sin decimales).
   "app/api/invoices/[id]/period/route.ts": { models: [], serializer: null },
   "app/api/taxes/route.ts": { models: ["TaxRecord"], serializer: "serializeTaxRecord" },

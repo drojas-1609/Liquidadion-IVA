@@ -33,6 +33,7 @@ import {
 import { startConfirmTiming } from "@/lib/libro-iva-import/timing";
 import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
 import { backupAfterImport } from "@/lib/drive/backup-service";
+import { savePendingAfterImport } from "@/lib/libro-iva-import/pending-service";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -44,7 +45,8 @@ type Ctx = { params: Promise<{ id: string }> };
 // sin escribir) -> recálculo completo (sin escribir; si cambió: 409)
 // -> transacción: bloqueo de la fila Period (lockPeriodForWrite, primera
 // operación; cerrado: 409 PERIOD_CLOSED) -> operationId, TurIVA y duplicidad
-// releídos bajo ese bloqueo -> comprobantes y líneas (source IMPORT) + un
+// releídos bajo ese bloqueo -> comprobantes y líneas (source IMPORT) -> filas
+// ERROR/REVIEW guardadas como pendientes del período (ImportPendingRow) + un
 // AuditLog invoice.import con conteos, huellas y operationId. Si algo falla
 // después del acceso, se registra invoice.import.failed (ya revertido).
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
@@ -107,8 +109,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                     });
                 }
             }
-            await tx.invoice.createMany({ data: data.invoices });
+            if (data.invoices.length > 0) await tx.invoice.createMany({ data: data.invoices });
             if (data.vatLines.length > 0) await tx.invoiceVatLine.createMany({ data: data.vatLines });
+            // Filas que no entraron: quedan guardadas como pendientes del período (módulo Comprobantes, A2).
+            await savePendingAfterImport(tx, scope, files.category, plan.rows.map((r, i) => ({ key: r.key, invoiceId: data.invoices[i].id as string })), plan.pending, loaded, profileId);
             // Percepciones de las compras importadas -> Retenciones/Percepciones (lib/invoice-perceptions).
             if (files.category === "PURCHASES") await reconcileInvoicePerceptions(tx, { organizationId, periodId: scope.periodId, clientId: scope.clientId, profileId });
             timing.mark("write");
@@ -138,7 +142,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const fmt = files.format === "LID_TXT" ? "LIBRO IVA DIGITAL" : "MIS COMPROBANTES";
         await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} COMPROBANTES`, bytes: files.vouchers, profileId });
         if (files.aliquots && files.aliquots.length > 0) await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} ALICUOTAS`, bytes: files.aliquots, profileId });
-        return NextResponse.json({ ...plan.result, operationId }, { status: 201, headers: { "Server-Timing": timing.done() } });
+        return NextResponse.json({ ...plan.result, pendingSaved: plan.pending.length, operationId }, { status: 201, headers: { "Server-Timing": timing.done() } });
     } catch (err) {
         // La transacción no empezó o ya se revirtió: nada escrito para esta operación.
         await recordImportFailure(prisma, scope, profileId, files, operationId, err, input.attemptId);
