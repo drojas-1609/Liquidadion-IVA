@@ -9,7 +9,8 @@ import { INVOICE_NOT_EDITABLE_MESSAGES, detailedEditability, invoiceEditInitialS
 import { DETAILED_AMOUNT_FIELDS } from "./invoice-detail-edit";
 import { voucherDisplayLabel } from "./invoice-model";
 import type { ImportedInvoiceEditData } from "./imported-invoice-form";
-import type { InvoiceEditFormProps } from "./invoice-form-client";
+import type { InvoiceEditFormProps, InvoiceFormState } from "./invoice-form-client";
+import { loadPendingPrefill } from "./libro-iva-import/pending-prefill";
 
 /**
  * Datos del formulario de alta de comprobantes (ventas y compras), cargados
@@ -62,13 +63,23 @@ async function loadFormBase(organizationId: string, clientId: string, periodId: 
  */
 export interface InvoiceNewPageData extends InvoiceFormPageData {
     periodClosed: boolean;
+    /** «Corregir y cargar» desde una fila pendiente de importación (módulo Comprobantes, A2). */
+    prefill?: { state: InvoiceFormState; note: string };
 }
 
-export async function loadInvoiceFormContext(clientId: string, periodId: string): Promise<InvoiceNewPageData> {
+export async function loadInvoiceFormContext(
+    clientId: string,
+    periodId: string,
+    opts: { pendingId?: string; direction?: "SALES" | "PURCHASES" } = {},
+): Promise<InvoiceNewPageData> {
     const { profileId } = await requireAuthenticatedProfile();
     const access = await requirePeriodAccess(profileId, periodId, ROLES_CREATE, { expectClientId: clientId });
     const base = await loadFormBase(access.organizationId, clientId, periodId);
-    return { ...base, periodClosed: isPeriodClosed(access.period.status) };
+    // Fila de otro período, organización o libro, o ya resuelta: alta vacía (sin revelar nada).
+    const prefill = opts.pendingId && opts.direction
+        ? await loadPendingPrefill(prisma, { organizationId: access.organizationId, periodId }, opts.pendingId, opts.direction)
+        : null;
+    return { ...base, periodClosed: isPeriodClosed(access.period.status), ...(prefill ? { prefill } : {}) };
 }
 
 // ── Edición ───────────────────────────────────────────────────────────────

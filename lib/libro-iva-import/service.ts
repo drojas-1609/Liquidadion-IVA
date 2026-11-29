@@ -13,6 +13,7 @@ import { parseMisComprobantes } from "./mis-comprobantes-csv";
 import { recordAudit } from "../auth/audit";
 import { isAuthError } from "../auth/errors";
 import type { ImportOperationView, OperationResult } from "./operation";
+import { pendingRowsOf, type PendingRowData } from "./pending";
 
 /**
  * Importación del Libro IVA Digital: vista previa y confirmación.
@@ -105,7 +106,7 @@ async function salesRanges(db: Pick<PrismaClient, "invoice"> | Prisma.Transactio
  * rangos: si una fila del plan cayó dentro de un rango cargado después de la
  * vista previa, 409 (vista previa vencida).
  */
-export async function assertNoSalesRangeConflictsUnderLock(tx: Prisma.TransactionClient, scope: ImportScope, plan: ConfirmPlan): Promise<void> {
+export async function assertNoSalesRangeConflictsUnderLock(tx: Prisma.TransactionClient, scope: ImportScope, plan: Pick<ConfirmPlan, "category" | "rows">): Promise<void> {
     if (plan.category !== "SALES") return;
     if (!(await lockClientForUpdate(tx, scope.clientId, scope.organizationId))) throw new NotFoundError();
     const ranges = await salesRanges(tx, scope);
@@ -123,7 +124,17 @@ export interface PreviewResult {
     format: ImportSource;
 }
 
-export async function previewImport(scope: ImportScope, files: ImportFiles, db: Db = defaultPrisma): Promise<PreviewResult> {
+/**
+ * Contexto del motor de la vista previa para el período y el libro: período,
+ * configuración, claves ya cargadas, eliminados y rangos de venta. Lo usan la
+ * vista previa y la re-validación de una fila pendiente (lib/libro-iva-import/pending).
+ */
+export async function previewContext(
+    scope: ImportScope,
+    category: LidCategory,
+    opts: { reimportDeleted?: boolean; consumerFinalLegend?: boolean; corrections?: ImportCorrections },
+    db: Pick<PrismaClient, "period" | "periodVatSettings" | "invoice" | "invoiceImportDeletion" | "auditLog"> | Prisma.TransactionClient = defaultPrisma,
+) {
     const period = await db.period.findFirst({
         where: { id: scope.periodId, organizationId: scope.organizationId, clientId: scope.clientId },
         select: { month: true, year: true, status: true, client: { select: { cuit: true } } },
@@ -134,30 +145,43 @@ export async function previewImport(scope: ImportScope, files: ImportFiles, db: 
         select: { creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true, turivaIncluded: true },
     });
     const settings: PeriodVatSettingsLike = settingsRow ?? DEFAULT_PERIOD_VAT_SETTINGS;
-    const deleted = await deletedImportHashes(db, scope, files.category);
-    const ranges = files.category === "SALES" ? await salesRanges(db, scope) : [];
+    const deleted = await deletedImportHashes(db, scope, category);
+    const ranges = category === "SALES" ? await salesRanges(db, scope) : [];
     const ctx = {
-        category: files.category, period, settings,
-        existingKeys: await existingKeys(db, scope, files.category),
-        editedKeys: await editedImportKeys(db, scope, files.category),
+        category, period, settings,
+        existingKeys: await existingKeys(db, scope, category),
+        editedKeys: await editedImportKeys(db, scope, category),
         deletedLookup: (key: string) => deleted.get(importKeyHash(key)),
-        reimportDeleted: files.reimportDeleted === true,
-        consumerFinalLegend: files.consumerFinalLegend === true,
-        corrections: files.corrections,
+        reimportDeleted: opts.reimportDeleted === true,
+        consumerFinalLegend: opts.consumerFinalLegend === true,
+        corrections: opts.corrections,
         rangeOf: (code: number, pos: number, n: number) => ranges.find((r) => r.voucherCode === code && r.pointOfSale === pos && r.from <= n && n <= r.to),
         informantCuit: period.client.cuit.replace(/\D/g, ""),
     };
+    return { ctx, period, settings };
+}
+
+export async function previewImport(scope: ImportScope, files: ImportFiles, db: Db = defaultPrisma): Promise<PreviewResult> {
+    const { ctx, period, settings } = await previewContext(scope, files.category, files, db);
+    const preview0 = previewFromContext(ctx, period, files);
+    return finishPreview(scope, files, preview0, period, settings);
+}
+
+function previewFromContext(ctx: Awaited<ReturnType<typeof previewContext>>["ctx"], period: { client: { cuit: string } }, files: ImportFiles): ImportPreview {
     const format: ImportSource = files.format ?? "LID_TXT";
-    let preview: ImportPreview;
     if (format === "PORTAL_CSV") {
         const portal = parsePortalDownload(files.vouchers, files.category);
-        preview = buildImportPreview({ ...ctx, source: "PORTAL_CSV" }, portal.vouchers, portal.aliquots, { fileErrors: portal.fileErrors, rowNotes: portal.totalColumnNotes });
-    } else if (format === "MIS_COMPROBANTES") {
-        const mc = parseMisComprobantes(files.vouchers, files.category, period.client.cuit.replace(/\D/g, ""));
-        preview = buildImportPreview({ ...ctx, source: "MIS_COMPROBANTES" }, mc.vouchers, mc.aliquots, { fileErrors: mc.fileErrors, rowNotes: mc.rowNotes });
-    } else {
-        preview = buildImportPreview(ctx, parseLidFile(files.vouchers, files.category, "VOUCHERS"), parseLidFile(files.aliquots, files.category, "ALIQUOTS"));
+        return buildImportPreview({ ...ctx, source: "PORTAL_CSV" }, portal.vouchers, portal.aliquots, { fileErrors: portal.fileErrors, rowNotes: portal.totalColumnNotes });
     }
+    if (format === "MIS_COMPROBANTES") {
+        const mc = parseMisComprobantes(files.vouchers, files.category, period.client.cuit.replace(/\D/g, ""));
+        return buildImportPreview({ ...ctx, source: "MIS_COMPROBANTES" }, mc.vouchers, mc.aliquots, { fileErrors: mc.fileErrors, rowNotes: mc.rowNotes });
+    }
+    return buildImportPreview(ctx, parseLidFile(files.vouchers, files.category, "VOUCHERS"), parseLidFile(files.aliquots, files.category, "ALIQUOTS"));
+}
+
+function finishPreview(scope: ImportScope, files: ImportFiles, preview: ImportPreview, period: { status: string }, settings: PeriodVatSettingsLike): PreviewResult {
+    const format: ImportSource = files.format ?? "LID_TXT";
     const vouchersSha256 = sha256(files.vouchers), aliquotsSha256 = sha256(files.aliquots);
     const token = sha256(JSON.stringify({
         v: 2, ...scope, category: files.category, format, vouchersSha256, aliquotsSha256, reimportDeleted: files.reimportDeleted === true,
@@ -211,6 +235,8 @@ export function importedInvoiceColumns(m: InvoiceModelData, scope: ImportScope) 
 export interface ConfirmPlan {
     /** reimportsDeleted: el comprobante se había eliminado de la app y se vuelve a importar por confirmación expresa. */
     rows: { key: string; model: InvoiceModelData; reimportsDeleted: boolean }[];
+    /** Filas ERROR/REVIEW que quedan guardadas como pendientes de importación (pending.ts). */
+    pending: PendingRowData[];
     result: ConfirmResult;
     category: LidCategory;
     statusCounts: ImportPreview["reconciliation"]["statusCounts"];
@@ -237,12 +263,15 @@ export async function planConfirm(
     const { preview } = fresh;
     if (preview.fileErrors.length > 0) throw new ValidationError("los archivos tienen problemas que impiden confirmar: " + preview.fileErrors[0], "files");
     const rows = preview.rows.flatMap((r) => (r.status === "OK" && r.model !== null && r.key !== null ? [{ key: r.key, model: r.model, reimportsDeleted: r.deletedOn !== null }] : []));
-    if (rows.length === 0) throw new ValidationError("no hay comprobantes para importar", "files");
+    const pending = pendingRowsOf(preview.rows, files.category, fresh.format, preview.turivaFile);
+    // Sin filas OK se puede confirmar igual para dejar guardadas las pendientes.
+    if (rows.length === 0 && pending.length === 0) throw new ValidationError("no hay comprobantes para importar", "files");
     const counts = preview.reconciliation.statusCounts;
     if (counts.ERROR + counts.REVIEW > 0 && opts.acceptPartial !== true) throw new ValidationError(PARTIAL_IMPORT_MESSAGE, "acceptPartial");
     const turiva = rows.filter((r) => r.model.lidSection === "TURIVA").length;
     return {
         rows,
+        pending,
         category: files.category,
         format: fresh.format,
         statusCounts: counts,

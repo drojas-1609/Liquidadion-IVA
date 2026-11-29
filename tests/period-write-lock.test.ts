@@ -328,6 +328,8 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/invoices/[id]/detail/route.ts": ["PATCH"],
   // Ficha de proveedor o cliente: corrige comprobantes de períodos abiertos bajo lockPeriodForWrite de cada uno (orden por id).
   "app/api/clients/[id]/counterparties/route.ts": ["PUT"],
+  // Pendientes de importación (módulo Comprobantes, A2): confirmar o descartar una fila bajo lockPeriodForWrite.
+  "app/api/import-pending/[id]/route.ts": ["POST"],
   // Cambio de período IVA de una compra (módulo Comprobantes): lockPeriodForWrite de los DOS períodos
   // (orden por id) + lockInvoiceForUpdate; percepciones con los helpers inventariados.
   "app/api/invoices/[id]/period/route.ts": ["POST"],
@@ -363,9 +365,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 29 handlers en 27 archivos (27 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(27);
-    expect(Object.values(WRITERS).flat()).toHaveLength(29);
+  it("el inventario es exacto: 30 handlers en 28 archivos (28 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(28);
+    expect(Object.values(WRITERS).flat()).toHaveLength(30);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);

@@ -52,6 +52,9 @@ export const AUDIT_ACTIONS = [
   // Confirmación que terminó con error DESPUÉS de revertirse: no escribió nada.
   // Permite consultar el resultado si la respuesta no llegó al navegador.
   "invoice.import.failed",
+  // Pendientes de importación (POST /api/import-pending/[id], módulo Comprobantes A2)
+  "invoice.import_pending.confirm",
+  "invoice.import_pending.discard",
   // Importación de retenciones o percepciones de IVA (descargas de ARCA): una fila por confirmación.
   "taxrecord.import",
   // Deducciones de IIBB informadas por el fisco (POST /api/periods/[id]/iibb-import).
@@ -140,6 +143,9 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   ],
   // Sólo el identificador de la operación, el libro, el formato y el código del error.
   "invoice.import.failed": ["operationId", "attemptId", "periodId", "category", "format", "code", "httpStatus"],
+  // Sin importes, CUIT ni nombres de la contraparte.
+  "invoice.import_pending.confirm": ["periodId", "category", "invoiceId", "voucherCode", "pointOfSale", "number", "edited"],
+  "invoice.import_pending.discard": ["periodId", "category", "voucherCode", "pointOfSale", "number"],
   "taxrecord.create": ["periodId", "type"],
   "liquidation.export": [
     "periodId",

@@ -10,6 +10,8 @@ import { PeriodClosedNotice } from "../_components/period-closed-notice";
 import { TributeSync } from "./tribute-sync";
 import { LibroIvaImport } from "./libro-iva-import";
 import { ArcaSyncPanel } from "./arca-sync-panel";
+import { PendingRows } from "./pending-rows";
+import { listOpenPending } from "@/lib/libro-iva-import/pending-list";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +28,8 @@ export default async function ImportPage({ params }: { params: Promise<{ id: str
             select: { month: true, year: true, vatSettings: { select: { turivaIncluded: true, creditProrationMode: true } } },
         });
         if (!period) throw new NotFoundError();
-        return { ...period, canSchedule: ROLES_CONFIG.includes(access.role) };
+        const pending = await listOpenPending(prisma, { organizationId: access.organizationId, periodId, clientId: access.period.clientId });
+        return { ...period, pending, canSchedule: ROLES_CONFIG.includes(access.role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     if (guard.data === null) return <PeriodClosedNotice clientId={id} periodId={periodId} />;
@@ -48,6 +51,7 @@ export default async function ImportPage({ params }: { params: Promise<{ id: str
                 turivaIncluded={period.vatSettings?.turivaIncluded === true}
                 prorationMode={period.vatSettings?.creditProrationMode ?? "NONE"}
             />
+            <PendingRows clientId={id} periodId={periodId} rows={period.pending.rows} alreadyLoaded={period.pending.alreadyLoaded} />
             <TributeSync clientId={id} periodId={periodId} />
         </div>
     );

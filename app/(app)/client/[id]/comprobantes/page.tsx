@@ -13,6 +13,7 @@ import { isPeriodClosed } from "@/lib/period-status";
 import { listClientInvoices } from "@/lib/client-invoice-list";
 import { clientInvoiceQuery, monthParam, parseClientInvoiceFilters } from "@/lib/client-invoice-filters";
 import { MovePeriod } from "./move-period";
+import { openPendingByPeriod } from "@/lib/libro-iva-import/pending-list";
 
 export const dynamic = "force-dynamic";
 
@@ -33,10 +34,12 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
         const data = await listClientInvoices(prisma, { organizationId, clientId: id }, filters, requestedPage);
-        return { role, clientName: client.name, ...data };
+        const pendingByPeriod = await openPendingByPeriod(prisma, organizationId, id);
+        return { role, clientName: client.name, pendingByPeriod, ...data };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { role, clientName, invoices, window, totals, periods, codes } = guard.data;
+    const { role, clientName, invoices, window, totals, periods, codes, pendingByPeriod } = guard.data;
+    const pendingPeriods = periods.filter((p) => (pendingByPeriod.get(p.id) ?? 0) > 0);
 
     const purchases = filters.category === "PURCHASES";
     const base = `/client/${id}/comprobantes`;
@@ -64,6 +67,15 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
                 <h1>Comprobantes de {noun}</h1>
                 <p className="muted">{clientName} · todos los períodos. La liquidación (coeficiente, ajustes y DDJJ) se hace en cada período.</p>
             </div>
+
+            {pendingPeriods.length > 0 && (
+                <div className="card" role="status" style={{ marginBottom: "var(--spacing-md)" }}>
+                    <strong>Pendientes de importación:</strong>{" "}
+                    {pendingPeriods.map((p, i) => (
+                        <span key={p.id}>{i > 0 && " · "}<Link href={`/client/${id}/period/${p.id}/import#pendientes`}>{formatPeriodLabel(p)} ({pendingByPeriod.get(p.id)})</Link></span>
+                    ))}
+                </div>
+            )}
 
             <nav aria-label="Libro" style={{ display: "flex", gap: "var(--spacing-sm)", marginBottom: "var(--spacing-md)" }}>
                 <Link href={href({ category: "SALES", voucherCode: null })} className={purchases ? "btn btn-secondary" : "btn btn-primary"} aria-current={purchases ? undefined : "page"}>Ventas</Link>

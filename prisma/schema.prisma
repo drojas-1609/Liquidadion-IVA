@@ -395,6 +395,7 @@ model Period {
   /// Posición de IIBB del período (saldo anterior, pagos a cuenta, DDJJ presentada).
   iibbPosition         PeriodIibbPosition?
   iibbCostAdjustments  PeriodIibbCostAdjustment[]
+  importPendingRows    ImportPendingRow[]
   f931                 PayrollF931?
   unionSlips           PayrollUnionSlip[]
   taxRecords           TaxRecord[]
@@ -810,6 +811,49 @@ model PeriodIibbCostAdjustment {
 
   @@unique([periodId, activityCode])
   @@index([organizationId])
+}
+
+/// Fila de una importación del Libro IVA que no entró (ERROR o REVIEW): queda
+/// guardada en su período para corregirla en la misma fila, cargarla a mano o
+/// descartarla (módulo Comprobantes, PR A2, decisión del estudio 28/11/2026).
+/// `voucherRecord` / `aliquotRecords`: los valores ya leídos del archivo (los
+/// importes como {"$d": "123.45"}), para volver a validarlos con el mismo motor.
+/// Una fila abierta por (período, libro, clave); resuelta: IMPORTED (desde acá),
+/// MANUAL (cargada con el alta manual) o DISCARDED (con motivo).
+model ImportPendingRow {
+  id             String    @id @default(cuid())
+  organizationId String
+  periodId       String
+  clientId       String
+  category       String    @db.VarChar(10)
+  source         String    @db.VarChar(20)
+  turiva         Boolean   @default(false)
+  line           Int
+  key            String?
+  status         String    @db.VarChar(10)
+  messages       Json
+  voucherRecord  Json
+  aliquotRecords Json
+  voucherCode    Int?
+  pointOfSale    Int?
+  number         Int?
+  date           String?   @db.VarChar(10)
+  docNumber      String?   @db.VarChar(20)
+  name           String?   @db.VarChar(200)
+  informedTotal  Decimal?  @db.Decimal(18, 2)
+  resolution     String?   @db.VarChar(12)
+  resolvedAt     DateTime?
+  resolvedById   String?   @db.Uuid
+  invoiceId      String?
+  discardReason  String?   @db.VarChar(300)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  createdById    String?   @db.Uuid
+
+  period Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
+
+  @@index([periodId, organizationId])
+  @@index([clientId, organizationId])
 }
 
 /// Reparto manual de una compra a un prestador entre actividades (base de IIBB
