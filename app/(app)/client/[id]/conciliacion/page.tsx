@@ -1,0 +1,112 @@
+import Link from "next/link";
+import prisma from "@/lib/prisma";
+import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
+import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
+import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
+import { AccessNotice } from "@/app/_components/access-notice";
+import { formatMoney } from "@/lib/format";
+import { sum } from "@/lib/decimal";
+import { UploadStatement } from "./upload-statement";
+import { EntryButton } from "./entry-button";
+
+export const dynamic = "force-dynamic";
+
+const fmtDate = (d: Date) => d.toISOString().slice(0, 10).split("-").reverse().join("/");
+const ymOf = (d: Date) => d.toISOString().slice(0, 7);
+
+/**
+ * Pagos y conciliación (fase 1): cuentas bancarias y billeteras del cliente,
+ * carga mensual de extractos y, por cuenta y mes, estado de la imputación,
+ * asiento generado y saldo del extracto contra el saldo contable.
+ */
+export default async function ReconciliationPage({ params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
+    const guard = await guardPage(async () => {
+        const { profileId } = await requireAuthenticatedProfile();
+        const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
+        const [accounts, financial, groups, entries] = await Promise.all([
+            prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { id: true, code: true, name: true, role: true }, orderBy: { code: "asc" } }),
+            prisma.financialAccount.findMany({
+                where: { organizationId, clientId: id },
+                select: { id: true, label: true, kind: true, format: true, accountRef: true, chartAccountCode: true, active: true, statements: { select: { dateFrom: true, dateTo: true, closing: true, movementCount: true, newMovementCount: true }, orderBy: { dateTo: "desc" }, take: 6 } },
+                orderBy: { label: "asc" },
+            }),
+            prisma.bankMovement.groupBy({ by: ["financialAccountId", "date", "status"], where: { organizationId, clientId: id }, _count: { _all: true }, _sum: { amount: true } }),
+            prisma.journalEntry.findMany({ where: { organizationId, clientId: id, sourceKey: { startsWith: "BANK:" } }, select: { number: true, sourceKey: true, updatedAt: true } }),
+        ]);
+        return { clientName: client.name, accounts, financial, groups, entries, canEdit: roleAllows(ROLES_UPDATE, role) };
+    });
+    if (!guard.ok) return <AccessNotice notice={guard.notice} />;
+    const { clientName, accounts, financial, groups, entries, canEdit } = guard.data;
+
+    // Resumen por cuenta y mes (aaaa-mm).
+    type Month = { ym: string; total: number; pending: number; suggested: number; net: ReturnType<typeof sum> };
+    const months = new Map<string, Map<string, Month>>();
+    for (const g of groups) {
+        const ym = ymOf(g.date);
+        const byAcc = months.get(g.financialAccountId) ?? new Map<string, Month>();
+        const m = byAcc.get(ym) ?? { ym, total: 0, pending: 0, suggested: 0, net: sum([]) };
+        m.total += g._count._all;
+        if (g.status === "PENDING") m.pending += g._count._all;
+        if (g.status === "SUGGESTED") m.suggested += g._count._all;
+        m.net = m.net.plus(g._sum.amount ?? 0);
+        byAcc.set(ym, m);
+        months.set(g.financialAccountId, byAcc);
+    }
+    const entryBy = new Map(entries.map((e) => [e.sourceKey as string, e]));
+    const names = new Map(accounts.map((a) => [a.code, a.name]));
+    const defaultFor = (kind: "BANK" | "WALLET") => accounts.find((a) => a.role === (kind === "WALLET" ? "WALLET" : "BANK"))?.code ?? "";
+
+    return (
+        <div className="container">
+            <div style={{ marginBottom: "var(--spacing-lg)" }}>
+                <h1>Pagos y conciliación</h1>
+                <p className="muted">
+                    {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago).
+                    La app controla que los saldos cierren, imputa cada movimiento a la ficha o a la cuenta que corresponde y arma el asiento del mes.
+                    Lo que no reconoce queda para revisar; con «Recordar» la próxima vez se imputa solo.
+                </p>
+            </div>
+
+            {canEdit && (
+                accounts.length === 0
+                    ? <p className="muted">El cliente no tiene plan de cuentas. Aplicá un plan modelo en Contabilidad → Plan de cuentas.</p>
+                    : <UploadStatement clientId={id} accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))} defaults={{ BANK: defaultFor("BANK"), WALLET: defaultFor("WALLET") }} />
+            )}
+
+            {financial.length === 0 ? (
+                <p className="muted" style={{ marginTop: "var(--spacing-lg)" }}>Todavía no hay extractos cargados.</p>
+            ) : financial.map((fa) => {
+                const ms = [...(months.get(fa.id)?.values() ?? [])].sort((a, b) => b.ym.localeCompare(a.ym));
+                return (
+                    <section key={fa.id} className="card" style={{ marginTop: "var(--spacing-lg)" }}>
+                        <h2 style={{ marginTop: 0 }}>{fa.label}</h2>
+                        <p className="muted text-sm">
+                            {fa.kind === "WALLET" ? "Billetera" : "Banco"} · terminada en {fa.accountRef.slice(-4)} · cuenta del plan {fa.chartAccountCode} {names.get(fa.chartAccountCode) ?? "(no está en el plan o no es imputable)"}
+                            {fa.statements[0] && <> · último extracto {fmtDate(fa.statements[0].dateFrom)} al {fmtDate(fa.statements[0].dateTo)}, saldo {formatMoney(fa.statements[0].closing.toString())}</>}
+                        </p>
+                        <table className="table">
+                            <thead><tr><th>Mes</th><th>Movimientos</th><th>Para revisar</th><th>Neto del mes</th><th>Asiento</th><th></th></tr></thead>
+                            <tbody>
+                                {ms.map((m) => {
+                                    const [y, mo] = m.ym.split("-").map(Number);
+                                    const entry = entryBy.get(`BANK:${fa.id}:${m.ym}`);
+                                    return (
+                                        <tr key={m.ym}>
+                                            <td><Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{String(mo).padStart(2, "0")}/{y}</Link></td>
+                                            <td>{m.total}</td>
+                                            <td>{m.pending + m.suggested === 0 ? "—" : <Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{m.pending > 0 ? `${m.pending} sin imputar` : ""}{m.pending > 0 && m.suggested > 0 ? " · " : ""}{m.suggested > 0 ? `${m.suggested} sugeridos` : ""}</Link>}</td>
+                                            <td>{formatMoney(m.net.toString())}</td>
+                                            <td>{entry ? `N° ${entry.number}` : <span className="muted">sin generar</span>}</td>
+                                            <td>{canEdit && <EntryButton clientId={id} financialAccountId={fa.id} year={y} month={mo} regenerate={!!entry} />}</td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </section>
+                );
+            })}
+        </div>
+    );
+}

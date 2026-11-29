@@ -189,7 +189,8 @@ const SPECS: FormatSpec[] = [
             return {
                 opening: ant ? moneysOf(ant).at(-1) : undefined,
                 closing: fin ? moneysOf(fin).at(-1) : undefined,
-                accountRef: digits(firstMatch(rows, /CUENTA[^\d]{0,15}([\d-]{8,})/)?.[1]),
+                // CBU (22 dígitos) en la fila de abajo de «CLAVE BANCARIA UNIFORME (CBU)».
+                accountRef: firstMatch(rows, /\b(\d{22})\b/)?.[1],
                 holderCuit: firstMatch(rows, /CUIT:\s+(\d{11})/)?.[1],
                 dateFrom: per ? isoDate(per[1], per[2], per[3]) ?? undefined : undefined,
                 dateTo: per ? isoDate(per[4], per[5], per[6]) ?? undefined : undefined,

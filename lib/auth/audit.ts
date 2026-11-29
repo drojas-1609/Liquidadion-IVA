@@ -47,6 +47,11 @@ export const AUDIT_ACTIONS = [
   // Reglas de sugerencia de cuentas del cliente (POST / DELETE /api/clients/[id]/account-rules).
   "account_rule.save",
   "account_rule.delete",
+  // Pagos y conciliación (cuentas bancarias, extractos, imputación, asiento mensual)
+  "bank.account_save",
+  "bank.statement_import",
+  "bank.movement_assign",
+  "bank.entry_generate",
   // Cambio de período IVA de una compra (POST /api/invoices/[id]/period, módulo Comprobantes)
   "invoice.move_period",
   // Importación masiva del Libro IVA Digital (TXT de comprobantes y alícuotas):
@@ -257,6 +262,11 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "counterparty.suggest_account": ["category", "result", "model", "activities", "accounts"],
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],
+  // Sin CBU/CVU, importes, descripciones ni nombres: sólo formato, fechas y conteos.
+  "bank.account_save": ["format", "kind", "chartAccountCode", "created"],
+  "bank.statement_import": ["format", "dateFrom", "dateTo", "movements", "inserted"],
+  "bank.movement_assign": ["target", "accountCode", "remember", "rematched"],
+  "bank.entry_generate": ["year", "month", "number", "replaced", "movements", "pending", "idcbPercent"],
   // Sin importes, CUIT, documento ni nombre de la contraparte.
   "invoice.move_period": ["fromPeriodId", "toPeriodId", "voucherCode", "pointOfSale", "number", "source"],
   // SÓLO el código de resultado. NUNCA el CUIT consultado, la respuesta de ARCA, tokens ni credenciales.

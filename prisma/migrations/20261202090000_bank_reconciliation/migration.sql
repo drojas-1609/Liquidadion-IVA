@@ -161,6 +161,10 @@ ALTER TABLE "MovementRule" ADD CONSTRAINT "MovementRule_state_check" CHECK (
       OR "target" = 'OWN_TRANSFER')
 );
 
+-- Libro diario: asiento mensual de cuentas bancarias y billeteras.
+ALTER TABLE "JournalEntry" DROP CONSTRAINT "JournalEntry_kind_check";
+ALTER TABLE "JournalEntry" ADD CONSTRAINT "JournalEntry_kind_check" CHECK ("kind" IN ('VAT_POSITION', 'IIBB_POSITION', 'TAX_PAYMENT', 'PAYROLL_F931', 'UNION_SLIP', 'UNION_PAYMENT', 'BANK_STATEMENT'));
+
 -- Tablas sólo del servidor (Prisma, rol propietario): RLS sin políticas.
 ALTER TABLE "FinancialAccount" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "BankStatement" ENABLE ROW LEVEL SECURITY;
