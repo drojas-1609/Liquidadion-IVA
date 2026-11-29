@@ -73,6 +73,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                       { section: "Ingresos Brutos", label: "Liquidación de IIBB", href: `${c}/period/${p}/iibb-liquidation` },
                       { section: "Ingresos Brutos", label: "Ventas por actividad", href: `${c}/period/${p}/iibb-activities` },
                       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
+                      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
                       { section: "IVA e IIBB", label: "Retenciones y percepciones", href: `${c}/period/${p}/taxes` },
                   ]
                 : [
@@ -82,6 +83,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                       { section: "Comprobantes", label: "Proveedores", href: `${c}/contrapartes?tipo=proveedores` },
                       { section: "Comprobantes", label: "Clientes", href: `${c}/contrapartes?tipo=clientes` },
                       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
+                      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
                   ],
         });
     }
