@@ -34,6 +34,8 @@ const EXPECTED = {
   "app/api/invoices/[id]/detail/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   // Ficha de proveedor o cliente: devuelve token y conteos (sin decimales).
   "app/api/clients/[id]/counterparties/route.ts": { models: [], serializer: null },
+  // Sugerencia de cuentas con IA: devuelve códigos y nombres de cuentas (sin decimales).
+  "app/api/clients/[id]/counterparties/suggest-account/route.ts": { models: [], serializer: null },
   // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.
   "app/api/import-pending/[id]/route.ts": { models: [], serializer: null },
   // Cambio de período IVA de una compra: devuelve sólo id, periodId y updatedAt (sin decimales).
