@@ -42,6 +42,11 @@ export const AUDIT_ACTIONS = [
   "invoice.delete",
   // Ficha de proveedor o cliente (PUT /api/clients/[id]/counterparties, módulo Comprobantes)
   "counterparty.update",
+  // Sugerencia de cuentas con IA en la ficha (POST /api/clients/[id]/counterparties/suggest-account): no guarda nada en la ficha.
+  "counterparty.suggest_account",
+  // Reglas de sugerencia de cuentas del cliente (POST / DELETE /api/clients/[id]/account-rules).
+  "account_rule.save",
+  "account_rule.delete",
   // Cambio de período IVA de una compra (POST /api/invoices/[id]/period, módulo Comprobantes)
   "invoice.move_period",
   // Importación masiva del Libro IVA Digital (TXT de comprobantes y alícuotas):
@@ -248,6 +253,10 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "invoice.delete": ["periodId", "category", "voucherCode", "pointOfSale", "number", "source"],
   // Sin nombre ni número de documento: sólo conteos.
   "counterparty.update": ["category", "docType", "created", "periods", "renamed", "conditionSet", "conditionSkipped", "purchaseAccount", "iibbProvider"],
+  // Sin nombre, documento ni actividades: sólo el resultado y el modelo.
+  "counterparty.suggest_account": ["category", "result", "model", "activities", "accounts"],
+  "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
+  "account_rule.delete": ["category", "activityPrefix", "field"],
   // Sin importes, CUIT, documento ni nombre de la contraparte.
   "invoice.move_period": ["fromPeriodId", "toPeriodId", "voucherCode", "pointOfSale", "number", "source"],
   // SÓLO el código de resultado. NUNCA el CUIT consultado, la respuesta de ARCA, tokens ni credenciales.

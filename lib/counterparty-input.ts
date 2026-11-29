@@ -29,10 +29,15 @@ export interface CounterpartyInput {
     purchaseAccount?: string | null;
     /** undefined: no se toca. null: deja de ser prestador para IIBB. */
     iibb?: { activityCode: string; mode: "SINGLE" | "MANUAL" } | null;
+    /** Actividades de ARCA consultadas desde la ficha. undefined: no se tocan. */
+    arcaActivities?: ArcaActivity[];
     applyToInvoices: boolean;
     /** Token de la ficha existente (null = ficha nueva). */
     expectedUpdatedAt: string | null;
 }
+
+export interface ArcaActivity { code: string; description: string }
+export const MAX_ARCA_ACTIVITIES = 20;
 
 export const WITHHOLDING_FIELDS = {
     defaultPerception: "Percepción predeterminada",
@@ -49,7 +54,7 @@ export const COUNTERPARTY_MESSAGES = {
 
 const KEYS = new Set([
     "category", "docType", "docNumber", "name", "vatConditionCode", "address", "province", "locality", "phone", "email", "dueDays",
-    "contraAccountCode", "withholdings", "purchaseAccount", "iibb", "applyToInvoices", "expectedUpdatedAt",
+    "contraAccountCode", "withholdings", "purchaseAccount", "iibb", "arcaActivities", "applyToInvoices", "expectedUpdatedAt",
 ]);
 
 type Bad = { ok: false; field: string; error: string };
@@ -121,6 +126,18 @@ export function parseCounterpartyInput(body: unknown): { ok: true; data: Counter
         return bad(purchaseAccount !== undefined ? "purchaseAccount" : "iibb", "sólo para proveedores identificados con CUIT");
     }
 
+    let arcaActivities: ArcaActivity[] | undefined;
+    if (b.arcaActivities !== undefined) {
+        if (!Array.isArray(b.arcaActivities) || b.arcaActivities.length > MAX_ARCA_ACTIVITIES) return bad("arcaActivities", "actividades inválidas");
+        arcaActivities = [];
+        for (const a of b.arcaActivities) {
+            const r = (typeof a === "object" && a !== null ? a : {}) as Record<string, unknown>;
+            if (typeof r.code !== "string" || !/^\d{1,12}$/.test(r.code.trim()) || typeof r.description !== "string" || r.description.length > 300) return bad("arcaActivities", "actividades inválidas");
+            const code = r.code.trim(), description = r.description.trim().replace(/\s+/g, " ").slice(0, 200);
+            if (!arcaActivities.some((x) => x.code === code)) arcaActivities.push({ code, description });
+        }
+    }
+
     if (b.applyToInvoices !== undefined && typeof b.applyToInvoices !== "boolean") return bad("applyToInvoices", "debe ser verdadero o falso");
     const e = b.expectedUpdatedAt;
     if (e !== undefined && e !== null && (typeof e !== "string" || Number.isNaN(Date.parse(e)))) return bad("expectedUpdatedAt", "token inválido");
@@ -132,6 +149,7 @@ export function parseCounterpartyInput(body: unknown): { ok: true; data: Counter
             address: texts.address, province: typeof prov === "string" && prov !== "" ? prov : null, locality: texts.locality,
             phone: texts.phone, email: texts.email, dueDays: (due as number | null | undefined) ?? null, contraAccountCode: texts.contraAccountCode,
             withholdings, ...(purchaseAccount !== undefined ? { purchaseAccount } : {}), ...(iibb !== undefined ? { iibb } : {}),
+            ...(arcaActivities !== undefined ? { arcaActivities } : {}),
             applyToInvoices: b.applyToInvoices === true, expectedUpdatedAt: typeof e === "string" ? e : null,
         },
     };
