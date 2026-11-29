@@ -5,13 +5,17 @@ import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { DEFAULT_COUNTERPART, DEFAULT_PURCHASE_RULES, resolveCandidate } from "@/lib/account-rules-defaults";
+import { accountLabel, buildActivityRows } from "@/lib/account-rules-screen";
 import { AccountRulesEditor } from "./rules-editor";
+import { DefaultRulesTable } from "./default-rules-table";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Reglas para sugerir cuentas en la ficha de proveedores y clientes: las del
- * cliente (editables, con prioridad) y la tabla predeterminada (solo lectura).
+ * cliente (con prioridad) y la tabla por actividad, donde cada fila muestra la
+ * cuenta vigente y, con permiso de edición, se cambia ahí mismo (guarda una
+ * regla del cliente con ese prefijo).
  */
 export default async function AccountRulesPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -29,8 +33,10 @@ export default async function AccountRulesPage({ params }: { params: Promise<{ i
     const byCode = new Map(accounts.map((a) => [a.code, a.name]));
     const resolve = (names: string[]) => {
         const a = resolveCandidate(names, accounts);
-        return a ? `${a.code} · ${a.name}` : null;
+        return a ? accountLabel(a) : null;
     };
+    const options = accounts.map((a) => ({ code: a.code, label: accountLabel(a) }));
+    const rows = buildActivityRows(DEFAULT_PURCHASE_RULES, accounts, rules);
 
     return (
         <div className="container">
@@ -48,29 +54,14 @@ export default async function AccountRulesPage({ params }: { params: Promise<{ i
             {accounts.length === 0 ? (
                 <p className="muted">El cliente no tiene cuentas imputables. Aplicá un plan de cuentas modelo primero.</p>
             ) : (
-                <AccountRulesEditor clientId={id} canEdit={canEdit} accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))}
+                <AccountRulesEditor clientId={id} canEdit={canEdit} accounts={options}
                     rules={rules.map((r) => ({ ...r, accountLabel: byCode.has(r.accountCode) ? `${r.accountCode} · ${byCode.get(r.accountCode)}` : `${r.accountCode} (no está en el plan o no es imputable)` }))} />
             )}
 
             <section style={{ marginTop: "var(--spacing-lg)" }}>
-                <h2>Tabla predeterminada (proveedores · cuenta de compras)</h2>
-                <p className="muted text-sm">Propuesta del estudio para los planes modelo. Gana el prefijo más largo. Para cambiar una fila, cargá una regla del cliente con el mismo prefijo.</p>
-                <table className="table">
-                    <thead><tr><th>Prefijo</th><th>Rubro</th><th>Cuentas candidatas (por nombre)</th><th>Cuenta en el plan del cliente</th></tr></thead>
-                    <tbody>
-                        {[...DEFAULT_PURCHASE_RULES].sort((a, b) => a.prefix.localeCompare(b.prefix)).map((r) => {
-                            const acc = resolve(r.accounts);
-                            return (
-                                <tr key={r.prefix}>
-                                    <td>{r.prefix}</td>
-                                    <td>{r.label}</td>
-                                    <td className="text-sm">{r.accounts.join(" → ")}</td>
-                                    <td>{acc ?? <span className="muted">No hay en el plan una cuenta «{r.accounts.join("» ni «")}»</span>}</td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
+                <h2>Cuenta de compras por actividad (proveedores)</h2>
+                <p className="muted text-sm">Tabla predeterminada del estudio para los planes modelo; gana el prefijo más largo. Con «Editar» elegís otra cuenta del plan del cliente para ese prefijo: se guarda como regla del cliente y las demás filas no cambian.</p>
+                <DefaultRulesTable clientId={id} canEdit={canEdit} accounts={options} rows={rows} />
                 <p className="text-sm">
                     Contrapartida predeterminada: proveedores → {resolve(DEFAULT_COUNTERPART.PURCHASES.accounts) ?? "sin cuenta en el plan"}; clientes → {resolve(DEFAULT_COUNTERPART.SALES.accounts) ?? "sin cuenta en el plan"}.
                 </p>

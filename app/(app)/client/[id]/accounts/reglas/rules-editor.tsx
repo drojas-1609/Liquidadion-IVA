@@ -1,7 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { ruleBody } from "@/lib/account-rules-screen";
+import { AccountRowEditor } from "./account-row-editor";
+import { postAccountRule } from "./rules-api";
 
 type Opt = { code: string; label: string };
 type Rule = { id: string; category: string; activityPrefix: string; field: string; accountCode: string; accountLabel: string };
@@ -9,7 +12,7 @@ type Rule = { id: string; category: string; activityPrefix: string; field: strin
 const CATEGORY = { PURCHASES: "Proveedores", SALES: "Clientes" } as const;
 const FIELD = { IMPUTATION: "Cuenta de compras", COUNTERPART: "Contrapartida" } as const;
 
-/** Alta, reemplazo y baja de reglas del cliente. No es optimista: recarga al terminar. */
+/** Alta, edición por fila, reemplazo y baja de reglas del cliente. No es optimista: recarga al terminar. */
 export function AccountRulesEditor(props: { clientId: string; canEdit: boolean; accounts: Opt[]; rules: Rule[] }) {
     const { clientId, canEdit } = props;
     const router = useRouter();
@@ -17,6 +20,11 @@ export function AccountRulesEditor(props: { clientId: string; canEdit: boolean; 
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState<string | null>(null);
     const inFlight = useRef(false);
+    const [editingId, setEditing] = useState<string | null>(null);
+    const [refreshing, startTransition] = useTransition();
+    // Si la regla en edición desaparece (otra pestaña la borró), no bloquea las demás.
+    const editing = editingId !== null && props.rules.some((r) => r.id === editingId) ? editingId : null;
+    const locked = busy || refreshing || editing !== null;
     const url = `/api/clients/${encodeURIComponent(clientId)}/account-rules`;
 
     async function run(fn: () => Promise<Response>, ok: string) {
@@ -42,6 +50,16 @@ export function AccountRulesEditor(props: { clientId: string; canEdit: boolean; 
     }
 
     const save = () => run(() => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) }), "Regla guardada.");
+    async function saveRow(r: Rule, accountCode: string): Promise<string | null> {
+        const err = await postAccountRule(clientId, ruleBody({ category: r.category as "SALES" | "PURCHASES", field: r.field as "IMPUTATION" | "COUNTERPART", prefix: r.activityPrefix }, accountCode));
+        if (err) return err;
+        setMsg("Regla guardada.");
+        startTransition(() => {
+            setEditing(null);
+            router.refresh();
+        });
+        return null;
+    }
     const remove = (ruleId: string) => run(() => fetch(`${url}?ruleId=${encodeURIComponent(ruleId)}`, { method: "DELETE" }), "Regla borrada.");
 
     return (
@@ -56,8 +74,22 @@ export function AccountRulesEditor(props: { clientId: string; canEdit: boolean; 
                                 <td>{CATEGORY[r.category as keyof typeof CATEGORY] ?? r.category}</td>
                                 <td>{r.activityPrefix}</td>
                                 <td>{FIELD[r.field as keyof typeof FIELD] ?? r.field}</td>
-                                <td>{r.accountLabel}</td>
-                                {canEdit && <td><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => remove(r.id)}>Borrar</button></td>}
+                                <td style={{ minWidth: 280 }}>
+                                    <AccountRowEditor
+                                        rowName={`la regla ${CATEGORY[r.category as keyof typeof CATEGORY] ?? r.category} · ${r.activityPrefix} · ${FIELD[r.field as keyof typeof FIELD] ?? r.field}`}
+                                        current={r.accountCode}
+                                        accounts={props.accounts}
+                                        canEdit={canEdit}
+                                        editing={editing === r.id}
+                                        locked={busy || refreshing || (editing !== null && editing !== r.id)}
+                                        onStart={() => { setMsg(null); setEditing(r.id); }}
+                                        onCancel={() => setEditing(null)}
+                                        onSave={(code) => saveRow(r, code)}
+                                    >
+                                        {r.accountLabel}
+                                    </AccountRowEditor>
+                                </td>
+                                {canEdit && <td><button type="button" className="btn btn-secondary" disabled={locked} onClick={() => remove(r.id)}>Borrar</button></td>}
                             </tr>
                         ))}
                     </tbody>
@@ -85,7 +117,7 @@ export function AccountRulesEditor(props: { clientId: string; canEdit: boolean; 
                             {props.accounts.map((a) => <option key={a.code} value={a.code}>{a.label}</option>)}
                         </select>
                     </label>
-                    <button type="button" className="btn btn-primary" disabled={busy || f.activityPrefix.length < 2 || f.accountCode === ""} onClick={save}>Guardar regla</button>
+                    <button type="button" className="btn btn-primary" disabled={locked || f.activityPrefix.length < 2 || f.accountCode === ""} onClick={save}>Guardar regla</button>
                 </div>
             )}
             {msg && <p role="status" className="text-sm">{msg}</p>}
