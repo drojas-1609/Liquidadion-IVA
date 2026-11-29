@@ -53,7 +53,7 @@ if (raw) {
     if (!["127.0.0.1", "localhost"].includes(u.hostname) || /supabase|pooler|bqqruaikbqculvmtirvy|esyfpakajthdifhnhcew/i.test(raw)) throw Error("sólo PostgreSQL local");
 }
 const ORG = "org_rc_a";
-const OWNER = "44f44f44-0000-4000-8000-0000000000a1";
+const OWNER = "4e1c0de0-0000-4000-8000-0000000000a1";
 const CLIENT_ID = "c_rc";
 const CLIENT_CUIT = cuit("2070000005"), SELLER = cuit("3071111129");
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
