@@ -1,0 +1,116 @@
+import Link from "next/link";
+import prisma from "@/lib/prisma";
+import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
+import { ROLES_READ, ROLES_UPDATE } from "@/lib/auth/roles";
+import { AccessNotice } from "@/app/_components/access-notice";
+import { parsePageParam } from "@/lib/pagination";
+import { normalizeSearch } from "@/lib/invoice-search";
+import { formatIsoDate } from "@/lib/format";
+import { DOCUMENT_TYPES, VAT_CONDITIONS } from "@/lib/arca/catalogs";
+import { listCounterparties } from "@/lib/counterparties";
+
+export const dynamic = "force-dynamic";
+
+type Raw = string | string[] | undefined;
+const one = (v: Raw) => (Array.isArray(v) ? v[0] : v) ?? "";
+
+/**
+ * Proveedores y clientes del cliente (módulo Comprobantes): uno por documento,
+ * con sus comprobantes de todos los períodos y la ficha editable.
+ */
+export default async function CounterpartiesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, Raw>> }) {
+    const { id } = await params;
+    const sp = await searchParams;
+    const category = one(sp?.tipo) === "clientes" ? "SALES" : "PURCHASES";
+    const query = normalizeSearch(sp?.q);
+    const requestedPage = parsePageParam(sp?.page);
+
+    const guard = await guardPage(async () => {
+        const { profileId } = await requireAuthenticatedProfile();
+        const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
+        const data = await listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage);
+        return { canEdit: ROLES_UPDATE.includes(role), clientName: client.name, ...data };
+    });
+    if (!guard.ok) return <AccessNotice notice={guard.notice} />;
+    const { canEdit, clientName, rows, window, total } = guard.data;
+    const providers = category === "PURCHASES";
+    const base = `/client/${id}/contrapartes`;
+    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...over }).toString();
+    const docLabel = (t: number) => DOCUMENT_TYPES.find((d) => d.code === t)?.label ?? `Tipo ${t}`;
+    const conditionLabel = (c: number | null) => (c === null ? "Sin informar" : VAT_CONDITIONS.find((v) => v.code === c)?.label ?? String(c));
+
+    return (
+        <div className="container">
+            <div style={{ marginBottom: "var(--spacing-lg)" }}>
+                <Link href={`/client/${id}/comprobantes?libro=${providers ? "compras" : "ventas"}`} style={{ color: "var(--secondary)", fontSize: "0.875rem", display: "inline-block", marginBottom: "var(--spacing-xs)" }}>
+                    &larr; Comprobantes
+                </Link>
+                <h1>{providers ? "Proveedores" : "Clientes"}</h1>
+                <p className="muted">{clientName} · según los comprobantes de todos los períodos. La ficha se usa en las cargas siguientes; al guardarla podés corregir los comprobantes de los períodos abiertos.</p>
+            </div>
+
+            <nav aria-label="Tipo" style={{ display: "flex", gap: "var(--spacing-sm)", marginBottom: "var(--spacing-md)" }}>
+                <Link href={`${base}?tipo=proveedores`} className={providers ? "btn btn-primary" : "btn btn-secondary"} aria-current={providers ? "page" : undefined}>Proveedores</Link>
+                <Link href={`${base}?tipo=clientes`} className={providers ? "btn btn-secondary" : "btn btn-primary"} aria-current={providers ? undefined : "page"}>Clientes</Link>
+            </nav>
+
+            <form method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
+                <input type="hidden" name="tipo" value={providers ? "proveedores" : "clientes"} />
+                <label style={{ flex: "1 1 260px" }}>Buscar<br />
+                    <input type="search" name="q" defaultValue={query} maxLength={60} placeholder="Nombre o número de documento" style={{ width: "100%" }} />
+                </label>
+                <button type="submit" className="btn btn-primary">Buscar</button>
+                <span className="muted">{total.toLocaleString("es-AR")} {providers ? "proveedores" : "clientes"}</span>
+                {canEdit && <Link className="btn btn-secondary" href={`${base}/ficha?tipo=${providers ? "proveedores" : "clientes"}`}>{providers ? "Nuevo proveedor" : "Nuevo cliente"}</Link>}
+            </form>
+
+            <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+                <table className="table">
+                    <thead>
+                        <tr>
+                            <th>Nombre</th>
+                            <th>Documento</th>
+                            <th>Condición IVA (ficha)</th>
+                            <th className="num">Comprobantes</th>
+                            <th>Último</th>
+                            {providers && <th>Cuenta de compras</th>}
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.length === 0 ? (
+                            <tr><td colSpan={providers ? 7 : 6} style={{ textAlign: "center", color: "var(--secondary)" }}>No hay {providers ? "proveedores" : "clientes"} con esa búsqueda.</td></tr>
+                        ) : rows.map((r) => (
+                            <tr key={`${r.docType}-${r.docNumber}`}>
+                                <td>
+                                    {r.name || <span className="muted">Sin nombre</span>}
+                                    {!r.hasRecord && <div className="muted text-sm">Sin ficha</div>}
+                                    {r.namesInInvoices > 1 && <div className="text-sm" style={{ color: "var(--warning, var(--secondary))" }}>Figura con {r.namesInInvoices} nombres distintos</div>}
+                                </td>
+                                <td className="nowrap">{docLabel(r.docType)} {r.docNumber}</td>
+                                <td>{conditionLabel(r.vatConditionCode)}</td>
+                                <td className="num">
+                                    <Link href={`/client/${id}/comprobantes?${new URLSearchParams({ libro: providers ? "compras" : "ventas", q: r.docNumber }).toString()}`}>{r.invoices}</Link>
+                                </td>
+                                <td className="nowrap">{r.lastDate ? formatIsoDate(r.lastDate) : "—"}</td>
+                                {providers && <td>{r.purchaseAccount ?? <span className="muted">—</span>}</td>}
+                                <td>
+                                    <Link className="btn btn-secondary" href={`${base}/ficha?${new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", docType: String(r.docType), doc: r.docNumber })}`}>
+                                        {canEdit ? (r.hasRecord ? "Editar ficha" : "Completar ficha") : "Ver ficha"}
+                                    </Link>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            {window.pageCount > 1 && (
+                <nav aria-label="Páginas" style={{ display: "flex", gap: "var(--spacing-sm)", alignItems: "center", margin: "var(--spacing-md) 0" }}>
+                    {window.page > 1 && <Link href={`${base}?${qs({ page: String(window.page - 1) })}`} className="btn btn-secondary" rel="prev">‹ Anterior</Link>}
+                    <span>Página {window.page} de {window.pageCount}</span>
+                    {window.page < window.pageCount && <Link href={`${base}?${qs({ page: String(window.page + 1) })}`} className="btn btn-secondary" rel="next">Siguiente ›</Link>}
+                </nav>
+            )}
+        </div>
+    );
+}
