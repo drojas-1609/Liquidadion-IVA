@@ -15,7 +15,9 @@
  * Ventas:
  *  Debe  contrapartida de la ficha (Deudores por ventas) por el total
  *  Haber ventas gravadas · ventas exentas / no gravadas · IVA débito fiscal
- *  Haber percepciones e impuestos cobrados → partidas pendientes (aviso)
+ *  Haber percepciones e impuestos cobrados → «Retenciones y percepciones a
+ *  depositar» (decisión del estudio, 29/11/2026; si el plan no la tiene, a
+ *  partidas pendientes con aviso)
  *  El IVA débito debe coincidir con el de la liquidación.
  */
 import type { Prisma } from "@prisma/client";
@@ -34,6 +36,8 @@ export interface BookAccounts {
     salesTaxed: string;
     salesExempt: string;
     suspense: string;
+    /** «Retenciones y percepciones a depositar» (percepciones cobradas en ventas). */
+    collectedTaxes?: string;
 }
 
 export interface BookCounterparty {
@@ -163,7 +167,7 @@ export function buildSalesBookEntry(input: { year: number; month: number; rows: 
         L.add(a.salesTaxed, r.taxedNet.plus(r.netWithoutVat).times(s).neg(), "Ventas gravadas");
         L.add(a.salesExempt, r.exempt.plus(r.nonTaxed).times(s).neg(), "Ventas exentas / no gravadas");
         L.add(a.vatDebit, r.totalVat.times(s).neg(), "IVA débito fiscal");
-        L.add(a.suspense, r.collectedTaxes.times(s).neg(), "Percepciones e impuestos cobrados (a revisar)");
+        L.add(a.collectedTaxes ?? a.suspense, r.collectedTaxes.times(s).neg(), a.collectedTaxes ? "Percepciones e impuestos cobrados a depositar" : "Percepciones e impuestos cobrados (a revisar)");
     }
     const debit = roundMoney(L.sumFor(a.vatDebit).neg());
     if (!debit.equals(roundMoney(input.targetVatDebit))) throw new BookConsistencyError(`El IVA débito de los comprobantes (${debit.toFixed(2)}) no coincide con el de la liquidación (${roundMoney(input.targetVatDebit).toFixed(2)}).`);

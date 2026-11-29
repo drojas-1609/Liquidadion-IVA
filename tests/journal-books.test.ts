@@ -66,6 +66,13 @@ describe("buildSalesBookEntry", () => {
             ["vatd", null, "0.00", "210.00"],
         ]);
     });
+    it("percepciones cobradas a «Retenciones y percepciones a depositar» si existe; si no, a pendientes", () => {
+        const row = s({ taxedNet: D("100"), totalVat: D("21"), collectedTaxes: D("3"), total: D("124") });
+        const withAcc = buildSalesBookEntry({ year: 2026, month: 10, accounts: { ...acc, collectedTaxes: "retdep" }, targetVatDebit: D("21"), rows: [row] });
+        expect(withAcc!.lines.find((l) => l.accountId === "retdep")?.credit.toFixed(2)).toBe("3.00");
+        const without = buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("21"), rows: [row] });
+        expect(without!.lines.find((l) => l.accountId === "susp")?.credit.toFixed(2)).toBe("3.00");
+    });
     it("si el IVA débito no coincide con la liquidación, no se arma", () => {
         expect(() => buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("1"), rows: [s({ taxedNet: D("10"), totalVat: D("2.10"), total: D("12.10") })] })).toThrow(BookConsistencyError);
     });

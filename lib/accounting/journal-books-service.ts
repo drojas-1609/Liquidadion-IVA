@@ -6,6 +6,7 @@ import { loadPeriodLiquidationInput } from "../liquidation-totals";
 import { voucherSign } from "../invoice-model";
 import { ensureRoleAccount } from "../bank-statements/service";
 import { counterpartAccount } from "../bank-statements/match";
+import { resolveCandidate } from "../account-rules-defaults";
 import { ValidationError, NotFoundError } from "../auth/errors";
 import { resolvePurchaseAccount, type PurchaseAccountSource } from "./book-accounts";
 import { buildPurchasesBookEntry, buildSalesBookEntry, bookSourceKey, BookConsistencyError, type PurchaseRow, type SaleRow } from "./journal-books";
@@ -122,12 +123,14 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
             total: z(inv.voucherTotalAmount),
         };
     });
-    if (rows.some((r) => !r.collectedTaxes.isZero())) warnings.push("Hay percepciones o impuestos cobrados en ventas: quedaron en «Partidas pendientes de imputación» para revisar.");
+    // Percepciones e impuestos cobrados en ventas → «Retenciones y percepciones a depositar» (decisión del estudio, 29/11/2026).
+    const collected = resolveCandidate(["Retenciones y percepciones a depositar"], plan);
+    if (!collected && rows.some((r) => !r.collectedTaxes.isZero())) warnings.push("Hay percepciones o impuestos cobrados en ventas y el plan no tiene «Retenciones y percepciones a depositar»: quedaron en «Partidas pendientes de imputación».");
     let draft;
     try {
         draft = buildSalesBookEntry({
             year: period.year, month: period.month, rows,
-            accounts: { vatCredit: roleId("VAT_CREDIT"), vatDebit: roleId("VAT_DEBIT"), vatPerceptions: roleId("VAT_PERCEPTIONS"), iibbPerceptions: roleId("IIBB_PERCEPTIONS"), nationalPerceptions: roleId("NATIONAL_PERCEPTIONS"), internalTaxes: roleId("INTERNAL_TAXES_COST"), salesTaxed: roleId("SALES_TAXED"), salesExempt: roleId("SALES_EXEMPT"), suspense: suspenseId },
+            accounts: { vatCredit: roleId("VAT_CREDIT"), vatDebit: roleId("VAT_DEBIT"), vatPerceptions: roleId("VAT_PERCEPTIONS"), iibbPerceptions: roleId("IIBB_PERCEPTIONS"), nationalPerceptions: roleId("NATIONAL_PERCEPTIONS"), internalTaxes: roleId("INTERNAL_TAXES_COST"), salesTaxed: roleId("SALES_TAXED"), salesExempt: roleId("SALES_EXEMPT"), suspense: suspenseId, collectedTaxes: collected?.id },
             targetVatDebit: D(liq.iva.debit),
         });
     } catch (e) {
