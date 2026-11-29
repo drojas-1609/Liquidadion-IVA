@@ -32,12 +32,12 @@ export function JournalActions({ clientId, periods, payAccounts }: {
         try { await fn(); } finally { inFlight.current = false; setBusy(false); }
     }
 
-    const generate = (kind: "VAT_POSITION" | "IIBB_POSITION") => run(async () => {
+    const generate = (kind: "VAT_POSITION" | "IIBB_POSITION" | "PURCHASES_BOOK" | "SALES_BOOK") => run(async () => {
         setGenMsg(null);
         try {
             const { ok, json } = await send(`/api/periods/${encodeURIComponent(periodId)}/journal`, "POST", { kind });
             if (!ok) setGenMsg({ tone: "alert", text: json?.error?.message ?? "No se pudo generar el asiento." });
-            else { setGenMsg({ tone: "status", text: `Asiento N.º ${json.number} ${json.replaced ? "regenerado" : "registrado"}.` }); router.refresh(); }
+            else { setGenMsg({ tone: "status", text: `Asiento N.º ${json.number} ${json.replaced ? "regenerado" : "registrado"}.${Array.isArray(json.warnings) && json.warnings.length > 0 ? ` Avisos: ${json.warnings.join(" ")}` : ""}` }); router.refresh(); }
         } catch { setGenMsg({ tone: "alert", text: "No se pudo generar el asiento." }); }
     });
 
@@ -65,6 +65,8 @@ export function JournalActions({ clientId, periods, payAccounts }: {
                         </label>
                         <button type="button" className="btn btn-primary" onClick={() => void generate("VAT_POSITION")}>Generar asiento de IVA</button>
                         <button type="button" className="btn btn-primary" onClick={() => void generate("IIBB_POSITION")}>Generar asiento de IIBB</button>
+                        <button type="button" className="btn btn-secondary" onClick={() => void generate("PURCHASES_BOOK")}>Generar libro de compras por ficha</button>
+                        <button type="button" className="btn btn-secondary" onClick={() => void generate("SALES_BOOK")}>Generar libro de ventas por ficha</button>
                     </fieldset>
                 )}
                 <p className="hint">Sale de la liquidación vigente del período. Si ya existe, se reemplaza conservando el número.</p>
