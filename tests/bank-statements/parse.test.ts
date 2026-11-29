@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { groupRows, type PdfRow } from "@/lib/bank-statements/pdf-rows";
+import { groupRows, looksLikePdf, pdfRows, type PdfRow } from "@/lib/bank-statements/pdf-rows";
 import { detectFormat, parseMoney, parseStatement, UnknownStatementFormatError } from "@/lib/bank-statements/parse";
 
 // Extractos SINTÉTICOS (nombres, CUIT y montos inventados): reproducen la
@@ -188,5 +188,13 @@ describe("Santander", () => {
 describe("formato desconocido", () => {
     it("lanza un error claro", () => {
         expect(() => parseStatement(page(1, [[700, [[40, "Otro banco cualquiera"]]]]))).toThrow(UnknownStatementFormatError);
+    });
+});
+
+describe("pdfRows: sólo PDF", () => {
+    it("reconoce la cabecera %PDF- y rechaza otros archivos antes de abrirlos", async () => {
+        expect(looksLikePdf(new TextEncoder().encode("%PDF-1.7\n%âãÏÓ"))).toBe(true);
+        expect(looksLikePdf(new TextEncoder().encode("<html>no</html>"))).toBe(false);
+        await expect(pdfRows(new TextEncoder().encode("hola"))).rejects.toThrow();
     });
 });

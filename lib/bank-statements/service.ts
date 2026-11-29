@@ -6,7 +6,7 @@ import { NotFoundError, ValidationError } from "../auth/errors";
 import { saveJournalEntry, JournalAccountError } from "../accounting/journal-service";
 import { ACCOUNT_ROLE_LABEL, type AccountRole } from "../accounting/chart-models";
 import { idcbComputablePercent, type MipymeCategory } from "../accounting/profile";
-import { pdfRows } from "./pdf-rows";
+import { PdfLimitError, pdfRows } from "./pdf-rows";
 import { parseStatement, UnknownStatementFormatError, type ParsedStatement } from "./parse";
 import { counterpartAccount, matchMovement, rulePatternFrom, type MatchContext, type MovementTarget } from "./match";
 import { buildStatementEntry, statementSourceKey } from "./entry";
@@ -18,6 +18,8 @@ export interface BankScope { organizationId: string; clientId: string; profileId
 /** Tamaño máximo del PDF (los extractos de Mercado Pago de un mes rondan 0,5 MB). */
 export const MAX_STATEMENT_BYTES = 4 * 1024 * 1024;
 const BATCH = 500;
+/** Tope de movimientos por extracto (Mercado Pago de un mes real: ~1.700). */
+export const MAX_MOVEMENTS = 10_000;
 
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -27,7 +29,8 @@ export async function readStatement(bytes: Uint8Array): Promise<{ sha: string; p
     let rows;
     try {
         rows = await pdfRows(bytes);
-    } catch {
+    } catch (e) {
+        if (e instanceof PdfLimitError) throw new ValidationError(e.message, "file");
         throw new ValidationError("El archivo no es un PDF legible.", "file");
     }
     try {
@@ -107,6 +110,7 @@ export interface ConfirmInput {
 export async function confirmStatement(tx: Tx, scope: BankScope, parsedRead: { sha: string; parsed: ParsedStatement }, input: ConfirmInput) {
     const { sha, parsed } = parsedRead;
     if (parsed.errors.length > 0) throw new ValidationError(`El extracto no cierra: ${parsed.errors[0].message}`, "file");
+    if (parsed.movements.length > MAX_MOVEMENTS) throw new ValidationError(`El extracto tiene más de ${MAX_MOVEMENTS} movimientos: cargalo por partes (por ejemplo, por quincena).`, "file");
     if (!parsed.accountRef) throw new ValidationError("El extracto no informa CBU, CVU ni número de cuenta.", "file");
     if (!parsed.dateFrom || !parsed.dateTo) throw new ValidationError("El extracto no tiene movimientos.", "file");
 

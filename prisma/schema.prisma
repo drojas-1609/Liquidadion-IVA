@@ -1724,13 +1724,15 @@ model BankMovement {
   client           Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   financialAccount FinancialAccount    @relation(fields: [financialAccountId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   statement        BankStatement       @relation(fields: [statementId], references: [id], onDelete: Cascade)
-  counterparty     ClientCounterparty? @relation(fields: [counterpartyId], references: [id], onDelete: SetNull)
+  counterparty     ClientCounterparty? @relation(fields: [counterpartyId], references: [id], onDelete: Restrict)
   rule             MovementRule?       @relation(fields: [ruleId], references: [id], onDelete: SetNull)
 
   @@unique([financialAccountId, fingerprint])
   @@index([financialAccountId, date])
   @@index([statementId])
   @@index([counterpartyId])
+  @@index([clientId, status])
+  @@index([ruleId])
   @@index([organizationId])
 }
 
@@ -1760,5 +1762,7 @@ model MovementRule {
   movements        BankMovement[]
 
   @@unique([clientId, direction, pattern])
+  @@index([financialAccountId])
+  @@index([counterpartyId])
   @@index([organizationId])
 }

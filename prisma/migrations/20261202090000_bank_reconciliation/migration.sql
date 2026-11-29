@@ -106,9 +106,21 @@ CREATE INDEX "BankMovement_counterpartyId_idx" ON "BankMovement"("counterpartyId
 
 CREATE INDEX "BankMovement_organizationId_idx" ON "BankMovement"("organizationId");
 
+-- CreateIndex
+CREATE INDEX "BankMovement_clientId_status_idx" ON "BankMovement"("clientId", "status");
+
+-- CreateIndex
+CREATE INDEX "BankMovement_ruleId_idx" ON "BankMovement"("ruleId");
+
 CREATE UNIQUE INDEX "BankMovement_financialAccountId_fingerprint_key" ON "BankMovement"("financialAccountId", "fingerprint");
 
 CREATE INDEX "MovementRule_organizationId_idx" ON "MovementRule"("organizationId");
+
+-- CreateIndex
+CREATE INDEX "MovementRule_financialAccountId_idx" ON "MovementRule"("financialAccountId");
+
+-- CreateIndex
+CREATE INDEX "MovementRule_counterpartyId_idx" ON "MovementRule"("counterpartyId");
 
 CREATE UNIQUE INDEX "MovementRule_clientId_direction_pattern_key" ON "MovementRule"("clientId", "direction", "pattern");
 
@@ -128,7 +140,7 @@ ALTER TABLE "BankMovement" ADD CONSTRAINT "BankMovement_financialAccountId_organ
 
 ALTER TABLE "BankMovement" ADD CONSTRAINT "BankMovement_statementId_fkey" FOREIGN KEY ("statementId") REFERENCES "BankStatement"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-ALTER TABLE "BankMovement" ADD CONSTRAINT "BankMovement_counterpartyId_fkey" FOREIGN KEY ("counterpartyId") REFERENCES "ClientCounterparty"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "BankMovement" ADD CONSTRAINT "BankMovement_counterpartyId_fkey" FOREIGN KEY ("counterpartyId") REFERENCES "ClientCounterparty"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 ALTER TABLE "BankMovement" ADD CONSTRAINT "BankMovement_ruleId_fkey" FOREIGN KEY ("ruleId") REFERENCES "MovementRule"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 

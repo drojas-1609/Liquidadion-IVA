@@ -21,11 +21,14 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const access = await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
     if (access.organizationId !== organizationId) throw new NotFoundError();
 
+    const declared = Number(request.headers.get("content-length") ?? "0");
+    if (declared > 6 * 1024 * 1024) throw new ValidationError("El archivo supera el tamaño admitido (4 MB).", "file");
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
     const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount"].includes(k));
     if (extra) throw new ValidationError("campo no admitido", extra);
     if (typeof body.file !== "string" || body.file.length > Math.ceil((MAX_STATEMENT_BYTES * 4) / 3) + 4) throw new ValidationError("Adjuntá el PDF del extracto (hasta 4 MB).", "file");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.file)) throw new ValidationError("El archivo no llegó completo. Volvé a elegirlo.", "file");
     const mode = body.mode;
     if (mode !== "preview" && mode !== "confirm") throw new ValidationError("modo inválido", "mode");
     let newAccount: { label: string; chartAccountCode: string } | undefined;
