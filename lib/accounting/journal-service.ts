@@ -31,7 +31,7 @@ async function resolveLines(tx: Tx, scope: JournalScope, draft: DraftEntry) {
             throw new JournalAccountError("La cuenta elegida no pertenece al plan del cliente.", "paymentAccountId");
         }
         if (!acc.active || !acc.imputable) throw new JournalAccountError(`La cuenta «${acc.name}» está inactiva o no es imputable.`, l.role ? "role" : "paymentAccountId");
-        return { organizationId: scope.organizationId, accountId: acc.id, position: i + 1, debit: l.debit, credit: l.credit, memo: l.memo };
+        return { organizationId: scope.organizationId, accountId: acc.id, position: i + 1, debit: l.debit, credit: l.credit, memo: l.memo, counterpartyId: l.counterpartyId ?? null };
     });
 }
 

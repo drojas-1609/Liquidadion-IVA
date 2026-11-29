@@ -1,0 +1,105 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import prisma from "@/lib/prisma";
+import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
+import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
+import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
+import { AccessNotice } from "@/app/_components/access-notice";
+import { formatMoney } from "@/lib/format";
+import { MovementAssign } from "./movement-assign";
+
+export const dynamic = "force-dynamic";
+
+const FILTERS = { revisar: "Para revisar", pendientes: "Sin imputar", sugeridos: "Sugeridos", confirmados: "Confirmados", todos: "Todos" } as const;
+type Filter = keyof typeof FILTERS;
+const STATUS_OF: Record<Filter, string[]> = { revisar: ["PENDING", "SUGGESTED"], pendientes: ["PENDING"], sugeridos: ["SUGGESTED"], confirmados: ["CONFIRMED"], todos: ["PENDING", "SUGGESTED", "CONFIRMED"] };
+const PAGE = 100;
+const SOURCE = { RULE: "regla", CUIT: "CUIT", NAME: "nombre", DEFAULT: "predeterminada", MANUAL: "manual", OWN: "cuenta propia" } as const;
+
+/** Movimientos de un mes de una cuenta: revisión e imputación. */
+export default async function MonthPage({ params, searchParams }: { params: Promise<{ id: string; accountId: string; ym: string }>; searchParams?: Promise<{ estado?: string; pagina?: string }> }) {
+    const { id, accountId, ym } = await params;
+    const sp = (await searchParams) ?? {};
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym) || !/^[a-z0-9]{10,40}$/.test(accountId)) notFound();
+    const filter: Filter = (Object.keys(FILTERS) as Filter[]).includes(sp.estado as Filter) ? (sp.estado as Filter) : "revisar";
+    const page = Math.max(1, Math.min(10_000, Number.parseInt(sp.pagina ?? "1", 10) || 1));
+    const [y, m] = ym.split("-").map(Number);
+    const from = new Date(Date.UTC(y, m - 1, 1));
+    const to = new Date(Date.UTC(y, m, 1));
+
+    const guard = await guardPage(async () => {
+        const { profileId } = await requireAuthenticatedProfile();
+        const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
+        const fa = await prisma.financialAccount.findFirst({ where: { id: accountId, organizationId, clientId: id }, select: { id: true, label: true } });
+        if (!fa) return null;
+        const where = { financialAccountId: fa.id, date: { gte: from, lt: to } };
+        const [counts, total, movements, counterparties, accounts] = await Promise.all([
+            prisma.bankMovement.groupBy({ by: ["status"], where, _count: { _all: true } }),
+            prisma.bankMovement.count({ where: { ...where, status: { in: STATUS_OF[filter] } } }),
+            prisma.bankMovement.findMany({
+                where: { ...where, status: { in: STATUS_OF[filter] } },
+                select: { id: true, date: true, description: true, amount: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
+                orderBy: [{ date: "asc" }, { seq: "asc" }],
+                skip: (page - 1) * PAGE,
+                take: PAGE,
+            }),
+            prisma.clientCounterparty.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true, docNumber: true }, orderBy: { name: "asc" } }),
+            prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { code: true, name: true }, orderBy: { code: "asc" } }),
+        ]);
+        return { clientName: client.name, fa, counts, total, movements, counterparties, accounts, canEdit: roleAllows(ROLES_UPDATE, role) };
+    });
+    if (!guard.ok) return <AccessNotice notice={guard.notice} />;
+    if (!guard.data) notFound();
+    const { clientName, fa, counts, total, movements, counterparties, accounts, canEdit } = guard.data;
+    const count = (s: string) => counts.find((c) => c.status === s)?._count._all ?? 0;
+    const names = new Map(accounts.map((a) => [a.code, a.name]));
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    const base = `/client/${id}/conciliacion/${fa.id}/${ym}`;
+
+    return (
+        <div className="container">
+            <Link href={`/client/${id}/conciliacion`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Pagos y conciliación</Link>
+            <h1>{fa.label} · {String(m).padStart(2, "0")}/{y}</h1>
+            <p className="muted">{clientName} · {count("CONFIRMED")} confirmados · {count("SUGGESTED")} sugeridos · {count("PENDING")} sin imputar. Los sugeridos y sin imputar se pueden revisar acá; el asiento del mes los toma como están (los sin imputar van a «Partidas pendientes de imputación»).</p>
+            <nav style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", margin: "var(--spacing-md) 0" }}>
+                {(Object.keys(FILTERS) as Filter[]).map((f) => (f === filter ? <strong key={f}>{FILTERS[f]}</strong> : <Link key={f} href={`${base}?estado=${f}`}>{FILTERS[f]}</Link>))}
+            </nav>
+            {movements.length === 0 ? <p className="muted">No hay movimientos con ese filtro.</p> : (
+                <table className="table">
+                    <thead><tr><th>Fecha</th><th>Descripción</th><th style={{ textAlign: "right" }}>Importe</th><th>Imputación</th></tr></thead>
+                    <tbody>
+                        {movements.map((mv) => {
+                            const current = mv.target === "OWN_TRANSFER" ? "Transferencia entre cuentas propias"
+                                : mv.target === "COUNTERPARTY" ? `${mv.counterparty?.name ?? "Ficha"} → ${mv.accountCode ?? ""} ${mv.accountCode ? names.get(mv.accountCode) ?? "" : ""}`
+                                : mv.accountCode ? `${mv.accountCode} ${names.get(mv.accountCode) ?? ""}` : "Sin imputar";
+                            return (
+                                <tr key={mv.id} data-status={mv.status}>
+                                    <td>{mv.date.toISOString().slice(0, 10).split("-").reverse().join("/")}</td>
+                                    <td className="text-sm">{mv.description}</td>
+                                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{formatMoney(mv.amount.toString())}</td>
+                                    <td style={{ minWidth: 320 }}>
+                                        <MovementAssign
+                                            clientId={id}
+                                            movementId={mv.id}
+                                            status={mv.status as "PENDING" | "SUGGESTED" | "CONFIRMED"}
+                                            current={current}
+                                            source={mv.matchSource ? SOURCE[mv.matchSource as keyof typeof SOURCE] ?? mv.matchSource : null}
+                                            canEdit={canEdit}
+                                            counterparties={counterparties.map((c) => ({ id: c.id, label: `${c.name} · ${c.docNumber}` }))}
+                                            accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))}
+                                        />
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            )}
+            {pages > 1 && (
+                <p className="text-sm">
+                    Página {page} de {pages} · {page > 1 && <Link href={`${base}?estado=${filter}&pagina=${page - 1}`}>anterior</Link>} {page < pages && <Link href={`${base}?estado=${filter}&pagina=${page + 1}`}>siguiente</Link>}
+                </p>
+            )}
+        </div>
+    );
+}

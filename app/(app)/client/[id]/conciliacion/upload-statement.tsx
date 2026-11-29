@@ -1,0 +1,135 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { formatMoney } from "@/lib/format";
+
+type Opt = { code: string; label: string };
+interface Preview {
+    format: string;
+    institution: string;
+    kind: "BANK" | "WALLET";
+    accountRefLast4: string | null;
+    holderMatches: boolean | null;
+    dateFrom: string | null;
+    dateTo: string | null;
+    opening: string;
+    closing: string;
+    inflows: string;
+    outflows: string;
+    movementCount: number;
+    newMovements: number;
+    statusCounts: { PENDING: number; SUGGESTED: number; CONFIRMED: number };
+    errors: string[];
+    warnings: string[];
+    account: { id: string; label: string; chartAccountCode: string } | null;
+    alreadyLoaded: boolean;
+}
+
+const fmt = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");
+
+async function toBase64(file: File): Promise<string> {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return btoa(bin);
+}
+
+/** Carga de un extracto: vista previa (no escribe) → confirmar. */
+export function UploadStatement(props: { clientId: string; accounts: Opt[]; defaults: { BANK: string; WALLET: string } }) {
+    const router = useRouter();
+    const [file, setFile] = useState<File | null>(null);
+    const [preview, setPreview] = useState<Preview | null>(null);
+    const [label, setLabel] = useState("");
+    const [chartCode, setChartCode] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+    const inFlight = useRef(false);
+    const url = `/api/clients/${encodeURIComponent(props.clientId)}/bank-statements`;
+
+    async function send(mode: "preview" | "confirm") {
+        if (!file || inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
+        setMsg(null);
+        try {
+            const body: Record<string, unknown> = { file: await toBase64(file), mode };
+            if (mode === "confirm" && preview && !preview.account) body.newAccount = { label, chartAccountCode: chartCode };
+            const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+            const j = await res.json().catch(() => null);
+            if (!res.ok) {
+                setMsg({ kind: "error", text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo procesar el extracto. Probá de nuevo." });
+                return;
+            }
+            if (mode === "preview") {
+                const p = j as Preview;
+                setPreview(p);
+                setLabel(`${p.institution}${p.accountRefLast4 ? ` ·${p.accountRefLast4}` : ""}`);
+                setChartCode(props.defaults[p.kind] || "");
+            } else {
+                setMsg({ kind: "ok", text: j.replayed ? "Ese extracto ya estaba cargado." : `Extracto cargado: ${j.inserted} movimientos nuevos${j.skipped ? `, ${j.skipped} ya estaban` : ""}.` });
+                setPreview(null);
+                setFile(null);
+                router.refresh();
+            }
+        } catch {
+            setMsg({ kind: "error", text: "No se pudo conectar con el servidor. Probá de nuevo." });
+        } finally {
+            inFlight.current = false;
+            setBusy(false);
+        }
+    }
+
+    const canConfirm = preview && preview.errors.length === 0 && !preview.alreadyLoaded && (preview.account || (label.trim() !== "" && chartCode !== ""));
+
+    return (
+        <section className="card">
+            <h2 style={{ marginTop: 0 }}>Cargar extracto</h2>
+            <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
+                <input type="file" accept="application/pdf,.pdf" disabled={busy} aria-label="Extracto en PDF" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                <button type="button" className="btn btn-secondary" disabled={busy || !file} onClick={() => send("preview")}>{busy && !preview ? "Leyendo…" : "Ver vista previa"}</button>
+            </div>
+
+            {preview && (
+                <div style={{ marginTop: "var(--spacing-md)" }}>
+                    <p>
+                        <strong>{preview.institution}</strong>{preview.accountRefLast4 && <> · terminada en {preview.accountRefLast4}</>} · {fmt(preview.dateFrom)} al {fmt(preview.dateTo)}
+                        {preview.account ? <> · cuenta «{preview.account.label}»</> : <> · <em>cuenta nueva</em></>}
+                    </p>
+                    <table className="table" style={{ maxWidth: 640 }}>
+                        <tbody>
+                            <tr><td>Saldo inicial</td><td>{formatMoney(preview.opening)}</td><td>Entradas</td><td>{formatMoney(preview.inflows)}</td></tr>
+                            <tr><td>Saldo final</td><td>{formatMoney(preview.closing)}</td><td>Salidas</td><td>{formatMoney(preview.outflows)}</td></tr>
+                            <tr><td>Movimientos</td><td>{preview.movementCount}{preview.account ? ` (${preview.newMovements} nuevos)` : ""}</td><td>Imputación</td><td>{preview.account ? `${preview.statusCounts.CONFIRMED} automáticos · ${preview.statusCounts.SUGGESTED} para revisar · ${preview.statusCounts.PENDING} sin imputar` : "se calcula al confirmar"}</td></tr>
+                        </tbody>
+                    </table>
+                    {preview.holderMatches === false && <p role="alert" className="text-sm">⚠️ El CUIT del titular del extracto no es el del cliente.</p>}
+                    {preview.warnings.map((w) => <p key={w} className="text-sm muted">{w}</p>)}
+                    {preview.errors.length > 0 && (
+                        <div role="alert">
+                            <p><strong>El extracto no cierra y no se puede cargar:</strong></p>
+                            <ul className="text-sm">{preview.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+                        </div>
+                    )}
+                    {preview.alreadyLoaded && <p role="status">Este archivo ya está cargado.</p>}
+                    {!preview.account && preview.errors.length === 0 && !preview.alreadyLoaded && (
+                        <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "flex-end" }}>
+                            <label>Nombre de la cuenta<br /><input value={label} maxLength={80} disabled={busy} onChange={(e) => setLabel(e.target.value)} style={{ width: 260 }} /></label>
+                            <label style={{ flex: "1 1 280px" }}>Cuenta del plan<br />
+                                <select value={chartCode} disabled={busy} onChange={(e) => setChartCode(e.target.value)} style={{ width: "100%" }}>
+                                    <option value="">Elegí una cuenta</option>
+                                    {props.accounts.map((a) => <option key={a.code} value={a.code}>{a.label}</option>)}
+                                </select>
+                            </label>
+                        </div>
+                    )}
+                    <div style={{ marginTop: "var(--spacing-md)", display: "flex", gap: "var(--spacing-sm)" }}>
+                        <button type="button" className="btn btn-primary" disabled={busy || !canConfirm} onClick={() => send("confirm")}>{busy ? "Cargando…" : "Confirmar y cargar"}</button>
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setPreview(null)}>Cancelar</button>
+                    </div>
+                </div>
+            )}
+            {msg && <p role={msg.kind === "error" ? "alert" : "status"} className="text-sm" style={msg.kind === "error" ? { color: "var(--danger, #dc2626)" } : undefined}>{msg.text}</p>}
+        </section>
+    );
+}
