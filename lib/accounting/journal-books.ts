@@ -18,7 +18,10 @@
  *  Haber percepciones e impuestos cobrados → «Retenciones y percepciones a
  *  depositar» (decisión del estudio, 29/11/2026; si el plan no la tiene, a
  *  partidas pendientes con aviso)
- *  El IVA débito debe coincidir con el de la liquidación.
+ *  Debe  IVA crédito fiscal TurIVA / Haber la ficha, en los comprobantes T con
+ *  el período incluido en el régimen (el turista no paga el IVA).
+ *  El IVA débito y el crédito TurIVA deben coincidir con los de la liquidación;
+ *  el asiento de IVA (VAT_POSITION) cancela ese crédito.
  */
 import type { Prisma } from "@prisma/client";
 import { roundMoney, sum, ZERO } from "../decimal";
@@ -66,6 +69,11 @@ export interface SaleRow {
     totalVat: Dec;
     /** Percepciones, impuestos internos y otros tributos cobrados. */
     collectedTaxes: Dec;
+    /**
+     * Crédito fiscal TurIVA (comprobantes T con el período incluido en el
+     * régimen): el IVA del comprobante, que el turista extranjero no paga.
+     */
+    turivaCredit: Dec;
     total: Dec;
 }
 
@@ -137,7 +145,7 @@ export function buildPurchasesBookEntry(input: { year: number; month: number; ro
         L.add(a.nationalPerceptions, r.nationalPerception.times(s), "Percepciones nacionales");
         L.add(a.internalTaxes, r.internalTaxes.times(s), "Impuestos internos");
         L.add(r.counterparty.contraAccountId, r.total.times(s).neg(), r.counterparty.label, r.counterparty.id);
-        if (!r.globalVat.isZero() && s === 1) globalByExpense.set(r.expenseAccountId, (globalByExpense.get(r.expenseAccountId) ?? ZERO).plus(r.globalVat));
+        if (!r.globalVat.isZero()) globalByExpense.set(r.expenseAccountId, (globalByExpense.get(r.expenseAccountId) ?? ZERO).plus(r.globalVat));
     }
     // Ajuste al crédito de la liquidación (prorrateo global del período).
     const diff = roundMoney(input.targetVatCredit.minus(L.sumFor(a.vatCredit)));
@@ -156,7 +164,7 @@ export function buildPurchasesBookEntry(input: { year: number; month: number; ro
     return entry;
 }
 
-export function buildSalesBookEntry(input: { year: number; month: number; rows: readonly SaleRow[]; accounts: BookAccounts; targetVatDebit: Dec }): DraftEntry | null {
+export function buildSalesBookEntry(input: { year: number; month: number; rows: readonly SaleRow[]; accounts: BookAccounts; targetVatDebit: Dec; targetTurivaCredit: Dec }): DraftEntry | null {
     const { accounts: a } = input;
     if (input.rows.length === 0) return null;
     const p = `${mm(input.month)}/${input.year}`;
@@ -168,9 +176,14 @@ export function buildSalesBookEntry(input: { year: number; month: number; rows: 
         L.add(a.salesExempt, r.exempt.plus(r.nonTaxed).times(s).neg(), "Ventas exentas / no gravadas");
         L.add(a.vatDebit, r.totalVat.times(s).neg(), "IVA débito fiscal");
         L.add(a.collectedTaxes ?? a.suspense, r.collectedTaxes.times(s).neg(), a.collectedTaxes ? "Percepciones e impuestos cobrados a depositar" : "Percepciones e impuestos cobrados (a revisar)");
+        // TurIVA: el IVA del comprobante es crédito fiscal (lo cancela el asiento de IVA) y no lo cobra el cliente.
+        L.add(a.vatCredit, r.turivaCredit.times(s), "Crédito fiscal TurIVA");
+        L.add(r.counterparty.contraAccountId, r.turivaCredit.times(s).neg(), r.counterparty.label, r.counterparty.id);
     }
     const debit = roundMoney(L.sumFor(a.vatDebit).neg());
     if (!debit.equals(roundMoney(input.targetVatDebit))) throw new BookConsistencyError(`El IVA débito de los comprobantes (${debit.toFixed(2)}) no coincide con el de la liquidación (${roundMoney(input.targetVatDebit).toFixed(2)}).`);
+    const turiva = roundMoney(L.sumFor(a.vatCredit));
+    if (!turiva.equals(roundMoney(input.targetTurivaCredit))) throw new BookConsistencyError(`El crédito TurIVA de los comprobantes (${turiva.toFixed(2)}) no coincide con el de la liquidación (${roundMoney(input.targetTurivaCredit).toFixed(2)}).`);
     const lines = L.toLines((g) => (g.counterpartyId !== null ? "0" : "1") + g.accountId + (g.counterpartyId ?? ""));
     const entry: DraftEntry = { kind: "SALES_BOOK", date: lastDayOfMonth(input.year, input.month), description: `Libro de ventas ${p}`, lines };
     assertBalanced(entry);

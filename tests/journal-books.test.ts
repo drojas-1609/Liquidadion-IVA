@@ -54,10 +54,19 @@ describe("buildPurchasesBookEntry", () => {
     });
 });
 
+describe("buildPurchasesBookEntry — prorrateo sólo en notas de crédito", () => {
+    it("reparte el ajuste aunque el IVA global esté sólo en notas de crédito", () => {
+        // NC con IVA global 100; liquidación con coeficiente 0,6 → −60,00 (la NC resta 100 en el asiento).
+        const e = buildPurchasesBookEntry({ year: 2026, month: 10, accounts: acc, describe: (a) => a, targetVatCredit: D("-60.00"), rows: [p({ sign: -1, taxedNet: D("1000"), totalVat: D("100"), globalVat: D("100"), total: D("1100") })] });
+        const vat = e!.lines.filter((l) => l.accountId === "vatc").reduce((t, l) => t.plus(l.debit).minus(l.credit), Z);
+        expect(vat.toFixed(2)).toBe("-60.00");
+    });
+});
+
 describe("buildSalesBookEntry", () => {
-    const s = (over: Partial<SaleRow>): SaleRow => ({ sign: 1, counterparty: { id: "c1", label: "Cliente", contraAccountId: "customers" }, taxedNet: Z, netWithoutVat: Z, nonTaxed: Z, exempt: Z, totalVat: Z, collectedTaxes: Z, total: Z, ...over });
+    const s = (over: Partial<SaleRow>): SaleRow => ({ sign: 1, counterparty: { id: "c1", label: "Cliente", contraAccountId: "customers" }, taxedNet: Z, netWithoutVat: Z, nonTaxed: Z, exempt: Z, totalVat: Z, collectedTaxes: Z, turivaCredit: Z, total: Z, ...over });
     it("deudores por ficha, ventas gravadas y exentas, IVA débito igual a la liquidación", () => {
-        const e = buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("210"), rows: [s({ taxedNet: D("1000"), totalVat: D("210"), total: D("1210") }), s({ exempt: D("300"), total: D("300"), counterparty: { id: null, label: "Consumidor final", contraAccountId: "customers" } })] });
+        const e = buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("210"), targetTurivaCredit: Z, rows: [s({ taxedNet: D("1000"), totalVat: D("210"), total: D("1210") }), s({ exempt: D("300"), total: D("300"), counterparty: { id: null, label: "Consumidor final", contraAccountId: "customers" } })] });
         expect(rows(e)).toEqual([
             ["customers", "c1", "1210.00", "0.00"],
             ["customers", null, "300.00", "0.00"],
@@ -68,13 +77,24 @@ describe("buildSalesBookEntry", () => {
     });
     it("percepciones cobradas a «Retenciones y percepciones a depositar» si existe; si no, a pendientes", () => {
         const row = s({ taxedNet: D("100"), totalVat: D("21"), collectedTaxes: D("3"), total: D("124") });
-        const withAcc = buildSalesBookEntry({ year: 2026, month: 10, accounts: { ...acc, collectedTaxes: "retdep" }, targetVatDebit: D("21"), rows: [row] });
+        const withAcc = buildSalesBookEntry({ year: 2026, month: 10, accounts: { ...acc, collectedTaxes: "retdep" }, targetVatDebit: D("21"), targetTurivaCredit: Z, rows: [row] });
         expect(withAcc!.lines.find((l) => l.accountId === "retdep")?.credit.toFixed(2)).toBe("3.00");
-        const without = buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("21"), rows: [row] });
+        const without = buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("21"), targetTurivaCredit: Z, rows: [row] });
         expect(without!.lines.find((l) => l.accountId === "susp")?.credit.toFixed(2)).toBe("3.00");
     });
+    it("TurIVA: el IVA del comprobante T es crédito fiscal y no lo paga el cliente; debe coincidir con la liquidación", () => {
+        const row = s({ taxedNet: D("1000"), totalVat: D("210"), turivaCredit: D("210"), total: D("1210") });
+        const e = buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("210"), targetTurivaCredit: D("210"), rows: [row] });
+        expect(rows(e)).toEqual([
+            ["customers", "c1", "1000.00", "0.00"],
+            ["stax", null, "0.00", "1000.00"],
+            ["vatc", null, "210.00", "0.00"],
+            ["vatd", null, "0.00", "210.00"],
+        ]);
+        expect(() => buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("210"), targetTurivaCredit: Z, rows: [row] })).toThrow(BookConsistencyError);
+    });
     it("si el IVA débito no coincide con la liquidación, no se arma", () => {
-        expect(() => buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("1"), rows: [s({ taxedNet: D("10"), totalVat: D("2.10"), total: D("12.10") })] })).toThrow(BookConsistencyError);
+        expect(() => buildSalesBookEntry({ year: 2026, month: 10, accounts: acc, targetVatDebit: D("1"), targetTurivaCredit: Z, rows: [s({ taxedNet: D("10"), totalVat: D("2.10"), total: D("12.10") })] })).toThrow(BookConsistencyError);
     });
 });
 

@@ -8,6 +8,7 @@ import { ensureRoleAccount } from "../bank-statements/service";
 import { counterpartAccount } from "../bank-statements/match";
 import { resolveCandidate } from "../account-rules-defaults";
 import { ValidationError, NotFoundError } from "../auth/errors";
+import { CODES_T } from "../arca/voucher-matrix";
 import { resolvePurchaseAccount, type PurchaseAccountSource } from "./book-accounts";
 import { buildPurchasesBookEntry, buildSalesBookEntry, bookSourceKey, BookConsistencyError, type PurchaseRow, type SaleRow } from "./journal-books";
 import { saveJournalEntry, JournalAccountError } from "./journal-service";
@@ -99,7 +100,8 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
                 return buildPurchasesBookEntry({
                     year: period.year, month: period.month, rows,
                     accounts: { vatCredit: roleId("VAT_CREDIT"), vatDebit: roleId("VAT_DEBIT"), vatPerceptions: roleId("VAT_PERCEPTIONS"), iibbPerceptions: roleId("IIBB_PERCEPTIONS"), nationalPerceptions: roleId("NATIONAL_PERCEPTIONS"), internalTaxes: roleId("INTERNAL_TAXES_COST"), salesTaxed: roleId("SALES_TAXED"), salesExempt: roleId("SALES_EXEMPT"), suspense: suspenseId },
-                    targetVatCredit: D(liq.iva.creditPurchases).plus(D(liq.iva.creditTurIva ?? 0)),
+                    // Sólo el crédito por compras: el TurIVA sale de las ventas T y va en el libro de ventas.
+                    targetVatCredit: D(liq.iva.creditPurchases),
                     describe: (id) => byId.get(id)?.name ?? "",
                 });
             } catch (e) {
@@ -110,16 +112,18 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
         return finish(draft, { sources, withoutFicha, invoices: rows.length });
     }
 
+    const turivaIncluded = liqInput.vatSettings?.turivaIncluded === true;
     const rows: SaleRow[] = invoices.map((inv) => {
         const counterparty = counterpartyOf(inv.counterpartyDocType, inv.counterpartyDocNumber, inv.counterpartyName);
         if (!isModeled(inv) || inv.voucherCode === null) {
             const net = z(inv.netAmount), vat = z(inv.vatAmount), total = z(inv.totalAmount);
-            return { sign: 1, counterparty, taxedNet: net, netWithoutVat: ZERO, nonTaxed: ZERO, exempt: ZERO, totalVat: vat, collectedTaxes: total.minus(net).minus(vat), total };
+            return { sign: 1, counterparty, taxedNet: net, netWithoutVat: ZERO, nonTaxed: ZERO, exempt: ZERO, totalVat: vat, collectedTaxes: total.minus(net).minus(vat), turivaCredit: ZERO, total };
         }
         return {
             sign: voucherSign(inv.voucherCode), counterparty,
             taxedNet: z(inv.taxedNetAmount), netWithoutVat: z(inv.netWithoutVatBreakdownAmount), nonTaxed: z(inv.nonTaxedAmount), exempt: z(inv.exemptAmount), totalVat: z(inv.totalVatAmount),
             collectedTaxes: sum([inv.vatPerceptionAmount, inv.nationalPerceptionAmount, inv.iibbPerceptionAmount, inv.municipalPerceptionAmount, inv.internalTaxesAmount, inv.otherTaxesAmount].map(z)),
+            turivaCredit: turivaIncluded && (CODES_T as readonly number[]).includes(inv.voucherCode) ? z(inv.totalVatAmount) : ZERO,
             total: z(inv.voucherTotalAmount),
         };
     });
@@ -132,6 +136,7 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
             year: period.year, month: period.month, rows,
             accounts: { vatCredit: roleId("VAT_CREDIT"), vatDebit: roleId("VAT_DEBIT"), vatPerceptions: roleId("VAT_PERCEPTIONS"), iibbPerceptions: roleId("IIBB_PERCEPTIONS"), nationalPerceptions: roleId("NATIONAL_PERCEPTIONS"), internalTaxes: roleId("INTERNAL_TAXES_COST"), salesTaxed: roleId("SALES_TAXED"), salesExempt: roleId("SALES_EXEMPT"), suspense: suspenseId, collectedTaxes: collected?.id },
             targetVatDebit: D(liq.iva.debit),
+            targetTurivaCredit: D(liq.iva.creditTurIva ?? 0),
         });
     } catch (e) {
         if (e instanceof BookConsistencyError) throw new ValidationError(e.message, "period");
