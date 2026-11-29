@@ -5,6 +5,7 @@ import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { confirmStatement, MAX_STATEMENT_BYTES, previewStatement, readStatement } from "@/lib/bank-statements/service";
+import { backupAfterImport } from "@/lib/drive/backup-service";
 
 type Ctx = { params: Promise<{ id: string }> };
 export const maxDuration = 26;
@@ -13,7 +14,9 @@ export const maxDuration = 26;
 // Extracto de banco o billetera (Pagos y conciliación). «preview» no escribe;
 // «confirm» vuelve a leer el archivo, crea la cuenta si es el primer extracto,
 // omite movimientos ya cargados e imputa los nuevos. Volver a confirmar el
-// mismo archivo devuelve el resultado anterior (sha256).
+// mismo archivo devuelve el resultado anterior (sha256). El PDF confirmado se
+// respalda en Drive (categoría BANCOS: <cliente>/BANCOS/<cuenta>/<año>); si el
+// respaldo falla no hace fallar la carga (queda para reintentar).
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
@@ -65,5 +68,15 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
     const read = await readStatement(bytes);
     const result = await prisma.$transaction((tx) => confirmStatement(tx, scope, read, { newAccount }), { timeout: 25_000, maxWait: 5_000 });
+    if (!result.replayed && read.parsed.dateTo) {
+        const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
+        const [year, month] = read.parsed.dateTo.split("-");
+        const from = (read.parsed.dateFrom ?? read.parsed.dateTo).slice(0, 7);
+        const period = from === `${year}-${month}` ? `${year}-${month}` : `${from} A ${year}-${month}`;
+        await backupAfterImport(prisma, {
+            organizationId, clientId: id, periodId: null, year: Number(year), bank: fa?.label ?? read.parsed.institution,
+            category: "BANCOS", source: "bank-statement", description: `EXTRACTO ${period}`, originalName: "extracto.pdf", bytes, profileId,
+        });
+    }
     return NextResponse.json(result);
 });
