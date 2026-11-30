@@ -48,6 +48,15 @@ describe("buildCardEntry", () => {
         ]);
     });
 
+    it("el ajuste va a la imputación de la primera cuota aunque la última esté imputada a otra cuenta", () => {
+        const last = build([m({ kind: "INSTALLMENT", ars: D("100.04"), installment: { n: 6, of: 6 }, plan: { first: false, residual: D("-0.04"), residualImputation: { accountId: "proveedores", counterpartyId: "cp1" } }, imputation: { accountId: "otra", counterpartyId: null } })]);
+        expect(lines(last)).toEqual([
+            ["proveedores", "cp1", "0.04", "0.00"],
+            ["inst", null, "100.00", "0.00"],
+            ["card", null, "0.00", "100.04"],
+        ]);
+    });
+
     it("sin imputar va a partidas pendientes y lo dice la descripción", () => {
         const e = build([m({ ars: D("50"), imputation: null })]);
         expect(lines(e)).toEqual([["susp", null, "50.00", "0.00"], ["card", null, "0.00", "50.00"]]);

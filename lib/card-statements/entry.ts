@@ -37,7 +37,7 @@ export interface CardEntryMovement {
      * `residual` (sólo en la última cuota) = total reconocido al inicio − suma de
      * las cuotas del plan, en pesos.
      */
-    plan?: { first: boolean; residual: Dec | null };
+    plan?: { first: boolean; residual: Dec | null; residualImputation?: { accountId: string; counterpartyId: string | null } | null };
     /** null = pendiente de imputar. */
     imputation: { accountId: string; counterpartyId: string | null } | null;
 }
@@ -84,9 +84,11 @@ export function buildCardEntry(input: { year: number; month: number; label: stri
                 add(a.installments, null, pesos);
             }
             if (m.plan?.residual && !m.plan.residual.isZero()) {
-                // Lo reconocido al inicio difiere de lo cobrado en cuotas: se ajusta la imputación.
+                // Lo reconocido al inicio difiere de lo cobrado en cuotas: se ajusta la imputación de la PRIMERA cuota
+                // (donde se reconoció el total); sin dato, la de esta cuota.
+                const target = m.plan.residualImputation === undefined ? imp : (m.plan.residualImputation ?? { accountId: a.suspense, counterpartyId: null });
                 add(a.installments, null, m.plan.residual);
-                add(imp.accountId, imp.counterpartyId, m.plan.residual.neg());
+                add(target.accountId, target.counterpartyId, m.plan.residual.neg());
             }
         } else {
             add(imp.accountId, imp.counterpartyId, pesos);

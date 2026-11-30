@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { confirmCardStatement, generateCardMonthEntry } from "@/lib/card-statements/service";
+import { confirmCardStatement, generateCardMonthEntry, installmentKeys } from "@/lib/card-statements/service";
 import { confirmStatement, generateMonthEntry } from "@/lib/bank-statements/service";
 import type { ParsedCardStatement, CardItem } from "@/lib/card-statements/parse";
 import type { ParsedStatement } from "@/lib/bank-statements/parse";
@@ -133,6 +133,23 @@ describe.skipIf(!raw)("Tarjetas de crédito en PostgreSQL", () => {
         const all = await db.journalLine.findMany({ where: { organizationId: ORG_A, account: { code: "2.01.01.03" }, entry: { clientId: CLIENT_A } }, select: { debit: true, credit: true } });
         expect(all.reduce((s, l) => s.plus(l.debit).minus(l.credit), Z).toFixed(2)).toBe("-100.00"); // sólo queda la cuota de noviembre
         expect(e.number).toBeGreaterThan(0);
+    });
+
+    it("un resumen anterior cargado después avisa qué asientos regenerar; compras iguales en un resumen son planes distintos", async () => {
+        const SEP = card("2026-09-29", ["0.00", "0.00"], ["0.00", "0.00"], [
+            item("2026-08-11", "FERRETERIA SINTETICA SRL", "100.00", { ...FERRE, installment: { n: 2, of: 6 } }),
+            item("2026-09-01", "KIOSCO SINTETICO", "50.00", { installment: { n: 1, of: 3 }, kind: "INSTALLMENT" }),
+            item("2026-09-01", "KIOSCO SINTETICO", "50.00", { installment: { n: 1, of: 3 }, kind: "INSTALLMENT" }),
+        ], null);
+        expect(new Set(installmentKeys(SEP.items)).size).toBe(3);
+        const r = await db.$transaction((tx) => confirmCardStatement(tx, scopeA, { sha: "5".repeat(64), parsed: SEP }, {}));
+        expect(r.staleMonths).toEqual(["2026-10", "2026-11"]);
+        // Al regenerar octubre, la cuota 3 ya no es la primera: va contra cuotas a vencer.
+        const fa = await db.financialAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, kind: "CARD" }, select: { id: true } });
+        const oct = await db.$transaction((tx) => generateCardMonthEntry(tx, scopeA, fa.id, 2026, 10));
+        expect(net(await linesOf(oct.id), "2.01.01.04")).toBe("100.00");
+        const sep = await db.$transaction((tx) => generateCardMonthEntry(tx, scopeA, fa.id, 2026, 9));
+        expect(net(await linesOf(sep.id), "2.01.01.04")).toBe("-600.00"); // ferretería 4×100 + kioscos 2×(2×50)
     });
 
     it("otra organización no genera el asiento de la tarjeta", async () => {

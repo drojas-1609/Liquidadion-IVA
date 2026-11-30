@@ -37,10 +37,30 @@ export async function readCardStatement(bytes: Uint8Array): Promise<{ sha: strin
     return { sha: sha256(bytes), parsed: parseCardStatement(rows) };
 }
 
-/** Clave del plan de cuotas: la misma compra en resúmenes sucesivos (comprobante, fecha de origen, N y comercio). */
-export function installmentKeyOf(item: Pick<CardItem, "coupon" | "date" | "installment" | "description">): string | null {
+/**
+ * Clave del plan de cuotas: la misma compra en resúmenes sucesivos. Con
+ * comprobante: comprobante + fecha de origen + N (la descripción puede variar
+ * entre meses). Sin comprobante: fecha + N + comercio + importe de la cuota.
+ * Dos compras iguales en el mismo resumen se distinguen por su orden (#2, #3…).
+ */
+export function installmentKeyOf(item: Pick<CardItem, "coupon" | "date" | "installment" | "description" | "ars" | "usd">, occurrence = 1): string | null {
     if (!item.installment) return null;
-    return `${item.coupon ?? ""}|${item.date}|${item.installment.of}|${normalizeText(item.description).slice(0, 80)}`.slice(0, 160);
+    const base = item.coupon
+        ? `C|${item.coupon}|${item.date}|${item.installment.of}`
+        : `D|${item.date}|${item.installment.of}|${normalizeText(item.description).slice(0, 80)}|${item.ars.toFixed(2)}|${item.usd.toFixed(2)}`;
+    return `${base}${occurrence > 1 ? `#${occurrence}` : ""}`.slice(0, 160);
+}
+
+/** Claves de los planes de un resumen, distinguiendo compras repetidas dentro del mismo resumen. */
+export function installmentKeys(items: readonly CardItem[]): (string | null)[] {
+    const seen = new Map<string, number>();
+    return items.map((i) => {
+        const base = installmentKeyOf(i);
+        if (!base) return null;
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        return installmentKeyOf(i, n);
+    });
 }
 
 /** Huella de cada ítem: el mismo resumen vuelto a descargar (otro archivo) no duplica. */
@@ -103,9 +123,8 @@ export async function confirmCardStatement(tx: Tx, scope: BankScope, read: { sha
         const t = input.exchangeRate.trim().replace(/\./g, "").replace(",", ".");
         if (!/^\d{1,7}(\.\d{1,4})?$/.test(t) || D(t).lte(0)) throw new ValidationError("El tipo de cambio debe ser un número mayor que cero (hasta 4 decimales).", "exchangeRate");
         rate = D(t);
-    } else if (hasUsd) {
-        rate = parsed.exchangeRate;
     }
+    // Decisión del estudio: el tipo de cambio lo confirma el usuario (el del resumen sólo prellena la pantalla).
     if (hasUsd && !rate) throw new ValidationError("El resumen tiene consumos en dólares: indicá el tipo de cambio.", "exchangeRate");
 
     const already = await tx.bankStatement.findFirst({ where: { organizationId: scope.organizationId, clientId: scope.clientId, sha256: sha }, select: { id: true, financialAccountId: true } });
@@ -141,6 +160,7 @@ export async function confirmCardStatement(tx: Tx, scope: BankScope, read: { sha
         select: { id: true },
     });
     let running = parsed.previous.ars.plus(parsed.payments.ars);
+    const keys = installmentKeys(parsed.items);
     const rows = parsed.items.flatMap((item, i) => {
         running = running.plus(item.ars);
         if (existing.has(fps[i]) || (item.ars.isZero() && item.usd.isZero())) return [];
@@ -150,13 +170,21 @@ export async function confirmCardStatement(tx: Tx, scope: BankScope, read: { sha
             date: at(close), originDate: at(item.date), seq: item.seq, description: item.description.slice(0, 500), reference: item.coupon?.slice(0, 40) ?? null,
             // Como en los extractos: una salida (consumo) es negativa.
             amount: item.ars.neg(), usdAmount: item.usd.isZero() ? null : item.usd.neg(), balance: running.neg(), fingerprint: fps[i],
-            itemKind: item.kind, installmentNo: item.installment?.n ?? null, installmentOf: item.installment?.of ?? null, installmentKey: installmentKeyOf(item),
+            itemKind: item.kind, installmentNo: item.installment?.n ?? null, installmentOf: item.installment?.of ?? null, installmentKey: keys[i],
             status: r.status, target: r.target, counterpartyId: r.counterpartyId, accountCode: r.accountCode, matchSource: r.matchSource, ruleId: r.ruleId,
         }];
     });
     for (let i = 0; i < rows.length; i += BATCH) await tx.bankMovement.createMany({ data: rows.slice(i, i + BATCH) });
+    // Planes de cuotas que ya tenían cuotas cargadas de otros meses: los asientos ya generados de esos meses
+    // pueden cambiar (otra cuota pasa a ser la primera o se completa el plan) y hay que regenerarlos.
+    const newKeys = [...new Set(rows.map((r) => r.installmentKey).filter((k): k is string => !!k))];
+    const others = newKeys.length > 0 ? await tx.bankMovement.findMany({ where: { financialAccountId: account.id, installmentKey: { in: newKeys }, statementId: { not: statement.id } }, select: { date: true } }) : [];
+    const ymOf = (d: Date) => d.toISOString().slice(0, 7);
+    const otherMonths = [...new Set(others.map((o) => ymOf(o.date)))];
+    const withEntry = otherMonths.length > 0 ? await tx.journalEntry.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, sourceKey: { in: otherMonths.map((ym) => cardEntrySourceKey(account.id, Number(ym.slice(0, 4)), Number(ym.slice(5, 7)))) } }, select: { sourceKey: true } }) : [];
+    const staleMonths = withEntry.map((e) => (e.sourceKey as string).slice(-7)).sort();
     await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "bank.statement_import", targetType: "Client", targetId: scope.clientId, metadata: { format: parsed.format, dateFrom: close, dateTo: close, movements: parsed.items.length, inserted: rows.length } });
-    return { statementId: statement.id, financialAccountId: account.id, inserted: rows.length, skipped: parsed.items.length - rows.length, replayed: false };
+    return { statementId: statement.id, financialAccountId: account.id, inserted: rows.length, skipped: parsed.items.length - rows.length, replayed: false, staleMonths };
 }
 
 /**
@@ -174,8 +202,8 @@ export async function generateCardMonthEntry(tx: Tx, scope: BankScope, financial
     if (movs.length === 0) throw new ValidationError("No hay resúmenes cargados con cierre en ese mes.", "month");
 
     // Todas las cuotas cargadas de los planes del mes (de cualquier resumen) para ubicar la primera y la última.
-    const keys = [...new Set(movs.map((m) => m.installmentKey).filter((k): k is string => !!k))];
-    const planRows = keys.length > 0 ? await tx.bankMovement.findMany({ where: { financialAccountId: fa.id, installmentKey: { in: keys } }, select }) : [];
+    const keys = [...new Set(movs.filter((m) => m.itemKind === "INSTALLMENT").map((m) => m.installmentKey).filter((k): k is string => !!k))];
+    const planRows = keys.length > 0 ? await tx.bankMovement.findMany({ where: { financialAccountId: fa.id, installmentKey: { in: keys }, itemKind: "INSTALLMENT" }, select }) : [];
     const plans = new Map<string, typeof planRows>();
     for (const p of planRows) plans.set(p.installmentKey!, [...(plans.get(p.installmentKey!) ?? []), p]);
 
@@ -187,6 +215,10 @@ export async function generateCardMonthEntry(tx: Tx, scope: BankScope, financial
     if (!card || !card.active || !card.imputable) throw new ValidationError(`La cuenta del plan ${fa.chartAccountCode} de «${fa.label}» no existe o no es imputable.`, "chartAccountCode");
     const names = new Map((await tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { in: [...new Set(movs.map((m) => m.counterpartyId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
 
+    const imputationOf = (m: (typeof movs)[number]) => {
+        const acc = m.accountCode ? byCode.get(m.accountCode) : undefined;
+        return m.status !== "PENDING" && m.target !== "OWN_TRANSFER" && acc && acc.active && acc.imputable ? { accountId: acc.id, counterpartyId: m.counterpartyId } : null;
+    };
     const toEntry = (m: (typeof movs)[number]) => ({ ars: m.amount.neg(), usd: m.usdAmount ? m.usdAmount.neg() : ZERO, exchangeRate: m.statement.exchangeRate });
     let draft;
     try {
@@ -194,23 +226,24 @@ export async function generateCardMonthEntry(tx: Tx, scope: BankScope, financial
             year, month, label: fa.label,
             accounts: { card: card.id, installments: installmentsId, suspense: suspenseId },
             movements: movs.map((m) => {
-                const acc = m.accountCode ? byCode.get(m.accountCode) : undefined;
-                const imputation = m.status !== "PENDING" && m.target !== "OWN_TRANSFER" && acc && acc.active && acc.imputable ? { accountId: acc.id, counterpartyId: m.counterpartyId } : null;
+                const imputation = imputationOf(m);
                 const installment = m.installmentNo && m.installmentOf ? { n: m.installmentNo, of: m.installmentOf } : null;
-                let planInfo: { first: boolean; residual: Prisma.Decimal | null } | undefined;
-                if (installment && m.installmentKey) {
+                let planInfo: { first: boolean; residual: Prisma.Decimal | null; residualImputation?: { accountId: string; counterpartyId: string | null } | null } | undefined;
+                if (installment && m.installmentKey && m.itemKind === "INSTALLMENT") {
                     const all = (plans.get(m.installmentKey) ?? []).sort((a, b) => (a.installmentNo ?? 0) - (b.installmentNo ?? 0));
                     const firstRow = all[0];
                     const first = firstRow?.id === m.id;
                     let residual: Prisma.Decimal | null = null;
                     if (installment.n === installment.of && firstRow) {
-                        // Reconocido al inicio: (N − k₀ + 1) × cuota k₀; cobrado: suma de las cuotas cargadas.
+                        // Reconocido al inicio: (N − k₀ + 1) × cuota k₀ (al TC de ese resumen); cobrado: suma de las cuotas
+                        // cargadas (cada una a su TC). En planes en dólares el residual incluye la diferencia de cambio.
                         const recognized = pesosOf(toEntry(firstRow)).times(installment.of - (firstRow.installmentNo ?? 1) + 1);
                         const charged = all.reduce((s, r) => s.plus(pesosOf(toEntry(r))), ZERO);
-                        const complete = all.length === installment.of - (firstRow.installmentNo ?? 1) + 1;
+                        const distinct = new Set(all.map((r) => r.installmentNo)).size === all.length;
+                        const complete = distinct && all.length === installment.of - (firstRow.installmentNo ?? 1) + 1;
                         residual = complete ? recognized.minus(charged) : null;
                     }
-                    planInfo = { first, residual };
+                    planInfo = { first, residual, residualImputation: firstRow && firstRow.id !== m.id ? imputationOf(firstRow) : undefined };
                 }
                 return { ...toEntry(m), kind: (m.itemKind ?? "PURCHASE") as CardItem["kind"], installment, plan: planInfo, imputation };
             }),
