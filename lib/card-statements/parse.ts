@@ -272,7 +272,7 @@ export function parseCardStatement(input: readonly PdfRow[]): ParsedCardStatemen
             continue;
         }
         if (amounts.length > 0 && (date || (spec.inheritDate && lastDate)) && label !== "") {
-            const itemDate = date ?? lastDate!;
+            const itemDate: string = date ?? (lastDate as string);
             lastDate = itemDate;
             let installment: CardItem["installment"] = null;
             let coupon: string | null = null;
