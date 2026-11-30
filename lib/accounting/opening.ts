@@ -69,7 +69,7 @@ export function parseOpeningSheet(rows: readonly (readonly unknown[])[]): { line
         const r = rows[i];
         const code = String(r[cCode] ?? "").trim();
         if (code === "") continue;
-        if (!/^\d+(\.\d+)*$/.test(code)) { issues.push({ row: i + 1, message: `Código de cuenta inválido «${code.slice(0, 30)}».` }); continue; }
+        if (!/^[0-9][0-9.\- ]{0,38}$/.test(code)) { issues.push({ row: i + 1, message: `Código de cuenta inválido «${code.slice(0, 30)}».` }); continue; }
         let debit: Dec | null, credit: Dec | null;
         if (cDebit >= 0 || cCredit >= 0) {
             debit = cDebit >= 0 ? parseAmount(r[cDebit]) : ZERO;

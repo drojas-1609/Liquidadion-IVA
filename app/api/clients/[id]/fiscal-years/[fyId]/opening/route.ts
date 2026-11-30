@@ -39,7 +39,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const lines: OpeningLineInput[] = b.lines.map((raw: unknown, i: number) => {
         const r = (raw ?? {}) as Record<string, unknown>;
         const debit = parseAmount(r.debit), credit = parseAmount(r.credit);
-        if (typeof r.accountCode !== "string" || !/^\d+(\.\d+)*$/.test(r.accountCode) || debit === null || credit === null || debit.isNegative() || credit.isNegative()) throw new ValidationError(`Línea ${i + 1}: cuenta o importe inválido.`, "lines");
+        if (typeof r.accountCode !== "string" || !/^[0-9][0-9.\- ]{0,38}$/.test(r.accountCode) || debit === null || credit === null || debit.isNegative() || credit.isNegative()) throw new ValidationError(`Línea ${i + 1}: cuenta o importe inválido.`, "lines");
         let cuit: string | null = null;
         if (typeof r.cuit === "string" && r.cuit.trim() !== "") {
             const c = normalizeCuit(r.cuit);
@@ -56,7 +56,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
-    await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
+    const { organizationId } = await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
     const b = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!b || typeof b.file !== "string" || b.file.length > Math.ceil((MAX_FILE * 4) / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.file)) throw new ValidationError("Adjuntá la planilla (Excel o CSV, hasta 2 MB).", "file");
     const name = typeof b.name === "string" ? b.name.toLowerCase() : "";
@@ -72,5 +72,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         throw new ValidationError("No se pudo leer la planilla: usá Excel (.xlsx) o CSV.", "file");
     }
     const parsed = parseOpeningSheet(rows);
-    return NextResponse.json({ lines: out(parsed.lines), issues: parsed.issues.slice(0, 50) });
+    // Plan importado de otro sistema: los códigos anteriores se muestran con el código de la app.
+    const plan = await prisma.chartAccount.findMany({ where: { organizationId, clientId: id }, select: { code: true, legacyCode: true } });
+    const codes = new Set(plan.map((a) => a.code));
+    const legacy = new Map(plan.filter((a) => a.legacyCode).map((a) => [a.legacyCode!, a.code]));
+    const lines = parsed.lines.map((l) => (codes.has(l.accountCode) || !legacy.has(l.accountCode) ? l : { ...l, accountCode: legacy.get(l.accountCode)! }));
+    return NextResponse.json({ lines: out(lines), issues: parsed.issues.slice(0, 50) });
 });

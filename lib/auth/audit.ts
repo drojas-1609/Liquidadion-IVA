@@ -102,6 +102,7 @@ export const AUDIT_ACTIONS = [
   "period.iibb_cost_adjustment",
   "invoice.iibb_cost_split",
   "chart.model_apply",
+  "chart.import",
   "client.accounting_profile",
   "journal.entry_generate",
   "journal.tax_payment",
@@ -216,6 +217,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // Reparto manual del costo de una compra entre actividades: cantidad de partes; nunca importes.
   "invoice.iibb_cost_split": ["periodId", "count"],
   "chart.model_apply": ["model", "accounts"],
+  "chart.import": ["mode", "created", "updated", "removed"],
   "client.accounting_profile": ["mipymeCategory", "chartModel", "accountsCreated"],
   "journal.entry_generate": ["kind", "number", "replaced"],
   "journal.tax_payment": ["tax", "number", "idcbPercent"],

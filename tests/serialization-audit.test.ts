@@ -48,6 +48,7 @@ const EXPECTED = {
   "app/api/clients/[id]/card-statements/[statementId]/fx/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/conciliacion-report/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/accounts/export/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/import/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/journal/export/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/opening/route.ts": { models: [], serializer: null },
   // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.

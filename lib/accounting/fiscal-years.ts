@@ -61,9 +61,13 @@ export async function loadOpeningLines(db: Db, scope: Omit<FyScope, "profileId">
  * Graba (o reemplaza, conservando el número) la apertura de un libro. Crea las
  * fichas que falten para los saldos detallados por CUIT.
  */
-export async function saveOpening(tx: Tx, scope: FyScope, fiscalYearId: string, ledger: Ledger, lines: readonly OpeningLineInput[]) {
+export async function saveOpening(tx: Tx, scope: FyScope, fiscalYearId: string, ledger: Ledger, rawLines: readonly OpeningLineInput[]) {
     const fy = await findYear(tx, scope, fiscalYearId);
-    const plan = await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, code: true, name: true, imputable: true, active: true, role: true } });
+    const plan = await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, code: true, name: true, imputable: true, active: true, role: true, legacyCode: true } });
+    // Planes importados: se aceptan los códigos del sistema anterior y se traducen al código de la app.
+    const codes = new Set(plan.map((a) => a.code));
+    const legacy = new Map(plan.filter((a) => a.legacyCode).map((a) => [a.legacyCode!, a.code]));
+    const lines = rawLines.map((l) => (codes.has(l.accountCode) || !legacy.has(l.accountCode) ? l : { ...l, accountCode: legacy.get(l.accountCode)! }));
     const issues = validateOpening(lines, plan);
     if (issues.length > 0) throw new ValidationError(issues.slice(0, 5).map((i) => (i.row ? `Línea ${i.row}: ${i.message}` : i.message)).join(" "), "lines");
     const byCode = new Map(plan.map((a) => [a.code, a]));

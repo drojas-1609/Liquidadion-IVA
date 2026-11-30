@@ -9,6 +9,7 @@ import { CHART_MODEL_LABEL, suggestedChartModel, type ChartModel } from "@/lib/a
 import { idcbComputablePercent, type MipymeCategory } from "@/lib/accounting/profile";
 import { AccountingProfileForm } from "./accounting-profile-form";
 import { ChartEditor } from "./chart-editor";
+import { ChartImport } from "./chart-import";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
             select: {
                 id: true, name: true, chartModel: true, mipymeCategory: true, mipymeManufacturing: true, mipymeValidUntil: true,
                 activities: { select: { nomenclator: true, code: true }, orderBy: { createdAt: "asc" } },
-                chartAccounts: { select: { id: true, code: true, name: true, imputable: true, active: true, role: true }, orderBy: { code: "asc" } },
+                chartAccounts: { select: { id: true, code: true, name: true, imputable: true, active: true, role: true, legacyCode: true }, orderBy: { code: "asc" } },
             },
         });
         if (!client) throw new NotFoundError();
@@ -63,6 +64,7 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                 suggested={suggested}
                 initial={{ mipymeCategory: client.mipymeCategory ?? "", mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: until ?? "" }}
             />
+            {canEdit && <ChartImport clientId={id} hasAccounts={client.chartAccounts.length > 0} />}
             {client.chartAccounts.length > 0 && <ChartEditor clientId={id} canEdit={canEdit} accounts={accounts} />}
         </div>
     );
