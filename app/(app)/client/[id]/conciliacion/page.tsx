@@ -32,7 +32,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                 orderBy: { label: "asc" },
             }),
             prisma.bankMovement.groupBy({ by: ["financialAccountId", "date", "status"], where: { organizationId, clientId: id }, _count: { _all: true }, _sum: { amount: true } }),
-            prisma.journalEntry.findMany({ where: { organizationId, clientId: id, sourceKey: { startsWith: "BANK:" } }, select: { number: true, sourceKey: true, updatedAt: true } }),
+            prisma.journalEntry.findMany({ where: { organizationId, clientId: id, OR: [{ sourceKey: { startsWith: "BANK:" } }, { sourceKey: { startsWith: "CARD:" } }] }, select: { number: true, sourceKey: true, updatedAt: true } }),
         ]);
         return { clientName: client.name, accounts, financial, groups, entries, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
@@ -56,13 +56,14 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
     const entryBy = new Map(entries.map((e) => [e.sourceKey as string, e]));
     const names = new Map(accounts.map((a) => [a.code, a.name]));
     const defaultFor = (kind: "BANK" | "WALLET") => accounts.find((a) => a.role === (kind === "WALLET" ? "WALLET" : "BANK"))?.code ?? "";
+    const cardDefault = accounts.find((a) => a.name === "Tarjeta de crédito a pagar")?.code ?? "";
 
     return (
         <div className="container">
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <h1>Pagos y conciliación</h1>
                 <p className="muted">
-                    {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago).
+                    {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago) y los resúmenes de tarjetas de crédito (Santander, Galicia y Banco Nación).
                     La app controla que los saldos cierren, imputa cada movimiento a la ficha o a la cuenta que corresponde y arma el asiento del mes.
                     Lo que no reconoce queda para revisar; con «Recordar» la próxima vez se imputa solo.
                 </p>
@@ -71,7 +72,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
             {canEdit && (
                 accounts.length === 0
                     ? <p className="muted">El cliente no tiene plan de cuentas. Aplicá un plan modelo en Contabilidad → Plan de cuentas.</p>
-                    : <UploadStatement clientId={id} accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))} defaults={{ BANK: defaultFor("BANK"), WALLET: defaultFor("WALLET") }} />
+                    : <UploadStatement clientId={id} accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))} defaults={{ BANK: defaultFor("BANK"), WALLET: defaultFor("WALLET"), CARD: cardDefault }} />
             )}
 
             {financial.length === 0 ? (
@@ -82,21 +83,23 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                     <section key={fa.id} className="card" style={{ marginTop: "var(--spacing-lg)" }}>
                         <h2 style={{ marginTop: 0 }}>{fa.label}</h2>
                         <p className="muted text-sm">
-                            {fa.kind === "WALLET" ? "Billetera" : "Banco"} · terminada en {fa.accountRef.slice(-4)} · cuenta del plan {fa.chartAccountCode} {names.get(fa.chartAccountCode) ?? "(no está en el plan o no es imputable)"}
-                            {fa.statements[0] && <> · último extracto {fmtDate(fa.statements[0].dateFrom)} al {fmtDate(fa.statements[0].dateTo)}, saldo {formatMoney(fa.statements[0].closing.toString())}</>}
+                            {fa.kind === "WALLET" ? "Billetera" : fa.kind === "CARD" ? "Tarjeta de crédito" : "Banco"} · terminada en {fa.accountRef.slice(-4)} · cuenta del plan {fa.chartAccountCode} {names.get(fa.chartAccountCode) ?? "(no está en el plan o no es imputable)"}
+                            {fa.statements[0] && (fa.kind === "CARD"
+                                ? <> · último resumen con cierre {fmtDate(fa.statements[0].dateTo)}, total a pagar {formatMoney(fa.statements[0].closing.toString())}</>
+                                : <> · último extracto {fmtDate(fa.statements[0].dateFrom)} al {fmtDate(fa.statements[0].dateTo)}, saldo {formatMoney(fa.statements[0].closing.toString())}</>)}
                         </p>
                         <table className="table">
-                            <thead><tr><th>Mes</th><th>Movimientos</th><th>Para revisar</th><th>Neto del mes</th><th>Asiento</th><th></th></tr></thead>
+                            <thead><tr><th>Mes</th><th>Movimientos</th><th>Para revisar</th><th>{fa.kind === "CARD" ? "Consumos del mes (pesos)" : "Neto del mes"}</th><th>Asiento</th><th></th></tr></thead>
                             <tbody>
                                 {ms.map((m) => {
                                     const [y, mo] = m.ym.split("-").map(Number);
-                                    const entry = entryBy.get(`BANK:${fa.id}:${m.ym}`);
+                                    const entry = entryBy.get(`${fa.kind === "CARD" ? "CARD" : "BANK"}:${fa.id}:${m.ym}`);
                                     return (
                                         <tr key={m.ym}>
                                             <td><Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{String(mo).padStart(2, "0")}/{y}</Link></td>
                                             <td>{m.total}</td>
                                             <td>{m.pending + m.suggested === 0 ? "—" : <Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{m.pending > 0 ? `${m.pending} sin imputar` : ""}{m.pending > 0 && m.suggested > 0 ? " · " : ""}{m.suggested > 0 ? `${m.suggested} sugeridos` : ""}</Link>}</td>
-                                            <td>{formatMoney(m.net.toString())}</td>
+                                            <td>{formatMoney((fa.kind === "CARD" ? m.net.neg() : m.net).toString())}</td>
                                             <td>{entry ? `N° ${entry.number}` : <span className="muted">sin generar</span>}</td>
                                             <td>{canEdit && <EntryButton clientId={id} financialAccountId={fa.id} year={y} month={mo} regenerate={!!entry} />}</td>
                                         </tr>

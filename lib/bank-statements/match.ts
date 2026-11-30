@@ -115,6 +115,8 @@ export const DEFAULT_ACCOUNT_RULES: readonly DefaultRule[] = [
     { re: /\bLEY ?25 ?413\b|\bIMP(UESTO)? (S )?DEB(ITOS)? Y CRED/, direction: "ANY", role: "IDCB_EXPENSE", status: "CONFIRMED" },
     { re: /\bPERCEP(CION)? IVA\b|\bIVA RG 4240\b|\bIVA RG 2408\b/, direction: "OUT", role: "VAT_PERCEPTIONS", status: "CONFIRMED" },
     { re: /\bPERC(EPCION)? ING(RESOS)? BRUTOS\b|\bIIBB SERV DIGITALES\b/, direction: "OUT", role: "IIBB_PERCEPTIONS", status: "SUGGESTED" },
+    // Resúmenes de tarjeta: «IIBB PERCEP-BSAS 2,00%».
+    { re: /\bIIBB PERCEP/, direction: "OUT", role: "IIBB_PERCEPTIONS", status: "CONFIRMED" },
     { re: /\bSIRCREB\b|\bRECAUDACION IIBB\b/, direction: "OUT", role: "IIBB_SIRCREB", status: "CONFIRMED" },
     { re: /\bRG 5617\b/, direction: "OUT", role: "NATIONAL_PERCEPTIONS", status: "CONFIRMED" },
     { re: /\bRETEN(CION)? I ?V ?A\b/, direction: "OUT", role: "VAT_RETENTIONS", status: "SUGGESTED" },

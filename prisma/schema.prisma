@@ -1646,9 +1646,9 @@ model FinancialAccount {
   id               String   @id @default(cuid())
   organizationId   String
   clientId         String
-  /// BANK | WALLET
+  /// BANK | WALLET | CARD
   kind             String   @db.VarChar(10)
-  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO
+  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA
   format           String   @db.VarChar(20)
   label            String   @db.VarChar(80)
   /// CBU/CVU o número de cuenta (sólo dígitos) para reconocer el extracto.
@@ -1688,6 +1688,11 @@ model BankStatement {
   movementCount      Int
   /// Movimientos nuevos (los ya cargados por un extracto superpuesto se omiten).
   newMovementCount   Int
+  /// Tarjetas: vencimiento, saldos en dólares y tipo de cambio cargado al confirmar.
+  dueDate            DateTime? @db.Date
+  usdOpening         Decimal?  @db.Decimal(15, 2)
+  usdClosing         Decimal?  @db.Decimal(15, 2)
+  exchangeRate       Decimal?  @db.Decimal(12, 4)
   createdAt          DateTime @default(now())
   createdById        String?  @db.Uuid
 
@@ -1726,6 +1731,14 @@ model BankMovement {
   /// RULE | CUIT | NAME | DEFAULT | MANUAL | OWN
   matchSource        String?  @db.VarChar(10)
   ruleId             String?
+  /// Tarjetas: importe en dólares (mismo signo que amount), fecha de origen del consumo,
+  /// cuota k/N con la clave de su plan y tipo PURCHASE | INSTALLMENT | TAX | CREDIT.
+  usdAmount          Decimal? @db.Decimal(15, 2)
+  originDate         DateTime? @db.Date
+  installmentNo      Int?
+  installmentOf      Int?
+  installmentKey     String?  @db.VarChar(160)
+  itemKind           String?  @db.VarChar(12)
   updatedAt          DateTime @updatedAt
   updatedById        String?  @db.Uuid
 
@@ -1741,6 +1754,7 @@ model BankMovement {
   @@index([counterpartyId])
   @@index([clientId, status])
   @@index([ruleId])
+  @@index([financialAccountId, installmentKey])
   @@index([organizationId])
 }
 
