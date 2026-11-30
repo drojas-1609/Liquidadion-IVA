@@ -59,6 +59,7 @@ export const AUDIT_ACTIONS = [
   "bank.account_save",
   "bank.statement_import",
   "bank.movement_assign",
+  "bank.movement_bulk_assign",
   "bank.entry_generate",
   // Cambio de período IVA de una compra (POST /api/invoices/[id]/period, módulo Comprobantes)
   "invoice.move_period",
@@ -282,6 +283,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "bank.account_save": ["format", "kind", "chartAccountCode", "created"],
   "bank.statement_import": ["format", "dateFrom", "dateTo", "movements", "inserted"],
   "bank.movement_assign": ["target", "accountCode", "remember", "rematched"],
+  "bank.movement_bulk_assign": ["action", "target", "count", "remember", "rematched"],
   "bank.entry_generate": ["year", "month", "number", "replaced", "movements", "pending", "idcbPercent"],
   // Sin importes, CUIT, documento ni nombre de la contraparte.
   "invoice.move_period": ["fromPeriodId", "toPeriodId", "voucherCode", "pointOfSale", "number", "source"],
