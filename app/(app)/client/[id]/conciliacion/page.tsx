@@ -66,6 +66,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
         <div className="container">
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <h1>Pagos y conciliación</h1>
+                <p><Link href={`/client/${id}/conciliacion/reporte`}>Reporte de conciliación (extractos vs. saldo contable)</Link></p>
                 <p className="muted">
                     {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago) y los resúmenes de tarjetas de crédito (Santander, Galicia y Banco Nación).
                     La app controla que los saldos cierren, imputa cada movimiento a la ficha o a la cuenta que corresponde y arma el asiento del mes.
