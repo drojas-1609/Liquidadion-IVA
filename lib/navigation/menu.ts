@@ -95,6 +95,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                 { label: "Libro diario", href: `${c}/journal` },
                 { label: "Plan de cuentas", href: `${c}/accounts` },
                 { label: "Reglas de cuentas", href: `${c}/accounts/reglas` },
+                { label: "Ejercicios contables", href: `${c}/accounts/ejercicios` },
                 { label: "Pagos y conciliación", href: `${c}/conciliacion` },
                 { label: "Estados contables", hint: `Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
             ],

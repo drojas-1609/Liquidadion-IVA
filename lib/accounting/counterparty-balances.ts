@@ -5,7 +5,8 @@ import { ZERO } from "../decimal";
 /**
  * Saldo por ficha (mayor auxiliar) de las cuentas contrapartida: Σ(Debe − Haber)
  * de las líneas del libro diario con ficha — libros de compras y ventas por
- * ficha (fase 2) y pagos y cobros conciliados (fase 1). Proveedores queda con
+ * ficha (fase 2), pagos y cobros conciliados (fase 1) y la apertura del ejercicio (sólo el libro
+ * histórico: el ajustado por inflación va aparte). Proveedores queda con
  * saldo acreedor (negativo) mientras se adeuda; Deudores, deudor (positivo).
  */
 export interface CounterpartyBalance {
@@ -24,7 +25,7 @@ type Db = Pick<PrismaClient, "journalLine" | "clientCounterparty" | "chartAccoun
 export async function counterpartyBalances(db: Db, scope: { organizationId: string; clientId: string }, opts: { until?: Date } = {}): Promise<CounterpartyBalance[]> {
     const groups = await db.journalLine.groupBy({
         by: ["counterpartyId", "accountId"],
-        where: { organizationId: scope.organizationId, counterpartyId: { not: null }, entry: { clientId: scope.clientId, organizationId: scope.organizationId, ...(opts.until ? { date: { lte: opts.until } } : {}) } },
+        where: { organizationId: scope.organizationId, counterpartyId: { not: null }, entry: { clientId: scope.clientId, organizationId: scope.organizationId, ledger: "HISTORIC", ...(opts.until ? { date: { lte: opts.until } } : {}) } },
         _sum: { debit: true, credit: true },
     });
     const cpIds = [...new Set(groups.map((g) => g.counterpartyId as string))];

@@ -26,7 +26,7 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                 chartAccounts: { where: { imputable: true, active: true, code: { startsWith: "1.01." } }, select: { id: true, code: true, name: true, role: true }, orderBy: { code: "asc" } },
                 journalEntries: {
                     select: {
-                        id: true, number: true, date: true, kind: true, description: true, sourceKey: true,
+                        id: true, number: true, date: true, kind: true, description: true, sourceKey: true, ledger: true,
                         lines: { select: { id: true, debit: true, credit: true, memo: true, account: { select: { code: true, name: true } } }, orderBy: { position: "asc" } },
                     },
                     orderBy: [{ date: "desc" }, { number: "desc" }],
@@ -62,7 +62,7 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                                 <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
                                     <h3 style={{ fontWeight: "bold" }}>N.º {e.number} · {fmtDate(e.date)} · {e.description}</h3>
                                     <span style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                                        <span className="badge">{JOURNAL_KIND_LABEL[e.kind as JournalKind] ?? e.kind}{e.sourceKey ? " · automático" : ""}</span>
+                                        <span className="badge">{JOURNAL_KIND_LABEL[e.kind as JournalKind] ?? e.kind}{e.sourceKey ? " · automático" : ""}{e.ledger === "ADJUSTED" ? " · libro ajustado (AXI)" : ""}</span>
                                         {canEdit && <DeleteEntryButton clientId={id} entryId={e.id} number={e.number} />}
                                     </span>
                                 </div>

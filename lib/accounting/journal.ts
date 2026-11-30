@@ -9,7 +9,7 @@ import type { AccountRole } from "./chart-models";
  * importe cero no se graban. Todo asiento debe cuadrar (Debe = Haber).
  */
 
-export const JOURNAL_KINDS = ["VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT", "BANK_STATEMENT", "PURCHASES_BOOK", "SALES_BOOK", "CARD_STATEMENT"] as const;
+export const JOURNAL_KINDS = ["VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT", "BANK_STATEMENT", "PURCHASES_BOOK", "SALES_BOOK", "CARD_STATEMENT", "OPENING"] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
 export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
     VAT_POSITION: "Liquidación de IVA",
@@ -20,6 +20,7 @@ export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
     UNION_PAYMENT: "Pago de boleta sindical",
     BANK_STATEMENT: "Extracto bancario",
     CARD_STATEMENT: "Resumen de tarjeta",
+    OPENING: "Apertura del ejercicio",
     PURCHASES_BOOK: "Libro de compras",
     SALES_BOOK: "Libro de ventas",
 };

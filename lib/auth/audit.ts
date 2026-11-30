@@ -49,6 +49,9 @@ export const AUDIT_ACTIONS = [
   "counterparty.arca_refresh",
   "counterparty.arca_change",
   "counterparty.arca_change_ack",
+  // Ejercicios contables y asiento de apertura (Contabilidad).
+  "fiscal_year.create",
+  "fiscal_year.opening_save",
   // Reglas de sugerencia de cuentas del cliente (POST / DELETE /api/clients/[id]/account-rules).
   "account_rule.save",
   "account_rule.delete",
@@ -270,6 +273,9 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "counterparty.arca_refresh": ["checked", "found", "notFound", "errors", "changed", "stopped", "pending"],
   "counterparty.arca_change": ["previous", "current"],
   "counterparty.arca_change_ack": ["count"],
+  // Sin importes ni cuentas: fechas, libro y conteos.
+  "fiscal_year.create": ["startDate", "endDate"],
+  "fiscal_year.opening_save": ["ledger", "lines", "number", "replaced", "createdFichas"],
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],
   // Sin CBU/CVU, importes, descripciones ni nombres: sólo formato, fechas y conteos.
