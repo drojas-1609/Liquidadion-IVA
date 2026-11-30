@@ -42,7 +42,7 @@ export async function reconciliationReport(db: Db, scope: { organizationId: stri
     const codes = [...new Set(fas.map((f) => f.chartAccountCode))];
     const [plan, opening, entries, statusCounts] = await Promise.all([
         db.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, code: { in: codes } }, select: { id: true, code: true, name: true } }),
-        db.journalEntry.count({ where: { organizationId: scope.organizationId, clientId: scope.clientId, kind: "OPENING", ledger: "HISTORIC", date: { lte: end } } }),
+        db.journalEntry.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, kind: "OPENING", ledger: "HISTORIC", date: { lte: end } }, select: { lines: { select: { accountId: true } } } }),
         db.journalEntry.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, sourceKey: { in: fas.map((f) => `${f.kind === "CARD" ? "CARD" : "BANK"}:${f.id}:${ym}`) } }, select: { sourceKey: true, number: true } }),
         db.bankMovement.groupBy({ by: ["financialAccountId", "status"], where: { organizationId: scope.organizationId, clientId: scope.clientId, date: { gte: start, lte: end }, status: { not: "CONFIRMED" } }, _count: { _all: true } }),
     ]);
@@ -78,7 +78,8 @@ export async function reconciliationReport(db: Db, scope: { organizationId: stri
         const hints: string[] = [];
         if (difference && !difference.isZero()) {
             if (accounts.some((a) => a.hasData && a.entryNumber === null)) hints.push("falta generar (o regenerar) el asiento del mes de alguna cuenta");
-            if (opening === 0) hints.push("no hay asiento de apertura: el saldo contable no incluye el saldo inicial");
+            if (opening.length === 0) hints.push("no hay asiento de apertura: el saldo contable no incluye el saldo inicial");
+            else if (acc && !opening.some((o) => o.lines.some((l) => l.accountId === acc.id))) hints.push("la apertura del ejercicio no tiene saldo inicial para esta cuenta");
             if (kind === "CARD") hints.push("los pagos del mes en el banco cancelan resúmenes anteriores; revisá el control de pagos");
         }
         if (pending + suggested > 0) hints.push(`${pending + suggested} movimientos sin confirmar (el asiento los toma como están)`);

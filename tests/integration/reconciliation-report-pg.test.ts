@@ -62,4 +62,15 @@ describe.skipIf(!raw)("Reporte de conciliación en PostgreSQL", () => {
         expect([row.statementBalance?.toFixed(2), row.ledgerBalance.toFixed(2), row.difference?.toFixed(2)]).toEqual(["990.00", "990.00", "0.00"]);
         expect(row.accounts[0].entryNumber).not.toBeNull();
     });
+
+    it("con apertura que no incluye la cuenta, lo avisa", async () => {
+        const fy = await db.fiscalYear.findFirstOrThrow({ where: { clientId: CLIENT }, select: { id: true } });
+        await db.$transaction((tx) => saveOpening(tx, scope, fy.id, "HISTORIC", [
+            { accountCode: "1.01.01.01", debit: D("1000.00"), credit: D("0"), cuit: null, name: null },
+            { accountCode: "3.01.01.01", debit: D("0"), credit: D("1000.00"), cuit: null, name: null },
+        ]));
+        const [row] = await reconciliationReport(db, scope, "2026-10");
+        expect(row.difference?.toFixed(2)).toBe("1000.00");
+        expect(row.hints.join(" ")).toMatch(/no tiene saldo inicial para esta cuenta/);
+    });
 });
