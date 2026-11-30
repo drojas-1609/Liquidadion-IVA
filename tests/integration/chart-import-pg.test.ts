@@ -3,7 +3,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { applyChartImport, previewChartImport } from "@/lib/accounting/chart-import-service";
 import { createFiscalYear, saveOpening } from "@/lib/accounting/fiscal-years";
 import { chartModelAccounts } from "@/lib/accounting/chart-models";
-import { ConflictError } from "@/lib/auth/errors";
+import { ConflictError, ValidationError } from "@/lib/auth/errors";
 
 /** Importación del plan de cuentas contra un PostgreSQL 17 LOCAL Y DESCARTABLE, con datos SINTÉTICOS. */
 const raw = process.env.PR17_LOCAL_PG_URL ?? "";
@@ -57,6 +57,15 @@ describe.skipIf(!raw)("Importación del plan de cuentas en PostgreSQL", () => {
         expect(plan.find((a) => a.legacyCode === "1102")).toMatchObject({ code: "1.01.01.02", imputable: true });
         expect(plan.find((a) => a.role === "SUPPLIERS")?.legacyCode).toBe("2101");
         expect((await db.client.findUnique({ where: { id: A } }))?.chartModel).toBeNull();
+    });
+
+    it("con avisos de mapeo no se aplica sin confirmación", async () => {
+        const s = { organizationId: ORG, clientId: B };
+        const bad = [...SHEET, ["9", "CUENTAS DE ORDEN"], ["91", "Valores en garantía"]];
+        const p = await previewChartImport(db, s, bad);
+        expect(p.issues.length).toBeGreaterThan(0);
+        await expect(db.$transaction((tx) => applyChartImport(tx, { ...s, profileId: PROFILE }, bad, p.mode))).rejects.toBeInstanceOf(ValidationError);
+        expect(await db.chartAccount.count({ where: { clientId: B, legacyCode: { not: null } } })).toBe(0);
     });
 
     it("la apertura acepta los códigos del sistema anterior", async () => {

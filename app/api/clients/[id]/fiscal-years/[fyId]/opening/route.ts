@@ -6,7 +6,7 @@ import { ROLES_READ, ROLES_UPDATE } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { ValidationError } from "@/lib/auth/errors";
 import { loadOpeningLines, saveOpening } from "@/lib/accounting/fiscal-years";
-import { parseAmount, parseOpeningSheet, type Ledger, type OpeningLineInput } from "@/lib/accounting/opening";
+import { parseAmount, parseOpeningSheet, translateLegacyCodes, type Ledger, type OpeningLineInput } from "@/lib/accounting/opening";
 import { normalizeCuit } from "@/lib/cuit";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
@@ -64,18 +64,18 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     try {
         const buf = Buffer.from(b.file, "base64");
         // sheetRows: lee como máximo esas filas (un archivo con un rango declarado enorme no consume memoria de más).
-        const opts = { sheetRows: MAX_LINES + 50, cellFormula: false, cellHTML: false, cellStyles: false } as const;
+        const opts = { sheetRows: MAX_LINES + 51, cellFormula: false, cellHTML: false, cellStyles: false } as const;
         const wb = name.endsWith(".csv") ? XLSX.read(buf.toString("utf8"), { ...opts, type: "string", raw: true }) : XLSX.read(buf, { ...opts, type: "buffer" });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }).slice(0, MAX_LINES + 50);
+        rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
     } catch {
         throw new ValidationError("No se pudo leer la planilla: usá Excel (.xlsx) o CSV.", "file");
     }
+    // Más filas que el límite: se rechaza (no se corta en silencio).
+    if (rows.length > MAX_LINES + 50) throw new ValidationError(`La planilla tiene más de ${MAX_LINES} líneas.`, "file");
     const parsed = parseOpeningSheet(rows);
     // Plan importado de otro sistema: los códigos anteriores se muestran con el código de la app.
     const plan = await prisma.chartAccount.findMany({ where: { organizationId, clientId: id }, select: { code: true, legacyCode: true } });
-    const codes = new Set(plan.map((a) => a.code));
-    const legacy = new Map(plan.filter((a) => a.legacyCode).map((a) => [a.legacyCode!, a.code]));
-    const lines = parsed.lines.map((l) => (codes.has(l.accountCode) || !legacy.has(l.accountCode) ? l : { ...l, accountCode: legacy.get(l.accountCode)! }));
-    return NextResponse.json({ lines: out(lines), issues: parsed.issues.slice(0, 50) });
+    const t = translateLegacyCodes(parsed.lines, plan);
+    return NextResponse.json({ lines: out(t.lines), issues: [...parsed.issues, ...t.issues].slice(0, 50) });
 });

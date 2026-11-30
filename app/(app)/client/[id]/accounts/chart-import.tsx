@@ -29,6 +29,7 @@ export function ChartImport({ clientId, hasAccounts }: { clientId: string; hasAc
     const [file, setFile] = useState<{ name: string; data: string } | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [busy, setBusy] = useState(false);
+    const [ack, setAck] = useState(false);
     const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
     const inFlight = useRef(false);
     const url = `/api/clients/${encodeURIComponent(clientId)}/accounts/import`;
@@ -48,13 +49,13 @@ export function ChartImport({ clientId, hasAccounts }: { clientId: string; hasAc
         if (f.size > 2 * 1024 * 1024) throw new Error("El archivo supera 2 MB.");
         const data = await toBase64(f);
         setFile({ name: f.name, data });
-        setPreview(null);
+        setPreview(null); setAck(false);
         setPreview(await post({ file: data, name: f.name }));
     });
     const apply = () => run(async () => {
         if (!file || !preview) return;
         if (preview.mode === "REPLACE" && preview.remove > 0 && !window.confirm(`Se reemplazan las ${preview.remove} cuentas actuales por las ${preview.createCount} importadas. ¿Continuar?`)) return;
-        const r = await post({ file: file.data, name: file.name, apply: preview.mode });
+        const r = await post({ file: file.data, name: file.name, apply: preview.mode, acknowledgeIssues: ack });
         setMsg({ kind: "ok", text: `Plan importado: ${r.created} cuentas nuevas${r.updated ? `, ${r.updated} vinculadas a cuentas existentes` : ""}${r.removed ? `, ${r.removed} reemplazadas` : ""}.` });
         setPreview(null); setFile(null);
         router.refresh();
@@ -65,7 +66,7 @@ export function ChartImport({ clientId, hasAccounts }: { clientId: string; hasAc
             <summary><strong>Importar plan de cuentas de otro estudio o sistema</strong></summary>
             <div className="stack">
                 <p className="text-sm muted">
-                    Excel o CSV con las columnas «Código» y «Cuenta» (opcional «Imputable»). Los códigos se renumeran a la estructura de la app
+                    Excel o CSV con las columnas «Código» y «Cuenta» (opcional «Imputable»); en Excel, la columna «Código» con formato Texto (así «1.10» o «0101» no se convierten en números). Los códigos se renumeran a la estructura de la app
                     (capítulo · rubro · cuenta) y cada cuenta guarda su código anterior, que también sirve para importar los saldos de apertura.
                     {hasAccounts ? " Si el cliente no tiene asientos ni cuentas en uso, el plan actual se reemplaza; si no, sólo se agregan las cuentas que falten." : ""}
                 </p>
@@ -83,6 +84,9 @@ export function ChartImport({ clientId, hasAccounts }: { clientId: string; hasAc
                             <ul className="text-sm" style={{ color: "var(--danger, #dc2626)" }}>
                                 {preview.issues.map((i, k) => <li key={k}>{i.row ? `Fila ${i.row}: ` : ""}{i.message}</li>)}
                             </ul>
+                        )}
+                        {preview.issues.length > 0 && (
+                            <label className="text-sm"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> Revisé los avisos: las filas con avisos no se importan.</label>
                         )}
                         <div style={{ maxHeight: 420, overflow: "auto" }}>
                             <table className="table">
@@ -108,7 +112,7 @@ export function ChartImport({ clientId, hasAccounts }: { clientId: string; hasAc
                             </table>
                         </div>
                         <p className="text-sm muted">Los usos automáticos se pueden cambiar después desde el plan.</p>
-                        <div><button type="button" className="btn btn-primary" disabled={busy || (preview.createCount === 0 && preview.update.length === 0)} onClick={() => void apply()}>Importar plan</button></div>
+                        <div><button type="button" className="btn btn-primary" disabled={busy || (preview.createCount === 0 && preview.update.length === 0) || (preview.issues.length > 0 && !ack)} onClick={() => void apply()}>Importar plan</button></div>
                     </div>
                 )}
             </div>

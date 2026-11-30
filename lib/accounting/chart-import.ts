@@ -230,7 +230,8 @@ export function planChartImport(imported: readonly ImportedAccount[], existing: 
         const legacyHit = a.legacyCode ? byLegacy.get(a.legacyCode) : undefined;
         if (legacyHit && !matched.has(legacyHit.id)) {
             link(legacyHit, a, true);
-            if (!a.imputable) target.set(a.code, legacyHit.code);
+            // Sólo capítulos y rubros sirven de destino para las cuentas que cuelgan de ellos.
+            if (!a.imputable && legacyHit.code.split(".").length <= 2) target.set(a.code, legacyHit.code);
             continue;
         }
         if (!renumbered) {

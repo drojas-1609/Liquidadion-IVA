@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildHierarchy, mapToAppStructure, parseChartSheet, planChartImport, suggestRoles, type ExistingAccount } from "@/lib/accounting/chart-import";
 import { isAccountCode, isImputableCode } from "@/lib/accounting/chart-models";
+import { translateLegacyCodes } from "@/lib/accounting/opening";
 
 // Plan ficticio de «otro sistema» (códigos por segmentos con dígito único).
 const SHEET: unknown[][] = [
@@ -156,5 +157,20 @@ describe("planChartImport", () => {
         const p = planChartImport(renamed, existing2, ["1 cuentas bancarias o tarjetas"], true);
         expect(p.create).toEqual([]);
         expect(p.update).toEqual([expect.objectContaining({ code: "5.01.01.02", newName: "Alquileres de oficina" })]);
+    });
+});
+
+describe("translateLegacyCodes (apertura con códigos anteriores)", () => {
+    const plan = [
+        { code: "1.01.01.01", legacyCode: "1101" },
+        { code: "1.01.02.01", legacyCode: "1.01.03.01" }, // código anterior que coincide con otra cuenta actual
+        { code: "1.01.03.01", legacyCode: null },
+        { code: "2.01.01.01", legacyCode: "2101" },
+        { code: "2.01.01.02", legacyCode: "2101" }, // repetido entre dos importaciones
+    ];
+    it("traduce los únicos y avisa los ambiguos sin traducirlos", () => {
+        const r = translateLegacyCodes([{ accountCode: "1101" }, { accountCode: "1.01.03.01" }, { accountCode: "2101" }, { accountCode: "1.01.01.01" }], plan);
+        expect(r.lines.map((l) => l.accountCode)).toEqual(["1.01.01.01", "1.01.03.01", "2101", "1.01.01.01"]);
+        expect(r.issues.map((i) => i.row)).toEqual([2, 3]);
     });
 });

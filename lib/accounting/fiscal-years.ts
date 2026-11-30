@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { NotFoundError, ValidationError } from "../auth/errors";
 import { recordAudit } from "../auth/audit";
 import { saveJournalEntry, JournalAccountError } from "./journal-service";
-import { buildOpeningEntry, openingSourceKey, validateOpening, type Ledger, type OpeningLineInput } from "./opening";
+import { buildOpeningEntry, openingSourceKey, translateLegacyCodes, validateOpening, type Ledger, type OpeningLineInput } from "./opening";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | PrismaClient;
@@ -65,10 +65,9 @@ export async function saveOpening(tx: Tx, scope: FyScope, fiscalYearId: string, 
     const fy = await findYear(tx, scope, fiscalYearId);
     const plan = await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, code: true, name: true, imputable: true, active: true, role: true, legacyCode: true } });
     // Planes importados: se aceptan los códigos del sistema anterior y se traducen al código de la app.
-    const codes = new Set(plan.map((a) => a.code));
-    const legacy = new Map(plan.filter((a) => a.legacyCode).map((a) => [a.legacyCode!, a.code]));
-    const lines = rawLines.map((l) => (codes.has(l.accountCode) || !legacy.has(l.accountCode) ? l : { ...l, accountCode: legacy.get(l.accountCode)! }));
-    const issues = validateOpening(lines, plan);
+    const translated = translateLegacyCodes(rawLines, plan);
+    const lines = translated.lines;
+    const issues = [...translated.issues, ...validateOpening(lines, plan)];
     if (issues.length > 0) throw new ValidationError(issues.slice(0, 5).map((i) => (i.row ? `Línea ${i.row}: ${i.message}` : i.message)).join(" "), "lines");
     const byCode = new Map(plan.map((a) => [a.code, a]));
 
