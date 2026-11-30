@@ -51,9 +51,10 @@ async function call(route: typeof PREVIEW, as: string, periodId: string, clientI
     });
     const res = await route(req, { params: Promise.resolve({ id: periodId }) });
     const json = (await res.json()) as Record<string, unknown> & { error?: { code?: string; message?: string } };
-    // La confirmación devuelve además su operationId: se separa para comparar el resultado.
-    const { operationId, ...body } = json;
-    return { status: res.status, body: body as typeof json, operationId: operationId as string | undefined };
+    // La confirmación devuelve además su operationId, las filas guardadas como pendientes y las fichas
+    // automáticas: se separan para comparar el resultado.
+    const { operationId, pendingSaved, counterparties, ...body } = json;
+    return { status: res.status, body: body as typeof json, operationId: operationId as string | undefined, pendingSaved: pendingSaved as number | undefined, counterparties: counterparties as { created: number; arca: { checked: number; stopped: string | null; pending: number } | null } | undefined };
 }
 async function status(as: string, periodId: string, operationId?: string) {
     H.sub = as;
@@ -157,6 +158,12 @@ describe.skipIf(!raw)("importación Libro IVA Digital por las rutas, en PostgreS
         const ok = await call(CONFIRM, ACCOUNTANT, periodA, "c_lid_a", salesFiles(), { token, acceptPartial: true });
         expect([ok.status, ok.body]).toEqual([201, { imported: 1, turiva: 0, duplicates: 0, notImported: 1 }]);
         const inv = await db.invoice.findFirstOrThrow({ where: { periodId: periodA }, include: { vatLines: { orderBy: { vatRateCode: "desc" } } } });
+        // Ficha automática: un CUIT nuevo recibe su ficha pendiente de ARCA (sin ARCA configurado, la tanda no consulta).
+        if (inv.counterpartyDocType === 80) {
+            expect(ok.counterparties?.created).toBe(1);
+            expect(ok.counterparties?.arca).toMatchObject({ checked: 0, stopped: "NOT_CONFIGURED", pending: await db.clientCounterparty.count({ where: { clientId: inv.clientId, arcaStatus: "PENDING" } }) });
+            expect(await db.clientCounterparty.count({ where: { clientId: inv.clientId, docNumber: inv.counterpartyDocNumber ?? "", origin: "IMPORT", arcaStatus: "PENDING" } })).toBe(1);
+        } else expect(ok.counterparties?.created).toBe(0);
         expect([inv.source, inv.voucherCode, inv.number, inv.numberTo, inv.lidSection, inv.counterpartyDocNumber, inv.counterpartyVatConditionCode, inv.createdById]).toEqual(["IMPORT", 1, 101, 101, "GENERAL", BUYER, null, ACCOUNTANT]);
         expect([inv.totalVatAmount?.toFixed(2), inv.voucherTotalAmount?.toFixed(2), inv.vatRate]).toEqual(["315.00", "2315.00", null]);
         expect(inv.vatLines.map((l) => [l.vatRateCode, l.netAmount.toFixed(2), l.vatAmount.toFixed(2), l.creditAllocation, l.organizationId])).toEqual([

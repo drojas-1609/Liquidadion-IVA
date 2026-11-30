@@ -8,6 +8,8 @@ import { normalizeSearch } from "@/lib/invoice-search";
 import { formatIsoDate } from "@/lib/format";
 import { DOCUMENT_TYPES, VAT_CONDITIONS } from "@/lib/arca/catalogs";
 import { listCounterparties } from "@/lib/counterparties";
+import { arcaSyncSummary } from "@/lib/counterparty-sync";
+import { ArcaSyncPanel } from "./arca-sync-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -28,11 +30,14 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
-        const data = await listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage);
-        return { canEdit: ROLES_UPDATE.includes(role), clientName: client.name, ...data };
+        const [data, arca] = await Promise.all([
+            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage),
+            arcaSyncSummary(prisma, { organizationId, clientId: id }),
+        ]);
+        return { canEdit: ROLES_UPDATE.includes(role), clientName: client.name, arca, ...data };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { canEdit, clientName, rows, window, total } = guard.data;
+    const { canEdit, clientName, rows, window, total, arca } = guard.data;
     const providers = category === "PURCHASES";
     const base = `/client/${id}/contrapartes`;
     const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...over }).toString();
@@ -48,6 +53,8 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 <h1>{providers ? "Proveedores" : "Clientes"}</h1>
                 <p className="muted">{clientName} · según los comprobantes de todos los períodos. La ficha se usa en las cargas siguientes; al guardarla podés corregir los comprobantes de los períodos abiertos.</p>
             </div>
+
+            <ArcaSyncPanel clientId={id} canEdit={canEdit} pending={arca.pending} changes={arca.changes} />
 
             <nav aria-label="Tipo" style={{ display: "flex", gap: "var(--spacing-sm)", marginBottom: "var(--spacing-md)" }}>
                 <Link href={`${base}?tipo=proveedores`} className={providers ? "btn btn-primary" : "btn btn-secondary"} aria-current={providers ? "page" : undefined}>Proveedores</Link>

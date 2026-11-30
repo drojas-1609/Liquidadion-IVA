@@ -1597,6 +1597,13 @@ model ClientCounterparty {
   /// Actividades informadas por el padrón de ARCA al consultar el CUIT desde la ficha:
   /// [{ code, description }] (nomenclador de ARCA). Base de la sugerencia de cuentas.
   arcaActivities   Json?
+  /// Alta de la ficha: MANUAL (pantalla) | IMPORT (creada al importar compras o ventas). null = anterior.
+  origin           String?   @db.VarChar(10)
+  /// Consulta de actividades al padrón de ARCA: PENDING (por consultar) | OK | NOT_FOUND | ERROR. null = nunca pedida.
+  arcaStatus       String?   @db.VarChar(12)
+  arcaCheckedAt    DateTime?
+  /// Aviso de cambio de actividad en ARCA hasta que se marca como visto: { previous, current, detectedAt }.
+  arcaChange       Json?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   updatedById      String?  @db.Uuid
@@ -1608,6 +1615,7 @@ model ClientCounterparty {
 
   @@unique([clientId, docType, docNumber])
   @@index([organizationId])
+  @@index([clientId, arcaStatus])
 }
 
 /// Regla del cliente para sugerir cuentas en la ficha de proveedores y clientes:

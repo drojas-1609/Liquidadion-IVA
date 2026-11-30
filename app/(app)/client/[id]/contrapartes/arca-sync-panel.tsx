@@ -1,0 +1,92 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+
+type Activity = { code: string; description: string };
+export interface ArcaChangeView { id: string; name: string; docNumber: string; previous: Activity[]; current: Activity[]; detectedAt: string | null }
+type Refresh = { checked: number; found: number; notFound: number; errors: number; changed: number; stopped: string | null; pending: number };
+
+const STOP_TEXT: Record<string, string> = {
+    NOT_CONFIGURED: "la consulta a ARCA no está habilitada en este entorno",
+    RATE_LIMITED: "se alcanzó el cupo de consultas a ARCA del estudio; seguí más tarde",
+    UNAVAILABLE: "ARCA no responde en este momento; seguí más tarde",
+    BUDGET: "se completó una tanda",
+};
+
+export function refreshText(a: Refresh | null): string {
+    if (!a) return "";
+    const parts = [`${a.found} con actividades`];
+    if (a.notFound) parts.push(`${a.notFound} no encontradas en ARCA`);
+    if (a.errors) parts.push(`${a.errors} con error`);
+    if (a.changed) parts.push(`${a.changed} cambiaron de actividad`);
+    const stop = a.stopped ? ` (${STOP_TEXT[a.stopped] ?? a.stopped})` : "";
+    return `ARCA: ${a.checked} consultadas · ${parts.join(" · ")}. Quedan ${a.pending} pendientes${stop}.`;
+}
+
+/**
+ * Fichas automáticas: crear las que falten desde los comprobantes, completar
+ * actividades desde ARCA de a tandas y ver / marcar los cambios de actividad.
+ */
+export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pending: number; changes: ArcaChangeView[] }) {
+    const router = useRouter();
+    const [busy, setBusy] = useState<string | null>(null);
+    const [msg, setMsg] = useState<string | null>(null);
+    const inFlight = useRef(false);
+
+    async function call(action: string, extra: Record<string, unknown> = {}) {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(action);
+        setMsg(null);
+        try {
+            const res = await fetch(`/api/clients/${encodeURIComponent(props.clientId)}/counterparties/arca-sync`, {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }),
+            });
+            const j = await res.json().catch(() => null);
+            if (!res.ok) { setMsg(res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la acción."); return; }
+            if (action === "CREATE_FROM_INVOICES") setMsg(`${j.created} fichas nuevas. ${refreshText(j.arca)}`);
+            else if (action === "REFRESH") setMsg(refreshText(j.arca));
+            else setMsg(`${j.count} avisos marcados como vistos.`);
+            router.refresh();
+        } catch {
+            setMsg("No se pudo conectar con el servidor.");
+        } finally {
+            inFlight.current = false;
+            setBusy(null);
+        }
+    }
+
+    const fmt = (acts: Activity[]) => (acts.length === 0 ? "sin actividades" : acts.map((a) => `${a.code} ${a.description}`).join(" · "));
+    return (
+        <section className="card" aria-label="Fichas automáticas" style={{ marginBottom: "var(--spacing-md)" }}>
+            <div style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "center", flexWrap: "wrap" }}>
+                <span>
+                    Al importar compras y ventas se crea la ficha de cada CUIT nuevo y sus actividades se completan desde ARCA para aplicar las reglas de cuentas.
+                    {props.pending > 0 && <strong> {props.pending} fichas con actividades pendientes de ARCA.</strong>}
+                </span>
+                {props.canEdit && (
+                    <>
+                        <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("CREATE_FROM_INVOICES")}>{busy === "CREATE_FROM_INVOICES" ? "Creando…" : "Crear fichas desde los comprobantes"}</button>
+                        {props.pending > 0 && <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("REFRESH")}>{busy === "REFRESH" ? "Consultando…" : "Completar actividades desde ARCA"}</button>}
+                    </>
+                )}
+            </div>
+            {msg && <p role="status" className="text-sm" style={{ marginTop: "var(--spacing-sm)" }}>{msg}</p>}
+            {props.changes.length > 0 && (
+                <div role="alert" style={{ marginTop: "var(--spacing-md)" }}>
+                    <strong>Cambios de actividad en ARCA ({props.changes.length})</strong>
+                    <ul style={{ margin: "var(--spacing-xs) 0" }}>
+                        {props.changes.map((c) => (
+                            <li key={c.id} className="text-sm">
+                                {c.name} ({c.docNumber}): antes {fmt(c.previous)} → ahora {fmt(c.current)}
+                                {props.canEdit && <> <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("ACK_CHANGES", { ids: [c.id] })}>Marcar como visto</button></>}
+                            </li>
+                        ))}
+                    </ul>
+                    {props.canEdit && props.changes.length > 1 && <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("ACK_CHANGES")}>Marcar todos como vistos</button>}
+                </div>
+            )}
+        </section>
+    );
+}
