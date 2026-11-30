@@ -8,8 +8,11 @@ import { formatMoney } from "@/lib/format";
 import { sum } from "@/lib/decimal";
 import { UploadStatement } from "./upload-statement";
 import { EntryButton } from "./entry-button";
+import { FxButton } from "./fx-button";
+import { cardPaymentControl } from "@/lib/card-statements/payments";
 
 export const dynamic = "force-dynamic";
+const fmtIso = (iso: string) => iso.split("-").reverse().join("/");
 
 const fmtDate = (d: Date) => d.toISOString().slice(0, 10).split("-").reverse().join("/");
 const ymOf = (d: Date) => d.toISOString().slice(0, 7);
@@ -34,10 +37,11 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
             prisma.bankMovement.groupBy({ by: ["financialAccountId", "date", "status"], where: { organizationId, clientId: id }, _count: { _all: true }, _sum: { amount: true } }),
             prisma.journalEntry.findMany({ where: { organizationId, clientId: id, OR: [{ sourceKey: { startsWith: "BANK:" } }, { sourceKey: { startsWith: "CARD:" } }] }, select: { number: true, sourceKey: true, updatedAt: true } }),
         ]);
-        return { clientName: client.name, accounts, financial, groups, entries, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const payments = await cardPaymentControl(prisma, { organizationId, clientId: id });
+        return { clientName: client.name, accounts, financial, groups, entries, payments, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { clientName, accounts, financial, groups, entries, canEdit } = guard.data;
+    const { clientName, accounts, financial, groups, entries, payments, canEdit } = guard.data;
 
     // Resumen por cuenta y mes (aaaa-mm).
     type Month = { ym: string; total: number; pending: number; suggested: number; net: ReturnType<typeof sum> };
@@ -107,6 +111,32 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                                 })}
                             </tbody>
                         </table>
+                        {fa.kind === "CARD" && (payments.get(fa.id) ?? []).length > 0 && (
+                            <>
+                                <h3>Pago de los resúmenes</h3>
+                                <p className="text-sm muted">Pagos imputados a la cuenta de la tarjeta en los extractos bancarios, entre el cierre y 10 días después del vencimiento.</p>
+                                <table className="table">
+                                    <thead><tr><th>Cierre</th><th>Vencimiento</th><th style={{ textAlign: "right" }}>A pagar</th><th>Estado</th><th style={{ textAlign: "right" }}>Diferencia de cambio</th><th></th></tr></thead>
+                                    <tbody>
+                                        {[...(payments.get(fa.id) ?? [])].reverse().map(({ statement: st, status, fxEntry }) => (
+                                            <tr key={st.id}>
+                                                <td>{fmtIso(st.closeDate)}</td>
+                                                <td>{st.dueDate ? fmtIso(st.dueDate) : "—"}</td>
+                                                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{formatMoney(st.totalArs.toString())}{st.totalUsd.isPositive() ? ` + U$S ${st.totalUsd.toFixed(2).replace(".", ",")}` : ""}</td>
+                                                <td className="text-sm">
+                                                    {status.kind === "NOTHING_DUE" && "Sin saldo"}
+                                                    {status.kind === "NONE" && <strong>Sin pago encontrado</strong>}
+                                                    {status.kind === "PAID" && <>Pagado: {status.payments.map((p) => `${fmtIso(p.date)} ${formatMoney(p.amount.toString())} (${p.label})`).join(" + ")}{status.impliedRate ? ` · TC del pago ${status.impliedRate.toFixed(2).replace(".", ",")}` : ""}</>}
+                                                    {status.kind === "DIFFERENT" && <strong>Pagos por {formatMoney(status.paid.toString())} distintos del total ({formatMoney(status.expected.toString())}): revisar</strong>}
+                                                </td>
+                                                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{status.kind === "PAID" && !status.fxDiff.isZero() ? formatMoney(status.fxDiff.toString()) : "—"}</td>
+                                                <td>{canEdit && status.kind === "PAID" && !status.fxDiff.isZero() && <FxButton clientId={id} statementId={st.id} regenerate={fxEntry !== null} />}{fxEntry !== null && <span className="text-sm"> N° {fxEntry}</span>}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </>
+                        )}
                     </section>
                 );
             })}
