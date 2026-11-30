@@ -1,4 +1,6 @@
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
+import { ensureImportCounterparties, refreshArcaActivities, type RefreshResult } from "@/lib/counterparty-sync";
+import { arcaActivityLookup, canLookupArcaPadron } from "@/lib/arca-padron/activity-lookup";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -73,6 +75,8 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
 
     const timing = startConfirmTiming(request, operationId);
+    let fichas: { created: number; touchedIds: string[] } = { created: 0, touchedIds: [] };
+    const startedAt = Date.now();
     try {
         const plan = await planConfirm(scope, files, { token: input.token as string, acceptPartial: input.acceptPartial });
         const data = importWriteData(plan, scope, profileId);
@@ -111,6 +115,8 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             }
             if (data.invoices.length > 0) await tx.invoice.createMany({ data: data.invoices });
             if (data.vatLines.length > 0) await tx.invoiceVatLine.createMany({ data: data.vatLines });
+            // Fichas automáticas: cada CUIT nuevo recibe su ficha (las actividades de ARCA se completan después).
+            fichas = await ensureImportCounterparties(tx, { organizationId, clientId: scope.clientId }, files.category, data.invoices, profileId, "import");
             // Filas que no entraron: quedan guardadas como pendientes del período (módulo Comprobantes, A2).
             await savePendingAfterImport(tx, scope, files.category, plan.rows.map((r, i) => ({ key: r.key, invoiceId: data.invoices[i].id as string })), plan.pending, loaded, profileId);
             // Percepciones de las compras importadas -> Retenciones/Percepciones (lib/invoice-perceptions).
@@ -142,7 +148,15 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const fmt = files.format === "LID_TXT" ? "LIBRO IVA DIGITAL" : "MIS COMPROBANTES";
         await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} COMPROBANTES`, bytes: files.vouchers, profileId });
         if (files.aliquots && files.aliquots.length > 0) await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} ALICUOTAS`, bytes: files.aliquots, profileId });
-        return NextResponse.json({ ...plan.result, pendingSaved: plan.pending.length, operationId }, { status: 201, headers: { "Server-Timing": timing.done() } });
+        // Actividades de ARCA de las fichas nuevas o vencidas: una tanda corta (cupo y tiempo); nunca hace fallar la importación.
+        // Se omite si la importación no tocó CUIT, si ya se usó buena parte del límite de 60 s, o sin permiso del módulo ARCA_PADRON.
+        let arca: RefreshResult | null = null;
+        try {
+            if (fichas.touchedIds.length > 0 && Date.now() - startedAt < 35_000 && (await canLookupArcaPadron(profileId, organizationId))) arca = await refreshArcaActivities(prisma, { organizationId, clientId: scope.clientId }, profileId, arcaActivityLookup({ profileId, organizationId }), { max: 8, budgetMs: 4_000, onlyIds: fichas.touchedIds });
+        } catch (err) {
+            console.warn("[counterparty-sync] arca refresh after import failed", err instanceof Error ? err.name : "unknown");
+        }
+        return NextResponse.json({ ...plan.result, pendingSaved: plan.pending.length, operationId, counterparties: { created: fichas.created, arca } }, { status: 201, headers: { "Server-Timing": timing.done() } });
     } catch (err) {
         // La transacción no empezó o ya se revirtió: nada escrito para esta operación.
         await recordImportFailure(prisma, scope, profileId, files, operationId, err, input.attemptId);

@@ -44,6 +44,11 @@ export const AUDIT_ACTIONS = [
   "counterparty.update",
   // Sugerencia de cuentas con IA en la ficha (POST /api/clients/[id]/counterparties/suggest-account): no guarda nada en la ficha.
   "counterparty.suggest_account",
+  // Fichas automáticas: alta al importar, actividades desde el padrón de ARCA y avisos de cambio.
+  "counterparty.import_create",
+  "counterparty.arca_refresh",
+  "counterparty.arca_change",
+  "counterparty.arca_change_ack",
   // Reglas de sugerencia de cuentas del cliente (POST / DELETE /api/clients/[id]/account-rules).
   "account_rule.save",
   "account_rule.delete",
@@ -260,6 +265,11 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "counterparty.update": ["category", "docType", "created", "periods", "renamed", "conditionSet", "conditionSkipped", "purchaseAccount", "iibbProvider"],
   // Sin nombre, documento ni actividades: sólo el resultado y el modelo.
   "counterparty.suggest_account": ["category", "result", "model", "activities", "accounts"],
+  // Sin nombres ni documentos: conteos y códigos de actividad del nomenclador de ARCA.
+  "counterparty.import_create": ["category", "created", "source"],
+  "counterparty.arca_refresh": ["checked", "found", "notFound", "errors", "changed", "stopped", "pending"],
+  "counterparty.arca_change": ["previous", "current"],
+  "counterparty.arca_change_ack": ["count"],
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],
   // Sin CBU/CVU, importes, descripciones ni nombres: sólo formato, fechas y conteos.

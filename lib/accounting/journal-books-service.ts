@@ -45,7 +45,7 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
                 vatLines: { select: { creditAllocation: true, vatAmount: true } },
             },
         }),
-        tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, docType: true, docNumber: true, name: true, category: true, contraAccountCode: true, arcaActivities: true } }),
+        tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, docType: true, docNumber: true, name: true, category: true, contraAccountCode: true, arcaActivities: true, arcaStatus: true } }),
         tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, imputable: true, active: true }, select: { id: true, code: true, name: true, role: true } }),
     ]);
     const suspenseId = await ensureRoleAccount(tx, scope, "SUSPENSE");
@@ -93,6 +93,8 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
                 internalTaxes: z(inv.internalTaxesAmount), otherTaxes: z(inv.otherTaxesAmount), total: z(inv.voucherTotalAmount),
             };
         });
+        const pendingArca = new Set(invoices.map((inv) => fichaBy.get(`${inv.counterpartyDocType}|${inv.counterpartyDocNumber}`)).filter((f) => f?.arcaStatus === "PENDING").map((f) => f!.id)).size;
+        if (pendingArca > 0) warnings.push(`${pendingArca} proveedores con actividades pendientes de ARCA: completalas en Proveedores y clientes y regenerá el libro para aplicar las reglas de cuentas.`);
         if (sources.ROLE > 0) warnings.push(`${sources.ROLE} compras sin cuenta de compras ni regla por actividad: se imputaron a «Compras / mercaderías».`);
         if (sources.SUSPENSE > 0) warnings.push(`${sources.SUSPENSE} compras sin cuenta: quedaron en «Partidas pendientes de imputación».`);
         const draft = (() => {
