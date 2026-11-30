@@ -225,17 +225,21 @@ export async function rematch(tx: Tx, scope: BankScope): Promise<number> {
 }
 
 /** Cuenta del plan para un rol nuevo (fondos en tránsito, partidas pendientes); la crea si el plan no la tiene. */
-export async function ensureRoleAccount(tx: Tx, scope: BankScope, role: Extract<AccountRole, "INTERNAL_TRANSFER" | "SUSPENSE">) {
+export async function ensureRoleAccount(tx: Tx, scope: BankScope, role: Extract<AccountRole, "INTERNAL_TRANSFER" | "SUSPENSE" | "CARD_INSTALLMENTS">) {
     const found = await tx.chartAccount.findFirst({ where: { organizationId: scope.organizationId, clientId: scope.clientId, role }, select: { id: true, active: true, imputable: true } });
     if (found) {
         if (!found.active || !found.imputable) throw new ValidationError(`La cuenta para «${ACCOUNT_ROLE_LABEL[role]}» está inactiva o no es imputable.`, "role");
         return found.id;
     }
-    const wanted = role === "INTERNAL_TRANSFER" ? "1.01.07.01" : "1.01.08.01";
-    const codes = new Set((await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, code: { startsWith: "1.01." } }, select: { code: true } })).map((a) => a.code));
-    let code = wanted;
-    for (let n = 7; codes.has(code) && n <= 99; n++) code = `1.01.${String(n).padStart(2, "0")}.01`;
-    if (codes.has(code)) throw new ValidationError(`No hay lugar en «Caja y Bancos» para crear «${ACCOUNT_ROLE_LABEL[role]}».`, "role");
+    // Cuotas a vencer de tarjetas: junto a «Tarjeta de crédito a pagar» (2.01.01.xx); las otras, en «Caja y Bancos» (1.01.xx.01).
+    const card = role === "CARD_INSTALLMENTS";
+    const prefix = card ? "2.01.01." : "1.01.";
+    const codes = new Set((await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, code: { startsWith: prefix } }, select: { code: true } })).map((a) => a.code));
+    const at = (n: number) => (card ? `2.01.01.${String(n).padStart(2, "0")}` : `1.01.${String(n).padStart(2, "0")}.01`);
+    let n = card ? 4 : role === "INTERNAL_TRANSFER" ? 7 : 8;
+    while (codes.has(at(n)) && n <= 99) n++;
+    const code = at(n);
+    if (n > 99) throw new ValidationError(`No hay lugar en el plan de cuentas para crear «${ACCOUNT_ROLE_LABEL[role]}».`, "role");
     const created = await tx.chartAccount.create({ data: { organizationId: scope.organizationId, clientId: scope.clientId, code, name: ACCOUNT_ROLE_LABEL[role], imputable: true, role, createdById: scope.profileId }, select: { id: true } });
     return created.id;
 }
