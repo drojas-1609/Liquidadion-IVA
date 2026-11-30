@@ -51,6 +51,9 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                         {client.chartModel ? `Modelo aplicado: ${CHART_MODEL_LABEL[client.chartModel as ChartModel]}.` : "Todavía no tiene plan de cuentas."}
                         {" "}Impuesto a los débitos y créditos computable en Ganancias hoy: <strong>{idcb.percent} %</strong> ({idcb.reason}).
                     </p>
+                    {client.chartAccounts.length > 0 && (
+                        <p className="text-sm">Exportar el plan: <a href={`/api/clients/${id}/accounts/export?format=xlsx`}>Excel</a> · <a href={`/api/clients/${id}/accounts/export?format=pdf`}>PDF</a></p>
+                    )}
                 </div>
             </header>
             <AccountingProfileForm
