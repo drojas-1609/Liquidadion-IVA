@@ -69,7 +69,8 @@ export async function ensureImportCounterparties(tx: Tx, scope: SyncScope, categ
     const docs = cands.map((c) => c.docNumber);
     const existing = await tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, docNumber: { in: docs } }, select: { docNumber: true } });
     const have = new Set(existing.map((e) => e.docNumber));
-    const missing = cands.filter((c) => !have.has(c.docNumber));
+    // Orden fijo de inserción: dos importaciones simultáneas del mismo cliente no se bloquean en ciclo sobre el índice único.
+    const missing = cands.filter((c) => !have.has(c.docNumber)).sort((a, b) => a.docNumber.localeCompare(b.docNumber));
     let created = 0;
     if (missing.length > 0) {
         const r = await tx.clientCounterparty.createMany({
@@ -126,11 +127,12 @@ export async function refreshArcaActivities(db: PrismaClient, scope: SyncScope, 
     const start = now();
     const staleBefore = new Date(start - ARCA_RECHECK_DAYS * DAY_MS);
     const base = { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80 };
-    const select = { id: true, docNumber: true, arcaActivities: true, arcaStatus: true } as const;
-    const pendingRows = await db.clientCounterparty.findMany({ where: { ...base, arcaStatus: "PENDING" }, select, orderBy: { createdAt: "asc" }, take: opts.max });
+    const select = { id: true, docNumber: true, arcaActivities: true, arcaStatus: true, arcaChange: true } as const;
+    // Pendientes: primero las nunca intentadas, después las de intento más viejo (un CUIT que falla siempre no frena la cola).
+    const pendingRows = await db.clientCounterparty.findMany({ where: { ...base, arcaStatus: "PENDING" }, select, orderBy: [{ arcaCheckedAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }], take: opts.max });
     const staleRows = pendingRows.length < opts.max
         ? await db.clientCounterparty.findMany({
-            where: { ...base, NOT: { arcaStatus: "PENDING" }, OR: [{ arcaCheckedAt: null }, { arcaCheckedAt: { lt: staleBefore } }], ...(opts.onlyIds ? { id: { in: [...opts.onlyIds] } } : {}) },
+            where: { ...base, NOT: { arcaStatus: "PENDING" }, OR: [{ arcaCheckedAt: null }, { arcaCheckedAt: { lt: staleBefore } }, { arcaStatus: "ERROR", arcaCheckedAt: { lt: new Date(start - DAY_MS) } }], ...(opts.onlyIds ? { id: { in: [...opts.onlyIds] } } : {}) },
             select, orderBy: { arcaCheckedAt: { sort: "asc", nulls: "first" } }, take: opts.max - pendingRows.length,
         })
         : [];
@@ -145,7 +147,8 @@ export async function refreshArcaActivities(db: PrismaClient, scope: SyncScope, 
         const checkedAt = new Date(now());
         if (r.kind === "ERROR") {
             res.errors++;
-            if (f.arcaStatus !== "PENDING") await db.clientCounterparty.update({ where: { id: f.id }, data: { arcaStatus: "ERROR", arcaCheckedAt: checkedAt } });
+            // Pendiente: sigue pendiente con la fecha del intento (rota al final de la cola). Ya consultada: ERROR, se reintenta al día siguiente.
+            await db.clientCounterparty.update({ where: { id: f.id }, data: { arcaStatus: f.arcaStatus === "PENDING" ? "PENDING" : "ERROR", arcaCheckedAt: checkedAt } });
             if (++consecutiveErrors >= 2) { res.stopped = "UNAVAILABLE"; break; }
             continue;
         }
@@ -157,15 +160,19 @@ export async function refreshArcaActivities(db: PrismaClient, scope: SyncScope, 
         }
         res.found++;
         const previous = arcaActivitiesOf(f.arcaActivities);
-        const current = r.activities.slice(0, 20);
+        // ARCA sin actividades informadas: se conservan las que había (no es un cambio de actividad).
+        const current = r.activities.length > 0 ? r.activities.slice(0, 20) : previous;
         const changed = previous.length > 0 && !sameActivities(previous, current);
+        // Un aviso sin ver conserva su «antes» original.
+        const pendingNotice = (f.arcaChange ?? null) as { previous?: unknown } | null;
+        const noticePrevious = pendingNotice ? arcaActivitiesOf(pendingNotice.previous) : previous;
         await db.$transaction(async (tx) => {
             await tx.clientCounterparty.update({
                 where: { id: f.id },
                 data: {
                     arcaActivities: current.length > 0 ? (current as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
                     arcaStatus: "OK", arcaCheckedAt: checkedAt,
-                    ...(changed ? { arcaChange: { previous, current, detectedAt: checkedAt.toISOString() } as unknown as Prisma.InputJsonValue } : {}),
+                    ...(changed ? { arcaChange: { previous: noticePrevious, current, detectedAt: checkedAt.toISOString() } as unknown as Prisma.InputJsonValue } : {}),
                 },
             });
             if (changed) {

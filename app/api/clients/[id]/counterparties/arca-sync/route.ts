@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, parseJsonBody, withApiAuthz } from "@/lib/auth/authz";
 import { ROLES_UPDATE } from "@/lib/auth/roles";
-import { ValidationError } from "@/lib/auth/errors";
+import { ForbiddenError, ValidationError } from "@/lib/auth/errors";
 import { acknowledgeArcaChanges, createCounterpartiesFromInvoices, refreshArcaActivities } from "@/lib/counterparty-sync";
-import { arcaActivityLookup } from "@/lib/arca-padron/activity-lookup";
+import { arcaActivityLookup, canLookupArcaPadron } from "@/lib/arca-padron/activity-lookup";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -23,10 +23,12 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     switch (action) {
         case "CREATE_FROM_INVOICES": {
             const r = await createCounterpartiesFromInvoices(prisma, scope, profileId);
-            const arca = await refreshArcaActivities(prisma, scope, profileId, arcaActivityLookup({ profileId, organizationId: scope.organizationId }), { max: 8, budgetMs: 8_000 });
+            const arca = (await canLookupArcaPadron(profileId, scope.organizationId)) ? await refreshArcaActivities(prisma, scope, profileId, arcaActivityLookup({ profileId, organizationId: scope.organizationId }), { max: 8, budgetMs: 8_000 }) : null;
             return NextResponse.json({ created: r.created, arca }, { status: 200 });
         }
         case "REFRESH": {
+            // Mismo permiso que la consulta desde la ficha (módulo ARCA_PADRON).
+            if (!(await canLookupArcaPadron(profileId, scope.organizationId))) throw new ForbiddenError("No tenés permiso para consultar el padrón de ARCA.");
             const arca = await refreshArcaActivities(prisma, scope, profileId, arcaActivityLookup({ profileId, organizationId: scope.organizationId }), { max: 10, budgetMs: 15_000 });
             return NextResponse.json({ arca }, { status: 200 });
         }

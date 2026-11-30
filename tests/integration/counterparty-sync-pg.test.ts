@@ -114,12 +114,39 @@ describe.skipIf(!raw)("Fichas automáticas en PostgreSQL", () => {
         expect((await db.clientCounterparty.findFirstOrThrow({ where: { clientId: CLIENT, docNumber: LATE_SUP }, select: { arcaStatus: true } })).arcaStatus).toBe("PENDING");
     });
 
+    it("un pendiente que falla rota al final de la cola; ARCA sin actividades no borra las que había; un segundo cambio conserva el «antes»", async () => {
+        const A = cuit("3075555555"), B = cuit("3077777777");
+        await db.$transaction((tx) => ensureImportCounterparties(tx, scope, "PURCHASES", rows([A, B]), PROFILE, "import"));
+        // LATE_SUP (pendiente, sin intento) y A fallan: corta por dos errores seguidos.
+        const first = await refreshArcaActivities(db, scope, PROFILE, fake({ [LATE_SUP]: { kind: "ERROR" }, [A]: { kind: "ERROR" } }), { max: 8, budgetMs: 10_000 });
+        expect(first).toMatchObject({ errors: 2, stopped: "UNAVAILABLE" });
+        // La tanda siguiente empieza por B (nunca intentada), no por las que fallaron.
+        const second = fake({ [B]: { kind: "FOUND", activities: [{ code: "471110", description: "VENTA AL POR MENOR" }] } });
+        await refreshArcaActivities(db, scope, PROFILE, second, { max: 1, budgetMs: 10_000 });
+        expect(second.calls).toEqual([B]);
+        // Ficha con actividades y consulta vencida: ARCA no informa actividades → se conservan, sin aviso.
+        await db.clientCounterparty.updateMany({ where: { clientId: CLIENT, docNumber: B }, data: { arcaCheckedAt: new Date(Date.now() - 40 * 86_400_000) } });
+        const touchedB = (await db.clientCounterparty.findMany({ where: { clientId: CLIENT, docNumber: B }, select: { id: true } })).map((x) => x.id);
+        await refreshArcaActivities(db, scope, PROFILE, fake({ [B]: { kind: "FOUND", activities: [] } }), { max: 8, budgetMs: 10_000, onlyIds: touchedB });
+        const b = await db.clientCounterparty.findFirstOrThrow({ where: { clientId: CLIENT, docNumber: B }, select: { arcaActivities: true, arcaChange: true } });
+        expect(b).toEqual({ arcaActivities: [{ code: "471110", description: "VENTA AL POR MENOR" }], arcaChange: null });
+        // Dos cambios sin marcar como visto: el aviso conserva la actividad original.
+        for (const code of ["620100", "631100"]) {
+            await db.clientCounterparty.updateMany({ where: { clientId: CLIENT, docNumber: B }, data: { arcaCheckedAt: new Date(Date.now() - 40 * 86_400_000) } });
+            await refreshArcaActivities(db, scope, PROFILE, fake({ [B]: { kind: "FOUND", activities: [{ code, description: "X" }] } }), { max: 8, budgetMs: 10_000, onlyIds: touchedB });
+        }
+        const notice = (await arcaSyncSummary(db, scope)).changes.find((c) => c.docNumber === B);
+        expect(notice).toMatchObject({ previous: [{ code: "471110" }], current: [{ code: "631100" }] });
+    });
+
     it("el libro de compras aplica la regla por actividad de la ficha y avisa las pendientes", async () => {
         await db.invoice.createMany({ data: [purchase("inv_cps_1", 1, NEW_SUP, "1000.00"), purchase("inv_cps_2", 2, LATE_SUP, "500.00")] });
         await db.invoiceVatLine.createMany({ data: [
             { organizationId: ORG, invoiceId: "inv_cps_1", vatRateCode: 5, netAmount: D("1000.00"), vatAmount: D("210.00"), creditAllocation: "DIRECT_COMPUTABLE", computableVatAmount: D("210.00") },
             { organizationId: ORG, invoiceId: "inv_cps_2", vatRateCode: 5, netAmount: D("500.00"), vatAmount: D("105.00"), creditAllocation: "DIRECT_COMPUTABLE", computableVatAmount: D("105.00") },
         ] });
+        // El proveedor de la segunda factura sigue pendiente de ARCA (estado fijado acá: no depende de las tandas anteriores).
+        await db.clientCounterparty.updateMany({ where: { clientId: CLIENT, docNumber: LATE_SUP }, data: { arcaStatus: "PENDING" } });
         const r = await db.$transaction((tx) => buildBookEntry(tx, { ...scope, profileId: PROFILE }, PERIOD, "PURCHASES_BOOK", { save: false }));
         const alquileres = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT, name: "Alquileres", imputable: true }, select: { id: true } });
         expect(r.entry!.lines.find((l) => l.accountId === alquileres.id)?.debit.toFixed(2)).toBe("1000.00"); // 68… → Alquileres (tabla por actividad)

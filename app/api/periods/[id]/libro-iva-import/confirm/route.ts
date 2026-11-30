@@ -1,6 +1,6 @@
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { ensureImportCounterparties, refreshArcaActivities, type RefreshResult } from "@/lib/counterparty-sync";
-import { arcaActivityLookup } from "@/lib/arca-padron/activity-lookup";
+import { arcaActivityLookup, canLookupArcaPadron } from "@/lib/arca-padron/activity-lookup";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -76,6 +76,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
 
     const timing = startConfirmTiming(request, operationId);
     let fichas: { created: number; touchedIds: string[] } = { created: 0, touchedIds: [] };
+    const startedAt = Date.now();
     try {
         const plan = await planConfirm(scope, files, { token: input.token as string, acceptPartial: input.acceptPartial });
         const data = importWriteData(plan, scope, profileId);
@@ -148,9 +149,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} COMPROBANTES`, bytes: files.vouchers, profileId });
         if (files.aliquots && files.aliquots.length > 0) await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} ALICUOTAS`, bytes: files.aliquots, profileId });
         // Actividades de ARCA de las fichas nuevas o vencidas: una tanda corta (cupo y tiempo); nunca hace fallar la importación.
+        // Se omite si la importación no tocó CUIT, si ya se usó buena parte del límite de 60 s, o sin permiso del módulo ARCA_PADRON.
         let arca: RefreshResult | null = null;
         try {
-            arca = await refreshArcaActivities(prisma, { organizationId, clientId: scope.clientId }, profileId, arcaActivityLookup({ profileId, organizationId }), { max: 8, budgetMs: 4_000, onlyIds: fichas.touchedIds });
+            if (fichas.touchedIds.length > 0 && Date.now() - startedAt < 35_000 && (await canLookupArcaPadron(profileId, organizationId))) arca = await refreshArcaActivities(prisma, { organizationId, clientId: scope.clientId }, profileId, arcaActivityLookup({ profileId, organizationId }), { max: 8, budgetMs: 4_000, onlyIds: fichas.touchedIds });
         } catch (err) {
             console.warn("[counterparty-sync] arca refresh after import failed", err instanceof Error ? err.name : "unknown");
         }

@@ -3,6 +3,22 @@ import { defaultLookupDeps, lookupCuit, type CuitLookupResult } from "./service"
 import { productionLookup } from "./production-lookup";
 import { ARCA_LOOKUP_LIMITS, arcaLookupLimiter } from "./rate-limit";
 import type { ActivityLookup, ActivityLookupResult } from "../counterparty-sync";
+import { requireOrganizationRole } from "../auth/authz";
+import { ROLES_CREATE } from "../auth/roles";
+
+/**
+ * ¿Puede esta persona consultar el padrón? Mismo permiso que la consulta desde
+ * la ficha (rol de alta + módulo ARCA_PADRON). Sin él, las fichas se crean igual
+ * y quedan pendientes: no se consume el cupo del estudio.
+ */
+export async function canLookupArcaPadron(profileId: string, organizationId: string): Promise<boolean> {
+    try {
+        await requireOrganizationRole(profileId, organizationId, ROLES_CREATE, { module: "ARCA_PADRON" });
+        return true;
+    } catch {
+        return false;
+    }
+}
 
 /**
  * Consulta de actividades para las fichas automáticas, con las MISMAS barreras

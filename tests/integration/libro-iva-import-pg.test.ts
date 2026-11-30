@@ -161,8 +161,8 @@ describe.skipIf(!raw)("importación Libro IVA Digital por las rutas, en PostgreS
         // Ficha automática: un CUIT nuevo recibe su ficha pendiente de ARCA (sin ARCA configurado, la tanda no consulta).
         if (inv.counterpartyDocType === 80) {
             expect(ok.counterparties?.created).toBe(1);
-            expect(ok.counterparties?.arca).toMatchObject({ checked: 0, stopped: "NOT_CONFIGURED", pending: await db.clientCounterparty.count({ where: { clientId: inv.clientId, arcaStatus: "PENDING" } }) });
-            expect(await db.clientCounterparty.count({ where: { clientId: inv.clientId, docNumber: inv.counterpartyDocNumber ?? "", origin: "IMPORT", arcaStatus: "PENDING" } })).toBe(1);
+            expect(ok.counterparties?.arca).toMatchObject({ checked: 0, stopped: "NOT_CONFIGURED", pending: await db.clientCounterparty.count({ where: { clientId: inv.clientId ?? "", arcaStatus: "PENDING" } }) });
+            expect(await db.clientCounterparty.count({ where: { clientId: inv.clientId ?? "", docNumber: inv.counterpartyDocNumber ?? "", origin: "IMPORT", arcaStatus: "PENDING" } })).toBe(1);
         } else expect(ok.counterparties?.created).toBe(0);
         expect([inv.source, inv.voucherCode, inv.number, inv.numberTo, inv.lidSection, inv.counterpartyDocNumber, inv.counterpartyVatConditionCode, inv.createdById]).toEqual(["IMPORT", 1, 101, 101, "GENERAL", BUYER, null, ACCOUNTANT]);
         expect([inv.totalVatAmount?.toFixed(2), inv.voucherTotalAmount?.toFixed(2), inv.vatRate]).toEqual(["315.00", "2315.00", null]);
