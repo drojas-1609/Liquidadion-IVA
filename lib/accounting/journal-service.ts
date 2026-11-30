@@ -39,9 +39,12 @@ async function resolveLines(tx: Tx, scope: JournalScope, draft: DraftEntry) {
  * Graba el asiento. Con `sourceKey` (asiento automático) reemplaza el anterior
  * de la misma fuente conservando su número; si no, toma el número siguiente.
  */
-export async function saveJournalEntry(tx: Tx, scope: JournalScope, draft: DraftEntry, opts: { periodId: string | null; sourceKey: string | null }) {
+export async function saveJournalEntry(tx: Tx, scope: JournalScope, draft: DraftEntry, opts: { periodId: string | null; sourceKey: string | null; ledger?: "HISTORIC" | "ADJUSTED"; fiscalYearId?: string | null }) {
     const lines = await resolveLines(tx, scope, draft);
-    const header = { date: new Date(`${draft.date}T00:00:00.000Z`), kind: draft.kind, description: draft.description, periodId: opts.periodId, updatedById: scope.profileId };
+    const header = {
+        date: new Date(`${draft.date}T00:00:00.000Z`), kind: draft.kind, description: draft.description, periodId: opts.periodId, updatedById: scope.profileId,
+        ...(opts.ledger ? { ledger: opts.ledger } : {}), ...(opts.fiscalYearId !== undefined ? { fiscalYearId: opts.fiscalYearId } : {}),
+    };
     const existing = opts.sourceKey
         ? await tx.journalEntry.findUnique({ where: { clientId_sourceKey: { clientId: scope.clientId, sourceKey: opts.sourceKey } }, select: { id: true, number: true, organizationId: true } })
         : null;

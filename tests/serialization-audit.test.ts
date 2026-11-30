@@ -43,6 +43,11 @@ const EXPECTED = {
   // Sugerencia de cuentas con IA: devuelve códigos y nombres de cuentas (sin decimales).
   "app/api/clients/[id]/counterparties/suggest-account/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/counterparties/arca-sync/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/bank-movements/bulk/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/card-statements/[statementId]/fx/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/conciliacion-report/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/opening/route.ts": { models: [], serializer: null },
   // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.
   "app/api/import-pending/[id]/route.ts": { models: [], serializer: null },
   // Cambio de período IVA de una compra: devuelve sólo id, periodId y updatedAt (sin decimales).

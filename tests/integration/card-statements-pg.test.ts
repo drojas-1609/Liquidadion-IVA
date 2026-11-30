@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { confirmCardStatement, generateCardMonthEntry, installmentKeys } from "@/lib/card-statements/service";
+import { cardPaymentControl, recordCardFx } from "@/lib/card-statements/payments";
 import { confirmStatement, generateMonthEntry } from "@/lib/bank-statements/service";
 import type { ParsedCardStatement, CardItem } from "@/lib/card-statements/parse";
 import type { ParsedStatement } from "@/lib/bank-statements/parse";
@@ -133,6 +134,16 @@ describe.skipIf(!raw)("Tarjetas de crédito en PostgreSQL", () => {
         const all = await db.journalLine.findMany({ where: { organizationId: ORG_A, account: { code: "2.01.01.03" }, entry: { clientId: CLIENT_A } }, select: { debit: true, credit: true } });
         expect(all.reduce((s, l) => s.plus(l.debit).minus(l.credit), Z).toFixed(2)).toBe("-100.00"); // sólo queda la cuota de noviembre
         expect(e.number).toBeGreaterThan(0);
+    });
+
+    it("control de pago: el débito del banco paga el resumen de octubre (sin diferencia de cambio)", async () => {
+        const fa = await db.financialAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, kind: "CARD" }, select: { id: true } });
+        const rows = (await cardPaymentControl(db, { organizationId: ORG_A, clientId: CLIENT_A })).get(fa.id) ?? [];
+        const oct = rows.find((r) => r.statement.closeDate === "2026-10-29")!;
+        expect(oct.status.kind).toBe("PAID");
+        expect(oct.status.kind === "PAID" && oct.status.fxDiff.toFixed(2)).toBe("0.00"); // 621 + U$S 10 × 1550 = 16.121
+        expect(rows.find((r) => r.statement.closeDate === "2026-11-29")!.status.kind).toBe("NONE");
+        await expect(db.$transaction((tx) => recordCardFx(tx, scopeA, oct.statement.id))).rejects.toBeInstanceOf(ValidationError);
     });
 
     it("un resumen anterior cargado después avisa qué asientos regenerar; compras iguales en un resumen son planes distintos", async () => {

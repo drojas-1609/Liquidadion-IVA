@@ -7,6 +7,8 @@ import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { formatMoney } from "@/lib/format";
 import { MovementAssign } from "./movement-assign";
+import { BulkGroups } from "./bulk-groups";
+import { listMovementGroups } from "@/lib/bank-statements/bulk";
 
 export const dynamic = "force-dynamic";
 
@@ -46,11 +48,12 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
             prisma.clientCounterparty.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true, docNumber: true }, orderBy: { name: "asc" } }),
             prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { code: true, name: true }, orderBy: { code: "asc" } }),
         ]);
-        return { clientName: client.name, fa, counts, total, movements, counterparties, accounts, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const groups = roleAllows(ROLES_UPDATE, role) ? (await listMovementGroups(prisma, { organizationId, clientId: id }, fa.id, ym)).filter((g) => g.count > 1 || g.suggestion).slice(0, 60) : [];
+        return { clientName: client.name, fa, counts, total, movements, counterparties, accounts, groups, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     if (!guard.data) notFound();
-    const { clientName, fa, counts, total, movements, counterparties, accounts, canEdit } = guard.data;
+    const { clientName, fa, counts, total, movements, counterparties, accounts, groups, canEdit } = guard.data;
     const count = (s: string) => counts.find((c) => c.status === s)?._count._all ?? 0;
     const names = new Map(accounts.map((a) => [a.code, a.name]));
     const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -66,6 +69,19 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
             <nav style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", margin: "var(--spacing-md) 0" }}>
                 {(Object.keys(FILTERS) as Filter[]).map((f) => (f === filter ? <strong key={f}>{FILTERS[f]}</strong> : <Link key={f} href={`${base}?estado=${f}`}>{FILTERS[f]}</Link>))}
             </nav>
+            {canEdit && filter !== "confirmados" && (
+                <BulkGroups
+                    clientId={id} financialAccountId={fa.id} ym={ym}
+                    groups={groups.map((g) => {
+                        const s = g.suggestion;
+                        const cp = s?.counterpartyId ? counterparties.find((c) => c.id === s.counterpartyId)?.name : null;
+                        const label = !s ? null : s.target === "OWN_TRANSFER" ? "Transferencia entre cuentas propias" : s.target === "COUNTERPARTY" ? `${cp ?? "Ficha"} → ${s.accountCode ?? ""}` : `${s.accountCode ?? ""} ${s.accountCode ? names.get(s.accountCode) ?? "" : ""}`;
+                        return { key: g.key, direction: g.direction, count: g.count, total: (isCard ? g.total.startsWith("-") ? g.total.slice(1) : `-${g.total}` : g.total), sample: g.sample, suggestionLabel: label, suggestionCount: s?.count ?? 0 };
+                    })}
+                    counterparties={counterparties.map((c) => ({ id: c.id, label: `${c.name} · ${c.docNumber}` }))}
+                    accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))}
+                />
+            )}
             {movements.length === 0 ? <p className="muted">No hay movimientos con ese filtro.</p> : (
                 <table className="table">
                     <thead><tr><th>Fecha</th><th>Descripción</th>{isCard && <th>Cuota</th>}<th style={{ textAlign: "right" }}>Importe</th>{isCard && <th style={{ textAlign: "right" }}>U$S</th>}<th>Imputación</th></tr></thead>

@@ -242,6 +242,7 @@ model Client {
   grossIncomeYears ClientGrossIncomeYear[]
   chartAccounts    ChartAccount[]
   journalEntries   JournalEntry[]
+  fiscalYears      FiscalYear[]
   documentBackups  DocumentBackup[]
   jurisdictions    ClientJurisdiction[]
   accountRules     ClientAccountRule[]
@@ -1160,17 +1161,43 @@ model JournalEntry {
   description    String   @db.VarChar(200)
   periodId       String?
   sourceKey      String?  @db.VarChar(80)
+  /// Libro: HISTORIC (valores históricos) | ADJUSTED (ajustado por inflación, separado).
+  ledger         String   @default("HISTORIC") @db.VarChar(10)
+  /// Ejercicio contable (asientos de apertura).
+  fiscalYearId   String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   createdById    String?  @db.Uuid
   updatedById    String?  @db.Uuid
 
-  client Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  lines  JournalLine[]
+  client     Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear?   @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  lines      JournalLine[]
 
   @@unique([clientId, number])
   @@unique([clientId, sourceKey])
   @@index([clientId, organizationId, date])
+  @@index([organizationId])
+  @@index([fiscalYearId])
+}
+
+/// Ejercicio contable del cliente (el primero puede ser irregular). Contabilidad → Ejercicios contables.
+model FiscalYear {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  name           String   @db.VarChar(80)
+  startDate      DateTime @db.Date
+  endDate        DateTime @db.Date
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  createdById    String?  @db.Uuid
+
+  client  Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entries JournalEntry[]
+
+  @@unique([clientId, startDate])
+  @@unique([id, organizationId])
   @@index([organizationId])
 }
 
