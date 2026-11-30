@@ -30,7 +30,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
-        const fa = await prisma.financialAccount.findFirst({ where: { id: accountId, organizationId, clientId: id }, select: { id: true, label: true } });
+        const fa = await prisma.financialAccount.findFirst({ where: { id: accountId, organizationId, clientId: id }, select: { id: true, label: true, kind: true } });
         if (!fa) return null;
         const where = { financialAccountId: fa.id, date: { gte: from, lt: to } };
         const [counts, total, movements, counterparties, accounts] = await Promise.all([
@@ -38,7 +38,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
             prisma.bankMovement.count({ where: { ...where, status: { in: STATUS_OF[filter] } } }),
             prisma.bankMovement.findMany({
                 where: { ...where, status: { in: STATUS_OF[filter] } },
-                select: { id: true, date: true, description: true, amount: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
+                select: { id: true, date: true, originDate: true, description: true, amount: true, usdAmount: true, installmentNo: true, installmentOf: true, itemKind: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
                 orderBy: [{ date: "asc" }, { seq: "asc" }],
                 skip: (page - 1) * PAGE,
                 take: PAGE,
@@ -55,18 +55,20 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
     const names = new Map(accounts.map((a) => [a.code, a.name]));
     const pages = Math.max(1, Math.ceil(total / PAGE));
     const base = `/client/${id}/conciliacion/${fa.id}/${ym}`;
+    const isCard = fa.kind === "CARD";
+    const dmy = (d: Date) => d.toISOString().slice(0, 10).split("-").reverse().join("/");
 
     return (
         <div className="container">
             <Link href={`/client/${id}/conciliacion`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Pagos y conciliación</Link>
             <h1>{fa.label} · {String(m).padStart(2, "0")}/{y}</h1>
-            <p className="muted">{clientName} · {count("CONFIRMED")} confirmados · {count("SUGGESTED")} sugeridos · {count("PENDING")} sin imputar. Los sugeridos y sin imputar se pueden revisar acá; el asiento del mes los toma como están (los sin imputar van a «Partidas pendientes de imputación»).</p>
+            <p className="muted">{clientName}{isCard && " · resumen de tarjeta: las compras en cuotas se registran por el total la primera vez que aparecen"} · {count("CONFIRMED")} confirmados · {count("SUGGESTED")} sugeridos · {count("PENDING")} sin imputar. Los sugeridos y sin imputar se pueden revisar acá; el asiento del mes los toma como están (los sin imputar van a «Partidas pendientes de imputación»).</p>
             <nav style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", margin: "var(--spacing-md) 0" }}>
                 {(Object.keys(FILTERS) as Filter[]).map((f) => (f === filter ? <strong key={f}>{FILTERS[f]}</strong> : <Link key={f} href={`${base}?estado=${f}`}>{FILTERS[f]}</Link>))}
             </nav>
             {movements.length === 0 ? <p className="muted">No hay movimientos con ese filtro.</p> : (
                 <table className="table">
-                    <thead><tr><th>Fecha</th><th>Descripción</th><th style={{ textAlign: "right" }}>Importe</th><th>Imputación</th></tr></thead>
+                    <thead><tr><th>Fecha</th><th>Descripción</th>{isCard && <th>Cuota</th>}<th style={{ textAlign: "right" }}>Importe</th>{isCard && <th style={{ textAlign: "right" }}>U$S</th>}<th>Imputación</th></tr></thead>
                     <tbody>
                         {movements.map((mv) => {
                             const current = mv.target === "OWN_TRANSFER" ? "Transferencia entre cuentas propias"
@@ -74,9 +76,11 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
                                 : mv.accountCode ? `${mv.accountCode} ${names.get(mv.accountCode) ?? ""}` : "Sin imputar";
                             return (
                                 <tr key={mv.id} data-status={mv.status}>
-                                    <td>{mv.date.toISOString().slice(0, 10).split("-").reverse().join("/")}</td>
-                                    <td className="text-sm">{mv.description}</td>
-                                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{formatMoney(mv.amount.toString())}</td>
+                                    <td>{dmy(isCard && mv.originDate ? mv.originDate : mv.date)}</td>
+                                    <td className="text-sm">{mv.description}{isCard && mv.itemKind === "TAX" && <span className="muted"> · impuesto o cargo</span>}{isCard && mv.itemKind === "CREDIT" && <span className="muted"> · devolución</span>}</td>
+                                    {isCard && <td className="nowrap text-sm">{mv.installmentNo && mv.installmentOf ? `${mv.installmentNo} de ${mv.installmentOf}` : "—"}</td>}
+                                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{formatMoney((isCard ? mv.amount.neg() : mv.amount).toString())}</td>
+                                    {isCard && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{mv.usdAmount ? mv.usdAmount.neg().toFixed(2).replace(".", ",") : "—"}</td>}
                                     <td style={{ minWidth: 320 }}>
                                         <MovementAssign
                                             clientId={id}

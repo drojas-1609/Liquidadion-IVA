@@ -6,17 +6,22 @@ import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { confirmStatement, MAX_STATEMENT_BYTES, previewStatement, readStatement } from "@/lib/bank-statements/service";
 import { backupAfterImport } from "@/lib/drive/backup-service";
+import { confirmCardStatement, previewCardStatement, readCardStatement } from "@/lib/card-statements/service";
+import { ZERO } from "@/lib/decimal";
 
 type Ctx = { params: Promise<{ id: string }> };
 export const maxDuration = 26;
 
-// POST /api/clients/[id]/bank-statements { file (PDF en base64), mode: "preview" | "confirm", newAccount? }
+// POST /api/clients/[id]/bank-statements { file (PDF en base64), mode: "preview" | "confirm", newAccount?, exchangeRate? }
 // Extracto de banco o billetera (Pagos y conciliación). «preview» no escribe;
 // «confirm» vuelve a leer el archivo, crea la cuenta si es el primer extracto,
 // omite movimientos ya cargados e imputa los nuevos. Volver a confirmar el
 // mismo archivo devuelve el resultado anterior (sha256). El PDF confirmado se
 // respalda en Drive (categoría BANCOS: <cliente>/BANCOS/<cuenta>/<año>); si el
 // respaldo falla no hace fallar la carga (queda para reintentar).
+// Resúmenes de TARJETA (fase 3): mismo circuito; la vista previa trae el cierre,
+// los saldos en pesos y dólares y el tipo de cambio sugerido; al confirmar se
+// indica el tipo de cambio de los consumos en dólares. Respaldo en BANCOS/<tarjeta>.
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
@@ -28,7 +33,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (declared > 6 * 1024 * 1024) throw new ValidationError("El archivo supera el tamaño admitido (4 MB).", "file");
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
-    const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount"].includes(k));
+    const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate"].includes(k));
     if (extra) throw new ValidationError("campo no admitido", extra);
     if (typeof body.file !== "string" || body.file.length > Math.ceil((MAX_STATEMENT_BYTES * 4) / 3) + 4) throw new ValidationError("Adjuntá el PDF del extracto (hasta 4 MB).", "file");
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.file)) throw new ValidationError("El archivo no llegó completo. Volvé a elegirlo.", "file");
@@ -40,8 +45,41 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if (!na || typeof na.label !== "string" || typeof na.chartAccountCode !== "string") throw new ValidationError("datos de la cuenta inválidos", "newAccount");
         newAccount = { label: na.label, chartAccountCode: na.chartAccountCode.trim() };
     }
+    if (body.exchangeRate !== undefined && (typeof body.exchangeRate !== "string" || body.exchangeRate.length > 20)) throw new ValidationError("tipo de cambio inválido", "exchangeRate");
     const bytes = Uint8Array.from(Buffer.from(body.file, "base64"));
     const scope = { organizationId, clientId: id, profileId };
+
+    const card = await readCardStatement(bytes);
+    if (card) {
+        if (mode === "preview") {
+            const p = await previewCardStatement(prisma, scope, card);
+            const usd = p.parsed.items.reduce((s, i) => s + (i.usd.isZero() ? 0 : 1), 0);
+            return NextResponse.json({
+                statementKind: "CARD", format: p.parsed.format, institution: `${p.parsed.institution} · ${p.parsed.brand}`, kind: "CARD",
+                accountRefLast4: p.parsed.accountRef ? p.parsed.accountRef.slice(-4) : null, holderMatches: null,
+                dateFrom: p.parsed.closeDate, dateTo: p.parsed.closeDate, dueDate: p.parsed.dueDate,
+                opening: p.parsed.previous.ars.toFixed(2), closing: p.parsed.total.ars.toFixed(2),
+                inflows: p.parsed.payments.ars.abs().toFixed(2), outflows: p.parsed.items.reduce((s, i) => s.plus(i.ars), ZERO).toFixed(2),
+                usdOpening: p.parsed.previous.usd.toFixed(2), usdClosing: p.parsed.total.usd.toFixed(2), usdItems: usd,
+                installments: p.parsed.items.filter((i) => i.installment).length,
+                exchangeRate: p.parsed.exchangeRate ? p.parsed.exchangeRate.toFixed(4) : null,
+                movementCount: p.parsed.items.length, newMovements: p.newMovements, statusCounts: p.statusCounts,
+                errors: p.parsed.errors.slice(0, 20).map((e) => e.message), warnings: p.parsed.warnings.map((w) => w.message),
+                account: p.account ? { id: p.account.id, label: p.account.label, chartAccountCode: p.account.chartAccountCode } : null,
+                alreadyLoaded: p.alreadyLoaded,
+            });
+        }
+        const result = await prisma.$transaction((tx) => confirmCardStatement(tx, scope, card, { newAccount, exchangeRate: body.exchangeRate as string | undefined }), { timeout: 25_000, maxWait: 5_000 });
+        if (!result.replayed && card.parsed.closeDate) {
+            const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
+            const [year, month] = card.parsed.closeDate.split("-");
+            await backupAfterImport(prisma, {
+                organizationId, clientId: id, periodId: null, year: Number(year), bank: fa?.label ?? card.parsed.institution,
+                category: "BANCOS", source: "card-statement", description: `RESUMEN TARJETA ${year}-${month}`, originalName: "resumen-tarjeta.pdf", bytes, profileId,
+            });
+        }
+        return NextResponse.json(result);
+    }
 
     if (mode === "preview") {
         const p = await previewStatement(prisma, scope, bytes);

@@ -73,7 +73,7 @@ export async function loadMatchContext(db: Db, scope: BankScope, financialAccoun
 }
 
 /** Cuenta financiera que corresponde al extracto (mismo formato y CBU/CVU/número). */
-export async function findAccountFor(db: Db, scope: BankScope, parsed: ParsedStatement) {
+export async function findAccountFor(db: Db, scope: BankScope, parsed: Pick<ParsedStatement, "format" | "accountRef"> | { format: string; accountRef: string | null }) {
     if (!parsed.accountRef) return null;
     return db.financialAccount.findFirst({
         where: { organizationId: scope.organizationId, clientId: scope.clientId, format: parsed.format, accountRef: parsed.accountRef },
