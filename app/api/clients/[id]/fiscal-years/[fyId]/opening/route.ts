@@ -7,6 +7,7 @@ import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { ValidationError } from "@/lib/auth/errors";
 import { loadOpeningLines, saveOpening } from "@/lib/accounting/fiscal-years";
 import { parseAmount, parseOpeningSheet, type Ledger, type OpeningLineInput } from "@/lib/accounting/opening";
+import { normalizeCuit } from "@/lib/cuit";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
 const MAX_LINES = 5_000;
@@ -39,8 +40,12 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const r = (raw ?? {}) as Record<string, unknown>;
         const debit = parseAmount(r.debit), credit = parseAmount(r.credit);
         if (typeof r.accountCode !== "string" || !/^\d+(\.\d+)*$/.test(r.accountCode) || debit === null || credit === null || debit.isNegative() || credit.isNegative()) throw new ValidationError(`Línea ${i + 1}: cuenta o importe inválido.`, "lines");
-        const cuit = typeof r.cuit === "string" && r.cuit.trim() !== "" ? r.cuit.replace(/\D/g, "") : null;
-        if (cuit !== null && !/^\d{11}$/.test(cuit)) throw new ValidationError(`Línea ${i + 1}: CUIT inválido.`, "lines");
+        let cuit: string | null = null;
+        if (typeof r.cuit === "string" && r.cuit.trim() !== "") {
+            const c = normalizeCuit(r.cuit);
+            if (!c.ok) throw new ValidationError(`Línea ${i + 1}: CUIT inválido.`, "lines");
+            cuit = c.value.replace(/-/g, "");
+        }
         return { accountCode: r.accountCode, debit, credit, cuit, name: typeof r.name === "string" ? r.name.slice(0, 200) : null };
     });
     const r = await prisma.$transaction((tx) => saveOpening(tx, { organizationId, clientId: id, profileId }, fyId, ledger, lines.filter((l) => !l.debit.isZero() || !l.credit.isZero())), { timeout: 20_000, maxWait: 5_000 });
@@ -58,7 +63,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     let rows: unknown[][];
     try {
         const buf = Buffer.from(b.file, "base64");
-        const wb = name.endsWith(".csv") ? XLSX.read(buf.toString("utf8"), { type: "string", raw: true }) : XLSX.read(buf, { type: "buffer" });
+        // sheetRows: lee como máximo esas filas (un archivo con un rango declarado enorme no consume memoria de más).
+        const opts = { sheetRows: MAX_LINES + 50, cellFormula: false, cellHTML: false, cellStyles: false } as const;
+        const wb = name.endsWith(".csv") ? XLSX.read(buf.toString("utf8"), { ...opts, type: "string", raw: true }) : XLSX.read(buf, { ...opts, type: "buffer" });
         const ws = wb.Sheets[wb.SheetNames[0]];
         rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }).slice(0, MAX_LINES + 50);
     } catch {

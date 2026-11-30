@@ -115,7 +115,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                         {fa.kind === "CARD" && (payments.get(fa.id) ?? []).length > 0 && (
                             <>
                                 <h3>Pago de los resúmenes</h3>
-                                <p className="text-sm muted">Pagos imputados a la cuenta de la tarjeta en los extractos bancarios, entre el cierre y 10 días después del vencimiento.</p>
+                                <p className="text-sm muted">Pagos confirmados e imputados a la cuenta de la tarjeta en los extractos bancarios, entre el cierre y 10 días después del vencimiento.{(payments.get(fa.id) ?? [])[0]?.shared && <strong> Otras tarjetas usan la misma cuenta del plan: verificá que cada pago corresponda a esta tarjeta antes de registrar una diferencia de cambio.</strong>}</p>
                                 <table className="table">
                                     <thead><tr><th>Cierre</th><th>Vencimiento</th><th style={{ textAlign: "right" }}>A pagar</th><th>Estado</th><th style={{ textAlign: "right" }}>Diferencia de cambio</th><th></th></tr></thead>
                                     <tbody>

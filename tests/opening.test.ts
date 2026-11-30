@@ -49,6 +49,10 @@ describe("parseOpeningSheet", () => {
 });
 
 describe("validateOpening", () => {
+    it("el detalle por ficha sólo en Deudores y Proveedores", () => {
+        const r = validateOpening([{ accountCode: "1.01.01.01", debit: D("1"), credit: Z, cuit: "30711111111", name: null }, { accountCode: "3.01.01.01", debit: Z, credit: D("1"), cuit: null, name: null }], plan);
+        expect(r.map((i) => i.message)).toEqual([expect.stringContaining("no admite detalle por ficha")]);
+    });
     it("cuentas patrimoniales imputables del plan y Debe = Haber", () => {
         const ok = [{ accountCode: "1.01.01.01", debit: D("100"), credit: Z, cuit: null, name: null }, { accountCode: "3.01.01.01", debit: Z, credit: D("100"), cuit: null, name: null }];
         expect(validateOpening(ok, plan)).toEqual([]);

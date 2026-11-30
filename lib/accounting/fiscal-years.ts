@@ -71,16 +71,19 @@ export async function saveOpening(tx: Tx, scope: FyScope, fiscalYearId: string, 
     const cuits = [...new Set(lines.map((l) => l.cuit).filter((c): c is string => !!c))];
     const existing = cuits.length > 0 ? await tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, docNumber: { in: cuits } }, select: { id: true, docNumber: true, name: true } }) : [];
     const fichaBy = new Map(existing.map((f) => [f.docNumber, f]));
+    // Fichas que falten (skipDuplicates: dos grabaciones simultáneas no chocan con el índice único).
+    const missing = cuits.filter((c) => !fichaBy.has(c)).sort();
     let createdFichas = 0;
-    for (const cuit of cuits.sort()) {
-        if (fichaBy.has(cuit)) continue;
-        const sample = lines.find((l) => l.cuit === cuit)!;
-        const f = await tx.clientCounterparty.create({
-            data: { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, docNumber: cuit, name: (sample.name ?? `CUIT ${cuit}`).slice(0, 200), category: sample.accountCode.startsWith("1") ? "SALES" : "PURCHASES", origin: "IMPORT", arcaStatus: "PENDING", updatedById: scope.profileId },
-            select: { id: true, docNumber: true, name: true },
-        });
-        fichaBy.set(cuit, f);
-        createdFichas++;
+    if (missing.length > 0) {
+        createdFichas = (await tx.clientCounterparty.createMany({
+            data: missing.map((cuit) => {
+                const sample = lines.find((l) => l.cuit === cuit)!;
+                return { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, docNumber: cuit, name: (sample.name ?? `CUIT ${cuit}`).slice(0, 200), category: sample.accountCode.startsWith("1") ? "SALES" : "PURCHASES", origin: "IMPORT", arcaStatus: "PENDING", updatedById: scope.profileId };
+            }),
+            skipDuplicates: true,
+        })).count;
+        const all = await tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, docNumber: { in: missing } }, select: { id: true, docNumber: true, name: true } });
+        for (const f of all) fichaBy.set(f.docNumber, f);
     }
     const draft = buildOpeningEntry({
         startDate: iso(fy.startDate), ledger, fiscalYearName: fy.name,

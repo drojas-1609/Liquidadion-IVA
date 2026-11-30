@@ -15,7 +15,7 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
  * Control del pago de cada resumen de tarjeta (etapa 4): busca en los
- * extractos bancarios los pagos imputados a la cuenta de la tarjeta entre el
+ * extractos bancarios los pagos CONFIRMADOS imputados a la cuenta de la tarjeta entre el
  * cierre y 10 días después del vencimiento y los compara con el total a pagar.
  * Si el resumen tenía dólares y se pagaron en pesos, calcula la diferencia de
  * cambio contra el tipo de cambio cargado al confirmar el resumen.
@@ -75,7 +75,7 @@ export function matchPayment(s: StatementForPayment, candidates: readonly Paymen
 export async function cardPaymentControl(db: Db, scope: { organizationId: string; clientId: string }) {
     const since = new Date(Date.now() - 400 * DAY);
     const cards = await db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, kind: "CARD" }, select: { id: true, chartAccountCode: true } });
-    if (cards.length === 0) return new Map<string, { statement: StatementForPayment; status: PaymentStatus; fxEntry: number | null }[]>();
+    if (cards.length === 0) return new Map<string, { statement: StatementForPayment; status: PaymentStatus; fxEntry: number | null; shared: boolean }[]>();
     const statements = await db.bankStatement.findMany({
         where: { financialAccountId: { in: cards.map((c) => c.id) }, dateTo: { gte: since } },
         select: { id: true, financialAccountId: true, dateTo: true, dueDate: true, closing: true, usdClosing: true, exchangeRate: true },
@@ -83,21 +83,23 @@ export async function cardPaymentControl(db: Db, scope: { organizationId: string
     });
     const codes = [...new Set(cards.map((c) => c.chartAccountCode))];
     const pays = await db.bankMovement.findMany({
-        where: { organizationId: scope.organizationId, clientId: scope.clientId, financialAccount: { kind: { in: ["BANK", "WALLET"] } }, accountCode: { in: codes }, status: { not: "PENDING" }, amount: { lt: 0 }, date: { gte: since } },
+        where: { organizationId: scope.organizationId, clientId: scope.clientId, financialAccount: { kind: { in: ["BANK", "WALLET"] } }, accountCode: { in: codes }, status: "CONFIRMED", amount: { lt: 0 }, date: { gte: since } },
         select: { id: true, date: true, amount: true, accountCode: true, financialAccount: { select: { label: true } } },
         orderBy: { date: "asc" },
     });
     const fx = await db.journalEntry.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, sourceKey: { in: statements.map((s) => `CARDFX:${s.id}`) } }, select: { sourceKey: true, number: true } });
     const fxBy = new Map(fx.map((e) => [e.sourceKey as string, e.number]));
     const used = new Set<string>();
-    const out = new Map<string, { statement: StatementForPayment; status: PaymentStatus; fxEntry: number | null }[]>();
+    const out = new Map<string, { statement: StatementForPayment; status: PaymentStatus; fxEntry: number | null; shared: boolean }[]>();
+    // Varias tarjetas con la misma cuenta del plan: el movimiento del banco no dice de qué tarjeta es el pago.
+    const sharedCode = (code: string) => cards.filter((c) => c.chartAccountCode === code).length > 1;
     for (const st of statements) {
         const card = cards.find((c) => c.id === st.financialAccountId)!;
         const s: StatementForPayment = { id: st.id, closeDate: iso(st.dateTo), dueDate: st.dueDate ? iso(st.dueDate) : null, totalArs: st.closing, totalUsd: st.usdClosing ?? ZERO, rate: st.exchangeRate };
         const free = pays.filter((p) => !used.has(p.id) && p.accountCode === card.chartAccountCode).map((p) => ({ id: p.id, date: iso(p.date), amount: p.amount.abs(), label: p.financialAccount.label }));
         const status = matchPayment(s, free);
         if (status.kind === "PAID") status.payments.forEach((p) => used.add(p.id));
-        out.set(card.id, [...(out.get(card.id) ?? []), { statement: s, status, fxEntry: fxBy.get(`CARDFX:${st.id}`) ?? null }]);
+        out.set(card.id, [...(out.get(card.id) ?? []), { statement: s, status, fxEntry: fxBy.get(`CARDFX:${st.id}`) ?? null, shared: sharedCode(card.chartAccountCode) }]);
     }
     return out;
 }

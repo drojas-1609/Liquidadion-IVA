@@ -108,6 +108,8 @@ export function validateOpening(lines: readonly OpeningLineInput[], plan: readon
         else if (!a.imputable || !a.active) issues.push({ row: i + 1, message: `La cuenta ${l.accountCode} ${a.name} no es imputable o está inactiva.` });
         else if (!/^[123]\./.test(l.accountCode)) issues.push({ row: i + 1, message: `La cuenta ${l.accountCode} ${a.name} es de resultados: la apertura sólo lleva activo, pasivo y patrimonio neto.` });
         if (!l.debit.isZero() && !l.credit.isZero()) issues.push({ row: i + 1, message: `La cuenta ${l.accountCode} tiene importe en Debe y en Haber en la misma línea.` });
+        // Detalle por ficha sólo en cuentas de deudores (1.03…) o de proveedores / deudas comerciales (2.01…).
+        if (l.cuit && a && !(a.role === "SUPPLIERS" || a.role === "CUSTOMERS" || /^1\.03\.|^2\.01\./.test(a.code))) issues.push({ row: i + 1, message: `La cuenta ${l.accountCode} ${a.name} no admite detalle por ficha (sólo Deudores y Proveedores).` });
     });
     const debit = lines.reduce((s, l) => s.plus(l.debit), ZERO), credit = lines.reduce((s, l) => s.plus(l.credit), ZERO);
     if (!roundMoney(debit).equals(roundMoney(credit))) issues.push({ row: null, message: `El Debe (${debit.toFixed(2)}) no es igual al Haber (${credit.toFixed(2)}): diferencia ${debit.minus(credit).toFixed(2)}.` });
