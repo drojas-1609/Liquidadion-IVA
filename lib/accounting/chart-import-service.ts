@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { ConflictError, NotFoundError, ValidationError } from "../auth/errors";
+import { lockClientForUpdate } from "../client-lock";
 import { mapToAppStructure, parseChartSheet, planChartImport, type ChartImportPlan } from "./chart-import";
 
 type Db = Prisma.TransactionClient | PrismaClient;
@@ -45,8 +46,7 @@ export async function previewChartImport(db: Db, s: Scope, rows: readonly (reado
 /** Aplica la importación. Recalcula la vista previa dentro de la transacción (no confía en la del navegador). */
 export async function applyChartImport(tx: Prisma.TransactionClient, s: Scope & { profileId: string }, rows: readonly (readonly unknown[])[], expectedMode: ChartImportPlan["mode"], acknowledgeIssues = false) {
     // Serializa las importaciones y ediciones del plan del mismo cliente mientras se revisa y se aplica.
-    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Client" WHERE id = ${s.clientId} AND "organizationId" = ${s.organizationId} FOR UPDATE`;
-    if (locked.length === 0) throw new NotFoundError();
+    if (!(await lockClientForUpdate(tx, s.clientId, s.organizationId))) throw new NotFoundError();
     const p = await previewChartImport(tx, s, rows);
     // Filas o capítulos que no se importan: hay que confirmarlo (y nunca se reemplaza un plan por uno parcial sin confirmar).
     if (p.issues.length > 0 && !acknowledgeIssues) throw new ValidationError(`La planilla tiene ${p.issues.length} aviso(s): revisalos y confirmá que las filas con avisos no se importan.`, "acknowledgeIssues");
