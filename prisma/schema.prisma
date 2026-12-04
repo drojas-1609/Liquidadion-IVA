@@ -1132,6 +1132,8 @@ model ChartAccount {
   imputable      Boolean
   active         Boolean  @default(true)
   role           String?  @db.VarChar(40)
+  /// Código de la cuenta en el sistema o estudio anterior (plan importado).
+  legacyCode     String?  @db.VarChar(40)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   createdById    String?  @db.Uuid
@@ -1142,6 +1144,7 @@ model ChartAccount {
 
   @@unique([clientId, code])
   @@unique([clientId, role])
+  @@index([clientId, legacyCode])
   @@index([clientId, organizationId])
   @@index([organizationId])
 }

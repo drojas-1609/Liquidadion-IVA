@@ -6,7 +6,7 @@ import { ROLES_READ, ROLES_UPDATE } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { ValidationError } from "@/lib/auth/errors";
 import { loadOpeningLines, saveOpening } from "@/lib/accounting/fiscal-years";
-import { parseAmount, parseOpeningSheet, type Ledger, type OpeningLineInput } from "@/lib/accounting/opening";
+import { parseAmount, parseOpeningSheet, translateLegacyCodes, type Ledger, type OpeningLineInput } from "@/lib/accounting/opening";
 import { normalizeCuit } from "@/lib/cuit";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
@@ -39,7 +39,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const lines: OpeningLineInput[] = b.lines.map((raw: unknown, i: number) => {
         const r = (raw ?? {}) as Record<string, unknown>;
         const debit = parseAmount(r.debit), credit = parseAmount(r.credit);
-        if (typeof r.accountCode !== "string" || !/^\d+(\.\d+)*$/.test(r.accountCode) || debit === null || credit === null || debit.isNegative() || credit.isNegative()) throw new ValidationError(`Línea ${i + 1}: cuenta o importe inválido.`, "lines");
+        if (typeof r.accountCode !== "string" || !/^[0-9][0-9.\- ]{0,38}$/.test(r.accountCode) || debit === null || credit === null || debit.isNegative() || credit.isNegative()) throw new ValidationError(`Línea ${i + 1}: cuenta o importe inválido.`, "lines");
         let cuit: string | null = null;
         if (typeof r.cuit === "string" && r.cuit.trim() !== "") {
             const c = normalizeCuit(r.cuit);
@@ -56,7 +56,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
-    await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
+    const { organizationId } = await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
     const b = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!b || typeof b.file !== "string" || b.file.length > Math.ceil((MAX_FILE * 4) / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.file)) throw new ValidationError("Adjuntá la planilla (Excel o CSV, hasta 2 MB).", "file");
     const name = typeof b.name === "string" ? b.name.toLowerCase() : "";
@@ -64,13 +64,18 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     try {
         const buf = Buffer.from(b.file, "base64");
         // sheetRows: lee como máximo esas filas (un archivo con un rango declarado enorme no consume memoria de más).
-        const opts = { sheetRows: MAX_LINES + 50, cellFormula: false, cellHTML: false, cellStyles: false } as const;
+        const opts = { sheetRows: MAX_LINES + 51, cellFormula: false, cellHTML: false, cellStyles: false } as const;
         const wb = name.endsWith(".csv") ? XLSX.read(buf.toString("utf8"), { ...opts, type: "string", raw: true }) : XLSX.read(buf, { ...opts, type: "buffer" });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }).slice(0, MAX_LINES + 50);
+        rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
     } catch {
         throw new ValidationError("No se pudo leer la planilla: usá Excel (.xlsx) o CSV.", "file");
     }
+    // Más filas que el límite: se rechaza (no se corta en silencio).
+    if (rows.length > MAX_LINES + 50) throw new ValidationError(`La planilla tiene más de ${MAX_LINES} líneas.`, "file");
     const parsed = parseOpeningSheet(rows);
-    return NextResponse.json({ lines: out(parsed.lines), issues: parsed.issues.slice(0, 50) });
+    // Plan importado de otro sistema: los códigos anteriores se muestran con el código de la app.
+    const plan = await prisma.chartAccount.findMany({ where: { organizationId, clientId: id }, select: { code: true, legacyCode: true } });
+    const t = translateLegacyCodes(parsed.lines, plan);
+    return NextResponse.json({ lines: out(t.lines), issues: [...parsed.issues, ...t.issues].slice(0, 50) });
 });

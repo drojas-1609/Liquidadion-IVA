@@ -143,6 +143,7 @@ const LABEL_ACTION: Record<string, string> = {
     "chart.account_create": "Cuenta agregada al plan",
     "chart.account_update": "Cuenta del plan modificada",
     "chart.model_apply": "Plan de cuentas modelo aplicado",
+    "chart.import": "Plan de cuentas importado",
     "invoice.update": "Comprobante modificado",
     "invoice.delete": "Comprobante eliminado",
     "invoice.tributes_sync": "Tributos de comprobantes sincronizados",
