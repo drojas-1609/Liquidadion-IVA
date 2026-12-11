@@ -88,6 +88,12 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         const imputables = await db.chartAccount.count({ where: { clientId: CLIENT_A, imputable: true } });
         expect(r.applied).toBe(imputables - 2); // la ya cargada y la de partidas pendientes
         expect((await db.chartAccount.findUniqueOrThrow({ where: { id: caja.id } })).eeccCashFlow).toBe("CASH_EQUIVALENT");
+        // Atributos cargados sin rubro: la sugerencia completa el rubro y conserva lo cargado.
+        const banco = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "1.01.01.02" } });
+        await db.chartAccount.update({ where: { id: banco.id }, data: { eeccEspGroup: null, eeccTermClass: null, eeccMonetary: null, eeccAnnex: null, eeccCashFlow: "CASH_EQUIVALENT", eeccRelatedParty: false } });
+        await db.$transaction((tx) => applySuggestedAttributes(tx, scopeA));
+        const b = await db.chartAccount.findUniqueOrThrow({ where: { id: banco.id } });
+        expect([b.eeccEspGroup, b.eeccCashFlow, b.eeccMonetary]).toEqual(["CASH_BANKS", "CASH_EQUIVALENT", true]);
         const ajena = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_B, code: "1.01.01.01" } });
         await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: ajena.id, attributes: {} }] }))).rejects.toBeInstanceOf(ValidationError);
         const rubro = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "1.01" } });
@@ -99,6 +105,8 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         await expect(db.$executeRawUnsafe(`INSERT INTO "ClientPartner" (id, "organizationId", "clientId", "fullName", cuit, "updatedAt") VALUES ('p_bad', '${ORG_A}', '${CLIENT_A}', 'X', '20123456786', now())`)).rejects.toThrow(/ClientPartner_values_check/);
         // Día de cierre imposible para el mes (31/02) y suscripción con más integrado que suscripto.
         await expect(db.$executeRawUnsafe(`UPDATE "ClientCorporate" SET "fiscalCloseDay" = 31, "fiscalCloseMonth" = 2 WHERE "clientId" = '${CLIENT_A}'`)).rejects.toThrow(/ClientCorporate_values_check/);
+        await expect(db.$executeRawUnsafe(`UPDATE "ClientCorporate" SET "fiscalCloseDay" = 15, "fiscalCloseMonth" = NULL WHERE "clientId" = '${CLIENT_A}'`)).rejects.toThrow(/ClientCorporate_values_check/);
+        await expect(db.$executeRawUnsafe(`UPDATE "ClientCorporate" SET "fiscalCloseDay" = NULL, "fiscalCloseMonth" = 6 WHERE "clientId" = '${CLIENT_A}'`)).rejects.toThrow(/ClientCorporate_values_check/);
         await expect(db.clientCapitalEvent.create({ data: { organizationId: ORG_A, clientId: CLIENT_A, kind: "SUBSCRIPTION", date: new Date("2021-01-01"), shareClass: "Ordinarias", quantity: "10", nominalValue: "1", subscribedAmount: "10", paidInAmount: "11" } })).rejects.toThrow(/ClientCapitalEvent_values_check/);
     });
 

@@ -209,4 +209,27 @@ describe("EECC · correcciones de la revisión del PR #101", () => {
         expect(() => validateCorporate({ fiscalCloseDay: 31, fiscalCloseMonth: 2 })).toThrow(EntityInputError);
         expect(validateCorporate({ fiscalCloseDay: 29, fiscalCloseMonth: 2 }).fiscalCloseMonth).toBe(2);
     });
+    it("«Propiedad intelectual» es intangible; «Costos de …» no lleva naturaleza del Anexo IV", () => {
+        const sa = (code: string, name: string, parents: [string, string][]) => suggestAttributes({ code, name, role: null, imputable: true }, new Map(parents));
+        expect(sa("1.07.01", "Marca registrada", [["1", "Activo"], ["1.07", "Propiedad intelectual"]])?.espGroup).toBe("INTANGIBLES");
+        expect(sa("1.06.01", "Rodados", [["1", "Activo"], ["1.06", "Propiedad, planta y equipo"]])?.espGroup).toBe("FIXED_ASSETS");
+        const costo = sa("5.01.01", "Costos de mercaderías vendidas", [["5", "Egresos"], ["5.01", "Costo de ventas"]]);
+        expect([costo?.erGroup, costo?.expenseNature, costo?.annex]).toEqual(["COST", null, "III"]);
+    });
+    it("«socio» en un bien de uso: parte relacionada, pero conserva el Anexo I y el flujo de inversión", () => {
+        const sa = (code: string, name: string, parents: [string, string][]) => suggestAttributes({ code, name, role: null, imputable: true }, new Map(parents));
+        const bien = sa("1.06.02", "Rodado cedido por socio", [["1", "Activo"], ["1.06", "Bienes de uso"]]);
+        expect([bien?.relatedParty, bien?.annex, bien?.cashFlow]).toEqual([true, "I", "INVESTING"]);
+        const credito = sa("1.03.02", "Crédito con socio", [["1", "Activo"], ["1.03", "Otros créditos"]]);
+        expect([credito?.relatedParty, credito?.annex, credito?.cashFlow]).toEqual([true, "V", "FINANCING"]);
+    });
+    it("sin rubro no se aceptan plazo, renglón ni Anexo IV", () => {
+        expect(validateAttributes({ erGroup: "SALES" })).toMatchObject({ ok: false, field: "espGroup" });
+        expect(validateAttributes({ termClass: "CURRENT" })).toMatchObject({ ok: false, field: "espGroup" });
+        expect(validateAttributes({ monetary: true, relatedParty: true })).toMatchObject({ ok: true });
+    });
+    it("relatedParty null equivale a no informado (parte relacionada)", () => {
+        expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, relatedParty: null }).relatedParty).toBe(true);
+        expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, relatedParty: false }).relatedParty).toBe(false);
+    });
 });

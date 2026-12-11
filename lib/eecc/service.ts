@@ -99,6 +99,11 @@ function delegate(tx: Tx, kind: RecordKind): any {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/** Sólo los socios tienen una clave única propia (CUIT por cliente); el resto, por si se agrega alguna. */
+const UNIQUE_CONFLICT: Record<RecordKind, string> = {
+    partners: "ya hay un socio con ese CUIT", officers: "ese administrador ya está cargado", minutes: "esa acta ya está cargada",
+    capital: "ese movimiento de capital ya está cargado", contributions: "ese aporte ya está cargado", loans: "ese préstamo ya está cargado",
+};
 function isUnique(e: unknown) { return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002"; }
 function isFkRestrict(e: unknown) { return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2003"; }
 
@@ -109,7 +114,7 @@ export async function createRecord(tx: Tx, s: Scope, kind: RecordKind, raw: unkn
         await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.record_create", targetType: "Client", targetId: s.clientId, metadata: { kind, recordId: row.id } });
         return row as { id: string };
     } catch (e) {
-        if (isUnique(e)) throw new ConflictError("ya hay un socio con ese CUIT");
+        if (isUnique(e)) throw new ConflictError(UNIQUE_CONFLICT[kind]);
         throw e;
     }
 }
@@ -125,7 +130,7 @@ export async function updateRecord(tx: Tx, s: Scope, kind: RecordKind, recordId:
     try {
         await delegate(tx, kind).update({ where: { id: recordId }, data });
     } catch (e) {
-        if (isUnique(e)) throw new ConflictError("ya hay un socio con ese CUIT");
+        if (isUnique(e)) throw new ConflictError(UNIQUE_CONFLICT[kind]);
         throw e;
     }
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.record_update", targetType: "Client", targetId: s.clientId, metadata: { kind, recordId } });
@@ -174,19 +179,25 @@ export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
 }
 
 /**
- * Completa con la sugerencia sólo las cuentas imputables que todavía no tienen
- * rubro (nunca pisa lo cargado por el estudio).
+ * Completa con la sugerencia las cuentas imputables que todavía no tienen
+ * rubro. Nunca pisa lo cargado: sólo llena los atributos vacíos (lo ya
+ * guardado manda) y escribe con la condición de que la cuenta siga como se
+ * leyó, así un guardado simultáneo del editor no se pierde.
  */
 export async function applySuggestedAttributes(tx: Tx, s: Scope) {
-    const accounts = await tx.chartAccount.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, code: true, name: true, role: true, imputable: true, eeccEspGroup: true } });
+    const accounts = await tx.chartAccount.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId } });
     const names = new Map(accounts.map((a) => [a.code, a.name]));
     let applied = 0;
     for (const a of accounts) {
         if (!a.imputable || a.eeccEspGroup !== null) continue;
         const sug = suggestAttributes(a, names);
         if (!sug || !sug.espGroup) continue;
-        await tx.chartAccount.update({ where: { id: a.id }, data: attributesToColumns(sug) });
-        applied++;
+        const current = attributesFromRow(a);
+        const merged = Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [k, k === "relatedParty" ? current.relatedParty || sug.relatedParty : current[k] ?? sug[k]])) as unknown as EeccAttributes;
+        const check = validateAttributes(merged);
+        if (!check.ok) continue; // lo cargado no es compatible con la sugerencia: queda para revisar a mano
+        const r = await tx.chartAccount.updateMany({ where: { id: a.id, ...attributesToColumns(current) }, data: attributesToColumns(check.value) });
+        applied += r.count;
     }
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.chart_attributes_suggest", targetType: "Client", targetId: s.clientId, metadata: { applied } });
     return { applied };

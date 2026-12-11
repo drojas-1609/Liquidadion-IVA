@@ -156,7 +156,7 @@ export function validatePartner(raw: unknown) {
         sharePercent = amount(r, "sharePercent", { dp: 4, max: 3 });
         if (Number(sharePercent) > 100) throw new EntityInputError("sharePercent", "la participación no puede superar el 100 %");
     }
-    return { fullName: text(r, "fullName", 150, true)!, cuit: cuit(r, "cuit"), sharePercent, relatedParty: r.relatedParty === undefined ? true : bool(r, "relatedParty") };
+    return { fullName: text(r, "fullName", 150, true)!, cuit: cuit(r, "cuit"), sharePercent, relatedParty: r.relatedParty === undefined || r.relatedParty === null ? true : bool(r, "relatedParty") };
 }
 
 export function validateOfficer(raw: unknown) {

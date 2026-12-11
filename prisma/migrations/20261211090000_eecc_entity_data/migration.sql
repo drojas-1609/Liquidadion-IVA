@@ -288,7 +288,7 @@ ALTER TABLE "FiscalYear" ADD CONSTRAINT "FiscalYear_eecc_check" CHECK (
 ALTER TABLE "ClientCorporate" ADD CONSTRAINT "ClientCorporate_values_check" CHECK (
     ("legalForm" IS NULL OR "legalForm" IN ('SAS','SRL','SA','SAU','SECTION_IV','CIVIL_ASSOCIATION','FOUNDATION','OTHER'))
     AND ("jurisdiction" IS NULL OR "jurisdiction" IN ('SANTA_CRUZ','CABA','TIERRA_DEL_FUEGO','SAN_LUIS'))
-    AND (("fiscalCloseDay" IS NULL AND "fiscalCloseMonth" IS NULL) OR ("fiscalCloseMonth" BETWEEN 1 AND 12 AND "fiscalCloseDay" BETWEEN 1 AND (CASE WHEN "fiscalCloseMonth" = 2 THEN 29 WHEN "fiscalCloseMonth" IN (4, 6, 9, 11) THEN 30 ELSE 31 END)))
+    AND (("fiscalCloseDay" IS NULL AND "fiscalCloseMonth" IS NULL) OR ("fiscalCloseDay" IS NOT NULL AND "fiscalCloseMonth" IS NOT NULL AND "fiscalCloseMonth" BETWEEN 1 AND 12 AND "fiscalCloseDay" BETWEEN 1 AND (CASE WHEN "fiscalCloseMonth" = 2 THEN 29 WHEN "fiscalCloseMonth" IN (4, 6, 9, 11) THEN 30 ELSE 31 END)))
     AND NOT ("noAmendments" AND ("lastAmendmentOn" IS NOT NULL OR "lastAmendmentReference" IS NOT NULL))
 );
 ALTER TABLE "ClientPartner" ADD CONSTRAINT "ClientPartner_values_check" CHECK (

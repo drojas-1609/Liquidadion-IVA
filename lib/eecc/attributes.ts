@@ -57,8 +57,9 @@ function espFromNames(chapter: Chapter, rubro: string, name: string): EspGroup |
         if (has(r, "impositiv", "fiscal")) return "TAX_CREDITS";
         if (has(r, "credito")) return "OTHER_RECEIVABLES";
         if (has(r, "bienes de cambio", "mercader", "materiales", "insumo", "existencia")) return "INVENTORIES";
+        // Intangibles antes que bienes de uso: «Propiedad intelectual» no es propiedad, planta y equipo.
+        if (has(r, "intangible", "propiedad intelectual", "marcas", "patentes", "licencias")) return "INTANGIBLES";
         if (has(r, "bienes de uso", "propiedad", "planta", "equipo")) return "FIXED_ASSETS";
-        if (has(r, "intangible")) return "INTANGIBLES";
         return null;
     }
     if (chapter === "LIABILITY") {
@@ -157,7 +158,7 @@ export function suggestAttributes(account: AccountForAttributes, parents: Readon
         if (chapter === "EXPENSE" && out.erGroup && ER_FUNCTION[out.erGroup]) {
             out.expenseFunction = ER_FUNCTION[out.erGroup]!;
             // El costo de lo vendido se arma en el Anexo III (no es un concepto del Anexo IV).
-            out.expenseNature = has(n, "costo de") ? null : natureFromName(account.name);
+            out.expenseNature = has(n, "costo de", "costos de") ? null : natureFromName(account.name);
         }
         if (out.erGroup === "COST") out.annex = "III";
         out.cashFlow = "OPERATING";
@@ -185,7 +186,11 @@ export function suggestAttributes(account: AccountForAttributes, parents: Readon
     if (g === "INVESTMENTS") out.annex = "VI";
     if (g === "INVENTORIES") out.annex = "III";
     out.cashFlow = g === "CASH_BANKS" ? "CASH" : g === "FIXED_ASSETS" || g === "INTANGIBLES" || g === "INVESTMENTS" ? "INVESTING" : g === "LOANS" ? "FINANCING" : "OPERATING";
-    if (has(n, "socio", "accionista")) { out.relatedParty = true; out.annex = "V"; out.cashFlow = "FINANCING"; }
+    if (has(n, "socio", "accionista")) {
+        out.relatedParty = true;
+        // Anexo V y flujo de financiación sólo para créditos, deudas y préstamos con socios; un bien o una inversión conserva su anexo y su flujo.
+        if ((["TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TRADE_PAYABLES", "OTHER_PAYABLES", "LOANS"] as EspGroup[]).includes(g)) { out.annex = "V"; out.cashFlow = "FINANCING"; }
+    }
     return out;
 }
 
@@ -220,7 +225,9 @@ export function validateAttributes(raw: unknown): AttributesResult {
         if ((v.expenseFunction || v.expenseNature) && !(["COST", "SELLING", "ADMIN", "FINANCING", "FIN_HOLDING"] as (ErGroup | null)[]).includes(v.erGroup)) {
             return { ok: false, field: "expenseFunction", error: "la función y la naturaleza del gasto son para cuentas de costo o gastos" };
         }
-    } else if (v.espGroup) {
+    } else if (!v.espGroup) {
+        if (v.termClass || v.erGroup || v.expenseFunction || v.expenseNature) return { ok: false, field: "espGroup", error: "elegí primero el rubro" };
+    } else {
         if (v.erGroup || v.expenseFunction || v.expenseNature) return { ok: false, field: "erGroup", error: "una cuenta patrimonial no lleva renglón del estado de resultados" };
         if (isEquityGroup(v.espGroup) && v.termClass) return { ok: false, field: "termClass", error: "el patrimonio neto no se clasifica en corriente o no corriente" };
     }
