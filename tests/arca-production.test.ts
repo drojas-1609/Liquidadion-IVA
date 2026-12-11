@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { createCipheriv, generateKeyPairSync, randomBytes, createHash } from "node:crypto";
 import forge from "node-forge";
 import { arcaProdBuildEligible, arcaProdRuntimeEligible, productionCertificateCheck, declaredCertificateCn } from "@/lib/arca-padron/production-gate";
@@ -38,7 +38,11 @@ beforeAll(() => {
     homoCert = selfSigned("TaxLiquidator homologacion", prodKey);
     pin = fingerprint(prodCert);
 });
-afterEach(() => vi.unstubAllEnvs());
+// El firmante CMS valida la vigencia del certificado con el reloj del sistema (en producción, la
+// fecha real). Los certificados sintéticos vencen a los 30 días de NOW, así que el reloj se fija en
+// NOW: sin esto el test dependía del día en que se corría.
+beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 const prodEnv = () => ({
     NODE_ENV: "production",
