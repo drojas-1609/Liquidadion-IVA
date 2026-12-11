@@ -69,7 +69,7 @@ export function parseOpeningSheet(rows: readonly (readonly unknown[])[]): { line
         const r = rows[i];
         const code = String(r[cCode] ?? "").trim();
         if (code === "") continue;
-        if (!/^\d+(\.\d+)*$/.test(code)) { issues.push({ row: i + 1, message: `Código de cuenta inválido «${code.slice(0, 30)}».` }); continue; }
+        if (!/^[0-9][0-9.\- ]{0,38}$/.test(code)) { issues.push({ row: i + 1, message: `Código de cuenta inválido «${code.slice(0, 30)}».` }); continue; }
         let debit: Dec | null, credit: Dec | null;
         if (cDebit >= 0 || cCredit >= 0) {
             debit = cDebit >= 0 ? parseAmount(r[cDebit]) : ZERO;
@@ -94,6 +94,28 @@ export function parseOpeningSheet(rows: readonly (readonly unknown[])[]): { line
         lines.push({ accountCode: code, debit, credit, cuit, name });
     }
     return { lines, issues };
+}
+
+/**
+ * Planes importados: traduce los códigos del sistema anterior al código de la app.
+ * Ambiguo (el código es a la vez una cuenta actual y el código anterior de OTRA
+ * cuenta, o el mismo código anterior figura en dos cuentas): no se traduce y se avisa.
+ */
+export function translateLegacyCodes<L extends { accountCode: string }>(lines: readonly L[], plan: readonly { code: string; legacyCode: string | null }[]): { lines: L[]; issues: OpeningIssue[] } {
+    const codes = new Set(plan.map((a) => a.code));
+    const count = new Map<string, number>();
+    for (const a of plan) if (a.legacyCode) count.set(a.legacyCode, (count.get(a.legacyCode) ?? 0) + 1);
+    const legacy = new Map(plan.filter((a) => a.legacyCode && count.get(a.legacyCode) === 1).map((a) => [a.legacyCode!, a.code]));
+    const issues: OpeningIssue[] = [];
+    const out = lines.map((l, i) => {
+        const c = l.accountCode;
+        if ((count.get(c) ?? 0) > 1) { issues.push({ row: i + 1, message: `El código anterior ${c} corresponde a más de una cuenta del plan: usá el código de la app.` }); return l; }
+        const target = legacy.get(c);
+        if (!target || target === c) return l;
+        if (codes.has(c)) { issues.push({ row: i + 1, message: `El código ${c} es una cuenta actual y también el código anterior de la cuenta ${target}: usá el código de la app.` }); return l; }
+        return { ...l, accountCode: target };
+    });
+    return { lines: out, issues };
 }
 
 export interface PlanAccountForOpening { id: string; code: string; name: string; imputable: boolean; active: boolean; role: string | null }

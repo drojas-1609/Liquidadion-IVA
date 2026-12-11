@@ -34,10 +34,11 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
             },
         });
         if (!client) throw new NotFoundError();
-        return { client, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const fiscalYears = await prisma.fiscalYear.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true }, orderBy: { startDate: "desc" } });
+        return { client, fiscalYears, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { client, canEdit } = guard.data;
+    const { client, fiscalYears, canEdit } = guard.data;
     const periods = client.periods.map((p) => ({ id: p.id, label: `${String(p.month).padStart(2, "0")}/${p.year}` }));
     const payAccounts = client.chartAccounts.map((a) => ({ id: a.id, label: `${a.code} · ${a.name}`, role: a.role }));
 
@@ -51,6 +52,24 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                 </div>
             </header>
             {canEdit && <JournalActions clientId={id} periods={periods} payAccounts={payAccounts} />}
+            <section className="card" aria-labelledby="export-title">
+                <h2 id="export-title" style={{ fontSize: "1.1rem", marginTop: 0 }}>Exportar libro diario</h2>
+                <p className="text-sm muted">Para volcar en los libros societarios: orden cronológico, libro histórico, con transporte por hoja en el PDF. La versión resumida agrupa Proveedores y Deudores por ventas en su cuenta principal (sin detalle por ficha) y usa menos hojas.</p>
+                <form method="get" action={`/api/clients/${id}/journal/export`} style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <label>Ejercicio<br />
+                        <select name="fy" defaultValue={fiscalYears[0]?.id ?? ""}>
+                            <option value="">Rango de fechas</option>
+                            {fiscalYears.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                        </select>
+                    </label>
+                    <label>Desde<br /><input type="date" name="desde" /></label>
+                    <label>Hasta<br /><input type="date" name="hasta" /></label>
+                    <label className="text-sm"><input type="checkbox" name="resumido" value="1" /> Resumido (sin detalle por ficha)</label>
+                    <label className="text-sm"><input type="checkbox" name="axi" value="1" defaultChecked /> Incluir asientos de ajuste por inflación</label>
+                    <button type="submit" name="format" value="pdf" className="btn btn-primary">Descargar PDF</button>
+                    <button type="submit" name="format" value="xlsx" className="btn btn-secondary">Descargar Excel</button>
+                </form>
+            </section>
             <section className="card" aria-labelledby="entries-title">
                 <h2 id="entries-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Asientos ({client.journalEntries.length})</h2>
                 {client.journalEntries.length === 0 && <p>Todavía no hay asientos registrados.</p>}
