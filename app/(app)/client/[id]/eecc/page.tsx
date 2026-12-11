@@ -90,7 +90,7 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
 
             <SingleForm formId="corp" title="Datos de la sociedad" canEdit={canEdit} url={api} fields={corporateFields}
                 intro={`CUIT ${data.client.cuit}. Estos datos van a la carátula y a «Datos de la entidad».${jurisdiction ? ` Norma contable: ${jurisdiction.adoptedStandard}${jurisdiction.adoptionResolution ? ` (${jurisdiction.adoptionResolution})` : " — resolución de adopción sin confirmar"}.` : ""}`}
-                initial={c ? toValues({ ...c, fiscalCloseMonth: c.fiscalCloseMonth }) : {}} />
+                initial={c ? toValues(c) : {}} />
 
             {year && (
                 <SingleForm key={year.id} formId="fy" title={`Ejercicio · ${year.name}`} canEdit={canEdit && year.status !== "ISSUED"}

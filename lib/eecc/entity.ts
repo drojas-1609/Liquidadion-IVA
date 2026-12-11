@@ -64,7 +64,8 @@ export function longText(r: Raw, field: string, max: number, required = false): 
 export function isoDate(r: Raw, field: string, required = false): string | null {
     const v = r[field];
     if (empty(v)) { if (required) throw new EntityInputError(field, "fecha obligatoria"); return null; }
-    if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) throw new EntityInputError(field, "fecha inválida (AAAA-MM-DD)");
+    const parsed = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== v) throw new EntityInputError(field, "fecha inválida (AAAA-MM-DD)");
     return v;
 }
 function oneOf<T extends string>(r: Raw, field: string, list: readonly T[], required = false): T | null {
@@ -183,6 +184,8 @@ export function validateCapitalEvent(raw: unknown) {
         minuteId: idRef(r, "minuteId"),
     };
     if (Number(v.subscribedAmount) === 0 && Number(v.paidInAmount) === 0) throw new EntityInputError("subscribedAmount", "indicá el importe suscripto o integrado");
+    // En una suscripción o un aumento se integra, como mucho, lo suscripto; el resto se integra después con eventos de pago.
+    if ((v.kind === "SUBSCRIPTION" || v.kind === "INCREASE") && Number(v.paidInAmount) > Number(v.subscribedAmount)) throw new EntityInputError("paidInAmount", "no puede superar el importe suscripto");
     return v;
 }
 

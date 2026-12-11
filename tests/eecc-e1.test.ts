@@ -178,7 +178,35 @@ describe("EECC · información faltante", () => {
             "CHART: cuenta 5.03.01.11 Gastos varios: naturaleza del gasto (Anexo IV)",
         ]);
     });
+    it("un cierre con día y sin mes cuenta como faltante", () => {
+        expect(eeccReadiness({ ...complete, corporate: { ...complete.corporate!, fiscalCloseMonth: null } }).map((x) => x.message)).toContain("fecha de cierre del ejercicio según estatuto");
+    });
     it("sin datos societarios lo informa una sola vez", () => {
         expect(eeccReadiness({ ...complete, corporate: null, cuit: null }).map((x) => x.message).slice(0, 2)).toEqual(["CUIT de la sociedad", "datos societarios (no se cargó ninguno)"]);
+    });
+});
+
+describe("EECC · correcciones de la revisión del PR #101", () => {
+    it("«iva» sólo como palabra: «Ivana» o «Vivaldi» no son créditos impositivos", () => {
+        const parents = new Map([["1", "Activo"], ["1.03", "Otros créditos"]]);
+        const s = (name: string) => suggestAttributes({ code: "1.03.01", name, role: null, imputable: true }, parents)?.espGroup;
+        expect(s("Préstamo a Ivana Pérez")).toBe("OTHER_RECEIVABLES");
+        expect(s("Anticipo a Vivaldi SRL")).toBe("OTHER_RECEIVABLES");
+        expect(s("IVA crédito fiscal")).toBe("TAX_CREDITS");
+    });
+    it("una fecha imposible es un error del campo, no una excepción genérica", () => {
+        for (const v of ["2024-13-01", "2024-02-30", "2024-00-10"]) {
+            expect(() => validateMinute({ kind: "PARTNERS", heldOn: v, topics: "x" })).toThrow(EntityInputError);
+        }
+    });
+    it("en una suscripción o un aumento no se integra más de lo suscripto; en un pago sí puede no haber suscripción", () => {
+        const base = { date: "2021-01-01", shareClass: "Ordinarias", quantity: "10", nominalValue: "1" };
+        expect(() => validateCapitalEvent({ ...base, kind: "SUBSCRIPTION", subscribedAmount: "10", paidInAmount: "11" })).toThrow(EntityInputError);
+        expect(() => validateCapitalEvent({ ...base, kind: "INCREASE", subscribedAmount: "10", paidInAmount: "11" })).toThrow(EntityInputError);
+        expect(validateCapitalEvent({ ...base, kind: "PAYMENT", paidInAmount: "5" }).paidInAmount).toBe("5");
+    });
+    it("rechaza el 31 de febrero como cierre y admite el 29", () => {
+        expect(() => validateCorporate({ fiscalCloseDay: 31, fiscalCloseMonth: 2 })).toThrow(EntityInputError);
+        expect(validateCorporate({ fiscalCloseDay: 29, fiscalCloseMonth: 2 }).fiscalCloseMonth).toBe(2);
     });
 });

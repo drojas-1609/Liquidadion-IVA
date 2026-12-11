@@ -126,7 +126,8 @@ export function RecordList(props: {
     }
     async function remove(id: string) {
         if (!window.confirm("¿Borrar este registro?")) return;
-        await send(`${props.baseUrl}/${encodeURIComponent(id)}`, "DELETE", undefined, "Borrado.");
+        const ok = await send(`${props.baseUrl}/${encodeURIComponent(id)}`, "DELETE", undefined, "Borrado.");
+        if (ok) setEditing((e) => (e?.id === id ? null : e));
     }
     const asValues = (r: Values): Values => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v === null ? "" : v]));
     return (

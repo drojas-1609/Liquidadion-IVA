@@ -41,7 +41,10 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
             const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
             const j = await res.json().catch(() => null);
             if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo guardar." }); return; }
-            setMsg({ ok: true, text: method === "POST" ? `Se completaron ${j.applied} cuentas con la sugerencia. Revisalas.` : `Se guardaron ${j.saved} cuentas.` });
+            const n = method === "POST" ? j?.applied : j?.saved;
+            setMsg({ ok: true, text: method === "POST"
+                ? (typeof n === "number" ? `Se completaron ${n} cuentas con la sugerencia. Revisalas.` : "Se completaron las cuentas con la sugerencia. Revisalas.")
+                : (typeof n === "number" ? `Se guardaron ${n} cuentas.` : "Cambios guardados.") });
             router.refresh();
         } catch {
             setMsg({ ok: false, text: "No se pudo conectar con el servidor." });

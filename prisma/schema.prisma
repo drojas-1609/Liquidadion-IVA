@@ -1906,7 +1906,7 @@ model ClientPartner {
   loans         ClientPartnerLoan[]
 
   @@unique([clientId, cuit])
-  @@unique([id, organizationId])
+  @@unique([id, clientId, organizationId])
   @@index([organizationId])
 }
 
@@ -1951,7 +1951,7 @@ model ClientMinute {
   capitalEvents ClientCapitalEvent[]
   contributions ClientContribution[]
 
-  @@unique([id, organizationId])
+  @@unique([id, clientId, organizationId])
   @@index([clientId, heldOn])
   @@index([organizationId])
 }
@@ -1974,7 +1974,7 @@ model ClientCapitalEvent {
   updatedAt        DateTime @updatedAt
 
   client Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  minute ClientMinute? @relation(fields: [minuteId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  minute ClientMinute? @relation(fields: [minuteId, clientId, organizationId], references: [id, clientId, organizationId], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([clientId, date])
   @@index([organizationId])
@@ -1998,8 +1998,8 @@ model ClientContribution {
   updatedAt        DateTime  @updatedAt
 
   client         Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  partner        ClientPartner @relation(fields: [partnerId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
-  approvalMinute ClientMinute? @relation(fields: [approvalMinuteId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  partner        ClientPartner @relation(fields: [partnerId, clientId, organizationId], references: [id, clientId, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  approvalMinute ClientMinute? @relation(fields: [approvalMinuteId, clientId, organizationId], references: [id, clientId, organizationId], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([clientId, integratedOn])
   @@index([partnerId])
@@ -2025,7 +2025,7 @@ model ClientPartnerLoan {
   updatedAt            DateTime  @updatedAt
 
   client  Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  partner ClientPartner @relation(fields: [partnerId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  partner ClientPartner @relation(fields: [partnerId, clientId, organizationId], references: [id, clientId, organizationId], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([clientId, date])
   @@index([partnerId])

@@ -31,7 +31,7 @@ export default async function AuditorsSettingsPage() {
             </div>
             <RecordList formId="auditors" title="Contadores del estudio" baseUrl="/api/organization/auditors" canEdit={canEdit} allowDelete={false}
                 empty="Todavía no hay contadores cargados."
-                rows={auditors.map((a) => ({ ...a, id: a.id }))}
+                rows={auditors}
                 columns={[{ label: "Nombre", field: "fullName" }, { label: "Título", field: "title" }, { label: "Matrícula", field: "registration" }, { label: "CUIT", field: "cuit" }, { label: "Activo", field: "active", bool: true }]}
                 fields={[
                     { name: "fullName", label: "Nombre y apellido", type: "text", required: true, width: 260 },

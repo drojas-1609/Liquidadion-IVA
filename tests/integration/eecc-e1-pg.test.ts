@@ -97,6 +97,15 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
     it("la base rechaza valores fuera del catálogo", async () => {
         await expect(db.$executeRawUnsafe(`UPDATE "ChartAccount" SET "eeccEspGroup" = 'OTRO' WHERE "clientId" = '${CLIENT_A}' AND code = '1.01.01.01'`)).rejects.toThrow(/ChartAccount_eecc_check/);
         await expect(db.$executeRawUnsafe(`INSERT INTO "ClientPartner" (id, "organizationId", "clientId", "fullName", cuit, "updatedAt") VALUES ('p_bad', '${ORG_A}', '${CLIENT_A}', 'X', '20123456786', now())`)).rejects.toThrow(/ClientPartner_values_check/);
+        // Día de cierre imposible para el mes (31/02) y suscripción con más integrado que suscripto.
+        await expect(db.$executeRawUnsafe(`UPDATE "ClientCorporate" SET "fiscalCloseDay" = 31, "fiscalCloseMonth" = 2 WHERE "clientId" = '${CLIENT_A}'`)).rejects.toThrow(/ClientCorporate_values_check/);
+        await expect(db.clientCapitalEvent.create({ data: { organizationId: ORG_A, clientId: CLIENT_A, kind: "SUBSCRIPTION", date: new Date("2021-01-01"), shareClass: "Ordinarias", quantity: "10", nominalValue: "1", subscribedAmount: "10", paidInAmount: "11" } })).rejects.toThrow(/ClientCapitalEvent_values_check/);
+    });
+
+    it("la base no deja vincular un aporte o un préstamo con el socio de otro cliente de la misma organización", async () => {
+        const otro = await db.client.create({ data: { name: "OTRO CLIENTE SINTETICO MISMA ORG", cuit: "20700000037", condition: "RESPONSABLE_INSCRIPTO", organizationId: ORG_A } });
+        await expect(db.clientContribution.create({ data: { organizationId: ORG_A, clientId: otro.id, partnerId: partner1, integratedOn: new Date("2025-05-01"), amount: "1", medium: "TRANSFER" } })).rejects.toThrow(/partnerId_clientId_organizationId_fkey/);
+        await expect(db.clientPartnerLoan.create({ data: { organizationId: ORG_A, clientId: otro.id, partnerId: partner1, date: new Date("2025-05-01"), amount: "1", direction: "RECEIVED" } })).rejects.toThrow(/partnerId_clientId_organizationId_fkey/);
     });
 
     it("ejercicio: número y clasificación; faltantes con las cuentas usadas", async () => {

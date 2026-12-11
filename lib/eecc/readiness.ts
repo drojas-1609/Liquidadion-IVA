@@ -45,7 +45,7 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     } else {
         for (const [k, label] of CORPORATE_REQUIRED) if (c[k] === null || c[k] === "") out.push({ area: "ENTITY", message: label });
         if (!c.noAmendments && !c.lastAmendmentOn) out.push({ area: "ENTITY", message: "fecha de la última modificación del estatuto (o marcar que no tiene)" });
-        if (c.fiscalCloseDay === null) out.push({ area: "ENTITY", message: "fecha de cierre del ejercicio según estatuto" });
+        if (c.fiscalCloseDay === null || c.fiscalCloseMonth === null) out.push({ area: "ENTITY", message: "fecha de cierre del ejercicio según estatuto" });
         if (c.jurisdiction) {
             const norm = JURISDICTION_NORMS_V1[c.jurisdiction];
             if (norm.status !== "CONFIRMED") for (const m of norm.missing) out.push({ area: "NORMS", message: `${norm.name}: ${m}` });

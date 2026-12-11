@@ -53,7 +53,7 @@ function espFromNames(chapter: Chapter, rubro: string, name: string): EspGroup |
         if (has(r, "caja", "banco", "disponibilidad")) return "CASH_BANKS";
         if (has(r, "inversion")) return "INVESTMENTS";
         if (has(r, "credito") && has(r, "venta")) return "TRADE_RECEIVABLES";
-        if (has(n, "iva", "iibb", "ingresos brutos", "ganancias", "impuesto", "percepci", "retenci", "sircreb", "sirtac")) return "TAX_CREDITS";
+        if (hasWord(n, "iva") || has(n, "iibb", "ingresos brutos", "ganancias", "impuesto", "percepci", "retenci", "sircreb", "sirtac")) return "TAX_CREDITS";
         if (has(r, "impositiv", "fiscal")) return "TAX_CREDITS";
         if (has(r, "credito")) return "OTHER_RECEIVABLES";
         if (has(r, "bienes de cambio", "mercader", "materiales", "insumo", "existencia")) return "INVENTORIES";
@@ -178,7 +178,7 @@ export function suggestAttributes(account: AccountForAttributes, parents: Readon
     // Monetarias: dinero y derechos/obligaciones a cobrar o pagar en moneda.
     out.monetary = !(["INVENTORIES", "FIXED_ASSETS", "INTANGIBLES"] as EspGroup[]).includes(g) && !(g === "INVESTMENTS" && has(n, "accion", "cedear"))
         // Los anticipos que fijan precio (a proveedores, de clientes) son no monetarios; los impositivos, monetarios.
-        && !(has(n, "anticipo") && !has(n, "impuesto", "ganancias", "iva", "iibb", "ingresos brutos"));
+        && !(has(n, "anticipo") && !hasWord(n, "iva") && !has(n, "impuesto", "ganancias", "iibb", "ingresos brutos"));
     out.termClass = (["FIXED_ASSETS", "INTANGIBLES"] as EspGroup[]).includes(g) ? "NON_CURRENT" : "CURRENT";
     if (g === "FIXED_ASSETS") out.annex = "I";
     if (g === "INTANGIBLES") out.annex = "II";

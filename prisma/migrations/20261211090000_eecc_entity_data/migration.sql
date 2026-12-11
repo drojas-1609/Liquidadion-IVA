@@ -190,7 +190,7 @@ CREATE INDEX "ClientPartner_organizationId_idx" ON "ClientPartner"("organization
 CREATE UNIQUE INDEX "ClientPartner_clientId_cuit_key" ON "ClientPartner"("clientId", "cuit");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ClientPartner_id_organizationId_key" ON "ClientPartner"("id", "organizationId");
+CREATE UNIQUE INDEX "ClientPartner_id_clientId_organizationId_key" ON "ClientPartner"("id", "clientId", "organizationId");
 
 -- CreateIndex
 CREATE INDEX "ClientOfficer_clientId_idx" ON "ClientOfficer"("clientId");
@@ -205,7 +205,7 @@ CREATE INDEX "ClientMinute_clientId_heldOn_idx" ON "ClientMinute"("clientId", "h
 CREATE INDEX "ClientMinute_organizationId_idx" ON "ClientMinute"("organizationId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ClientMinute_id_organizationId_key" ON "ClientMinute"("id", "organizationId");
+CREATE UNIQUE INDEX "ClientMinute_id_clientId_organizationId_key" ON "ClientMinute"("id", "clientId", "organizationId");
 
 -- CreateIndex
 CREATE INDEX "ClientCapitalEvent_clientId_date_idx" ON "ClientCapitalEvent"("clientId", "date");
@@ -250,22 +250,22 @@ ALTER TABLE "ClientMinute" ADD CONSTRAINT "ClientMinute_clientId_organizationId_
 ALTER TABLE "ClientCapitalEvent" ADD CONSTRAINT "ClientCapitalEvent_clientId_organizationId_fkey" FOREIGN KEY ("clientId", "organizationId") REFERENCES "Client"("id", "organizationId") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "ClientCapitalEvent" ADD CONSTRAINT "ClientCapitalEvent_minuteId_organizationId_fkey" FOREIGN KEY ("minuteId", "organizationId") REFERENCES "ClientMinute"("id", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "ClientCapitalEvent" ADD CONSTRAINT "ClientCapitalEvent_minuteId_clientId_organizationId_fkey" FOREIGN KEY ("minuteId", "clientId", "organizationId") REFERENCES "ClientMinute"("id", "clientId", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ClientContribution" ADD CONSTRAINT "ClientContribution_clientId_organizationId_fkey" FOREIGN KEY ("clientId", "organizationId") REFERENCES "Client"("id", "organizationId") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "ClientContribution" ADD CONSTRAINT "ClientContribution_partnerId_organizationId_fkey" FOREIGN KEY ("partnerId", "organizationId") REFERENCES "ClientPartner"("id", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "ClientContribution" ADD CONSTRAINT "ClientContribution_partnerId_clientId_organizationId_fkey" FOREIGN KEY ("partnerId", "clientId", "organizationId") REFERENCES "ClientPartner"("id", "clientId", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "ClientContribution" ADD CONSTRAINT "ClientContribution_approvalMinuteId_organizationId_fkey" FOREIGN KEY ("approvalMinuteId", "organizationId") REFERENCES "ClientMinute"("id", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "ClientContribution" ADD CONSTRAINT "ClientContribution_approvalMinuteId_clientId_organizationI_fkey" FOREIGN KEY ("approvalMinuteId", "clientId", "organizationId") REFERENCES "ClientMinute"("id", "clientId", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ClientPartnerLoan" ADD CONSTRAINT "ClientPartnerLoan_clientId_organizationId_fkey" FOREIGN KEY ("clientId", "organizationId") REFERENCES "Client"("id", "organizationId") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "ClientPartnerLoan" ADD CONSTRAINT "ClientPartnerLoan_partnerId_organizationId_fkey" FOREIGN KEY ("partnerId", "organizationId") REFERENCES "ClientPartner"("id", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "ClientPartnerLoan" ADD CONSTRAINT "ClientPartnerLoan_partnerId_clientId_organizationId_fkey" FOREIGN KEY ("partnerId", "clientId", "organizationId") REFERENCES "ClientPartner"("id", "clientId", "organizationId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "StudioAuditor" ADD CONSTRAINT "StudioAuditor_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "Organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -288,7 +288,7 @@ ALTER TABLE "FiscalYear" ADD CONSTRAINT "FiscalYear_eecc_check" CHECK (
 ALTER TABLE "ClientCorporate" ADD CONSTRAINT "ClientCorporate_values_check" CHECK (
     ("legalForm" IS NULL OR "legalForm" IN ('SAS','SRL','SA','SAU','SECTION_IV','CIVIL_ASSOCIATION','FOUNDATION','OTHER'))
     AND ("jurisdiction" IS NULL OR "jurisdiction" IN ('SANTA_CRUZ','CABA','TIERRA_DEL_FUEGO','SAN_LUIS'))
-    AND (("fiscalCloseDay" IS NULL AND "fiscalCloseMonth" IS NULL) OR ("fiscalCloseDay" BETWEEN 1 AND 31 AND "fiscalCloseMonth" BETWEEN 1 AND 12))
+    AND (("fiscalCloseDay" IS NULL AND "fiscalCloseMonth" IS NULL) OR ("fiscalCloseMonth" BETWEEN 1 AND 12 AND "fiscalCloseDay" BETWEEN 1 AND (CASE WHEN "fiscalCloseMonth" = 2 THEN 29 WHEN "fiscalCloseMonth" IN (4, 6, 9, 11) THEN 30 ELSE 31 END)))
     AND NOT ("noAmendments" AND ("lastAmendmentOn" IS NOT NULL OR "lastAmendmentReference" IS NOT NULL))
 );
 ALTER TABLE "ClientPartner" ADD CONSTRAINT "ClientPartner_values_check" CHECK (
@@ -304,6 +304,7 @@ ALTER TABLE "ClientMinute" ADD CONSTRAINT "ClientMinute_values_check" CHECK (
 ALTER TABLE "ClientCapitalEvent" ADD CONSTRAINT "ClientCapitalEvent_values_check" CHECK (
     "kind" IN ('SUBSCRIPTION','PAYMENT','INCREASE','REDUCTION') AND length(btrim("shareClass")) >= 1
     AND "quantity" >= 0 AND "nominalValue" > 0 AND "subscribedAmount" >= 0 AND "paidInAmount" >= 0
+    AND ("kind" NOT IN ('SUBSCRIPTION','INCREASE') OR "paidInAmount" <= "subscribedAmount")
 );
 ALTER TABLE "ClientContribution" ADD CONSTRAINT "ClientContribution_values_check" CHECK (
     "amount" > 0 AND "medium" IN ('TRANSFER','DEPOSIT','CASH','OTHER')
