@@ -36,7 +36,7 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const rows: PdfRow[] = [];
     for (const e of entries) {
         rows.push({ cells: [`N° ${e.number}`, `${dmy(e.date)} · ${e.description}${e.adjusted ? " · LIBRO AJUSTADO (AXI)" : ""}`, "", ""], bold: true, rule: true });
-        for (const l of e.lines) rows.push({ cells: [l.code, l.counterparty ? `${l.name} · ${l.counterparty}` : l.name, l.debit.isZero() ? "" : money(l.debit), l.credit.isZero() ? "" : money(l.credit)], indent: l.debit.isZero() ? 16 : 0, debit: l.debit, credit: l.credit });
+        for (const l of e.lines) rows.push({ cells: [l.code, l.counterparty ? `${l.name} · ${l.counterparty}` : l.name, l.debit.isZero() ? "" : money(l.debit), l.credit.isZero() ? "" : money(l.credit)], indent: l.debit.isZero() ? 16 : 0, indentCols: [1], debit: l.debit, credit: l.credit });
     }
     const pdf = await renderTablePdf({
         title: "Libro diario",

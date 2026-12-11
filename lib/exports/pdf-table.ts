@@ -20,6 +20,8 @@ export interface PdfRow {
     /** Línea de separación arriba de la fila (p. ej. al empezar un asiento). */
     rule?: boolean;
     indent?: number;
+    /** Columnas a las que se aplica `indent` (por defecto, código y nombre: 0 y 1). */
+    indentCols?: readonly number[];
 }
 export interface PdfTableInput {
     title: string;
@@ -77,8 +79,11 @@ export async function renderTablePdf(input: PdfTableInput): Promise<Uint8Array> 
         const tx = align === "right" ? x + width - 2 - f.widthOfTextAtSize(t, sz) : x + 2;
         p.drawText(t, { x: tx, y: yy, size: sz, font: f, color: rgb(0, 0, 0) });
     };
-    const drawCells = (cells: string[], f: PDFFont, indent = 0) => {
-        cells.forEach((c, i) => text(page, c, xs[i] + (i === 1 || i === 0 ? indent : 0), y, f, size, cols[i].width - (i <= 1 ? indent : 0), cols[i].align ?? "left"));
+    const drawCells = (cells: string[], f: PDFFont, indent = 0, indentCols: readonly number[] = [0, 1]) => {
+        cells.forEach((c, i) => {
+            const dx = indentCols.includes(i) ? indent : 0;
+            text(page, c, xs[i] + dx, y, f, size, cols[i].width - dx, cols[i].align ?? "left");
+        });
     };
     const transportRow = (label: string) => {
         if (!input.transport || tDebit === null || tCredit === null) return;
@@ -109,7 +114,7 @@ export async function renderTablePdf(input: PdfTableInput): Promise<Uint8Array> 
     for (const r of input.rows) {
         if (y < margin + footerH + lineH * (input.transport ? 2 : 1)) newPage();
         if (r.rule) { page.drawLine({ start: { x: margin, y: y + lineH - 2 }, end: { x: W - margin, y: y + lineH - 2 }, thickness: 0.3, color: rgb(0.6, 0.6, 0.6) }); }
-        drawCells(r.cells, r.bold ? bold : font, r.indent ?? 0);
+        drawCells(r.cells, r.bold ? bold : font, r.indent ?? 0, r.indentCols);
         if (input.transport && tDebit && tCredit) {
             if (r.debit) tDebit = tDebit.plus(r.debit);
             if (r.credit) tCredit = tCredit.plus(r.credit);
