@@ -10,6 +10,8 @@ import { join } from "node:path";
  * archivo del CDN cambiara, `npm ci` falla en lugar de instalar otra cosa.
  */
 const URL = "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz";
+/** Digest del tarball 0.20.3, calculado por npm al descargarlo del CDN (el mismo que publica el registro de integridad del lockfile). */
+const INTEGRITY = "sha512-oLDq3jw7AcLqKWH2AhCpVTZl8mf6X2YReP+Neh0SJUzV/BdZYjth94tG5toiMB1PPrYtxOCfaoUCkvtuH+3AJA==";
 const read = (f: string) => JSON.parse(readFileSync(join(process.cwd(), f), "utf8"));
 
 describe("dependencia xlsx fijada", () => {
@@ -21,6 +23,6 @@ describe("dependencia xlsx fijada", () => {
         const entry = read("package-lock.json").packages["node_modules/xlsx"];
         expect(entry.version).toBe("0.20.3");
         expect(entry.resolved).toBe(URL);
-        expect(entry.integrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/);
+        expect(entry.integrity).toBe(INTEGRITY);
     });
 });
