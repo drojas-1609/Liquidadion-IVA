@@ -8,6 +8,7 @@ import {
     validateMinute, validateOfficer, validatePartner, amount,
 } from "@/lib/eecc/entity";
 import { eeccReadiness, type ReadinessInput } from "@/lib/eecc/readiness";
+import { hasUnsavedChanges, toBody } from "@/app/(app)/client/[id]/eecc/eecc-forms";
 
 // CUIT ficticios con dígito verificador válido (sin datos reales).
 const CUIT_A = "20-12345678-6";
@@ -270,5 +271,27 @@ describe("EECC E1 · cuarta ronda de revisión", () => {
         expect(msgs({ partners: [{ sharePercent: "-50" }, { sharePercent: "150" }] })).toContain("participación de cada socio (mayor que 0 y hasta 100 %)");
         expect(msgs({ partners: [{ sharePercent: "0" }, { sharePercent: "100" }] })).toContain("participación de cada socio (mayor que 0 y hasta 100 %)");
         expect(msgs({ partners: [{ sharePercent: "33,3333" }, { sharePercent: "33,3333" }, { sharePercent: "33,3334" }] })).toEqual([]);
+    });
+});
+
+describe("EECC E1 · quinta ronda de revisión", () => {
+    it("el rubro por rol se ignora si no corresponde al capítulo del plan", () => {
+        const parents = new Map([["2", "Pasivo"], ["2.01", "Deudas comerciales"]]);
+        const s = suggestAttributes({ code: "2.01.01.01", name: "Anticipos de clientes", role: "CUSTOMERS", imputable: true }, parents);
+        expect(s?.espGroup).not.toBe("TRADE_RECEIVABLES");
+        const ok = suggestAttributes({ code: "1.01.03.01", name: "Deudores por ventas", role: "CUSTOMERS", imputable: true }, new Map([["1", "Activo"], ["1.01", "Activo corriente"]]));
+        expect(ok?.espGroup).toBe("TRADE_RECEIVABLES");
+    });
+    it("campos numéricos: entero como número, texto inválido se manda tal cual para que el servidor lo rechace, vacío como null", () => {
+        const fields = [{ name: "n", label: "N", type: "number" as const }];
+        expect(toBody(fields, { n: " 12 " })).toEqual({ n: 12 });
+        expect(toBody(fields, { n: "1e3" })).toEqual({ n: "1e3" });
+        expect(toBody(fields, { n: "" })).toEqual({ n: null });
+        expect(() => validateFiscalYearEecc({ number: "abc" })).toThrow(/número de ejercicio/);
+    });
+    it("formulario abierto: detecta cambios sin guardar", () => {
+        expect(hasUnsavedChanges(null)).toBe(false);
+        expect(hasUnsavedChanges({ values: { a: "1" }, initial: { a: "1" } })).toBe(false);
+        expect(hasUnsavedChanges({ values: { a: "2" }, initial: { a: "1" } })).toBe(true);
     });
 });

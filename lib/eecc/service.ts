@@ -182,7 +182,11 @@ export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
  * Completa con la sugerencia las cuentas imputables que todavía no tienen
  * rubro. Nunca pisa lo cargado: sólo llena los atributos vacíos (lo ya
  * guardado manda) y escribe con la condición de que la cuenta siga como se
- * leyó, así un guardado simultáneo del editor no se pierde.
+ * leyó (atributos, nombre y rol), así un guardado simultáneo del editor o un
+ * cambio de nombre o rol de la cuenta no se pierden.
+ * Excepción: «parte relacionada» es NOT NULL DEFAULT false, así que un false
+ * no se distingue de «sin cargar»; en estas cuentas, que nunca tuvieron rubro,
+ * la sugerencia puede encenderla (socios o accionistas), nunca apagarla.
  */
 export async function applySuggestedAttributes(tx: Tx, s: Scope) {
     const accounts = await tx.chartAccount.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId } });
@@ -196,7 +200,7 @@ export async function applySuggestedAttributes(tx: Tx, s: Scope) {
         const merged = Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [k, k === "relatedParty" ? current.relatedParty || sug.relatedParty : current[k] ?? sug[k]])) as unknown as EeccAttributes;
         const check = validateAttributes(merged);
         if (!check.ok) continue; // lo cargado no es compatible con la sugerencia: queda para revisar a mano
-        const r = await tx.chartAccount.updateMany({ where: { id: a.id, ...attributesToColumns(current) }, data: attributesToColumns(check.value) });
+        const r = await tx.chartAccount.updateMany({ where: { id: a.id, name: a.name, role: a.role, ...attributesToColumns(current) }, data: attributesToColumns(check.value) });
         applied += r.count;
     }
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.chart_attributes_suggest", targetType: "Client", targetId: s.clientId, metadata: { applied } });

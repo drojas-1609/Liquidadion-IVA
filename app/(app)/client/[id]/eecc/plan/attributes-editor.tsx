@@ -31,8 +31,9 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
     const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const inFlight = useRef(false);
     const url = `/api/clients/${encodeURIComponent(props.clientId)}/eecc/chart-attributes`;
-    const changed = props.accounts.filter((a) => JSON.stringify(rows.get(a.id)) !== JSON.stringify(initial.get(a.id)));
-    const set = (id: string, key: Key, value: unknown) => setRows((m) => new Map(m).set(id, { ...m.get(id)!, [key]: value }));
+    const changed = props.accounts.filter((a) => JSON.stringify(rows.get(a.id) ?? a.attributes) !== JSON.stringify(initial.get(a.id)));
+    // Una cuenta que no estaba al montar (la página remonta el editor cuando cambian los datos) usa sus atributos del servidor.
+    const set = (id: string, key: Key, value: unknown) => setRows((m) => new Map(m).set(id, { ...(m.get(id) ?? initial.get(id)!), [key]: value }));
 
     async function call(method: "PUT" | "POST", body?: unknown) {
         if (inFlight.current) return;
@@ -52,13 +53,13 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
     }
     function save() {
         for (const a of changed) {
-            const r = validateAttributes(rows.get(a.id));
+            const r = validateAttributes(rows.get(a.id) ?? a.attributes);
             if (!r.ok) { setMsg({ ok: false, text: `Cuenta ${a.code}: ${r.error}` }); return; }
         }
-        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) })) });
+        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) ?? a.attributes })) });
     }
-    const visible = props.accounts.filter((a) => !onlyMissing || missingAttributes(rows.get(a.id)!).length > 0);
-    const pending = props.accounts.filter((a) => missingAttributes(rows.get(a.id)!).length > 0).length;
+    const visible = props.accounts.filter((a) => !onlyMissing || missingAttributes(rows.get(a.id) ?? a.attributes).length > 0);
+    const pending = props.accounts.filter((a) => missingAttributes(rows.get(a.id) ?? a.attributes).length > 0).length;
 
     return (
         <section className="card">
@@ -81,7 +82,7 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
                     </thead>
                     <tbody>
                         {visible.map((a) => {
-                            const v = rows.get(a.id)!;
+                            const v = rows.get(a.id) ?? a.attributes;
                             const miss = missingAttributes(v);
                             const sel = (s: (typeof SELECTS)[number]) => (
                                 <td key={s.key}>
