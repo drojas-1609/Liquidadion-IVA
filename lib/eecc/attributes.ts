@@ -173,7 +173,9 @@ export function suggestAttributes(account: AccountForAttributes, parents: Readon
 
     // Partidas pendientes de imputación: no se sugiere rubro; se reclasifican antes del cierre.
     if (account.role === "SUSPENSE" || has(n, "pendientes de imputacion")) return out;
-    const byRole = account.role ? ROLE_ESP[account.role as AccountRole] : undefined;
+    // El rubro por rol sólo vale si coincide con el capítulo del plan (un rol de cliente bajo Pasivo no da un rubro de Activo).
+    const roleGroup = account.role ? ROLE_ESP[account.role as AccountRole] : undefined;
+    const byRole = roleGroup && (chapter === "ASSET" ? ASSET_GROUPS : chapter === "LIABILITY" ? LIABILITY_GROUPS : []).includes(roleGroup) ? roleGroup : undefined;
     out.espGroup = byRole ?? espFromNames(chapter, rubroName, account.name);
     const g = out.espGroup;
     if (!g) return out;

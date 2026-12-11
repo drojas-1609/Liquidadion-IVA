@@ -17,12 +17,14 @@ export interface Field {
 }
 export type Values = Record<string, string | boolean>;
 
-function toBody(fields: Field[], v: Values) {
+export function toBody(fields: Field[], v: Values) {
     const out: Record<string, unknown> = {};
     for (const f of fields) {
         const x = v[f.name];
         if (f.type === "checkbox") out[f.name] = x === true;
-        else if (f.type === "number") out[f.name] = x === "" || x === undefined ? null : Number(x);
+        // Los campos numéricos son de texto (el navegador no descarta lo que no entiende): un entero se manda como
+        // número y cualquier otro texto tal cual, para que el servidor lo rechace con su mensaje en vez de borrarlo.
+        else if (f.type === "number") { const t = typeof x === "string" ? x.trim() : ""; out[f.name] = t === "" ? null : /^\d+$/.test(t) ? Number(t) : t; }
         else out[f.name] = x === undefined || x === "" ? null : x;
     }
     return out;
@@ -71,7 +73,7 @@ function Inputs({ prefix, fields, values, set, disabled }: { prefix: string; fie
                     </select>
                 );
                 else if (f.type === "textarea") input = <textarea id={id} disabled={disabled} rows={3} value={(v as string) ?? ""} placeholder={f.placeholder} onChange={(e) => set(f.name, e.target.value)} style={{ width: f.width ?? 420 }} />;
-                else input = <input id={id} disabled={disabled} type={f.type} value={(v as string) ?? ""} placeholder={f.placeholder} onChange={(e) => set(f.name, e.target.value)} style={f.width ? { width: f.width } : undefined} />;
+                else input = <input id={id} disabled={disabled} type={f.type === "number" ? "text" : f.type} inputMode={f.type === "number" ? "numeric" : undefined} value={(v as string) ?? ""} placeholder={f.placeholder} onChange={(e) => set(f.name, e.target.value)} style={f.width ? { width: f.width } : undefined} />;
                 return (
                     <label key={f.name} htmlFor={id} style={f.type === "checkbox" ? { display: "flex", gap: 6, alignItems: "center" } : undefined}>
                         {f.type === "checkbox" ? <>{input}{f.label}</> : <>{f.label}{f.required ? " *" : ""}<br />{input}</>}
@@ -113,13 +115,23 @@ function cell(c: Column, r: Values): string {
     return String(v);
 }
 
+/** ¿El formulario abierto tiene cambios sin guardar respecto de los valores con que se abrió? */
+export function hasUnsavedChanges(editing: { values: Values; initial: Values } | null): boolean {
+    return !!editing && JSON.stringify(editing.values) !== JSON.stringify(editing.initial);
+}
+
 /** Lista de registros con alta, modificación y baja. */
 export function RecordList(props: {
     formId: string; title: string; intro?: string; baseUrl: string; fields: Field[]; columns: Column[];
     rows: (Values & { id: string })[]; canEdit: boolean; empty: string; allowDelete?: boolean;
 }) {
     const blank: Values = Object.fromEntries(props.fields.map((f) => [f.name, f.defaultValue ?? (f.type === "checkbox" ? false : "")]));
-    const [editing, setEditing] = useState<{ id: string | null; values: Values } | null>(null);
+    const [editing, setEditing] = useState<{ id: string | null; values: Values; initial: Values } | null>(null);
+    // Abrir otro registro (o uno nuevo) con cambios sin guardar pide confirmación antes de descartarlos.
+    const open = (id: string | null, values: Values) => {
+        if (hasUnsavedChanges(editing) && !window.confirm("Hay cambios sin guardar en el registro abierto. ¿Descartarlos?")) return;
+        setEditing({ id, values, initial: values });
+    };
     const { busy, msg, send } = useSender();
     async function save() {
         if (!editing) return;
@@ -147,7 +159,7 @@ export function RecordList(props: {
                                 {props.columns.map((c) => <td key={c.label}>{cell(c, r)}</td>)}
                                 {props.canEdit && (
                                     <td style={{ whiteSpace: "nowrap" }}>
-                                        <button type="button" className="btn btn-link" disabled={busy} onClick={() => setEditing({ id: r.id, values: { ...blank, ...asValues(r) } })}>Editar</button>
+                                        <button type="button" className="btn btn-link" disabled={busy} onClick={() => open(r.id, { ...blank, ...asValues(r) })}>Editar</button>
                                         {props.allowDelete !== false && <button type="button" className="btn btn-link" disabled={busy} onClick={() => remove(r.id)}>Borrar</button>}
                                     </td>
                                 )}
@@ -156,7 +168,7 @@ export function RecordList(props: {
                     </tbody>
                 </table>
             )}
-            {props.canEdit && !editing && <p><button type="button" className="btn btn-secondary" onClick={() => setEditing({ id: null, values: blank })}>Agregar</button></p>}
+            {props.canEdit && !editing && <p><button type="button" className="btn btn-secondary" onClick={() => open(null, blank)}>Agregar</button></p>}
             {editing && (
                 <div style={{ borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: "var(--spacing-md)" }}>
                     <Inputs prefix={props.formId} fields={props.fields} values={editing.values} set={(n, v) => setEditing((s) => s && { ...s, values: { ...s.values, [n]: v } })} disabled={busy} />
