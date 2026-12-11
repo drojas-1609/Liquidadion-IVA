@@ -1,0 +1,81 @@
+import { missingAttributes } from "./attributes";
+import type { EeccAttributes } from "./catalog";
+import { JURISDICTION_NORMS_V1, type Jurisdiction } from "./jurisdictions-v1";
+
+/**
+ * «INFORMACIÓN FALTANTE» de la etapa E1: lo que falta cargar para armar los
+ * EECC de un ejercicio (especificación v1.2, principio P1 y sección 2). Cada
+ * faltante bloquea el definitivo; el borrador puede salir con la marca.
+ *
+ * Lógica pura: recibe los datos ya leídos de la base.
+ */
+
+export interface ReadinessInput {
+    corporate: {
+        legalForm: string | null; legalName: string | null; legalAddress: string | null; legalLocality: string | null; legalProvince: string | null;
+        mainActivity: string | null; statuteRegisteredOn: string | null; registryReference: string | null;
+        noAmendments: boolean; lastAmendmentOn: string | null; duration: string | null; controlBody: string | null;
+        jurisdiction: Jurisdiction | null; fiscalCloseDay: number | null; fiscalCloseMonth: number | null;
+    } | null;
+    cuit: string | null;
+    partners: { sharePercent: string | null }[];
+    officers: { signsStatements: boolean }[];
+    capitalEvents: number;
+    fiscalYear: { endDate: string; number: number | null; entitySize: string | null } | null;
+    activeAuditors: number;
+    /** Cuentas imputables con saldo o movimientos en el ejercicio. */
+    accounts: { code: string; name: string; attributes: EeccAttributes }[];
+}
+
+export interface MissingItem { area: "ENTITY" | "PARTNERS" | "FISCAL_YEAR" | "NORMS" | "AUDITOR" | "CHART"; message: string }
+
+const CORPORATE_REQUIRED: [keyof NonNullable<ReadinessInput["corporate"]>, string][] = [
+    ["legalForm", "tipo societario"], ["legalName", "denominación según estatuto"], ["legalAddress", "domicilio legal"],
+    ["legalLocality", "localidad del domicilio legal"], ["legalProvince", "provincia del domicilio legal"], ["mainActivity", "actividad principal"],
+    ["statuteRegisteredOn", "fecha de inscripción del estatuto"], ["registryReference", "identificación de registro"],
+    ["duration", "duración de la sociedad"], ["controlBody", "organismo de control"], ["jurisdiction", "jurisdicción del Consejo Profesional"],
+];
+
+export function eeccReadiness(i: ReadinessInput): MissingItem[] {
+    const out: MissingItem[] = [];
+    const c = i.corporate;
+    if (!i.cuit) out.push({ area: "ENTITY", message: "CUIT de la sociedad" });
+    if (!c) {
+        out.push({ area: "ENTITY", message: "datos societarios (no se cargó ninguno)" });
+    } else {
+        for (const [k, label] of CORPORATE_REQUIRED) if (c[k] === null || c[k] === "") out.push({ area: "ENTITY", message: label });
+        if (!c.noAmendments && !c.lastAmendmentOn) out.push({ area: "ENTITY", message: "fecha de la última modificación del estatuto (o marcar que no tiene)" });
+        if (c.fiscalCloseDay === null) out.push({ area: "ENTITY", message: "fecha de cierre del ejercicio según estatuto" });
+        if (c.jurisdiction) {
+            const norm = JURISDICTION_NORMS_V1[c.jurisdiction];
+            if (norm.status !== "CONFIRMED") for (const m of norm.missing) out.push({ area: "NORMS", message: `${norm.name}: ${m}` });
+        }
+    }
+    if (i.partners.length === 0) out.push({ area: "PARTNERS", message: "socios o accionistas" });
+    else {
+        if (i.partners.some((p) => p.sharePercent === null)) out.push({ area: "PARTNERS", message: "participación de cada socio" });
+        else {
+            const total = i.partners.reduce((s, p) => s + Math.round(Number(p.sharePercent) * 10000), 0);
+            if (total !== 1_000_000) out.push({ area: "PARTNERS", message: `las participaciones suman ${(total / 10000).toLocaleString("es-AR")} % (deben sumar 100 %)` });
+        }
+    }
+    if (i.capitalEvents === 0) out.push({ area: "PARTNERS", message: "composición del capital (suscripción e integración)" });
+    if (!i.officers.some((o) => o.signsStatements)) out.push({ area: "PARTNERS", message: "quién firma los EECC por la administración" });
+    if (!i.fiscalYear) out.push({ area: "FISCAL_YEAR", message: "ejercicio contable" });
+    else {
+        if (i.fiscalYear.number === null) out.push({ area: "FISCAL_YEAR", message: "número de ejercicio económico" });
+        if (i.fiscalYear.entitySize === null) out.push({ area: "FISCAL_YEAR", message: "clasificación del ente (EP / EM) con su fundamento" });
+        if (c && c.fiscalCloseDay !== null && c.fiscalCloseMonth !== null) {
+            const [, m, d] = i.fiscalYear.endDate.split("-").map(Number);
+            if (m !== c.fiscalCloseMonth || d !== c.fiscalCloseDay) {
+                out.push({ area: "FISCAL_YEAR", message: `el ejercicio cierra el ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")} y el estatuto fija el ${String(c.fiscalCloseDay).padStart(2, "0")}/${String(c.fiscalCloseMonth).padStart(2, "0")}: revisar si es irregular` });
+            }
+        }
+    }
+    if (i.activeAuditors === 0) out.push({ area: "AUDITOR", message: "contador del estudio que firma el informe (Configuración)" });
+    for (const a of i.accounts) {
+        const miss = missingAttributes(a.attributes);
+        if (miss.length) out.push({ area: "CHART", message: `cuenta ${a.code} ${a.name}: ${miss.join(", ")}` });
+    }
+    return out;
+}

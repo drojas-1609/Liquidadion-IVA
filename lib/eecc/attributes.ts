@@ -1,0 +1,250 @@
+import type { AccountRole } from "@/lib/accounting/chart-models";
+import {
+    ANNEXES, ASSET_GROUPS, CASH_FLOW_CLASSES, EMPTY_ATTRIBUTES, ER_GROUPS, ESP_GROUPS, EXPENSE_FUNCTIONS, EXPENSE_NATURES, LIABILITY_GROUPS, TERM_CLASSES,
+    isEquityGroup,
+    type Annex, type CashFlowClass, type EeccAttributes, type ErGroup, type EspGroup, type ExpenseFunction, type ExpenseNature, type TermClass,
+} from "./catalog";
+
+/**
+ * Sugerencia y validación de los atributos EECC de las cuentas.
+ *
+ * La SUGERENCIA es una propuesta para que el estudio la revise: se arma con el
+ * capítulo (Activo, Pasivo, PN, Ingresos, Egresos), el rubro (cuenta de nivel
+ * 2), el nombre y el uso automático (rol) de la cuenta. Nunca se aplica sola
+ * sobre una cuenta que ya tiene atributos cargados. Lo que no se puede deducir
+ * queda en `null` (sin definir).
+ */
+
+export interface AccountForAttributes { code: string; name: string; role: string | null; imputable: boolean }
+
+const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const has = (text: string, ...words: string[]) => words.some((w) => text.includes(w));
+/** Palabra entera (para términos cortos como «gas» o «luz», que aparecen dentro de otras palabras). */
+const hasWord = (text: string, ...words: string[]) => words.some((w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`).test(text));
+
+type Chapter = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
+
+/** Capítulo por el nombre de la cuenta de nivel 1 (el número no alcanza: un plan importado puede ordenar distinto). */
+export function chapterOf(name: string, code: string): Chapter | null {
+    const n = norm(name);
+    if (has(n, "patrimonio")) return "EQUITY";
+    if (has(n, "pasivo")) return "LIABILITY";
+    if (has(n, "activo")) return "ASSET";
+    if (has(n, "ingreso", "positiv", "ganancia")) return "INCOME";
+    if (has(n, "egreso", "gasto", "negativ", "perdida", "costo")) return "EXPENSE";
+    // Plan de la app sin nombre reconocible: numeración estándar.
+    return ({ "1": "ASSET", "2": "LIABILITY", "3": "EQUITY", "4": "INCOME", "5": "EXPENSE" } as const)[code.split(".")[0] as "1"] ?? null;
+}
+
+const ROLE_ESP: Partial<Record<AccountRole, EspGroup>> = {
+    CASH: "CASH_BANKS", BANK: "CASH_BANKS", CARD_COLLECTIONS: "CASH_BANKS", WALLET: "CASH_BANKS", BROKER: "CASH_BANKS", INTERNAL_TRANSFER: "CASH_BANKS",
+    FAL: "INVESTMENTS", CUSTOMERS: "TRADE_RECEIVABLES",
+    VAT_CREDIT: "TAX_CREDITS", VAT_PERCEPTIONS: "TAX_CREDITS", VAT_RETENTIONS: "TAX_CREDITS", VAT_TECH_BALANCE: "TAX_CREDITS", VAT_FREE_BALANCE: "TAX_CREDITS",
+    IIBB_RETENTIONS: "TAX_CREDITS", IIBB_PERCEPTIONS: "TAX_CREDITS", IIBB_SIRCREB: "TAX_CREDITS", IIBB_SIRTAC: "TAX_CREDITS", IIBB_BALANCE: "TAX_CREDITS", IIBB_PAYMENTS: "TAX_CREDITS",
+    NATIONAL_PERCEPTIONS: "TAX_CREDITS", IDCB_COMPUTABLE: "TAX_CREDITS", PURCHASES: "INVENTORIES",
+    SUPPLIERS: "TRADE_PAYABLES", CARD_INSTALLMENTS: "TRADE_PAYABLES",
+    SALARIES_PAYABLE: "PAYROLL_PAYABLES", SOCIAL_SECURITY_PAYABLE: "PAYROLL_PAYABLES", UNION_PAYABLE: "PAYROLL_PAYABLES", FAL_PAYABLE: "PAYROLL_PAYABLES",
+    VAT_DEBIT: "TAX_PAYABLES", VAT_PAYABLE: "TAX_PAYABLES", IIBB_PAYABLE: "TAX_PAYABLES",
+};
+
+function espFromNames(chapter: Chapter, rubro: string, name: string): EspGroup | null {
+    const r = norm(rubro), n = norm(name);
+    if (chapter === "ASSET") {
+        if (has(r, "caja", "banco", "disponibilidad")) return "CASH_BANKS";
+        if (has(r, "inversion")) return "INVESTMENTS";
+        if (has(r, "credito") && has(r, "venta")) return "TRADE_RECEIVABLES";
+        if (has(n, "iva", "iibb", "ingresos brutos", "ganancias", "impuesto", "percepci", "retenci", "sircreb", "sirtac")) return "TAX_CREDITS";
+        if (has(r, "impositiv", "fiscal")) return "TAX_CREDITS";
+        if (has(r, "credito")) return "OTHER_RECEIVABLES";
+        if (has(r, "bienes de cambio", "mercader", "materiales", "insumo", "existencia")) return "INVENTORIES";
+        if (has(r, "bienes de uso", "propiedad", "planta", "equipo")) return "FIXED_ASSETS";
+        if (has(r, "intangible")) return "INTANGIBLES";
+        return null;
+    }
+    if (chapter === "LIABILITY") {
+        if (has(r, "previsi")) return "PROVISIONS";
+        if (has(r, "comercial", "proveedor")) return "TRADE_PAYABLES";
+        if (has(r, "remunerac", "laboral", "social", "previsional", "sueldo")) return "PAYROLL_PAYABLES";
+        if (has(r, "fiscal", "impositiv")) return "TAX_PAYABLES";
+        if (has(r, "bancari", "financier", "prestamo")) return "LOANS";
+        if (has(r, "otras deudas", "otros pasivos")) return "OTHER_PAYABLES";
+        return null;
+    }
+    if (chapter === "EQUITY") {
+        const aporte = has(n, "aporte");
+        if (has(n, "ajuste")) return aporte ? "EQ_CONTRIBUTIONS_ADJ" : has(n, "capital") ? "EQ_CAPITAL_ADJ" : null;
+        if (aporte) return "EQ_CONTRIBUTIONS";
+        if (has(n, "capital")) return "EQ_CAPITAL";
+        if (has(n, "reserva legal")) return "EQ_LEGAL_RESERVE";
+        if (has(n, "reserva")) return "EQ_OTHER_RESERVES";
+        if (has(n, "resultado", "no asignado")) return "EQ_RETAINED";
+        return null;
+    }
+    return "RESULT";
+}
+
+function erFromNames(chapter: Chapter, rubro: string, name: string): ErGroup | null {
+    const r = norm(rubro), n = norm(name);
+    if (has(n, "impuesto a las ganancias") && !has(n, "anticipo")) return "INCOME_TAX";
+    if (chapter === "INCOME") {
+        if (has(r, "venta", "servicio") && !has(r, "otros")) return "SALES";
+        if (has(r, "financier", "tenencia")) return "FIN_HOLDING";
+        return "OTHER_INCOME_EXPENSE";
+    }
+    if (has(r, "costo")) return "COST";
+    if (has(r, "comercializ")) return "SELLING";
+    if (has(r, "administra")) return "ADMIN";
+    if (has(r, "financier")) return "FIN_HOLDING";
+    if (has(r, "ganancias")) return "INCOME_TAX";
+    if (has(r, "otros egresos", "otros gastos")) return "OTHER_INCOME_EXPENSE";
+    return null;
+}
+
+function natureFromName(name: string): ExpenseNature | null {
+    const n = norm(name);
+    const rules: [ExpenseNature, string[]][] = [
+        ["DEPRECIATION", ["amortizaci", "depreciaci"]],
+        ["SOCIAL_CHARGES", ["cargas sociales", "contribuciones patronales", "fondo de asistencia laboral"]],
+        ["SALARIES", ["sueldo", "jornal", "remuneraci"]],
+        ["STAFF_OTHER", ["indemnizaci", "personal"]],
+        ["IIBB", ["ingresos brutos", "iibb"]],
+        ["SUBCONTRACTS", ["subcontrat", "servicios de terceros"]],
+        ["FEES", ["honorario"]],
+        ["BANK_EXPENSES", ["bancari", "debitos y creditos", "billetera"]],
+        ["PAYMENT_FEES", ["medios de pago", "tarjeta"]],
+        ["INTEREST", ["interes", "recargo"]],
+        ["FREIGHT", ["flete", "acarreo", "transporte"]],
+        ["FUEL", ["combustible", "lubricante"]],
+        ["MAINTENANCE", ["mantenimiento", "reparaci"]],
+        ["ADVERTISING", ["publicidad", "propaganda"]],
+        ["RENT", ["alquiler"]],
+        ["UTILITIES", ["servicios publicos", "telefon", "internet", "energia electrica"]],
+        ["INSURANCE", ["seguro"]],
+        ["STATIONERY", ["papeleria", "libreria", "utiles"]],
+        ["SOFTWARE", ["software", "informatic", "licencia"]],
+        ["CLEANING", ["limpieza"]],
+        ["MATERIALS", ["materiales", "insumos", "mercaderias vendidas", "embalaje"]],
+        ["TRAVEL", ["viatico", "movilidad"]],
+        ["OTHER_TAXES", ["impuesto", "tasa", "contribucion"]],
+    ];
+    if (has(n, "varios")) return "SUNDRY_ADMIN";
+    for (const [nature, words] of rules) if (has(n, ...words)) return nature;
+    if (hasWord(n, "luz", "gas", "agua")) return "UTILITIES";
+    return null;
+}
+
+const ER_FUNCTION: Partial<Record<ErGroup, ExpenseFunction>> = { COST: "COST", SELLING: "SELLING", ADMIN: "ADMIN", FINANCING: "FINANCING", FIN_HOLDING: "FINANCING" };
+
+/**
+ * Propuesta de atributos para una cuenta imputable. `parents` son todas las
+ * cuentas del plan (para leer el capítulo y el rubro). Devuelve `null` si la
+ * cuenta no es imputable.
+ */
+export function suggestAttributes(account: AccountForAttributes, parents: ReadonlyMap<string, string>): EeccAttributes | null {
+    if (!account.imputable) return null;
+    const segs = account.code.split(".");
+    const chapterName = parents.get(segs[0]) ?? "";
+    const rubroName = parents.get(segs.slice(0, 2).join(".")) ?? "";
+    const chapter = chapterOf(chapterName, account.code);
+    if (!chapter) return { ...EMPTY_ATTRIBUTES };
+    const out: EeccAttributes = { ...EMPTY_ATTRIBUTES };
+    const n = norm(account.name);
+
+    if (chapter === "INCOME" || chapter === "EXPENSE") {
+        out.espGroup = "RESULT";
+        out.monetary = false;
+        out.erGroup = erFromNames(chapter, rubroName, account.name);
+        if (chapter === "EXPENSE" && out.erGroup && ER_FUNCTION[out.erGroup]) {
+            out.expenseFunction = ER_FUNCTION[out.erGroup]!;
+            // El costo de lo vendido se arma en el Anexo III (no es un concepto del Anexo IV).
+            out.expenseNature = has(n, "costo de") ? null : natureFromName(account.name);
+        }
+        if (out.erGroup === "COST") out.annex = "III";
+        out.cashFlow = "OPERATING";
+        return out;
+    }
+
+    // Partidas pendientes de imputación: no se sugiere rubro; se reclasifican antes del cierre.
+    if (account.role === "SUSPENSE" || has(n, "pendientes de imputacion")) return out;
+    const byRole = account.role ? ROLE_ESP[account.role as AccountRole] : undefined;
+    out.espGroup = byRole ?? espFromNames(chapter, rubroName, account.name);
+    const g = out.espGroup;
+    if (!g) return out;
+    if (isEquityGroup(g)) {
+        out.monetary = false;
+        out.cashFlow = g === "EQ_CAPITAL" || g === "EQ_CONTRIBUTIONS" ? "FINANCING" : null;
+        return out;
+    }
+    // Monetarias: dinero y derechos/obligaciones a cobrar o pagar en moneda.
+    out.monetary = !(["INVENTORIES", "FIXED_ASSETS", "INTANGIBLES"] as EspGroup[]).includes(g) && !(g === "INVESTMENTS" && has(n, "accion", "cedear"))
+        // Los anticipos que fijan precio (a proveedores, de clientes) son no monetarios; los impositivos, monetarios.
+        && !(has(n, "anticipo") && !has(n, "impuesto", "ganancias", "iva", "iibb", "ingresos brutos"));
+    out.termClass = (["FIXED_ASSETS", "INTANGIBLES"] as EspGroup[]).includes(g) ? "NON_CURRENT" : "CURRENT";
+    if (g === "FIXED_ASSETS") out.annex = "I";
+    if (g === "INTANGIBLES") out.annex = "II";
+    if (g === "INVESTMENTS") out.annex = "VI";
+    if (g === "INVENTORIES") out.annex = "III";
+    out.cashFlow = g === "CASH_BANKS" ? "CASH" : g === "FIXED_ASSETS" || g === "INTANGIBLES" || g === "INVESTMENTS" ? "INVESTING" : g === "LOANS" ? "FINANCING" : "OPERATING";
+    if (has(n, "socio", "accionista")) { out.relatedParty = true; out.annex = "V"; out.cashFlow = "FINANCING"; }
+    return out;
+}
+
+export type AttributesResult = { ok: true; value: EeccAttributes } | { ok: false; field: string; error: string };
+
+const pick = <T extends string>(list: readonly T[], v: unknown): T | null | undefined =>
+    v === null || v === undefined || v === "" ? null : (list as readonly unknown[]).includes(v) ? (v as T) : undefined;
+
+/** Valida los atributos que manda el editor del plan (coherencia entre ellos incluida). */
+export function validateAttributes(raw: unknown): AttributesResult {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, field: "attributes", error: "atributos inválidos" };
+    const r = raw as Record<string, unknown>;
+    for (const k of Object.keys(r)) if (!["espGroup", "termClass", "monetary", "erGroup", "expenseFunction", "expenseNature", "annex", "cashFlow", "relatedParty"].includes(k)) return { ok: false, field: k, error: "campo no admitido" };
+    const espGroup = pick<EspGroup>(ESP_GROUPS, r.espGroup);
+    const termClass = pick<TermClass>(TERM_CLASSES, r.termClass);
+    const erGroup = pick<ErGroup>(ER_GROUPS, r.erGroup);
+    const expenseFunction = pick<ExpenseFunction>(EXPENSE_FUNCTIONS, r.expenseFunction);
+    const expenseNature = pick<ExpenseNature>(EXPENSE_NATURES, r.expenseNature);
+    const annex = pick<Annex>(ANNEXES, r.annex);
+    const cashFlow = pick<CashFlowClass>(CASH_FLOW_CLASSES, r.cashFlow);
+    for (const [field, v] of Object.entries({ espGroup, termClass, erGroup, expenseFunction, expenseNature, annex, cashFlow })) {
+        if (v === undefined) return { ok: false, field, error: "valor no admitido" };
+    }
+    if (r.monetary !== undefined && r.monetary !== null && typeof r.monetary !== "boolean") return { ok: false, field: "monetary", error: "indicá sí o no" };
+    if (r.relatedParty !== undefined && typeof r.relatedParty !== "boolean") return { ok: false, field: "relatedParty", error: "indicá sí o no" };
+    const v: EeccAttributes = {
+        espGroup: espGroup!, termClass: termClass!, monetary: (r.monetary as boolean | null | undefined) ?? null, erGroup: erGroup!,
+        expenseFunction: expenseFunction!, expenseNature: expenseNature!, annex: annex!, cashFlow: cashFlow!, relatedParty: r.relatedParty === true,
+    };
+    if (v.espGroup === "RESULT") {
+        if (v.termClass) return { ok: false, field: "termClass", error: "una cuenta de resultado no se clasifica en corriente o no corriente" };
+        if ((v.expenseFunction || v.expenseNature) && !(["COST", "SELLING", "ADMIN", "FINANCING", "FIN_HOLDING"] as (ErGroup | null)[]).includes(v.erGroup)) {
+            return { ok: false, field: "expenseFunction", error: "la función y la naturaleza del gasto son para cuentas de costo o gastos" };
+        }
+    } else if (v.espGroup) {
+        if (v.erGroup || v.expenseFunction || v.expenseNature) return { ok: false, field: "erGroup", error: "una cuenta patrimonial no lleva renglón del estado de resultados" };
+        if (isEquityGroup(v.espGroup) && v.termClass) return { ok: false, field: "termClass", error: "el patrimonio neto no se clasifica en corriente o no corriente" };
+    }
+    if (v.annex === "I" && v.espGroup !== "FIXED_ASSETS") return { ok: false, field: "annex", error: "el Anexo I es para bienes de uso" };
+    if (v.annex === "II" && v.espGroup !== "INTANGIBLES") return { ok: false, field: "annex", error: "el Anexo II es para activos intangibles" };
+    if (v.annex === "VI" && v.espGroup !== "INVESTMENTS") return { ok: false, field: "annex", error: "el Anexo VI es para inversiones" };
+    if (v.annex === "V" && !v.relatedParty) return { ok: false, field: "annex", error: "el Anexo V es para cuentas con partes relacionadas" };
+    return { ok: true, value: v };
+}
+
+/**
+ * Atributos que faltan para que la cuenta pueda entrar en los estados. Sólo
+ * importa en cuentas imputables; la lista vacía significa «completa».
+ */
+export function missingAttributes(a: EeccAttributes): string[] {
+    const out: string[] = [];
+    if (!a.espGroup) return ["rubro"];
+    if (a.espGroup === "RESULT") {
+        if (!a.erGroup) out.push("renglón del estado de resultados");
+        if (a.erGroup && ["SELLING", "ADMIN"].includes(a.erGroup) && !a.expenseNature) out.push("naturaleza del gasto (Anexo IV)");
+        return out;
+    }
+    if (a.monetary === null) out.push("monetaria sí/no");
+    if (!isEquityGroup(a.espGroup) && !a.termClass) out.push("corriente / no corriente");
+    if (([...ASSET_GROUPS, ...LIABILITY_GROUPS] as EspGroup[]).includes(a.espGroup) && !a.cashFlow) out.push("clasificación del flujo de efectivo");
+    return out;
+}
