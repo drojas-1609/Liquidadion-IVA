@@ -53,9 +53,10 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     }
     if (i.partners.length === 0) out.push({ area: "PARTNERS", message: "socios o accionistas" });
     else {
-        if (i.partners.some((p) => p.sharePercent === null)) out.push({ area: "PARTNERS", message: "participación de cada socio" });
+        const shares = i.partners.map((p) => (p.sharePercent === null || String(p.sharePercent).trim() === "" ? NaN : Number(String(p.sharePercent).replace(",", "."))));
+        if (shares.some((x) => !Number.isFinite(x))) out.push({ area: "PARTNERS", message: "participación de cada socio" });
         else {
-            const total = i.partners.reduce((s, p) => s + Math.round(Number(p.sharePercent) * 10000), 0);
+            const total = shares.reduce((s, x) => s + Math.round(x * 10000), 0);
             if (total !== 1_000_000) out.push({ area: "PARTNERS", message: `las participaciones suman ${(total / 10000).toLocaleString("es-AR")} % (deben sumar 100 %)` });
         }
     }

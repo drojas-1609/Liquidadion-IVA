@@ -22,11 +22,16 @@ const has = (text: string, ...words: string[]) => words.some((w) => text.include
 /** Palabra entera (para términos cortos como «gas» o «luz», que aparecen dentro de otras palabras). */
 const hasWord = (text: string, ...words: string[]) => words.some((w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`).test(text));
 
+/** Rubros que exponen saldos con partes relacionadas en el Anexo V. */
+const ANNEX_V_GROUPS: EspGroup[] = ["TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TRADE_PAYABLES", "OTHER_PAYABLES", "LOANS"];
+
 type Chapter = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
 
 /** Capítulo por el nombre de la cuenta de nivel 1 (el número no alcanza: un plan importado puede ordenar distinto). */
 export function chapterOf(name: string, code: string): Chapter | null {
     const n = norm(name);
+    // Un capítulo combinado («Pasivo y patrimonio neto») no dice si la cuenta es deuda o patrimonio: sin sugerencia por nombre.
+    if (has(n, "patrimonio") && has(n, "pasivo")) return null;
     if (has(n, "patrimonio")) return "EQUITY";
     if (has(n, "pasivo")) return "LIABILITY";
     if (has(n, "activo")) return "ASSET";
@@ -63,7 +68,8 @@ function espFromNames(chapter: Chapter, rubro: string, name: string): EspGroup |
         return null;
     }
     if (chapter === "LIABILITY") {
-        if (has(r, "previsi")) return "PROVISIONS";
+        // «Previsiones» son provisiones; «Cargas previsionales» son deudas sociales.
+        if (has(r, "previsi") && !has(r, "previsional")) return "PROVISIONS";
         if (has(r, "comercial", "proveedor")) return "TRADE_PAYABLES";
         if (has(r, "remunerac", "laboral", "social", "previsional", "sueldo")) return "PAYROLL_PAYABLES";
         if (has(r, "fiscal", "impositiv")) return "TAX_PAYABLES";
@@ -189,7 +195,7 @@ export function suggestAttributes(account: AccountForAttributes, parents: Readon
     if (has(n, "socio", "accionista")) {
         out.relatedParty = true;
         // Anexo V y flujo de financiación sólo para créditos, deudas y préstamos con socios; un bien o una inversión conserva su anexo y su flujo.
-        if ((["TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TRADE_PAYABLES", "OTHER_PAYABLES", "LOANS"] as EspGroup[]).includes(g)) { out.annex = "V"; out.cashFlow = "FINANCING"; }
+        if (ANNEX_V_GROUPS.includes(g)) { out.annex = "V"; out.cashFlow = "FINANCING"; }
     }
     return out;
 }
@@ -235,6 +241,7 @@ export function validateAttributes(raw: unknown): AttributesResult {
     if (v.annex === "II" && v.espGroup !== "INTANGIBLES") return { ok: false, field: "annex", error: "el Anexo II es para activos intangibles" };
     if (v.annex === "VI" && v.espGroup !== "INVESTMENTS") return { ok: false, field: "annex", error: "el Anexo VI es para inversiones" };
     if (v.annex === "V" && !v.relatedParty) return { ok: false, field: "annex", error: "el Anexo V es para cuentas con partes relacionadas" };
+    if (v.annex === "V" && !(ANNEX_V_GROUPS as (EspGroup | null)[]).includes(v.espGroup)) return { ok: false, field: "annex", error: "el Anexo V es para créditos, deudas y préstamos con partes relacionadas" };
     return { ok: true, value: v };
 }
 

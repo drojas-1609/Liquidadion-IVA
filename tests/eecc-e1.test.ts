@@ -181,6 +181,12 @@ describe("EECC · información faltante", () => {
     it("un cierre con día y sin mes cuenta como faltante", () => {
         expect(eeccReadiness({ ...complete, corporate: { ...complete.corporate!, fiscalCloseMonth: null } }).map((x) => x.message)).toContain("fecha de cierre del ejercicio según estatuto");
     });
+    it("participación vacía o con coma decimal: pide el dato o la suma bien, nunca «NaN»", () => {
+        const msgs = (partners: { sharePercent: string | null }[]) => eeccReadiness({ ...complete, partners }).map((x) => x.message);
+        expect(msgs([{ sharePercent: "" }, { sharePercent: "100" }])).toContain("participación de cada socio");
+        expect(msgs([{ sharePercent: "33,5" }, { sharePercent: "66,5" }])).toEqual([]);
+        expect(msgs([{ sharePercent: "abc" }, { sharePercent: "100" }]).join(" ")).not.toMatch(/NaN/);
+    });
     it("sin datos societarios lo informa una sola vez", () => {
         expect(eeccReadiness({ ...complete, corporate: null, cuit: null }).map((x) => x.message).slice(0, 2)).toEqual(["CUIT de la sociedad", "datos societarios (no se cargó ninguno)"]);
     });
@@ -231,5 +237,16 @@ describe("EECC · correcciones de la revisión del PR #101", () => {
     it("relatedParty null equivale a no informado (parte relacionada)", () => {
         expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, relatedParty: null }).relatedParty).toBe(true);
         expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, relatedParty: false }).relatedParty).toBe(false);
+    });
+    it("tercera ronda: «Cargas previsionales», capítulo combinado, Anexo V e importes con punto de miles", () => {
+        const sa = (code: string, name: string, parents: [string, string][]) => suggestAttributes({ code, name, role: null, imputable: true }, new Map(parents));
+        expect(sa("2.03.01", "Aportes a pagar", [["2", "Pasivo"], ["2.03", "Cargas previsionales"]])?.espGroup).toBe("PAYROLL_PAYABLES");
+        expect(sa("2.06.01", "Previsión para juicios", [["2", "Pasivo"], ["2.06", "Previsiones"]])?.espGroup).toBe("PROVISIONS");
+        expect(chapterOf("Pasivo y patrimonio neto", "2")).toBeNull();
+        expect(chapterOf("Patrimonio neto", "3")).toBe("EQUITY");
+        expect(validateAttributes({ espGroup: "CASH_BANKS", termClass: "CURRENT", relatedParty: true, annex: "V" })).toMatchObject({ ok: false, field: "annex" });
+        expect(validateAttributes({ espGroup: "OTHER_RECEIVABLES", termClass: "CURRENT", relatedParty: true, annex: "V" })).toMatchObject({ ok: true });
+        expect(() => validatePartner({ fullName: "Socio", cuit: CUIT_A, sharePercent: "1.500" })).toThrow(/separador de miles/);
+        expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, sharePercent: "1,5" }).sharePercent).toBe("1.5");
     });
 });

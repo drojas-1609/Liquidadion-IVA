@@ -97,6 +97,8 @@ function url(r: Raw, field: string): string | null {
 export function amount(r: Raw, field: string, opts: { dp: number; allowZero?: boolean; max?: number } = { dp: 2 }): string {
     const v = r[field];
     if (empty(v)) throw new EntityInputError(field, "importe obligatorio");
+    // «1.500» es ambiguo (¿mil quinientos o uno coma cinco?): se rechaza y se pide coma decimal sin separador de miles.
+    if (typeof v === "string" && /^\d{1,3}(\.\d{3})+$/.test(v.trim())) throw new EntityInputError(field, "sin separador de miles; usá coma para los decimales (p. ej. 1500 o 1,5)");
     const t = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim().replace(",", ".") : "";
     const decimals = opts.dp > 0 ? `(\\.\\d{1,${opts.dp}})?` : "";
     const re = new RegExp(`^\\d{1,${opts.max ?? 13}}${decimals}$`);

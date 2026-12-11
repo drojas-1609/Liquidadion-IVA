@@ -86,6 +86,10 @@ function Inputs({ prefix, fields, values, set, disabled }: { prefix: string; fie
 /** Formulario de un solo registro (datos de la sociedad, datos del ejercicio). */
 export function SingleForm(props: { formId: string; title: string; intro?: string; url: string; fields: Field[]; initial: Values; canEdit: boolean }) {
     const [values, setValues] = useState<Values>(props.initial);
+    // Tras guardar, router.refresh() trae lo que quedó en el servidor: se vuelve a cargar en el formulario.
+    const signature = JSON.stringify(props.initial);
+    const [seen, setSeen] = useState(signature);
+    if (signature !== seen) { setSeen(signature); setValues(props.initial); }
     const { busy, msg, send } = useSender();
     return (
         <section className="card">
