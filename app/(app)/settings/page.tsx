@@ -47,6 +47,18 @@ export default function SettingsPage() {
         </Link>
       </div>
 
+      <div className="card" style={{ marginBottom: "var(--spacing-lg)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--spacing-md)", flexWrap: "wrap" }}>
+        <div>
+          <h2 style={{ fontSize: "1.125rem", fontWeight: 600 }}>Contadores que firman</h2>
+          <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
+            Nombre, título, matrícula y CUIT de quienes firman el informe del auditor en los estados contables.
+          </p>
+        </div>
+        <Link href="/settings/auditors" className="btn btn-secondary">
+          Configurar contadores
+        </Link>
+      </div>
+
       <form onSubmit={handleSave} className="card" style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-md)" }}>
         {saved && (
           <div style={{ padding: "var(--spacing-sm)", backgroundColor: "rgba(34, 197, 94, 0.1)", color: "var(--success)", borderRadius: "var(--radius-sm)" }}>

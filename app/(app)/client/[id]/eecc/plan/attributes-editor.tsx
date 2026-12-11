@@ -1,0 +1,111 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+    ANNEXES, ANNEX_LABEL, CASH_FLOW_CLASSES, CASH_FLOW_LABEL, ER_GROUPS, ER_GROUP_LABEL, ESP_GROUPS, ESP_GROUP_LABEL, EXPENSE_FUNCTIONS, EXPENSE_FUNCTION_LABEL,
+    EXPENSE_NATURES, EXPENSE_NATURE_LABEL, TERM_CLASSES, TERM_CLASS_LABEL, type EeccAttributes,
+} from "@/lib/eecc/catalog";
+import { missingAttributes, validateAttributes } from "@/lib/eecc/attributes";
+
+export interface AccountRow { id: string; code: string; name: string; active: boolean; attributes: EeccAttributes }
+
+type Key = keyof EeccAttributes;
+const SELECTS: { key: Key; label: string; list: readonly string[]; labels: Record<string, string> }[] = [
+    { key: "espGroup", label: "Rubro", list: ESP_GROUPS, labels: ESP_GROUP_LABEL },
+    { key: "termClass", label: "Plazo", list: TERM_CLASSES, labels: TERM_CLASS_LABEL },
+    { key: "erGroup", label: "Renglón del ER", list: ER_GROUPS, labels: ER_GROUP_LABEL },
+    { key: "expenseFunction", label: "Función (Anexo IV)", list: EXPENSE_FUNCTIONS, labels: EXPENSE_FUNCTION_LABEL },
+    { key: "expenseNature", label: "Naturaleza (Anexo IV)", list: EXPENSE_NATURES, labels: EXPENSE_NATURE_LABEL },
+    { key: "annex", label: "Anexo", list: ANNEXES, labels: ANNEX_LABEL },
+    { key: "cashFlow", label: "Flujo de efectivo", list: CASH_FLOW_CLASSES, labels: CASH_FLOW_LABEL },
+];
+
+/** Editor de los atributos EECC de las cuentas imputables (rubro, plazo, monetaria, ER, Anexo IV, anexo, flujo, parte relacionada). */
+export function AttributesEditor(props: { clientId: string; accounts: AccountRow[]; canEdit: boolean }) {
+    const router = useRouter();
+    const initial = useMemo(() => new Map(props.accounts.map((a) => [a.id, a.attributes])), [props.accounts]);
+    const [rows, setRows] = useState(() => new Map(initial));
+    const [onlyMissing, setOnlyMissing] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+    const inFlight = useRef(false);
+    const url = `/api/clients/${encodeURIComponent(props.clientId)}/eecc/chart-attributes`;
+    const changed = props.accounts.filter((a) => JSON.stringify(rows.get(a.id)) !== JSON.stringify(initial.get(a.id)));
+    const set = (id: string, key: Key, value: unknown) => setRows((m) => new Map(m).set(id, { ...m.get(id)!, [key]: value }));
+
+    async function call(method: "PUT" | "POST", body?: unknown) {
+        if (inFlight.current) return;
+        inFlight.current = true; setBusy(true); setMsg(null);
+        try {
+            const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+            const j = await res.json().catch(() => null);
+            if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo guardar." }); return; }
+            setMsg({ ok: true, text: method === "POST" ? `Se completaron ${j.applied} cuentas con la sugerencia. Revisalas.` : `Se guardaron ${j.saved} cuentas.` });
+            router.refresh();
+        } catch {
+            setMsg({ ok: false, text: "No se pudo conectar con el servidor." });
+        } finally { inFlight.current = false; setBusy(false); }
+    }
+    function save() {
+        for (const a of changed) {
+            const r = validateAttributes(rows.get(a.id));
+            if (!r.ok) { setMsg({ ok: false, text: `Cuenta ${a.code}: ${r.error}` }); return; }
+        }
+        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) })) });
+    }
+    const visible = props.accounts.filter((a) => !onlyMissing || missingAttributes(rows.get(a.id)!).length > 0);
+    const pending = props.accounts.filter((a) => missingAttributes(rows.get(a.id)!).length > 0).length;
+
+    return (
+        <section className="card">
+            <p className="text-sm">
+                {pending === 0 ? "Todas las cuentas imputables tienen sus atributos completos." : `${pending} de ${props.accounts.length} cuentas imputables tienen atributos sin completar.`}
+                {" "}<label style={{ marginLeft: 12 }}><input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} /> Ver sólo las incompletas</label>
+            </p>
+            {props.canEdit && (
+                <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" className="btn btn-secondary" disabled={busy || changed.length > 0} onClick={() => call("POST")} title={changed.length > 0 ? "Guardá o descartá los cambios primero" : undefined}>Completar las cuentas sin rubro con la sugerencia</button>
+                    <button type="button" className="btn btn-primary" disabled={busy || changed.length === 0} onClick={save}>{busy ? "Guardando…" : `Guardar cambios (${changed.length})`}</button>
+                    {changed.length > 0 && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setRows(new Map(initial))}>Descartar</button>}
+                </p>
+            )}
+            {msg && <p role={msg.ok ? "status" : "alert"} className="text-sm" style={{ color: msg.ok ? "var(--success, #15803d)" : "var(--danger, #dc2626)" }}>{msg.text}</p>}
+            <div style={{ overflowX: "auto" }}>
+                <table className="table text-sm">
+                    <thead>
+                        <tr><th>Cuenta</th>{SELECTS.slice(0, 2).map((s) => <th key={s.key}>{s.label}</th>)}<th>Monetaria</th>{SELECTS.slice(2).map((s) => <th key={s.key}>{s.label}</th>)}<th>Parte relac.</th><th>Falta</th></tr>
+                    </thead>
+                    <tbody>
+                        {visible.map((a) => {
+                            const v = rows.get(a.id)!;
+                            const miss = missingAttributes(v);
+                            const sel = (s: (typeof SELECTS)[number]) => (
+                                <td key={s.key}>
+                                    <select aria-label={`${s.label} de ${a.code}`} disabled={!props.canEdit || busy} value={(v[s.key] as string | null) ?? ""} onChange={(e) => set(a.id, s.key, e.target.value === "" ? null : e.target.value)}>
+                                        <option value="">—</option>
+                                        {s.list.map((o) => <option key={o} value={o}>{s.labels[o]}</option>)}
+                                    </select>
+                                </td>
+                            );
+                            return (
+                                <tr key={a.id} style={a.active ? undefined : { opacity: 0.6 }}>
+                                    <td style={{ whiteSpace: "nowrap" }}>{a.code} {a.name}</td>
+                                    {SELECTS.slice(0, 2).map(sel)}
+                                    <td>
+                                        <select aria-label={`Monetaria de ${a.code}`} disabled={!props.canEdit || busy} value={v.monetary === null ? "" : v.monetary ? "1" : "0"} onChange={(e) => set(a.id, "monetary", e.target.value === "" ? null : e.target.value === "1")}>
+                                            <option value="">—</option><option value="1">Sí</option><option value="0">No</option>
+                                        </select>
+                                    </td>
+                                    {SELECTS.slice(2).map(sel)}
+                                    <td><input type="checkbox" aria-label={`Parte relacionada de ${a.code}`} disabled={!props.canEdit || busy} checked={v.relatedParty} onChange={(e) => set(a.id, "relatedParty", e.target.checked)} /></td>
+                                    <td className="muted">{miss.join(", ") || "—"}</td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    );
+}

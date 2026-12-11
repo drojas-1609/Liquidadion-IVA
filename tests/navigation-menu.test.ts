@@ -36,7 +36,7 @@ describe("menú lateral por módulos", () => {
       { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: "/client/c1/iibb/cm-ventas" },
     ]);
     const ec = g.find((x) => x.key === "contabilidad")!.items.find((i) => i.label === "Estados contables")!;
-    expect(ec.href).toBeUndefined();
+    expect(ec.href).toBe("/client/c1/eecc");
     expect(ec.hint).toContain("Estado de situación patrimonial");
   });
 
