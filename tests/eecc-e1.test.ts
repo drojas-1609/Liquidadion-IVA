@@ -5,7 +5,7 @@ import { EMPTY_ATTRIBUTES, ESP_GROUPS, EXPENSE_NATURES, type EeccAttributes } fr
 import { JURISDICTIONS, JURISDICTION_NORMS_V1 } from "@/lib/eecc/jurisdictions-v1";
 import {
     EntityInputError, validateAuditor, validateCapitalEvent, validateContribution, validateCorporate, validateFiscalYearEecc,
-    validateMinute, validateOfficer, validatePartner,
+    validateMinute, validateOfficer, validatePartner, amount,
 } from "@/lib/eecc/entity";
 import { eeccReadiness, type ReadinessInput } from "@/lib/eecc/readiness";
 
@@ -143,17 +143,19 @@ describe("EECC · datos societarios", () => {
     });
 });
 
+// Datos societarios completos de ejemplo (sintéticos), compartidos por las pruebas de información faltante.
+const complete: ReadinessInput = {
+    corporate: {
+        legalForm: "SAS", legalName: "Ejemplo SAS", legalAddress: "Calle 1", legalLocality: "Localidad", legalProvince: "Santa Cruz",
+        mainActivity: "Servicios", statuteRegisteredOn: "2020-03-15", registryReference: "Registro 1", noAmendments: true, lastAmendmentOn: null,
+        duration: "99 años", controlBody: "Organismo de control", jurisdiction: "SANTA_CRUZ", fiscalCloseDay: 31, fiscalCloseMonth: 12,
+    },
+    cuit: "30-00000000-0", partners: [{ sharePercent: "60" }, { sharePercent: "40" }], officers: [{ signsStatements: true }], capitalEvents: 1,
+    fiscalYear: { endDate: "2025-12-31", number: 5, entitySize: "SMALL" }, activeAuditors: 1,
+    accounts: [{ code: "1.01.01.01", name: "Caja", attributes: { ...EMPTY_ATTRIBUTES, espGroup: "CASH_BANKS", monetary: true, termClass: "CURRENT", cashFlow: "CASH" } }],
+};
+
 describe("EECC · información faltante", () => {
-    const complete: ReadinessInput = {
-        corporate: {
-            legalForm: "SAS", legalName: "Ejemplo SAS", legalAddress: "Calle 1", legalLocality: "Localidad", legalProvince: "Santa Cruz",
-            mainActivity: "Servicios", statuteRegisteredOn: "2020-03-15", registryReference: "Registro 1", noAmendments: true, lastAmendmentOn: null,
-            duration: "99 años", controlBody: "Organismo de control", jurisdiction: "SANTA_CRUZ", fiscalCloseDay: 31, fiscalCloseMonth: 12,
-        },
-        cuit: "30-00000000-0", partners: [{ sharePercent: "60" }, { sharePercent: "40" }], officers: [{ signsStatements: true }], capitalEvents: 1,
-        fiscalYear: { endDate: "2025-12-31", number: 5, entitySize: "SMALL" }, activeAuditors: 1,
-        accounts: [{ code: "1.01.01.01", name: "Caja", attributes: { ...EMPTY_ATTRIBUTES, espGroup: "CASH_BANKS", monetary: true, termClass: "CURRENT", cashFlow: "CASH" } }],
-    };
     it("sin faltantes cuando todo está cargado", () => {
         expect(eeccReadiness(complete)).toEqual([]);
     });
@@ -246,7 +248,27 @@ describe("EECC · correcciones de la revisión del PR #101", () => {
         expect(chapterOf("Patrimonio neto", "3")).toBe("EQUITY");
         expect(validateAttributes({ espGroup: "CASH_BANKS", termClass: "CURRENT", relatedParty: true, annex: "V" })).toMatchObject({ ok: false, field: "annex" });
         expect(validateAttributes({ espGroup: "OTHER_RECEIVABLES", termClass: "CURRENT", relatedParty: true, annex: "V" })).toMatchObject({ ok: true });
-        expect(() => validatePartner({ fullName: "Socio", cuit: CUIT_A, sharePercent: "1.500" })).toThrow(/separador de miles/);
         expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, sharePercent: "1,5" }).sharePercent).toBe("1.5");
+    });
+});
+
+describe("EECC E1 · cuarta ronda de revisión", () => {
+    it("importes: con 3 o más decimales un único punto es decimal; con 2, o con varios puntos, se pide sin separador de miles", () => {
+        expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, sharePercent: "12.345" }).sharePercent).toBe("12.345");
+        expect(validatePartner({ fullName: "Socio", cuit: CUIT_A, sharePercent: "1.500" }).sharePercent).toBe("1.500");
+        expect(() => amount({ x: "1.500" }, "x")).toThrow(/separador de miles/);
+        expect(() => amount({ x: "1.500.000" }, "x", { dp: 4 })).toThrow(/separador de miles/);
+        expect(amount({ x: "1.250" }, "x", { dp: 4 })).toBe("1.250");
+    });
+    it("contador con active en null queda activo, como si no se mandara", () => {
+        expect(validateAuditor({ fullName: "C", title: "CP", registration: "M", cuit: CUIT_B, active: null })).toMatchObject({ active: true });
+        expect(validateAuditor({ fullName: "C", title: "CP", registration: "M", cuit: CUIT_B, active: false })).toMatchObject({ active: false });
+    });
+    it("datos faltantes: campos societarios con sólo espacios y participaciones fuera de rango", () => {
+        const msgs = (over: Partial<ReadinessInput>) => eeccReadiness({ ...complete, ...over }).map((x) => x.message);
+        expect(msgs({ corporate: { ...complete.corporate!, legalAddress: "   " } })).toContain("domicilio legal");
+        expect(msgs({ partners: [{ sharePercent: "-50" }, { sharePercent: "150" }] })).toContain("participación de cada socio (mayor que 0 y hasta 100 %)");
+        expect(msgs({ partners: [{ sharePercent: "0" }, { sharePercent: "100" }] })).toContain("participación de cada socio (mayor que 0 y hasta 100 %)");
+        expect(msgs({ partners: [{ sharePercent: "33,3333" }, { sharePercent: "33,3333" }, { sharePercent: "33,3334" }] })).toEqual([]);
     });
 });

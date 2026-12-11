@@ -144,9 +144,16 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
     });
 
     it("borrar el cliente borra sus datos societarios", async () => {
+        // Registros que apuntan a socios y actas del mismo cliente: el borrado en cascada no debe chocar con esas referencias.
+        const minute = (await db.$transaction((tx) => createRecord(tx, scopeA, "minutes", { kind: "PARTNERS", heldOn: "2025-04-30", topics: "Aporte irrevocable" }))).id;
+        await db.$transaction((tx) => createRecord(tx, scopeA, "contributions", { partnerId: partner1, integratedOn: "2025-06-01", amount: "500", medium: "TRANSFER", approvalMinuteId: minute }));
+        await db.$transaction((tx) => createRecord(tx, scopeA, "loans", { partnerId: partner1, date: "2025-07-01", amount: "700", direction: "RECEIVED" }));
         await db.journalEntry.deleteMany({ where: { organizationId: ORG_A } });
         await db.client.delete({ where: { id: CLIENT_A } });
         expect(await db.clientCorporate.count({ where: { clientId: CLIENT_A } })).toBe(0);
         expect(await db.clientPartner.count({ where: { clientId: CLIENT_A } })).toBe(0);
+        expect(await db.clientMinute.count({ where: { clientId: CLIENT_A } })).toBe(0);
+        expect(await db.clientContribution.count({ where: { clientId: CLIENT_A } })).toBe(0);
+        expect(await db.clientPartnerLoan.count({ where: { clientId: CLIENT_A } })).toBe(0);
     });
 });

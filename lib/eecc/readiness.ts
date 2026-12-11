@@ -43,7 +43,7 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     if (!c) {
         out.push({ area: "ENTITY", message: "datos societarios (no se cargó ninguno)" });
     } else {
-        for (const [k, label] of CORPORATE_REQUIRED) if (c[k] === null || c[k] === "") out.push({ area: "ENTITY", message: label });
+        for (const [k, label] of CORPORATE_REQUIRED) if (c[k] === null || String(c[k]).trim() === "") out.push({ area: "ENTITY", message: label });
         if (!c.noAmendments && !c.lastAmendmentOn) out.push({ area: "ENTITY", message: "fecha de la última modificación del estatuto (o marcar que no tiene)" });
         if (c.fiscalCloseDay === null || c.fiscalCloseMonth === null) out.push({ area: "ENTITY", message: "fecha de cierre del ejercicio según estatuto" });
         if (c.jurisdiction) {
@@ -55,6 +55,8 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     else {
         const shares = i.partners.map((p) => (p.sharePercent === null || String(p.sharePercent).trim() === "" ? NaN : Number(String(p.sharePercent).replace(",", "."))));
         if (shares.some((x) => !Number.isFinite(x))) out.push({ area: "PARTNERS", message: "participación de cada socio" });
+        // Cada participación entre 0 y 100 %: un total de 100 no alcanza (-50 y 150 también suman 100).
+        else if (shares.some((x) => x <= 0 || x > 100)) out.push({ area: "PARTNERS", message: "participación de cada socio (mayor que 0 y hasta 100 %)" });
         else {
             const total = shares.reduce((s, x) => s + Math.round(x * 10000), 0);
             if (total !== 1_000_000) out.push({ area: "PARTNERS", message: `las participaciones suman ${(total / 10000).toLocaleString("es-AR")} % (deben sumar 100 %)` });
