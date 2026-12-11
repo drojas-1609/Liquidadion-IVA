@@ -1,17 +1,15 @@
 import { NextResponse } from "next/server";
-import { timingSafeEqual } from "node:crypto";
 import prisma from "@/lib/prisma";
 import { processPendingBackups } from "@/lib/drive/backup-service";
 import { withApiAuthz } from "@/lib/auth/authz";
+import { driveBackupCronAuthorized } from "@/lib/drive/cron-auth";
 
 // POST /api/internal/drive-backup — llamada por la tarea programada
 // (netlify/functions/drive-backup-flush): sube los respaldos pendientes de cada
 // organización con Drive conectado. Autenticada con DRIVE_BACKUP_CRON_TOKEN.
 // Sin sesión de usuario: la autoriza el token de la tarea programada.
 export const POST = withApiAuthz(async (request: Request) => {
-    const expected = process.env.DRIVE_BACKUP_CRON_TOKEN ?? "";
-    const got = (request.headers.get("authorization") ?? "").replace(/^Bearer /, "");
-    if (expected.length < 32 || got.length !== expected.length || !timingSafeEqual(Buffer.from(got), Buffer.from(expected))) {
+    if (!driveBackupCronAuthorized(request.headers.get("authorization"))) {
         return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     const conns = await prisma.driveConnection.findMany({ select: { organizationId: true } });

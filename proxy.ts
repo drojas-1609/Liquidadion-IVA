@@ -6,6 +6,7 @@ import { isSupabaseConfigError } from "@/lib/supabase/env";
 import { isPublicPath } from "@/lib/auth/proxy-matcher";
 import { sanitizeNext } from "@/lib/auth/origin";
 import { ARCA_WORKER_PATH, syncAuthorized } from "@/lib/arca-sync/auth";
+import { DRIVE_BACKUP_CRON_PATH, driveBackupCronAuthorized } from "@/lib/drive/cron-auth";
 import { applySecurityHeaders } from "@/lib/security-headers";
 
 /**
@@ -52,6 +53,12 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   if (pathname === "/api/internal/arca-sync" || pathname === ARCA_WORKER_PATH) {
     return syncAuthorized(request.headers.get("authorization"))
+      ? NextResponse.next()
+      : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
+  }
+  // Tarea programada de respaldo a Drive: no tiene sesión de usuario; pasa sólo con su token.
+  if (pathname === DRIVE_BACKUP_CRON_PATH) {
+    return driveBackupCronAuthorized(request.headers.get("authorization"))
       ? NextResponse.next()
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
   }
