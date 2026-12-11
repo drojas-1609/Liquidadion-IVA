@@ -128,6 +128,8 @@ export const AUDIT_ACTIONS = [
   "eecc.fiscal_year_save",
   "eecc.auditor_create",
   "eecc.auditor_update",
+  "eecc.index_import",
+  "eecc.index_revision_accept",
   // Usuarios del estudio (Configuración → Usuarios). Sin correos, nombres ni
   // listas de clientes: sólo rol, alcance, cantidad de clientes y módulos.
   "member.invite",
@@ -317,6 +319,9 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.fiscal_year_save": ["number", "entitySize"],
   "eecc.auditor_create": [],
   "eecc.auditor_update": ["active"],
+  // Índices FACPCE (serie única del sistema): targetType "FacpceIndexImport" o "FacpceIndex".
+  "eecc.index_import": ["added", "discrepancies"],
+  "eecc.index_revision_accept": ["month"],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

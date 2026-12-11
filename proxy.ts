@@ -6,6 +6,7 @@ import { isSupabaseConfigError } from "@/lib/supabase/env";
 import { isPublicPath } from "@/lib/auth/proxy-matcher";
 import { sanitizeNext } from "@/lib/auth/origin";
 import { ARCA_WORKER_PATH, syncAuthorized } from "@/lib/arca-sync/auth";
+import { FACPCE_INDEX_CRON_PATH, facpceCronAuthorized } from "@/lib/eecc/facpce-cron-auth";
 import { applySecurityHeaders } from "@/lib/security-headers";
 
 /**
@@ -52,6 +53,13 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   if (pathname === "/api/internal/arca-sync" || pathname === ARCA_WORKER_PATH) {
     return syncAuthorized(request.headers.get("authorization"))
+      ? NextResponse.next()
+      : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
+  }
+
+  // Tarea diaria de índices FACPCE: sin sesión, sólo con su token.
+  if (pathname === FACPCE_INDEX_CRON_PATH) {
+    return facpceCronAuthorized(request.headers.get("authorization"))
       ? NextResponse.next()
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
   }

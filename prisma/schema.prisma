@@ -2050,3 +2050,47 @@ model StudioAuditor {
 
   @@unique([organizationId, cuit])
 }
+
+/// Índice FACPCE mensual para la reexpresión en moneda de cierre (Res. JG 539/18,
+/// «IPC nacional empalme IPIM»). Serie única para todo el sistema, cargada sólo
+/// desde la planilla oficial de FACPCE (lib/eecc/facpce-index.ts).
+model FacpceIndex {
+  /// Mes calendario «AAAA-MM».
+  month         String    @id @db.VarChar(7)
+  /// Valor exacto de la planilla (sin redondear).
+  value         Decimal   @db.Decimal(30, 16)
+  importId      String
+  /// Valor anterior, si el estudio aceptó una revisión publicada por FACPCE.
+  previousValue Decimal?  @db.Decimal(30, 16)
+  revisedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  import FacpceIndexImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+
+  @@index([importId])
+}
+
+/// Cada lectura de la planilla de FACPCE (tarea programada o pedido manual).
+model FacpceIndexImport {
+  id              String    @id @default(cuid())
+  /// SCHEDULED (tarea diaria) o MANUAL (botón en Configuración).
+  trigger         String    @db.VarChar(10)
+  actorProfileId  String?   @db.Uuid
+  /// OK o FAILED.
+  status          String    @db.VarChar(10)
+  sourceUrl       String?   @db.VarChar(300)
+  sha256          String?   @db.VarChar(64)
+  /// Último mes publicado en la planilla leída.
+  lastMonth       String?   @db.VarChar(7)
+  added           Int       @default(0)
+  /// Meses cargados cuyo valor publicado cambió: [{ month, stored, published }].
+  discrepancies   Json?
+  pendingMonth    String?   @db.VarChar(7)
+  nextPublication DateTime? @db.Date
+  errorCode       String?   @db.VarChar(20)
+  createdAt       DateTime  @default(now())
+
+  indices FacpceIndex[]
+
+  @@index([createdAt])
+}
