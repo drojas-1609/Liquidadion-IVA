@@ -1,0 +1,255 @@
+import type { Prisma } from "@prisma/client";
+import { NotFoundError, ValidationError, ConflictError } from "@/lib/auth/errors";
+import { recordAudit } from "@/lib/auth/audit";
+import { attributesFromRow, validateAttributes, suggestAttributes } from "./attributes";
+import { ATTRIBUTE_KEYS, type EeccAttributes } from "./catalog";
+import {
+    EntityInputError, validateCapitalEvent, validateContribution, validateCorporate, validateFiscalYearEecc, validateLoan, validateMinute,
+    validateOfficer, validatePartner,
+} from "./entity";
+import { eeccReadiness, type MissingItem } from "./readiness";
+import type { Jurisdiction } from "./jurisdictions-v1";
+
+/**
+ * Persistencia de los datos de E1 (datos societarios, registros de socios y
+ * capital, atributos EECC del plan y datos del ejercicio). Todo dentro de la
+ * transacción que abre la ruta, con su registro de auditoría.
+ */
+
+type Tx = Prisma.TransactionClient;
+export interface Scope { organizationId: string; clientId: string; profileId: string }
+
+const day = (s: string | null) => (s ? new Date(`${s}T00:00:00.000Z`) : null);
+const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+/** Convierte el error de validación de `entity.ts` al error de la API. */
+export function asValidation<T>(fn: () => T): T {
+    try { return fn(); } catch (e) {
+        if (e instanceof EntityInputError) throw new ValidationError(e.message, e.field);
+        throw e;
+    }
+}
+
+// ── Datos societarios ─────────────────────────────────────────────────────────
+
+export async function saveCorporate(tx: Tx, s: Scope, raw: unknown) {
+    const v = asValidation(() => validateCorporate(raw));
+    const data = {
+        ...v, statuteRegisteredOn: day(v.statuteRegisteredOn), lastAmendmentOn: day(v.lastAmendmentOn), updatedById: s.profileId,
+    };
+    await tx.clientCorporate.upsert({
+        where: { clientId: s.clientId },
+        create: { clientId: s.clientId, organizationId: s.organizationId, ...data },
+        update: data,
+    });
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.corporate_save", targetType: "Client", targetId: s.clientId, metadata: { jurisdiction: v.jurisdiction, legalForm: v.legalForm } });
+    return v;
+}
+
+// ── Registros (socios, administradores, actas, capital, aportes, préstamos) ───
+
+export const RECORD_KINDS = ["partners", "officers", "minutes", "capital", "contributions", "loans"] as const;
+export type RecordKind = (typeof RECORD_KINDS)[number];
+export const isRecordKind = (k: string): k is RecordKind => (RECORD_KINDS as readonly string[]).includes(k);
+
+async function ownPartner(tx: Tx, s: Scope, partnerId: string) {
+    const p = await tx.clientPartner.findFirst({ where: { id: partnerId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true } });
+    if (!p) throw new ValidationError("el socio no pertenece a esta sociedad", "partnerId");
+}
+async function ownMinute(tx: Tx, s: Scope, minuteId: string | null, field: string) {
+    if (!minuteId) return;
+    const m = await tx.clientMinute.findFirst({ where: { id: minuteId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true } });
+    if (!m) throw new ValidationError("el acta no pertenece a esta sociedad", field);
+}
+
+/** Datos listos para Prisma de cada tipo de registro (valida y controla referencias). */
+async function recordData(tx: Tx, s: Scope, kind: RecordKind, raw: unknown) {
+    switch (kind) {
+        case "partners": return asValidation(() => validatePartner(raw));
+        case "officers": {
+            const v = asValidation(() => validateOfficer(raw));
+            return { ...v, mandateFrom: day(v.mandateFrom), mandateTo: day(v.mandateTo) };
+        }
+        case "minutes": {
+            const v = asValidation(() => validateMinute(raw));
+            return { ...v, heldOn: day(v.heldOn)! };
+        }
+        case "capital": {
+            const v = asValidation(() => validateCapitalEvent(raw));
+            await ownMinute(tx, s, v.minuteId, "minuteId");
+            return { ...v, date: day(v.date)! };
+        }
+        case "contributions": {
+            const v = asValidation(() => validateContribution(raw));
+            await ownPartner(tx, s, v.partnerId);
+            await ownMinute(tx, s, v.approvalMinuteId, "approvalMinuteId");
+            return { ...v, integratedOn: day(v.integratedOn)!, agreementOn: day(v.agreementOn) };
+        }
+        case "loans": {
+            const v = asValidation(() => validateLoan(raw));
+            await ownPartner(tx, s, v.partnerId);
+            return { ...v, date: day(v.date)!, nonDemandAgreementOn: day(v.nonDemandAgreementOn) };
+        }
+    }
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- delegado de Prisma elegido por tipo de registro */
+function delegate(tx: Tx, kind: RecordKind): any {
+    return { partners: tx.clientPartner, officers: tx.clientOfficer, minutes: tx.clientMinute, capital: tx.clientCapitalEvent, contributions: tx.clientContribution, loans: tx.clientPartnerLoan }[kind];
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+function isUnique(e: unknown) { return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002"; }
+function isFkRestrict(e: unknown) { return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2003"; }
+
+export async function createRecord(tx: Tx, s: Scope, kind: RecordKind, raw: unknown) {
+    const data = await recordData(tx, s, kind, raw);
+    try {
+        const row = await delegate(tx, kind).create({ data: { ...data, organizationId: s.organizationId, clientId: s.clientId }, select: { id: true } });
+        await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.record_create", targetType: "Client", targetId: s.clientId, metadata: { kind, recordId: row.id } });
+        return row as { id: string };
+    } catch (e) {
+        if (isUnique(e)) throw new ConflictError("ya hay un socio con ese CUIT");
+        throw e;
+    }
+}
+
+async function findRecord(tx: Tx, s: Scope, kind: RecordKind, recordId: string) {
+    const row = await delegate(tx, kind).findFirst({ where: { id: recordId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true } });
+    if (!row) throw new NotFoundError();
+}
+
+export async function updateRecord(tx: Tx, s: Scope, kind: RecordKind, recordId: string, raw: unknown) {
+    await findRecord(tx, s, kind, recordId);
+    const data = await recordData(tx, s, kind, raw);
+    try {
+        await delegate(tx, kind).update({ where: { id: recordId }, data });
+    } catch (e) {
+        if (isUnique(e)) throw new ConflictError("ya hay un socio con ese CUIT");
+        throw e;
+    }
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.record_update", targetType: "Client", targetId: s.clientId, metadata: { kind, recordId } });
+}
+
+export async function deleteRecord(tx: Tx, s: Scope, kind: RecordKind, recordId: string) {
+    await findRecord(tx, s, kind, recordId);
+    try {
+        await delegate(tx, kind).delete({ where: { id: recordId } });
+    } catch (e) {
+        if (isFkRestrict(e)) throw new ConflictError(kind === "partners" ? "el socio tiene aportes o préstamos cargados" : "el acta está citada en movimientos de capital o aportes");
+        throw e;
+    }
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.record_delete", targetType: "Client", targetId: s.clientId, metadata: { kind, recordId } });
+}
+
+// ── Atributos EECC del plan de cuentas ────────────────────────────────────────
+
+const COLUMN: Record<(typeof ATTRIBUTE_KEYS)[number], string> = {
+    espGroup: "eeccEspGroup", termClass: "eeccTermClass", monetary: "eeccMonetary", erGroup: "eeccErGroup", expenseFunction: "eeccExpenseFunction",
+    expenseNature: "eeccExpenseNature", annex: "eeccAnnex", cashFlow: "eeccCashFlow", relatedParty: "eeccRelatedParty",
+};
+export function attributesToColumns(a: EeccAttributes): Record<string, unknown> {
+    return Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [COLUMN[k], a[k]]));
+}
+
+/** Guarda atributos de varias cuentas imputables del cliente (una sola transacción). */
+export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
+    if (typeof raw !== "object" || raw === null || !Array.isArray((raw as { items?: unknown }).items)) throw new ValidationError("datos inválidos", "items");
+    const items = (raw as { items: unknown[] }).items;
+    if (items.length === 0 || items.length > 1000) throw new ValidationError("entre 1 y 1000 cuentas por envío", "items");
+    const parsed = items.map((it, i) => {
+        const o = it as { accountId?: unknown; attributes?: unknown };
+        if (typeof o?.accountId !== "string") throw new ValidationError(`cuenta ${i + 1}: falta la cuenta`, "accountId");
+        const r = validateAttributes(o.attributes);
+        if (!r.ok) throw new ValidationError(`cuenta ${i + 1}: ${r.error}`, r.field);
+        return { accountId: o.accountId, attributes: r.value };
+    });
+    const ids = [...new Set(parsed.map((p) => p.accountId))];
+    if (ids.length !== parsed.length) throw new ValidationError("una cuenta aparece dos veces", "accountId");
+    const own = await tx.chartAccount.findMany({ where: { id: { in: ids }, clientId: s.clientId, organizationId: s.organizationId, imputable: true }, select: { id: true } });
+    if (own.length !== ids.length) throw new ValidationError("hay cuentas que no son imputables o no son de este cliente", "accountId");
+    for (const p of parsed) await tx.chartAccount.update({ where: { id: p.accountId }, data: attributesToColumns(p.attributes) });
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.chart_attributes_save", targetType: "Client", targetId: s.clientId, metadata: { accounts: parsed.length } });
+    return { saved: parsed.length };
+}
+
+/**
+ * Completa con la sugerencia sólo las cuentas imputables que todavía no tienen
+ * rubro (nunca pisa lo cargado por el estudio).
+ */
+export async function applySuggestedAttributes(tx: Tx, s: Scope) {
+    const accounts = await tx.chartAccount.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, code: true, name: true, role: true, imputable: true, eeccEspGroup: true } });
+    const names = new Map(accounts.map((a) => [a.code, a.name]));
+    let applied = 0;
+    for (const a of accounts) {
+        if (!a.imputable || a.eeccEspGroup !== null) continue;
+        const sug = suggestAttributes(a, names);
+        if (!sug || !sug.espGroup) continue;
+        await tx.chartAccount.update({ where: { id: a.id }, data: attributesToColumns(sug) });
+        applied++;
+    }
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.chart_attributes_suggest", targetType: "Client", targetId: s.clientId, metadata: { applied } });
+    return { applied };
+}
+
+// ── Ejercicio ─────────────────────────────────────────────────────────────────
+
+export async function saveFiscalYearEecc(tx: Tx, s: Scope, fiscalYearId: string, raw: unknown) {
+    const v = asValidation(() => validateFiscalYearEecc(raw));
+    const fy = await tx.fiscalYear.findFirst({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, status: true } });
+    if (!fy) throw new NotFoundError();
+    if (fy.status === "ISSUED") throw new ConflictError("los EECC de este ejercicio ya se emitieron");
+    await tx.fiscalYear.update({ where: { id: fiscalYearId }, data: v });
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.fiscal_year_save", targetType: "FiscalYear", targetId: fiscalYearId, metadata: { number: v.number, entitySize: v.entitySize } });
+    return v;
+}
+
+// ── Lectura y faltantes ───────────────────────────────────────────────────────
+
+export async function loadEeccData(tx: Tx, organizationId: string, clientId: string) {
+    const [client, corporate, partners, officers, minutes, capital, contributions, loans, fiscalYears, auditors] = await Promise.all([
+        tx.client.findFirst({ where: { id: clientId, organizationId }, select: { cuit: true, name: true } }),
+        tx.clientCorporate.findUnique({ where: { clientId } }),
+        tx.clientPartner.findMany({ where: { clientId, organizationId }, orderBy: { fullName: "asc" } }),
+        tx.clientOfficer.findMany({ where: { clientId, organizationId }, orderBy: [{ signsStatements: "desc" }, { fullName: "asc" }] }),
+        tx.clientMinute.findMany({ where: { clientId, organizationId }, orderBy: { heldOn: "desc" } }),
+        tx.clientCapitalEvent.findMany({ where: { clientId, organizationId }, orderBy: { date: "asc" } }),
+        tx.clientContribution.findMany({ where: { clientId, organizationId }, orderBy: { integratedOn: "asc" } }),
+        tx.clientPartnerLoan.findMany({ where: { clientId, organizationId }, orderBy: { date: "asc" } }),
+        tx.fiscalYear.findMany({ where: { clientId, organizationId }, orderBy: { startDate: "desc" }, select: { id: true, name: true, startDate: true, endDate: true, number: true, entitySize: true, entitySizeBasis: true, status: true } }),
+        tx.studioAuditor.count({ where: { organizationId, active: true } }),
+    ]);
+    if (!client) throw new NotFoundError();
+    const str = (d: Prisma.Decimal | null) => (d === null ? null : d.toString());
+    return {
+        client,
+        corporate: corporate && { ...corporate, statuteRegisteredOn: iso(corporate.statuteRegisteredOn), lastAmendmentOn: iso(corporate.lastAmendmentOn), jurisdiction: corporate.jurisdiction as Jurisdiction | null },
+        partners: partners.map((p) => ({ id: p.id, fullName: p.fullName, cuit: p.cuit, sharePercent: str(p.sharePercent), relatedParty: p.relatedParty })),
+        officers: officers.map((o) => ({ id: o.id, fullName: o.fullName, cuit: o.cuit, position: o.position, mandateFrom: iso(o.mandateFrom), mandateTo: iso(o.mandateTo), signsStatements: o.signsStatements })),
+        minutes: minutes.map((m) => ({ id: m.id, kind: m.kind, heldOn: iso(m.heldOn)!, topics: m.topics, resolutions: m.resolutions, documentUrl: m.documentUrl })),
+        capital: capital.map((c) => ({ id: c.id, kind: c.kind, date: iso(c.date)!, shareClass: c.shareClass, quantity: c.quantity.toString(), nominalValue: c.nominalValue.toString(), subscribedAmount: c.subscribedAmount.toString(), paidInAmount: c.paidInAmount.toString(), minuteId: c.minuteId })),
+        contributions: contributions.map((c) => ({ id: c.id, partnerId: c.partnerId, integratedOn: iso(c.integratedOn)!, amount: c.amount.toString(), medium: c.medium, agreementOn: iso(c.agreementOn), agreementUrl: c.agreementUrl, approvalMinuteId: c.approvalMinuteId, conversionTerms: c.conversionTerms })),
+        loans: loans.map((l) => ({ id: l.id, partnerId: l.partnerId, date: iso(l.date)!, amount: l.amount.toString(), direction: l.direction, interestRate: l.interestRate, term: l.term, nonDemandAgreementOn: iso(l.nonDemandAgreementOn), agreementUrl: l.agreementUrl })),
+        fiscalYears: fiscalYears.map((f) => ({ ...f, startDate: iso(f.startDate)!, endDate: iso(f.endDate)! })),
+        activeAuditors: auditors,
+    };
+}
+export type EeccData = Awaited<ReturnType<typeof loadEeccData>>;
+
+/** Faltantes para un ejercicio: datos societarios + cuentas imputables con movimientos en él sin atributos completos. */
+export async function readinessFor(tx: Tx, data: EeccData, organizationId: string, clientId: string, fiscalYearId: string | null): Promise<MissingItem[]> {
+    const fy = fiscalYearId ? data.fiscalYears.find((f) => f.id === fiscalYearId) ?? null : data.fiscalYears[0] ?? null;
+    let accounts: { code: string; name: string; attributes: EeccAttributes }[] = [];
+    if (fy) {
+        const used = await tx.journalLine.findMany({
+            where: { organizationId, entry: { clientId, date: { gte: day(fy.startDate)!, lte: day(fy.endDate)! } } },
+            distinct: ["accountId"], select: { accountId: true },
+        });
+        const rows = await tx.chartAccount.findMany({ where: { id: { in: used.map((u) => u.accountId) }, clientId, organizationId }, orderBy: { code: "asc" } });
+        accounts = rows.map((r) => ({ code: r.code, name: r.name, attributes: attributesFromRow(r) }));
+    }
+    return eeccReadiness({
+        corporate: data.corporate, cuit: data.client.cuit, partners: data.partners, officers: data.officers, capitalEvents: data.capital.length,
+        fiscalYear: fy && { endDate: fy.endDate, number: fy.number, entitySize: fy.entitySize }, activeAuditors: data.activeAuditors, accounts,
+    });
+}

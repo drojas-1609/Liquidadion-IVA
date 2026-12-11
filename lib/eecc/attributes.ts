@@ -248,3 +248,16 @@ export function missingAttributes(a: EeccAttributes): string[] {
     if (([...ASSET_GROUPS, ...LIABILITY_GROUPS] as EspGroup[]).includes(a.espGroup) && !a.cashFlow) out.push("clasificación del flujo de efectivo");
     return out;
 }
+
+/** Atributos guardados en la fila de ChartAccount (columnas `eecc*`). */
+export function attributesFromRow(r: {
+    eeccEspGroup: string | null; eeccTermClass: string | null; eeccMonetary: boolean | null; eeccErGroup: string | null; eeccExpenseFunction: string | null;
+    eeccExpenseNature: string | null; eeccAnnex: string | null; eeccCashFlow: string | null; eeccRelatedParty: boolean;
+}): EeccAttributes {
+    return {
+        espGroup: r.eeccEspGroup as EspGroup | null, termClass: r.eeccTermClass as TermClass | null, monetary: r.eeccMonetary,
+        erGroup: r.eeccErGroup as ErGroup | null, expenseFunction: r.eeccExpenseFunction as ExpenseFunction | null,
+        expenseNature: r.eeccExpenseNature as ExpenseNature | null, annex: r.eeccAnnex as Annex | null, cashFlow: r.eeccCashFlow as CashFlowClass | null,
+        relatedParty: r.eeccRelatedParty,
+    };
+}
