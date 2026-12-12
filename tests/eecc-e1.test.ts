@@ -314,3 +314,25 @@ describe("EECC E1 · sexta ronda de revisión", () => {
         expect(toBody([{ name: "n", label: "N", type: "number" }], { n: "12345678901234567890" })).toEqual({ n: "12345678901234567890" });
     });
 });
+
+describe("EECC E1 · séptima ronda de revisión", () => {
+    it("Anexo III: sólo bienes de cambio y costo de lo vendido", () => {
+        expect(validateAttributes({ espGroup: "CASH_BANKS", annex: "III" })).toMatchObject({ ok: false, field: "annex" });
+        expect(validateAttributes({ espGroup: "RESULT", erGroup: "ADMIN", annex: "III" })).toMatchObject({ ok: false, field: "annex" });
+        expect(validateAttributes({ espGroup: "INVENTORIES", annex: "III" })).toMatchObject({ ok: true });
+        expect(validateAttributes({ espGroup: "RESULT", erGroup: "COST", annex: "III" })).toMatchObject({ ok: true });
+    });
+    it("patrimonio: el ajuste de una reserva o de resultados va con la reserva o el resultado", () => {
+        const parents = new Map([["3", "Patrimonio neto"]]);
+        const g = (name: string) => suggestAttributes({ code: "3.01.09", name, role: null, imputable: true }, parents)?.espGroup;
+        expect(g("Ajuste de reserva legal")).toBe("EQ_LEGAL_RESERVE");
+        expect(g("Ajuste de resultados no asignados")).toBe("EQ_RETAINED");
+        expect(g("Ajuste de capital")).toBe("EQ_CAPITAL_ADJ");
+        expect(g("Ajuste de aportes irrevocables")).toBe("EQ_CONTRIBUTIONS_ADJ");
+    });
+    it("participaciones: un valor que no es un número no se informa como vacío", () => {
+        const msgs = (partners: { sharePercent: string | null }[]) => eeccReadiness({ ...complete, partners }).map((x) => x.message);
+        expect(msgs([{ sharePercent: "50 %" }, { sharePercent: "50" }])).toEqual(["participación de cada socio (hay un valor que no es un número)"]);
+        expect(msgs([{ sharePercent: null }, { sharePercent: "50 %" }])).toEqual(["participación de cada socio"]);
+    });
+});
