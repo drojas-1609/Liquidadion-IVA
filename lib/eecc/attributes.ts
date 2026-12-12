@@ -261,7 +261,7 @@ export function missingAttributes(a: EeccAttributes): string[] {
     if (!a.espGroup) return ["rubro"];
     if (a.espGroup === "RESULT") {
         if (!a.erGroup) out.push("renglón del estado de resultados");
-        if (a.erGroup && ["SELLING", "ADMIN"].includes(a.erGroup) && !a.expenseNature) out.push("naturaleza del gasto (Anexo IV)");
+        if (a.erGroup && ["SELLING", "ADMIN", "FINANCING"].includes(a.erGroup) && !a.expenseNature) out.push("naturaleza del gasto (Anexo IV)");
         return out;
     }
     if (a.monetary === null) out.push("monetaria sí/no");
