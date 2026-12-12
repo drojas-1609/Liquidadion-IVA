@@ -131,6 +131,12 @@ export const AUDIT_ACTIONS = [
   "eecc.axi_justify",
   "eecc.axi_post",
   "eecc.axi_unpost",
+  "eecc.fixed_asset_create",
+  "eecc.fixed_asset_update",
+  "eecc.fixed_asset_delete",
+  "eecc.depreciation_compute",
+  "eecc.depreciation_post",
+  "eecc.depreciation_unpost",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -333,6 +339,13 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.axi_justify": [],
   "eecc.axi_post": ["number", "replaced"],
   "eecc.axi_unpost": [],
+  // Bienes de uso e intangibles (targetType "FixedAsset" o "FiscalYear"). NUNCA importes ni descripciones.
+  "eecc.fixed_asset_create": ["annex"],
+  "eecc.fixed_asset_update": ["annex"],
+  "eecc.fixed_asset_delete": [],
+  "eecc.depreciation_compute": ["blocked"],
+  "eecc.depreciation_post": ["number", "replaced"],
+  "eecc.depreciation_unpost": [],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

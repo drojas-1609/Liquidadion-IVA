@@ -37,6 +37,7 @@ export default async function FiscalYearPage({ params }: { params: Promise<{ id:
             <Link href={`/client/${id}/accounts/ejercicios`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Ejercicios contables</Link>
             <h1>{fy.name}</h1>
             <p className="muted">{clientName} · del {dmy(fy.startDate)} al {dmy(fy.endDate)}. La apertura lleva los saldos de activo, pasivo y patrimonio neto al inicio del ejercicio; Proveedores y Deudores se pueden detallar por ficha (CUIT) para que los pagos y cobros los cancelen.</p>
+            <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/bienes-de-uso`}>Bienes de uso e intangibles (Anexos I y II, amortizaciones y asiento) &rarr;</Link></p>
             <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/axi`}>Ajuste por inflación del ejercicio (papel de trabajo y asiento) &rarr;</Link></p>
             <OpeningEditor clientId={id} fiscalYearId={fy.id} ledger="HISTORIC" title="Apertura a valores históricos" entry={fy.openings.HISTORIC ?? null} accounts={accounts} initial={historic} canEdit={canEdit} />
             <OpeningEditor clientId={id} fiscalYearId={fy.id} ledger="ADJUSTED" title="Apertura ajustada por inflación (AXI) · libro ajustado" entry={fy.openings.ADJUSTED ?? null} accounts={accounts} initial={adjusted} canEdit={canEdit} canCopyHistoric={historic.length > 0} />
