@@ -158,6 +158,19 @@ export function validateCorporate(raw: unknown): CorporateInput {
     return out;
 }
 
+/** Opciones de las actas para los desplegables; si dos rótulos coinciden, se numeran para distinguirlos. */
+export function minuteOptions(minutes: { id: string; heldOn: string; topics: string }[]) {
+    const base = minutes.map((m) => `${m.heldOn.split("-").reverse().join("/")} · ${m.topics.slice(0, 40)}`);
+    const total = new Map<string, number>(), seen = new Map<string, number>();
+    for (const l of base) total.set(l, (total.get(l) ?? 0) + 1);
+    return minutes.map((m, i) => {
+        const l = base[i];
+        if (total.get(l)! < 2) return { value: m.id, label: l };
+        const k = (seen.get(l) ?? 0) + 1; seen.set(l, k);
+        return { value: m.id, label: `${l} (${k} de ${total.get(l)})` };
+    });
+}
+
 export function validatePartner(raw: unknown) {
     const r = asObject(raw, ["fullName", "cuit", "sharePercent", "relatedParty"]);
     let sharePercent: string | null = null;

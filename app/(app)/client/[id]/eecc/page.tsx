@@ -10,6 +10,7 @@ import {
     CAPITAL_KINDS, CAPITAL_KIND_LABEL, ENTITY_SIZES, ENTITY_SIZE_LABEL, FY_STATUS_LABEL, LEGAL_FORMS, LEGAL_FORM_LABEL, LOAN_DIRECTIONS, LOAN_DIRECTION_LABEL,
     MEDIUMS, MEDIUM_LABEL, MINUTE_KINDS, MINUTE_KIND_LABEL, type FyStatus,
 } from "@/lib/eecc/entity";
+import { minuteOptions } from "@/lib/eecc/entity";
 import { RecordList, SingleForm, type Field, type Values } from "./eecc-forms";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +40,7 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
     const { data, year, missing, canEdit } = guard.data;
     const api = `/api/clients/${encodeURIComponent(id)}/eecc`;
     const partnerOpts = data.partners.map((p) => ({ value: p.id, label: p.fullName }));
-    const minuteOpts = data.minutes.map((m) => ({ value: m.id, label: `${m.heldOn.split("-").reverse().join("/")} · ${m.topics.slice(0, 40)}` }));
+    const minuteOpts = minuteOptions(data.minutes);
     const c = data.corporate;
     const jurisdiction = c?.jurisdiction ? JURISDICTION_NORMS_V1[c.jurisdiction] : null;
 

@@ -141,7 +141,9 @@ export async function updateRecord(tx: Tx, s: Scope, kind: RecordKind, recordId:
 export async function deleteRecord(tx: Tx, s: Scope, kind: RecordKind, recordId: string) {
     await findRecord(tx, s, kind, recordId);
     try {
-        await delegate(tx, kind).delete({ where: { id: recordId } });
+        // Con el alcance en la condición: si otra persona lo borró después de findRecord, es «no encontrado».
+        const r = await delegate(tx, kind).deleteMany({ where: { id: recordId, clientId: s.clientId, organizationId: s.organizationId } });
+        if (r.count === 0) throw new NotFoundError();
     } catch (e) {
         if (isFkRestrict(e)) throw new ConflictError(kind === "partners" ? "el socio tiene aportes o préstamos cargados" : "el acta está citada en movimientos de capital o aportes");
         throw e;
@@ -235,7 +237,9 @@ export async function saveFiscalYearEecc(tx: Tx, s: Scope, fiscalYearId: string,
     const fy = await tx.fiscalYear.findFirst({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, status: true } });
     if (!fy) throw new NotFoundError();
     if (fy.status === "ISSUED") throw new ConflictError("los EECC de este ejercicio ya se emitieron");
-    await tx.fiscalYear.update({ where: { id: fiscalYearId }, data: v });
+    // La condición repite «no emitido»: una emisión que se confirme entre la lectura y esta escritura no se pisa.
+    const w = await tx.fiscalYear.updateMany({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId, status: { not: "ISSUED" } }, data: v });
+    if (w.count === 0) throw new ConflictError("los EECC de este ejercicio ya se emitieron");
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.fiscal_year_save", targetType: "FiscalYear", targetId: fiscalYearId, metadata: { number: v.number, entitySize: v.entitySize } });
     return v;
 }
