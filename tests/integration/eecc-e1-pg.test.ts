@@ -127,6 +127,8 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         const data = await loadEeccData(db, ORG_A, CLIENT_A);
         expect([data.partners.length, data.capital.length, data.contributions.length, data.fiscalYears[0].number]).toEqual([2, 1, 1, 5]);
         const missing = (await readinessFor(db, data, ORG_A, CLIENT_A, fyId)).map((m) => `${m.area}: ${m.message}`);
+        // Un ejercicio que no es del cliente se rechaza (no se omiten los faltantes del plan).
+        await expect(readinessFor(db, data, ORG_A, CLIENT_A, "ejercicio-de-otro")).rejects.toBeInstanceOf(NotFoundError);
         expect(missing).toContain("CHART: cuenta 1.01.08.01 Partidas pendientes de imputación: rubro");
         expect(missing).toContain("AUDITOR: contador del estudio que firma el informe (Configuración)");
         expect(missing.some((m) => m.startsWith("CHART: cuenta 1.01.01.01"))).toBe(false);
