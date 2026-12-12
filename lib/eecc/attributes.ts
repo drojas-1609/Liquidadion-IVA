@@ -138,6 +138,8 @@ function natureFromName(name: string): ExpenseNature | null {
         ["OTHER_TAXES", ["impuesto", "tasa", "contribucion"]],
     ];
     if (has(n, "varios")) return "SUNDRY_ADMIN";
+    // «Bienes personales» es un impuesto, no un gasto en personal.
+    if (has(n, "bienes personales")) return "OTHER_TAXES";
     for (const [nature, words] of rules) if (has(n, ...words)) return nature;
     if (hasWord(n, "luz", "gas", "agua")) return "UTILITIES";
     return null;
@@ -261,6 +263,7 @@ export function missingAttributes(a: EeccAttributes): string[] {
     if (!a.espGroup) return ["rubro"];
     if (a.espGroup === "RESULT") {
         if (!a.erGroup) out.push("renglón del estado de resultados");
+        if (a.erGroup && ["SELLING", "ADMIN", "FINANCING"].includes(a.erGroup) && !a.expenseFunction) out.push("función del gasto (Anexo IV)");
         if (a.erGroup && ["SELLING", "ADMIN", "FINANCING"].includes(a.erGroup) && !a.expenseNature) out.push("naturaleza del gasto (Anexo IV)");
         return out;
     }

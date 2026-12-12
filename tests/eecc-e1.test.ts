@@ -5,7 +5,7 @@ import { suggestAttributes, missingAttributes, validateAttributes, chapterOf } f
 import { EMPTY_ATTRIBUTES, ESP_GROUPS, EXPENSE_NATURES, type EeccAttributes } from "@/lib/eecc/catalog";
 import { JURISDICTIONS, JURISDICTION_NORMS_V1 } from "@/lib/eecc/jurisdictions-v1";
 import {
-    EntityInputError, validateAuditor, validateCapitalEvent, validateContribution, validateCorporate, validateFiscalYearEecc,
+    EntityInputError, minuteOptions, validateAuditor, validateCapitalEvent, validateContribution, validateCorporate, validateFiscalYearEecc,
     validateMinute, validateOfficer, validatePartner, amount,
 } from "@/lib/eecc/entity";
 import { eeccReadiness, type ReadinessInput } from "@/lib/eecc/readiness";
@@ -87,7 +87,7 @@ describe("EECC · validación de atributos", () => {
     it("informa lo que falta", () => {
         expect(missingAttributes(EMPTY_ATTRIBUTES)).toEqual(["rubro"]);
         expect(missingAttributes({ ...EMPTY_ATTRIBUTES, espGroup: "CASH_BANKS" })).toEqual(["monetaria sí/no", "corriente / no corriente", "clasificación del flujo de efectivo"]);
-        expect(missingAttributes({ ...EMPTY_ATTRIBUTES, espGroup: "RESULT", erGroup: "ADMIN" })).toEqual(["naturaleza del gasto (Anexo IV)"]);
+        expect(missingAttributes({ ...EMPTY_ATTRIBUTES, espGroup: "RESULT", erGroup: "ADMIN" })).toEqual(["función del gasto (Anexo IV)", "naturaleza del gasto (Anexo IV)"]);
     });
     it("el catálogo no repite claves", () => {
         expect(new Set(ESP_GROUPS).size).toBe(ESP_GROUPS.length);
@@ -179,7 +179,7 @@ describe("EECC · información faltante", () => {
             "FISCAL_YEAR: clasificación del ente (EP / EM) con su fundamento",
             "FISCAL_YEAR: el ejercicio cierra el 30/09 y el estatuto fija el 31/12: revisar si es irregular",
             "AUDITOR: contador del estudio que firma el informe (Configuración)",
-            "CHART: cuenta 5.03.01.11 Gastos varios: naturaleza del gasto (Anexo IV)",
+            "CHART: cuenta 5.03.01.11 Gastos varios: función del gasto (Anexo IV), naturaleza del gasto (Anexo IV)",
         ]);
     });
     it("un cierre con día y sin mes cuenta como faltante", () => {
@@ -367,5 +367,22 @@ describe("EECC E1 · novena ronda de revisión", () => {
         const empty = new Map<string, EeccAttributes>();
         expect(changedAccounts(accounts, empty, empty)).toEqual([]);
         expect(baseline("a", empty, empty, accounts)).toEqual(attrs);
+    });
+});
+
+describe("EECC E1 · décima ronda de revisión", () => {
+    it("naturaleza: «bienes personales» es un impuesto", () => {
+        const s = suggestAttributes({ code: "5.02.01.09", name: "Impuesto sobre los bienes personales", role: null, imputable: true }, new Map([["5", "Egresos"], ["5.02", "Gastos de administración"]]));
+        expect(s?.expenseNature).toBe("OTHER_TAXES");
+    });
+    it("gastos de administración: piden también la función (Anexo IV)", () => {
+        expect(missingAttributes({ espGroup: "RESULT", termClass: null, monetary: null, erGroup: "ADMIN", expenseFunction: null, expenseNature: "RENT", annex: null, cashFlow: null, relatedParty: false })).toEqual(["función del gasto (Anexo IV)"]);
+    });
+    it("formularios: un número que llegó como número no se borra al guardar", () => {
+        expect(toBody([{ name: "n", label: "N", type: "number" }], { n: 25 as unknown as string })).toEqual({ n: 25 });
+    });
+    it("actas con el mismo rótulo: se numeran", () => {
+        const o = minuteOptions([{ id: "a", heldOn: "2025-04-30", topics: "Aprobación de estados contables" }, { id: "b", heldOn: "2025-04-30", topics: "Aprobación de estados contables" }, { id: "c", heldOn: "2025-05-01", topics: "Otro" }]);
+        expect(o.map((x) => x.label)).toEqual(["30/04/2025 · Aprobación de estados contables (1 de 2)", "30/04/2025 · Aprobación de estados contables (2 de 2)", "01/05/2025 · Otro"]);
     });
 });
