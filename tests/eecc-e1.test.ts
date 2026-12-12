@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { chartModelAccounts, isImputableCode, CHART_MODELS } from "@/lib/accounting/chart-models";
-import { resultMessage } from "@/app/(app)/client/[id]/eecc/plan/attributes-editor";
+import { baseline, changedAccounts, resultMessage } from "@/app/(app)/client/[id]/eecc/plan/attributes-editor";
 import { suggestAttributes, missingAttributes, validateAttributes, chapterOf } from "@/lib/eecc/attributes";
 import { EMPTY_ATTRIBUTES, ESP_GROUPS, EXPENSE_NATURES, type EeccAttributes } from "@/lib/eecc/catalog";
 import { JURISDICTIONS, JURISDICTION_NORMS_V1 } from "@/lib/eecc/jurisdictions-v1";
@@ -352,5 +352,20 @@ describe("EECC E1 · octava ronda de revisión", () => {
     });
     it("cierre del ejercicio: un booleano se rechaza", () => {
         expect(() => validateCorporate({ fiscalCloseDay: true, fiscalCloseMonth: true })).toThrow(/cierre inválido/);
+    });
+});
+
+describe("EECC E1 · novena ronda de revisión", () => {
+    const attrs = { espGroup: "CASH_BANKS", termClass: "CURRENT", monetary: true, erGroup: null, expenseFunction: null, expenseNature: null, annex: null, cashFlow: "CASH", relatedParty: false } as EeccAttributes;
+    it("número de ejercicio: sólo dígitos", () => {
+        expect(() => validateFiscalYearEecc({ number: "0x1A" })).toThrow(/número de ejercicio/);
+        expect(() => validateFiscalYearEecc({ number: "1e2" })).toThrow(/número de ejercicio/);
+        expect(validateFiscalYearEecc({ number: " 12 " }).number).toBe(12);
+    });
+    it("editor del plan: una cuenta que llegó después de montar no cuenta como cambiada y conserva sus atributos", () => {
+        const accounts = [{ id: "a", code: "1.01.01.01", name: "Caja", active: true, attributes: attrs }];
+        const empty = new Map<string, EeccAttributes>();
+        expect(changedAccounts(accounts, empty, empty)).toEqual([]);
+        expect(baseline("a", empty, empty, accounts)).toEqual(attrs);
     });
 });
