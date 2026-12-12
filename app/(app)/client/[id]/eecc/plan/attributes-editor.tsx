@@ -21,6 +21,16 @@ const SELECTS: { key: Key; label: string; list: readonly string[]; labels: Recor
     { key: "cashFlow", label: "Flujo de efectivo", list: CASH_FLOW_CLASSES, labels: CASH_FLOW_LABEL },
 ];
 
+/** Atributos de partida de una cuenta: lo editado, lo leído al montar o, si llegó después, lo del servidor. */
+export function baseline(id: string, rows: Map<string, EeccAttributes>, initial: Map<string, EeccAttributes>, accounts: AccountRow[]): EeccAttributes {
+    return rows.get(id) ?? initial.get(id) ?? accounts.find((a) => a.id === id)!.attributes;
+}
+
+/** Cuentas con cambios sin guardar; una cuenta que llegó después de montar se compara con sus atributos del servidor. */
+export function changedAccounts(accounts: AccountRow[], rows: Map<string, EeccAttributes>, initial: Map<string, EeccAttributes>): AccountRow[] {
+    return accounts.filter((a) => JSON.stringify(rows.get(a.id) ?? a.attributes) !== JSON.stringify(initial.get(a.id) ?? a.attributes));
+}
+
 /** Mensaje tras guardar (PUT) o aplicar la sugerencia (POST); `n` es la cantidad que informa el servidor. */
 export function resultMessage(method: "PUT" | "POST", n: unknown): string {
     if (method === "POST") {
@@ -40,9 +50,9 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
     const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const inFlight = useRef(false);
     const url = `/api/clients/${encodeURIComponent(props.clientId)}/eecc/chart-attributes`;
-    const changed = props.accounts.filter((a) => JSON.stringify(rows.get(a.id) ?? a.attributes) !== JSON.stringify(initial.get(a.id)));
-    // Una cuenta que no estaba al montar (la página remonta el editor cuando cambian los datos) usa sus atributos del servidor.
-    const set = (id: string, key: Key, value: unknown) => setRows((m) => new Map(m).set(id, { ...(m.get(id) ?? initial.get(id)!), [key]: value }));
+    const changed = changedAccounts(props.accounts, rows, initial);
+    // Una cuenta que no estaba al montar usa sus atributos del servidor como punto de partida.
+    const set = (id: string, key: Key, value: unknown) => setRows((m) => new Map(m).set(id, { ...baseline(id, m, initial, props.accounts), [key]: value }));
 
     async function call(method: "PUT" | "POST", body?: unknown) {
         if (inFlight.current) return;
