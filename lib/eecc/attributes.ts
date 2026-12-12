@@ -79,7 +79,10 @@ function espFromNames(chapter: Chapter, rubro: string, name: string): EspGroup |
     }
     if (chapter === "EQUITY") {
         const aporte = has(n, "aporte");
-        if (has(n, "ajuste")) return aporte ? "EQ_CONTRIBUTIONS_ADJ" : has(n, "capital") ? "EQ_CAPITAL_ADJ" : null;
+        // Sólo el capital y los aportes llevan el ajuste en una cuenta aparte; el ajuste de
+        // reservas o resultados se expone dentro de la propia reserva o resultado.
+        if (has(n, "ajuste") && aporte) return "EQ_CONTRIBUTIONS_ADJ";
+        if (has(n, "ajuste") && has(n, "capital")) return "EQ_CAPITAL_ADJ";
         if (aporte) return "EQ_CONTRIBUTIONS";
         if (has(n, "capital")) return "EQ_CAPITAL";
         if (has(n, "reserva legal")) return "EQ_LEGAL_RESERVE";
@@ -242,6 +245,7 @@ export function validateAttributes(raw: unknown): AttributesResult {
     }
     if (v.annex === "I" && v.espGroup !== "FIXED_ASSETS") return { ok: false, field: "annex", error: "el Anexo I es para bienes de uso" };
     if (v.annex === "II" && v.espGroup !== "INTANGIBLES") return { ok: false, field: "annex", error: "el Anexo II es para activos intangibles" };
+    if (v.annex === "III" && v.espGroup !== "INVENTORIES" && !(v.espGroup === "RESULT" && v.erGroup === "COST")) return { ok: false, field: "annex", error: "el Anexo III es para bienes de cambio y el costo de lo vendido" };
     if (v.annex === "VI" && v.espGroup !== "INVESTMENTS") return { ok: false, field: "annex", error: "el Anexo VI es para inversiones" };
     if (v.annex === "V" && !v.relatedParty) return { ok: false, field: "annex", error: "el Anexo V es para cuentas con partes relacionadas" };
     if (v.annex === "V" && !(ANNEX_V_GROUPS as (EspGroup | null)[]).includes(v.espGroup)) return { ok: false, field: "annex", error: "el Anexo V es para créditos, deudas y préstamos con partes relacionadas" };

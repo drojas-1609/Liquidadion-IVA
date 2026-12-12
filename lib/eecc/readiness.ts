@@ -53,8 +53,11 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     }
     if (i.partners.length === 0) out.push({ area: "PARTNERS", message: "socios o accionistas" });
     else {
-        const shares = i.partners.map((p) => (p.sharePercent === null || String(p.sharePercent).trim() === "" ? NaN : Number(String(p.sharePercent).replace(",", "."))));
-        if (shares.some((x) => !Number.isFinite(x))) out.push({ area: "PARTNERS", message: "participación de cada socio" });
+        const blank = (p: { sharePercent: unknown }) => p.sharePercent === null || String(p.sharePercent).trim() === "";
+        const shares = i.partners.map((p) => (blank(p) ? NaN : Number(String(p.sharePercent).replace(",", "."))));
+        if (i.partners.some(blank)) out.push({ area: "PARTNERS", message: "participación de cada socio" });
+        // Lo guardado siempre es un número (validatePartner); esto cubre datos cargados por otra vía.
+        else if (shares.some((x) => !Number.isFinite(x))) out.push({ area: "PARTNERS", message: "participación de cada socio (hay un valor que no es un número)" });
         // Cada participación entre 0 y 100 %: un total de 100 no alcanza (-50 y 150 también suman 100).
         else if (shares.some((x) => x <= 0 || x > 100)) out.push({ area: "PARTNERS", message: "participación de cada socio (mayor que 0 y hasta 100 %)" });
         else {

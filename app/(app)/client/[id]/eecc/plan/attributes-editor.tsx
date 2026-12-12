@@ -56,7 +56,7 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
             const r = validateAttributes(rows.get(a.id) ?? a.attributes);
             if (!r.ok) { setMsg({ ok: false, text: `Cuenta ${a.code}: ${r.error}` }); return; }
         }
-        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) ?? a.attributes })) });
+        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) ?? a.attributes, base: initial.get(a.id) ?? a.attributes })) });
     }
     const visible = props.accounts.filter((a) => !onlyMissing || missingAttributes(rows.get(a.id) ?? a.attributes).length > 0);
     const pending = props.accounts.filter((a) => missingAttributes(rows.get(a.id) ?? a.attributes).length > 0).length;

@@ -157,23 +157,42 @@ export function attributesToColumns(a: EeccAttributes): Record<string, unknown> 
     return Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [COLUMN[k], a[k]]));
 }
 
+/** Atributos tal como el editor los leyó (sólo la forma: se comparan contra la base, no se guardan). */
+function parseBase(raw: unknown): EeccAttributes | null {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const o = raw as Record<string, unknown>;
+    if (Object.keys(o).some((k) => !(ATTRIBUTE_KEYS as readonly string[]).includes(k))) return null;
+    for (const k of ATTRIBUTE_KEYS) {
+        const v = o[k];
+        if (k === "relatedParty" ? typeof v !== "boolean" : k === "monetary" ? !(v === null || typeof v === "boolean") : !(v === null || typeof v === "string")) return null;
+    }
+    return o as unknown as EeccAttributes;
+}
+
 /** Guarda atributos de varias cuentas imputables del cliente (una sola transacción). */
 export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
     if (typeof raw !== "object" || raw === null || !Array.isArray((raw as { items?: unknown }).items)) throw new ValidationError("datos inválidos", "items");
     const items = (raw as { items: unknown[] }).items;
     if (items.length === 0 || items.length > 1000) throw new ValidationError("entre 1 y 1000 cuentas por envío", "items");
     const parsed = items.map((it, i) => {
-        const o = it as { accountId?: unknown; attributes?: unknown };
+        const o = it as { accountId?: unknown; attributes?: unknown; base?: unknown };
         if (typeof o?.accountId !== "string") throw new ValidationError(`cuenta ${i + 1}: falta la cuenta`, "accountId");
         const r = validateAttributes(o.attributes);
         if (!r.ok) throw new ValidationError(`cuenta ${i + 1}: ${r.error}`, r.field);
-        return { accountId: o.accountId, attributes: r.value };
+        const base = o.base === undefined ? null : parseBase(o.base);
+        if (o.base !== undefined && !base) throw new ValidationError(`cuenta ${i + 1}: datos inválidos`, "base");
+        return { accountId: o.accountId, attributes: r.value, base };
     });
     const ids = [...new Set(parsed.map((p) => p.accountId))];
     if (ids.length !== parsed.length) throw new ValidationError("una cuenta aparece dos veces", "accountId");
     const own = await tx.chartAccount.findMany({ where: { id: { in: ids }, clientId: s.clientId, organizationId: s.organizationId, imputable: true }, select: { id: true } });
     if (own.length !== ids.length) throw new ValidationError("hay cuentas que no son imputables o no son de este cliente", "accountId");
-    for (const p of parsed) await tx.chartAccount.update({ where: { id: p.accountId }, data: attributesToColumns(p.attributes) });
+    // Con `base` (los atributos que el editor leyó) se escribe sólo si la cuenta sigue así:
+    // si otra persona la cambió mientras tanto, se rechaza todo el envío en vez de pisar su cambio.
+    for (const p of parsed) {
+        const r = await tx.chartAccount.updateMany({ where: { id: p.accountId, ...(p.base ? attributesToColumns(p.base) : {}) }, data: attributesToColumns(p.attributes) });
+        if (r.count === 0) throw new ConflictError("otra persona cambió alguna de estas cuentas mientras las editabas; recargá la página y volvé a cargar tus cambios");
+    }
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.chart_attributes_save", targetType: "Client", targetId: s.clientId, metadata: { accounts: parsed.length } });
     return { saved: parsed.length };
 }

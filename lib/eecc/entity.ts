@@ -6,7 +6,9 @@ import { JURISDICTIONS, type Jurisdiction } from "./jurisdictions-v1";
  * módulo de EECC v1.2, sección 2). Lógica pura, apta para cliente y servidor.
  *
  * Nada se completa con valores supuestos: un dato vacío queda en `null` y se
- * informa como INFORMACIÓN FALTANTE (lib/eecc/readiness.ts).
+ * informa como INFORMACIÓN FALTANTE (lib/eecc/readiness.ts). Única excepción,
+ * decidida con el estudio: un socio o accionista sin la marca se guarda como
+ * parte relacionada (lo es por regla general); el usuario puede desmarcarla.
  */
 
 export const LEGAL_FORMS = ["SAS", "SRL", "SA", "SAU", "SECTION_IV", "CIVIL_ASSOCIATION", "FOUNDATION", "OTHER"] as const;
