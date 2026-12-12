@@ -222,6 +222,7 @@ export function validateFiscalYearEecc(raw: unknown) {
     const r = asObject(raw, ["number", "entitySize", "entitySizeBasis"]);
     let number: number | null = null;
     if (!empty(r.number)) {
+        if (typeof r.number !== "number" && typeof r.number !== "string") throw new EntityInputError("number", "número de ejercicio inválido");
         number = Number(r.number);
         if (!Number.isInteger(number) || number < 1 || number > 999) throw new EntityInputError("number", "número de ejercicio inválido");
     }

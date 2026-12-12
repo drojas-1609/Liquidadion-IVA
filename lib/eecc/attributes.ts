@@ -197,7 +197,8 @@ export function suggestAttributes(account: AccountForAttributes, parents: Readon
     if (has(n, "socio", "accionista")) {
         out.relatedParty = true;
         // Anexo V y flujo de financiación sólo para créditos, deudas y préstamos con socios; un bien o una inversión conserva su anexo y su flujo.
-        if (ANNEX_V_GROUPS.includes(g)) { out.annex = "V"; out.cashFlow = "FINANCING"; }
+        // Los créditos por ventas y las deudas comerciales con socios siguen siendo operativos.
+        if (ANNEX_V_GROUPS.includes(g)) { out.annex = "V"; if (g !== "TRADE_RECEIVABLES" && g !== "TRADE_PAYABLES") out.cashFlow = "FINANCING"; }
     }
     return out;
 }
