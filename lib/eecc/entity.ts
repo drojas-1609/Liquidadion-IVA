@@ -146,6 +146,9 @@ export function validateCorporate(raw: unknown): CorporateInput {
     if (out.noAmendments && (out.lastAmendmentOn || out.lastAmendmentReference)) throw new EntityInputError("noAmendments", "marcaste que no registra modificaciones pero cargaste una modificación");
     const d = r.fiscalCloseDay, m = r.fiscalCloseMonth;
     if (!empty(d) || !empty(m)) {
+        // Sólo números o texto: Number(true) daría 1 y guardaría el 1 de enero.
+        if (typeof m === "boolean" || (typeof m === "object" && m !== null)) throw new EntityInputError("fiscalCloseMonth", "mes de cierre inválido");
+        if (typeof d === "boolean" || (typeof d === "object" && d !== null)) throw new EntityInputError("fiscalCloseDay", "día de cierre inválido");
         const day = Number(d), month = Number(m);
         if (!Number.isInteger(month) || month < 1 || month > 12) throw new EntityInputError("fiscalCloseMonth", "mes de cierre inválido");
         const maxDay = new Date(Date.UTC(2024, month, 0)).getUTCDate(); // 2024: admite 29/02

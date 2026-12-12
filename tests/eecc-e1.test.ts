@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { chartModelAccounts, isImputableCode, CHART_MODELS } from "@/lib/accounting/chart-models";
+import { resultMessage } from "@/app/(app)/client/[id]/eecc/plan/attributes-editor";
 import { suggestAttributes, missingAttributes, validateAttributes, chapterOf } from "@/lib/eecc/attributes";
 import { EMPTY_ATTRIBUTES, ESP_GROUPS, EXPENSE_NATURES, type EeccAttributes } from "@/lib/eecc/catalog";
 import { JURISDICTIONS, JURISDICTION_NORMS_V1 } from "@/lib/eecc/jurisdictions-v1";
@@ -334,5 +335,22 @@ describe("EECC E1 · séptima ronda de revisión", () => {
         const msgs = (partners: { sharePercent: string | null }[]) => eeccReadiness({ ...complete, partners }).map((x) => x.message);
         expect(msgs([{ sharePercent: "50 %" }, { sharePercent: "50" }])).toEqual(["participación de cada socio (hay un valor que no es un número)"]);
         expect(msgs([{ sharePercent: null }, { sharePercent: "50 %" }])).toEqual(["participación de cada socio"]);
+    });
+});
+
+describe("EECC E1 · octava ronda de revisión", () => {
+    it("sugerencia sin cuentas para completar: no dice que completó 0", () => {
+        expect(resultMessage("POST", 0)).toMatch(/no se cambió nada/);
+        expect(resultMessage("POST", 3)).toMatch(/Se completaron 3 cuentas/);
+    });
+    it("faltantes: CUIT, fecha de modificación y clasificación en blanco cuentan como vacíos", () => {
+        const m = eeccReadiness({ ...complete, cuit: "   ", corporate: { ...complete.corporate!, noAmendments: false, lastAmendmentOn: "  " }, fiscalYear: { ...complete.fiscalYear!, entitySize: "" } }).map((x) => x.message);
+        expect(m).toEqual(expect.arrayContaining(["CUIT de la sociedad", "fecha de la última modificación del estatuto (o marcar que no tiene)", "clasificación del ente (EP / EM) con su fundamento"]));
+    });
+    it("gastos de financiación: piden la naturaleza (Anexo IV)", () => {
+        expect(missingAttributes({ espGroup: "RESULT", termClass: null, monetary: null, erGroup: "FINANCING", expenseFunction: null, expenseNature: null, annex: null, cashFlow: null, relatedParty: false })).toContain("naturaleza del gasto (Anexo IV)");
+    });
+    it("cierre del ejercicio: un booleano se rechaza", () => {
+        expect(() => validateCorporate({ fiscalCloseDay: true, fiscalCloseMonth: true })).toThrow(/cierre inválido/);
     });
 });
