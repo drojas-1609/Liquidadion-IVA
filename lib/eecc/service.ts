@@ -128,7 +128,9 @@ export async function updateRecord(tx: Tx, s: Scope, kind: RecordKind, recordId:
     await findRecord(tx, s, kind, recordId);
     const data = await recordData(tx, s, kind, raw);
     try {
-        await delegate(tx, kind).update({ where: { id: recordId }, data });
+        // Con el alcance en la condición: si otra persona lo borró después de findRecord, es «no encontrado».
+        const r = await delegate(tx, kind).updateMany({ where: { id: recordId, clientId: s.clientId, organizationId: s.organizationId }, data });
+        if (r.count === 0) throw new NotFoundError();
     } catch (e) {
         if (isUnique(e)) throw new ConflictError(UNIQUE_CONFLICT[kind]);
         throw e;

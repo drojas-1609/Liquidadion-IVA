@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 /**
@@ -32,7 +32,11 @@ export function toBody(fields: Field[], v: Values) {
 
 function useSender() {
     const router = useRouter();
-    const [busy, setBusy] = useState(false);
+    const [sending, setBusy] = useState(false);
+    // La recarga de los datos guardados también cuenta como «ocupado»: así no se escribe en
+    // un campo que el formulario va a reemplazar con lo que quedó en el servidor.
+    const [refreshing, startTransition] = useTransition();
+    const busy = sending || refreshing;
     const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const inFlight = useRef(false);
     async function send(url: string, method: string, body?: unknown, okText = "Guardado."): Promise<boolean> {
@@ -43,7 +47,7 @@ function useSender() {
             const j = await res.json().catch(() => null);
             if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo guardar." }); return false; }
             setMsg({ ok: true, text: okText });
-            router.refresh();
+            startTransition(() => router.refresh());
             return true;
         } catch {
             setMsg({ ok: false, text: "No se pudo conectar con el servidor." });
