@@ -58,8 +58,9 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
         // Cada participación entre 0 y 100 %: un total de 100 no alcanza (-50 y 150 también suman 100).
         else if (shares.some((x) => x <= 0 || x > 100)) out.push({ area: "PARTNERS", message: "participación de cada socio (mayor que 0 y hasta 100 %)" });
         else {
-            const total = shares.reduce((s, x) => s + Math.round(x * 10000), 0);
-            if (total !== 1_000_000) out.push({ area: "PARTNERS", message: `las participaciones suman ${(total / 10000).toLocaleString("es-AR")} % (deben sumar 100 %)` });
+            // Se suma primero y se redondea el total (a 6 decimales, por la coma flotante); el mensaje muestra la suma tal cual.
+            const total = Math.round(shares.reduce((s, x) => s + x, 0) * 1e6) / 1e6;
+            if (total !== 100) out.push({ area: "PARTNERS", message: `las participaciones suman ${total.toLocaleString("es-AR", { maximumFractionDigits: 6 })} % (deben sumar 100 %)` });
         }
     }
     if (i.capitalEvents === 0) out.push({ area: "PARTNERS", message: "composición del capital (suscripción e integración)" });

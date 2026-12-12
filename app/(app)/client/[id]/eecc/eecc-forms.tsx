@@ -24,7 +24,7 @@ export function toBody(fields: Field[], v: Values) {
         if (f.type === "checkbox") out[f.name] = x === true;
         // Los campos numéricos son de texto (el navegador no descarta lo que no entiende): un entero se manda como
         // número y cualquier otro texto tal cual, para que el servidor lo rechace con su mensaje en vez de borrarlo.
-        else if (f.type === "number") { const t = typeof x === "string" ? x.trim() : ""; out[f.name] = t === "" ? null : /^\d+$/.test(t) ? Number(t) : t; }
+        else if (f.type === "number") { const t = typeof x === "string" ? x.trim() : ""; out[f.name] = t === "" ? null : /^\d+$/.test(t) && Number.isSafeInteger(Number(t)) ? Number(t) : t; }
         else out[f.name] = x === undefined || x === "" ? null : x;
     }
     return out;

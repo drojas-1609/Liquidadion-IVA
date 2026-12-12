@@ -254,6 +254,8 @@ export type EeccData = Awaited<ReturnType<typeof loadEeccData>>;
 /** Faltantes para un ejercicio: datos societarios + cuentas imputables con movimientos en él sin atributos completos. */
 export async function readinessFor(tx: Tx, data: EeccData, organizationId: string, clientId: string, fiscalYearId: string | null): Promise<MissingItem[]> {
     const fy = fiscalYearId ? data.fiscalYears.find((f) => f.id === fiscalYearId) ?? null : data.fiscalYears[0] ?? null;
+    // Un ejercicio pedido que no es del cliente se rechaza (si no, se omitirían los faltantes del plan de cuentas).
+    if (fiscalYearId && !fy) throw new NotFoundError();
     let accounts: { code: string; name: string; attributes: EeccAttributes }[] = [];
     if (fy) {
         const used = await tx.journalLine.findMany({

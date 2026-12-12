@@ -295,3 +295,22 @@ describe("EECC E1 · quinta ronda de revisión", () => {
         expect(hasUnsavedChanges({ values: { a: "2" }, initial: { a: "1" } })).toBe(true);
     });
 });
+
+describe("EECC E1 · sexta ronda de revisión", () => {
+    const msgs = (partners: { sharePercent: string | null }[]) => eeccReadiness({ ...complete, partners }).map((x) => x.message);
+    it("participaciones: se suman antes de redondear y el mensaje muestra la suma real", () => {
+        expect(msgs([{ sharePercent: "33.33333" }, { sharePercent: "33.33333" }, { sharePercent: "33.33334" }])).toEqual([]);
+        expect(msgs([{ sharePercent: "33.3333" }, { sharePercent: "33.3333" }, { sharePercent: "33.3333" }]).join(" ")).toContain("suman 99,9999 %");
+    });
+    it("créditos por ventas con socios: Anexo V pero flujo operativo", () => {
+        const s = suggestAttributes({ code: "1.02.01.05", name: "Deudores por ventas socios", role: null, imputable: true }, new Map([["1", "Activo"], ["1.02", "Créditos por ventas"]]));
+        expect([s?.espGroup, s?.relatedParty, s?.annex, s?.cashFlow]).toEqual(["TRADE_RECEIVABLES", true, "V", "OPERATING"]);
+    });
+    it("número de ejercicio: un booleano se rechaza", () => {
+        expect(() => validateFiscalYearEecc({ number: true })).toThrow(/número de ejercicio/);
+        expect(validateFiscalYearEecc({ number: "3" }).number).toBe(3);
+    });
+    it("campos numéricos: un entero que no entra exacto en JavaScript se manda como texto", () => {
+        expect(toBody([{ name: "n", label: "N", type: "number" }], { n: "12345678901234567890" })).toEqual({ n: "12345678901234567890" });
+    });
+});
