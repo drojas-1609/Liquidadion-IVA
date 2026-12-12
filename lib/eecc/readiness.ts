@@ -39,12 +39,13 @@ const CORPORATE_REQUIRED: [keyof NonNullable<ReadinessInput["corporate"]>, strin
 export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     const out: MissingItem[] = [];
     const c = i.corporate;
-    if (!i.cuit) out.push({ area: "ENTITY", message: "CUIT de la sociedad" });
+    const isBlank = (v: unknown) => v === null || v === undefined || String(v).trim() === "";
+    if (isBlank(i.cuit)) out.push({ area: "ENTITY", message: "CUIT de la sociedad" });
     if (!c) {
         out.push({ area: "ENTITY", message: "datos societarios (no se cargó ninguno)" });
     } else {
         for (const [k, label] of CORPORATE_REQUIRED) if (c[k] === null || String(c[k]).trim() === "") out.push({ area: "ENTITY", message: label });
-        if (!c.noAmendments && !c.lastAmendmentOn) out.push({ area: "ENTITY", message: "fecha de la última modificación del estatuto (o marcar que no tiene)" });
+        if (!c.noAmendments && isBlank(c.lastAmendmentOn)) out.push({ area: "ENTITY", message: "fecha de la última modificación del estatuto (o marcar que no tiene)" });
         if (c.fiscalCloseDay === null || c.fiscalCloseMonth === null) out.push({ area: "ENTITY", message: "fecha de cierre del ejercicio según estatuto" });
         if (c.jurisdiction) {
             const norm = JURISDICTION_NORMS_V1[c.jurisdiction];
@@ -71,7 +72,7 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
     if (!i.fiscalYear) out.push({ area: "FISCAL_YEAR", message: "ejercicio contable" });
     else {
         if (i.fiscalYear.number === null) out.push({ area: "FISCAL_YEAR", message: "número de ejercicio económico" });
-        if (i.fiscalYear.entitySize === null) out.push({ area: "FISCAL_YEAR", message: "clasificación del ente (EP / EM) con su fundamento" });
+        if (isBlank(i.fiscalYear.entitySize)) out.push({ area: "FISCAL_YEAR", message: "clasificación del ente (EP / EM) con su fundamento" });
         if (c && c.fiscalCloseDay !== null && c.fiscalCloseMonth !== null) {
             const [, m, d] = i.fiscalYear.endDate.split("-").map(Number);
             if (m !== c.fiscalCloseMonth || d !== c.fiscalCloseDay) {

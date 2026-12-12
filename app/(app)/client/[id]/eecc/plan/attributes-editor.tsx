@@ -21,6 +21,15 @@ const SELECTS: { key: Key; label: string; list: readonly string[]; labels: Recor
     { key: "cashFlow", label: "Flujo de efectivo", list: CASH_FLOW_CLASSES, labels: CASH_FLOW_LABEL },
 ];
 
+/** Mensaje tras guardar (PUT) o aplicar la sugerencia (POST); `n` es la cantidad que informa el servidor. */
+export function resultMessage(method: "PUT" | "POST", n: unknown): string {
+    if (method === "POST") {
+        if (n === 0) return "No había cuentas sin rubro con sugerencia; no se cambió nada.";
+        return typeof n === "number" ? `Se completaron ${n} cuentas con la sugerencia. Revisalas.` : "Se completaron las cuentas con la sugerencia. Revisalas.";
+    }
+    return typeof n === "number" ? `Se guardaron ${n} cuentas.` : "Cambios guardados.";
+}
+
 /** Editor de los atributos EECC de las cuentas imputables (rubro, plazo, monetaria, ER, Anexo IV, anexo, flujo, parte relacionada). */
 export function AttributesEditor(props: { clientId: string; accounts: AccountRow[]; canEdit: boolean }) {
     const router = useRouter();
@@ -43,9 +52,7 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
             const j = await res.json().catch(() => null);
             if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo guardar." }); return; }
             const n = method === "POST" ? j?.applied : j?.saved;
-            setMsg({ ok: true, text: method === "POST"
-                ? (typeof n === "number" ? `Se completaron ${n} cuentas con la sugerencia. Revisalas.` : "Se completaron las cuentas con la sugerencia. Revisalas.")
-                : (typeof n === "number" ? `Se guardaron ${n} cuentas.` : "Cambios guardados.") });
+            setMsg({ ok: true, text: resultMessage(method, n) });
             router.refresh();
         } catch {
             setMsg({ ok: false, text: "No se pudo conectar con el servidor." });
