@@ -7,6 +7,7 @@ import {
     applySuggestedAttributes, createRecord, deleteRecord, loadEeccData, readinessFor, saveChartAttributes, saveCorporate, saveFiscalYearEecc, updateRecord,
 } from "@/lib/eecc/service";
 import { createAuditor, listAuditors, updateAuditor } from "@/lib/eecc/auditors";
+import { attributesFromRow } from "@/lib/eecc/attributes";
 
 /**
  * EECC · etapa E1 contra un PostgreSQL 17 LOCAL Y DESCARTABLE
@@ -94,6 +95,12 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         await db.$transaction((tx) => applySuggestedAttributes(tx, scopeA));
         const b = await db.chartAccount.findUniqueOrThrow({ where: { id: banco.id } });
         expect([b.eeccEspGroup, b.eeccCashFlow, b.eeccMonetary]).toEqual(["CASH_BANKS", "CASH_EQUIVALENT", true]);
+        // Guardado con los atributos leídos (base): si otra persona cambió la cuenta, se rechaza sin pisarla.
+        const leido = attributesFromRow(await db.chartAccount.findUniqueOrThrow({ where: { id: caja.id } }));
+        await db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: caja.id, base: leido, attributes: { ...leido, cashFlow: "OPERATING" } }] }));
+        await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: caja.id, base: leido, attributes: { ...leido, monetary: false } }] }))).rejects.toBeInstanceOf(ConflictError);
+        expect((await db.chartAccount.findUniqueOrThrow({ where: { id: caja.id } })).eeccCashFlow).toBe("OPERATING");
+        await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: caja.id, base: { espGroup: 1 }, attributes: leido }] }))).rejects.toBeInstanceOf(ValidationError);
         const ajena = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_B, code: "1.01.01.01" } });
         await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: ajena.id, attributes: {} }] }))).rejects.toBeInstanceOf(ValidationError);
         const rubro = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "1.01" } });
@@ -157,5 +164,6 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         expect(await db.clientMinute.count({ where: { clientId: CLIENT_A } })).toBe(0);
         expect(await db.clientContribution.count({ where: { clientId: CLIENT_A } })).toBe(0);
         expect(await db.clientPartnerLoan.count({ where: { clientId: CLIENT_A } })).toBe(0);
+        expect(await db.clientCapitalEvent.count({ where: { clientId: CLIENT_A } })).toBe(0);
     });
 });
