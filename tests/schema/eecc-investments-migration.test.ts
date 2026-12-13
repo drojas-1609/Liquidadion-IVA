@@ -17,10 +17,10 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
         for (const m of code.matchAll(/ALTER TABLE "(\w+)"/g)) expect(["EeccInvestmentItem", "EeccInvestmentRun", "JournalEntry"]).toContain(m[1]);
         expect([...code.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1])).toEqual(["EeccInvestmentItem", "EeccInvestmentRun"]);
     });
-    it("la restricción de tipos de asiento coincide con JOURNAL_KINDS", () => {
+    it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (MANUAL llega en la 59)", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
         expect(m).not.toBeNull();
-        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual([...JOURNAL_KINDS]);
+        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "MANUAL"));
     });
     it("RLS sin políticas, controles de valores y FK: cascada al cliente y al ejercicio, la cuenta con inversiones no se borra", () => {
         for (const t of ["EeccInvestmentItem", "EeccInvestmentRun"]) expect(code).toContain(`ALTER TABLE "${t}" ENABLE ROW LEVEL SECURITY;`);

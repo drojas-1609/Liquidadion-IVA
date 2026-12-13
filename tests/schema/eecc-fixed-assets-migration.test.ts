@@ -20,7 +20,7 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
     it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (INVENTORY llega en la 55 e INVESTMENT en la 56)", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
         expect(m).not.toBeNull();
-        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "INVENTORY" && k !== "INVESTMENT"));
+        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "INVENTORY" && k !== "INVESTMENT" && k !== "MANUAL"));
     });
     it("RLS sin políticas, controles de valores y FK: cascada al cliente y al ejercicio, el plan de cuentas no se borra si hay bienes", () => {
         for (const t of ["FixedAsset", "EeccFixedAssetRun"]) expect(code).toContain(`ALTER TABLE "${t}" ENABLE ROW LEVEL SECURITY;`);
