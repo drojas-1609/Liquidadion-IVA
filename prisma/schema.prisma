@@ -250,6 +250,7 @@ model Client {
   investmentItems           EeccInvestmentItem[]
   investmentRuns            EeccInvestmentRun[]
   eeccComparatives          EeccComparative[]
+  eeccEntryClasses          EeccEntryClass[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
   accountRules              ClientAccountRule[]
@@ -1212,6 +1213,7 @@ model JournalEntry {
   fixedAssetRun EeccFixedAssetRun?
   inventoryRun  EeccInventoryRun?
   investmentRun EeccInvestmentRun?
+  eeccClasses   EeccEntryClass[]
 
   @@unique([clientId, number])
   @@unique([clientId, sourceKey])
@@ -1250,6 +1252,7 @@ model FiscalYear {
   investmentRun   EeccInvestmentRun?
   investmentItems EeccInvestmentItem[]
   eeccComparative EeccComparative?
+  eeccEntryClasses EeccEntryClass[]
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -2376,4 +2379,28 @@ model EeccComparative {
   @@unique([fiscalYearId, organizationId])
   @@index([clientId, organizationId])
   @@index([organizationId])
+}
+
+/// EECC E4b: clasificación de un asiento que el contador elige porque no se deduce
+/// de las cuentas (renglón del EEPN; en E4c, actividad del flujo de efectivo).
+model EeccEntryClass {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  fiscalYearId   String
+  journalEntryId String
+  /// EEPN | EFE
+  purpose        String   @db.VarChar(10)
+  category       String   @db.VarChar(40)
+  updatedAt      DateTime @updatedAt
+  updatedById    String   @db.Uuid
+
+  client       Client       @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear   FiscalYear   @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+
+  @@unique([fiscalYearId, purpose, journalEntryId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+  @@index([journalEntryId])
 }
