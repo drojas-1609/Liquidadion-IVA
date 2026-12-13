@@ -3,7 +3,6 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { InvestmentsView } from "@/lib/eecc/investments-service";
-import { INVESTMENT_KIND_LABEL } from "@/lib/eecc/investments";
 
 const money = (s: string | null | undefined) => (s == null ? "—" : Number(s).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const qty = (s: string | null) => (s == null ? "—" : Number(s).toLocaleString("es-AR", { maximumFractionDigits: 6 }));
@@ -158,7 +157,7 @@ export function InvestmentsEditor({ clientId, view, canEdit }: { clientId: strin
                     <div style={{ overflowX: "auto" }}>
                         <table className="table">
                             <thead><tr><th className="num">Fila</th><th>Cuenta</th><th>Tipo</th><th>Descripción</th><th>Moneda</th><th className="num">Cantidad</th><th className="num">Cotización</th><th className="num">Tipo de cambio</th><th>Vencimiento</th><th className="num">Valor</th></tr></thead>
-                            <tbody>{items.map((i) => <tr key={i.position}><td className="num">{i.position}</td><td>{label(i.accountId)}</td><td>{INVESTMENT_KIND_LABEL[i.kind]}</td><td>{i.description}</td><td>{i.currency}</td><td className="num">{qty(i.quantity)}</td><td className="num">{qty(i.unitPrice)}</td><td className="num">{qty(i.exchangeRate)}</td><td>{dmy(i.maturityDate)}</td><td className="num">{money(i.value)}</td></tr>)}</tbody>
+                            <tbody>{items.map((i) => <tr key={i.position}><td className="num">{i.position}</td><td>{label(i.accountId)}</td><td>{i.kindLabel}</td><td>{i.description}</td><td>{i.currency}</td><td className="num">{qty(i.quantity)}</td><td className="num">{qty(i.unitPrice)}</td><td className="num">{qty(i.exchangeRate)}</td><td>{dmy(i.maturityDate)}</td><td className="num">{money(i.value)}</td></tr>)}</tbody>
                         </table>
                     </div>
                     {view.items.length > SHOWN && <p><button type="button" className="btn" onClick={() => setShowAll((v) => !v)}>{showAll ? "Mostrar menos" : `Mostrar las ${view.items.length} inversiones`}</button></p>}

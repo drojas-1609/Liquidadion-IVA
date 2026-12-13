@@ -6,7 +6,7 @@ import { recordAudit } from "@/lib/auth/audit";
 import { D, ZERO } from "../decimal";
 import { saveJournalEntry } from "../accounting/journal-service";
 import type { DraftEntry } from "../accounting/journal";
-import { computeInvestments, investmentsCanonical, investmentValue, parseInvestmentsSheet, serializeInvestments, suggestResultAccount, type InvestmentKind, type InvtAccount, type InvtInput, type InvtItem, type InvtPaper, type InvtSheetIssue } from "./investments";
+import { INVESTMENT_KIND_LABEL, computeInvestments, investmentsCanonical, investmentValue, parseInvestmentsSheet, serializeInvestments, suggestResultAccount, type InvestmentKind, type InvtAccount, type InvtInput, type InvtItem, type InvtPaper, type InvtSheetIssue } from "./investments";
 import type { ErGroup, EspGroup } from "./catalog";
 
 /**
@@ -99,7 +99,7 @@ export async function loadInvestments(tx: Tx, s: Read, fiscalYearId: string) {
         investmentAccounts: sortLabel(imputable.filter((a) => a.espGroup === "INVESTMENTS").map((a) => ({ id: a.id, label: `${a.code} ${a.name}` }))),
         resultAccounts: sortLabel(imputable.filter((a) => a.espGroup === "RESULT").map((a) => ({ id: a.id, label: `${a.code} ${a.name}` }))),
         accountLabels: Object.fromEntries(accounts.map((a) => [a.id, `${a.code} ${a.name}`])),
-        items: input.items.map((i) => ({ ...i, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString(), exchangeRate: i.exchangeRate?.toString() ?? null, value: investmentValue(i).toFixed(2) })),
+        items: input.items.map((i) => ({ ...i, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString(), exchangeRate: i.exchangeRate?.toString() ?? null, value: investmentValue(i).toFixed(2), kindLabel: INVESTMENT_KIND_LABEL[i.kind] ?? i.kind })),
         source: run ? { name: run.sourceName, importedAt: run.importedAt.toISOString() } : null,
         current: serializeInvestments(result),
         saved: run?.fingerprint && run.paper && run.computedAt ? {
