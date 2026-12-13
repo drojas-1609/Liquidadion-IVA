@@ -10,6 +10,7 @@ import type { DraftEntry } from "../accounting/journal";
 import { axiCanonical, computeAxi, parseTolerance, serializeAxi, suggestRecpamAccount, type AxiAccount, type AxiInput, type AxiLine, type AxiPaper } from "./axi";
 import type { EspGroup, ErGroup, ExpenseNature } from "./catalog";
 import { depreciationOriginLines } from "./fixed-assets-service";
+import { inventoryCurrentValueAccounts } from "./inventory-service";
 
 /**
  * Ajuste por inflación del ejercicio (etapa EECC E2b): arma el papel de trabajo
@@ -74,6 +75,8 @@ export async function loadAxiInput(tx: Tx, s: Omit<AxiScope, "profileId">, fisca
         const date = iso(fy.endDate);
         lines = [...lines.filter((l) => l.entryId !== depr.entryId), ...depr.lines.map((l) => ({ entryId: depr.entryId, date, accountId: l.accountId, amount: l.amount, originMonth: l.originMonth }))];
     }
+    // Bienes de cambio a valor corriente del recuento registrado (E3b): no se reexpresan y la diferencia va al costo.
+    const currentValueAccounts = await inventoryCurrentValueAccounts(tx, s, fiscalYearId, lines);
     const chosen = recpamAccountId !== undefined ? recpamAccountId : previous?.recpamAccountId ?? suggestRecpamAccount(accounts);
     const input: AxiInput = {
         fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
@@ -84,6 +87,7 @@ export async function loadAxiInput(tx: Tx, s: Omit<AxiScope, "profileId">, fisca
         indices: new Map(indices.map((i) => [i.month, D(i.value)])),
         recpamAccountId: chosen ?? null,
         tolerance: D(fy.recpamTolerance),
+        currentValueAccounts,
     };
     return { fy, input, accounts };
 }

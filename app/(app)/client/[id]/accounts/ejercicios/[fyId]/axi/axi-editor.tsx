@@ -125,7 +125,7 @@ export function AxiEditor({ clientId, view, canEdit }: { clientId: string; view:
                         {paper.rows.map((r) => (
                             <tr key={r.accountId}>
                                 <td>{r.code} {r.name}</td>
-                                <td>{r.treatment === "MONETARY" ? "Monetaria" : "Reexpresada"}</td>
+                                <td>{r.treatment === "MONETARY" ? "Monetaria" : r.treatment === "CURRENT_VALUE" ? "Valor corriente (inventario)" : "Reexpresada"}</td>
                                 <td className="num">{money(r.nominal)}</td>
                                 <td className="num">{money(r.restated)}</td>
                                 <td className="num">{r.adjustment === "0.00" ? "" : money(r.adjustment)}</td>

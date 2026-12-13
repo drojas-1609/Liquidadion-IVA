@@ -245,6 +245,8 @@ model Client {
   journalEntries            JournalEntry[]
   fiscalYears               FiscalYear[]
   fixedAssets               FixedAsset[]
+  inventoryItems            EeccInventoryItem[]
+  inventoryRuns             EeccInventoryRun[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
   accountRules              ClientAccountRule[]
@@ -1158,12 +1160,14 @@ model ChartAccount {
   createdById         String?  @db.Uuid
   updatedById         String?  @db.Uuid
 
-  client                 Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  client                 Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   journalLines           JournalLine[]
-  fixedAssetsAsset       FixedAsset[]  @relation("FixedAssetAsset")
-  fixedAssetsAccumulated FixedAsset[]  @relation("FixedAssetAccumulated")
-  fixedAssetsExpense     FixedAsset[]  @relation("FixedAssetExpense")
-  fixedAssetsDisposal    FixedAsset[]  @relation("FixedAssetDisposal")
+  fixedAssetsAsset       FixedAsset[]        @relation("FixedAssetAsset")
+  fixedAssetsAccumulated FixedAsset[]        @relation("FixedAssetAccumulated")
+  fixedAssetsExpense     FixedAsset[]        @relation("FixedAssetExpense")
+  fixedAssetsDisposal    FixedAsset[]        @relation("FixedAssetDisposal")
+  inventoryItems         EeccInventoryItem[] @relation("InventoryItemAccount")
+  inventoryRunsCmv       EeccInventoryRun[]  @relation("InventoryRunCmv")
 
   @@unique([clientId, code])
   @@unique([clientId, role])
@@ -1201,6 +1205,7 @@ model JournalEntry {
   lines         JournalLine[]
   axiRun        EeccAxiRun?
   fixedAssetRun EeccFixedAssetRun?
+  inventoryRun  EeccInventoryRun?
 
   @@unique([clientId, number])
   @@unique([clientId, sourceKey])
@@ -1230,10 +1235,12 @@ model FiscalYear {
   updatedAt       DateTime @updatedAt
   createdById     String?  @db.Uuid
 
-  client        Client             @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  entries       JournalEntry[]
-  axiRun        EeccAxiRun?
-  fixedAssetRun EeccFixedAssetRun?
+  client         Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entries        JournalEntry[]
+  axiRun         EeccAxiRun?
+  fixedAssetRun  EeccFixedAssetRun?
+  inventoryRun   EeccInventoryRun?
+  inventoryItems EeccInventoryItem[]
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -2198,5 +2205,67 @@ model EeccFixedAssetRun {
   entry      JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
 
   @@unique([fiscalYearId, organizationId])
+  @@index([organizationId])
+}
+
+/// Recuento de bienes de cambio al cierre del ejercicio (etapa EECC E3b), desde
+/// la planilla de inventario del cliente: cantidad × costo de la última compra.
+model EeccInventoryItem {
+  id               String    @id @default(cuid())
+  organizationId   String
+  clientId         String
+  fiscalYearId     String
+  /// Cuenta de bienes de cambio a la que pertenece el artículo.
+  accountId        String
+  position         Int
+  code             String?   @db.VarChar(60)
+  description      String    @db.VarChar(200)
+  unit             String?   @db.VarChar(20)
+  quantity         Decimal   @db.Decimal(18, 4)
+  /// Costo unitario de la última compra antes del cierre.
+  unitCost         Decimal   @db.Decimal(18, 4)
+  lastPurchaseDate DateTime? @db.Date
+
+  client     Client       @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear   @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  account    ChartAccount @relation("InventoryItemAccount", fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// Inventario del ejercicio: planilla importada, papel de trabajo y asiento de
+/// existencia final contra el costo de las mercaderías vendidas (CMV por diferencia).
+model EeccInventoryRun {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  fiscalYearId   String    @unique
+  sourceName     String    @db.VarChar(200)
+  sourceSha256   String    @db.VarChar(64)
+  importedAt     DateTime  @default(now())
+  importedById   String    @db.Uuid
+  cmvAccountId   String?
+  /// PROPOSED → POSTED (asiento registrado).
+  status         String    @default("PROPOSED") @db.VarChar(10)
+  /// Último cálculo guardado (null hasta calcular).
+  fingerprint    String?   @db.VarChar(64)
+  blocked        Boolean   @default(false)
+  paper          Json?
+  computedAt     DateTime?
+  computedById   String?   @db.Uuid
+  entryId        String?   @unique
+  postedAt       DateTime?
+  postedById     String?   @db.Uuid
+  updatedAt      DateTime  @updatedAt
+
+  client     Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  cmvAccount ChartAccount? @relation("InventoryRunCmv", fields: [cmvAccountId], references: [id], onDelete: Restrict)
+  entry      JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
   @@index([organizationId])
 }

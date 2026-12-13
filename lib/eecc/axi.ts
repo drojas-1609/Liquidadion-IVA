@@ -22,6 +22,12 @@
  *  · ¶193: las variaciones patrimoniales cualitativas (asientos sólo entre
  *    cuentas del patrimonio neto: constitución de reservas, capitalización de
  *    resultados) con el coeficiente del cierre del ejercicio anterior.
+ *  · ¶187 (valores corrientes al cierre): los bienes de cambio valuados con el
+ *    recuento al costo de la última compra (etapa E3b) no se reexpresan; la
+ *    diferencia de reexpresión de la cuenta se traslada al costo (CMV), que así
+ *    queda en moneda de cierre: existencia inicial y compras reexpresadas menos
+ *    la existencia final (`currentValueAccounts`): el saldo ajustado de la cuenta
+ *    queda en el saldo histórico al cierre, que es el valor del recuento.
  *  · ¶185 h): el resultado por exposición al cambio en el poder adquisitivo de
  *    la moneda (RECPAM) surge por diferencia.
  * Especificación EECC v1.2, sección 7: capital y aportes irrevocables quedan en
@@ -69,9 +75,14 @@ export interface AxiInput {
     indices: ReadonlyMap<YearMonth, Dec>;
     recpamAccountId: string | null;
     tolerance: Dec;
+    /**
+     * Cuentas medidas a un valor corriente del cierre por un asiento registrado
+     * (inventario, E3b): su saldo no se reexpresa y la diferencia va a la contrapartida.
+     */
+    currentValueAccounts?: readonly { accountId: string; counterpartAccountId: string }[];
 }
 
-export type AxiTreatment = "MONETARY" | "RESTATED";
+export type AxiTreatment = "MONETARY" | "RESTATED" | "CURRENT_VALUE";
 export interface AxiMonth { month: YearMonth; nominal: Dec; coefficient: Dec; restated: Dec; qualitative: boolean }
 export interface AxiRow {
     accountId: string; code: string; name: string; espGroup: EspGroup | null; treatment: AxiTreatment;
@@ -181,6 +192,9 @@ export function computeAxi(input: AxiInput): AxiResult {
     if (!input.recpamAccountId) block("RECPAM_ACCOUNT", "Elegí la cuenta de resultado donde se registra el RECPAM.");
     else if (!recpam || !recpam.imputable || recpam.espGroup !== "RESULT") block("RECPAM_ACCOUNT", "La cuenta del RECPAM tiene que ser una cuenta imputable de resultado del plan del cliente.");
 
+    // Costo por diferencia de inventarios (E3b): las compras se reexpresan por su mes y la existencia final queda a valor corriente.
+    const currentValue = new Map((input.currentValueAccounts ?? []).map((c) => [c.accountId, c.counterpartAccountId]));
+    const inventoryMethod = currentValue.size > 0;
     const rows: AxiRow[] = [];
     let monetaryRestated = ZERO, monetaryNominal = ZERO;
     const ids = new Set<string>([...opening.keys(), ...movements.keys()]);
@@ -206,7 +220,7 @@ export function computeAxi(input: AxiInput): AxiResult {
             else if (t === "MANY") block("ADJ_ACCOUNT", `Hay más de una cuenta con el rubro ${what}: dejá una sola.`, a.id);
             else target = t.id;
         }
-        if (treatment === "RESTATED" && byImputation.has(a.id) && (a.erGroup === "COST" || a.expenseNature === "DEPRECIATION")) {
+        if (treatment === "RESTATED" && byImputation.has(a.id) && (a.expenseNature === "DEPRECIATION" || (a.erGroup === "COST" && !inventoryMethod))) {
             warn("CONSUMPTION", `${label(a)}: costo o amortización reexpresados por mes de imputación. La RT 54 ¶191 a) usa la fecha de los bienes consumidos (inventario y bienes de uso, etapa E3): revisalo.`, a.id);
         }
         const oc = coef(openingMonth);
@@ -228,6 +242,29 @@ export function computeAxi(input: AxiInput): AxiResult {
         }
         const restated = roundMoney(openingRestated.add(movementsRestated));
         rows.push({ accountId: a.id, code: a.code, name: a.name, espGroup: g, treatment, opening: open, openingCoefficient: oc, openingRestated, months, nominal: total, restated, adjustment: restated.sub(total), adjustmentAccountId: target });
+    }
+
+    // Valores corrientes al cierre: el saldo ajustado queda en el saldo histórico al cierre (el valor del
+    // recuento, que ya está en moneda de cierre) y la diferencia de reexpresión pasa a la contrapartida.
+    for (const [accountId, counterpartId] of currentValue) {
+        const r = rows.find((x) => x.accountId === accountId);
+        if (!r || r.treatment !== "RESTATED") continue;
+        const value = r.months.reduce((s, m) => s.add(m.nominal), historicOpening.get(accountId) ?? ZERO);
+        const diff = r.restated.sub(value);
+        r.treatment = "CURRENT_VALUE";
+        r.restated = value;
+        r.adjustment = value.sub(r.nominal);
+        if (diff.isZero()) continue;
+        let c = rows.find((x) => x.accountId === counterpartId);
+        if (!c) {
+            const a = byId.get(counterpartId);
+            if (!a) continue;
+            c = { accountId: a.id, code: a.code, name: a.name, espGroup: a.espGroup, treatment: "RESTATED", opening: ZERO, openingCoefficient: null, openingRestated: ZERO, months: [], nominal: ZERO, restated: ZERO, adjustment: ZERO, adjustmentAccountId: a.id };
+            rows.push(c);
+            rows.sort((x, y) => x.code.localeCompare(y.code, "es", { numeric: true }));
+        }
+        c.restated = c.restated.add(diff);
+        c.adjustment = c.restated.sub(c.nominal);
     }
 
     // Asiento propuesto: ajuste de cada partida no monetaria (agrupado por cuenta de destino) contra el RECPAM.
@@ -275,6 +312,7 @@ export function axiCanonical(input: AxiInput, result: AxiResult): string {
     const d = (x: Dec) => x.toFixed(2);
     return JSON.stringify({
         fy: input.fiscalYear, recpam: input.recpamAccountId, open: input.openingStatus,
+        cv: (input.currentValueAccounts ?? []).map((c) => [c.accountId, c.counterpartAccountId]),
         idx: result.coefficients.map((c) => [c.month, c.index.toString()]),
         rows: result.rows.map((r) => [r.accountId, r.treatment, r.adjustmentAccountId, d(r.opening), r.months.map((m) => [m.month, m.qualitative ? 1 : 0, d(m.nominal)])]),
         issues: result.issues.map((i) => [i.level, i.code, i.accountId ?? ""]),

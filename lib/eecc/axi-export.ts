@@ -33,7 +33,7 @@ export function axiWorkbook(p: AxiPaper, meta: { client: string; fiscalYear: str
 
     const detail: (string | number)[][] = [["Cuenta", "Nombre", "Tratamiento", "Origen", "Importe nominal", "Coeficiente", "Importe reexpresado"]];
     for (const r of p.rows) {
-        const t = r.treatment === "MONETARY" ? "Monetaria" : "Reexpresada";
+        const t = r.treatment === "MONETARY" ? "Monetaria" : r.treatment === "CURRENT_VALUE" ? "Valor corriente (inventario)" : "Reexpresada";
         if (r.opening !== "0.00") detail.push([r.code, r.name, t, "Saldo inicial", n(r.opening), n(r.openingCoefficient), n(r.openingRestated)]);
         for (const m of r.months) detail.push([r.code, r.name, t, m.qualitative ? `${m.month} (variación cualitativa)` : m.month, n(m.nominal), n(m.coefficient), n(m.restated)]);
         detail.push([r.code, r.name, t, "Total", n(r.nominal), "", n(r.restated)]);

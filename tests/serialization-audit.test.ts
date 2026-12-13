@@ -62,6 +62,7 @@ const EXPECTED = {
   "app/api/clients/[id]/fiscal-years/[fyId]/axi/route.ts": { models: [], serializer: null },
   // Bienes de uso: el papel (serializeFixedAssets) y el registro (assetView) salen con importes en texto (toFixed); GET ?format=xlsx devuelve el Excel.
   "app/api/clients/[id]/fiscal-years/[fyId]/fixed-assets/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/inventory/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/[assetId]/route.ts": { models: [], serializer: null },
   // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
