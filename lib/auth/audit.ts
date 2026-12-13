@@ -117,6 +117,17 @@ export const AUDIT_ACTIONS = [
   // Consulta a ARCA en producción: quién, organización, cuándo (createdAt) y resultado.
   // Dos filas por consulta con el mismo targetId interno: intento (STARTED) y resultado.
   "arca.cuit_lookup",
+  // EECC (datos societarios, registros, atributos del plan, ejercicio y
+  // contadores del estudio). Sin nombres, CUIT ni importes.
+  "eecc.corporate_save",
+  "eecc.record_create",
+  "eecc.record_update",
+  "eecc.record_delete",
+  "eecc.chart_attributes_save",
+  "eecc.chart_attributes_suggest",
+  "eecc.fiscal_year_save",
+  "eecc.auditor_create",
+  "eecc.auditor_update",
   // Usuarios del estudio (Configuración → Usuarios). Sin correos, nombres ni
   // listas de clientes: sólo rol, alcance, cantidad de clientes y módulos.
   "member.invite",
@@ -297,6 +308,15 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // TAXRECORD_CHANGED_FIELDS. NUNCA importe, descripción ni fecha.
   "taxrecord.update": ["periodId", "typeBefore", "typeAfter", "changedFields"],
   "taxrecord.delete": ["periodId", "type"],
+  "eecc.corporate_save": ["jurisdiction", "legalForm"],
+  "eecc.record_create": ["kind", "recordId"],
+  "eecc.record_update": ["kind", "recordId"],
+  "eecc.record_delete": ["kind", "recordId"],
+  "eecc.chart_attributes_save": ["accounts"],
+  "eecc.chart_attributes_suggest": ["applied"],
+  "eecc.fiscal_year_save": ["number", "entitySize"],
+  "eecc.auditor_create": [],
+  "eecc.auditor_update": ["active"],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

@@ -51,6 +51,16 @@ const EXPECTED = {
   "app/api/clients/[id]/accounts/import/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/journal/export/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/opening/route.ts": { models: [], serializer: null },
+  // EECC (E1): GET devuelve importes de capital, aportes y préstamos ya en texto (toString en loadEeccData);
+  // altas, cambios y bajas devuelven id, ok o los valores validados (strings), sin Decimal.
+  "app/api/clients/[id]/eecc/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/eecc/[kind]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/eecc/[kind]/[recordId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/eecc/chart-attributes/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/eecc/route.ts": { models: [], serializer: null },
+  // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
+  "app/api/organization/auditors/route.ts": { models: [], serializer: null },
+  "app/api/organization/auditors/[auditorId]/route.ts": { models: [], serializer: null },
   // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.
   "app/api/import-pending/[id]/route.ts": { models: [], serializer: null },
   // Cambio de período IVA de una compra: devuelve sólo id, periodId y updatedAt (sin decimales).
