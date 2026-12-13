@@ -77,9 +77,10 @@ export interface AxiInput {
     tolerance: Dec;
     /**
      * Cuentas medidas a un valor corriente del cierre por un asiento registrado
-     * (inventario, E3b): su saldo no se reexpresa y la diferencia va a la contrapartida.
+     * (inventario, E3b; inversiones, E3c): su saldo no se reexpresa y la diferencia
+     * va a la contrapartida (el costo o el resultado por tenencia). Sin `kind`, inventario.
      */
-    currentValueAccounts?: readonly { accountId: string; counterpartAccountId: string }[];
+    currentValueAccounts?: readonly { accountId: string; counterpartAccountId: string; kind?: "INVENTORY" | "INVESTMENT" }[];
 }
 
 export type AxiTreatment = "MONETARY" | "RESTATED" | "CURRENT_VALUE";
@@ -194,7 +195,8 @@ export function computeAxi(input: AxiInput): AxiResult {
 
     // Costo por diferencia de inventarios (E3b): las compras se reexpresan por su mes y la existencia final queda a valor corriente.
     const currentValue = new Map((input.currentValueAccounts ?? []).map((c) => [c.accountId, c.counterpartAccountId]));
-    const inventoryMethod = currentValue.size > 0;
+    // El costo por diferencia de inventarios sólo existe con el recuento de bienes de cambio (no con inversiones).
+    const inventoryMethod = (input.currentValueAccounts ?? []).some((c) => c.kind !== "INVESTMENT");
     const rows: AxiRow[] = [];
     let monetaryRestated = ZERO, monetaryNominal = ZERO;
     const ids = new Set<string>([...opening.keys(), ...movements.keys()]);
@@ -245,7 +247,8 @@ export function computeAxi(input: AxiInput): AxiResult {
     }
 
     // Valores corrientes al cierre: el saldo ajustado queda en el saldo histórico al cierre (el valor del
-    // recuento, que ya está en moneda de cierre) y la diferencia de reexpresión pasa a la contrapartida.
+    // recuento o de la cotización, que ya está en moneda de cierre) y la diferencia de reexpresión pasa a
+    // la contrapartida. Las cuentas monetarias no entran (ya no se reexpresan).
     for (const [accountId, counterpartId] of currentValue) {
         const r = rows.find((x) => x.accountId === accountId);
         if (!r || r.treatment !== "RESTATED") continue;
@@ -312,7 +315,7 @@ export function axiCanonical(input: AxiInput, result: AxiResult): string {
     const d = (x: Dec) => x.toFixed(2);
     return JSON.stringify({
         fy: input.fiscalYear, recpam: input.recpamAccountId, open: input.openingStatus,
-        cv: (input.currentValueAccounts ?? []).map((c) => [c.accountId, c.counterpartAccountId]),
+        cv: (input.currentValueAccounts ?? []).map((c) => (c.kind === "INVESTMENT" ? [c.accountId, c.counterpartAccountId, "I"] : [c.accountId, c.counterpartAccountId])),
         idx: result.coefficients.map((c) => [c.month, c.index.toString()]),
         rows: result.rows.map((r) => [r.accountId, r.treatment, r.adjustmentAccountId, d(r.opening), r.months.map((m) => [m.month, m.qualitative ? 1 : 0, d(m.nominal)])]),
         issues: result.issues.map((i) => [i.level, i.code, i.accountId ?? ""]),
