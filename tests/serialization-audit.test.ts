@@ -61,6 +61,10 @@ const EXPECTED = {
   // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
   "app/api/organization/auditors/route.ts": { models: [], serializer: null },
   "app/api/organization/auditors/[auditorId]/route.ts": { models: [], serializer: null },
+  // Índices FACPCE: los valores salen como texto con Decimal.toString() en loadIndexOverview (sin redondeo); el resto son conteos y meses.
+  "app/api/facpce-index/route.ts": { models: [], serializer: null },
+  // Tarea diaria de índices FACPCE: devuelve estado, conteos y el último mes (sin decimales).
+  "app/api/internal/facpce-index/route.ts": { models: [], serializer: null },
   // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.
   "app/api/import-pending/[id]/route.ts": { models: [], serializer: null },
   // Cambio de período IVA de una compra: devuelve sólo id, periodId y updatedAt (sin decimales).
