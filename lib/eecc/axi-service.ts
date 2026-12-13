@@ -9,6 +9,7 @@ import { openingSourceKey } from "../accounting/opening";
 import type { DraftEntry } from "../accounting/journal";
 import { axiCanonical, computeAxi, parseTolerance, serializeAxi, suggestRecpamAccount, type AxiAccount, type AxiInput, type AxiLine, type AxiPaper } from "./axi";
 import type { EspGroup, ErGroup, ExpenseNature } from "./catalog";
+import { depreciationOriginLines } from "./fixed-assets-service";
 
 /**
  * Ajuste por inflación del ejercicio (etapa EECC E2b): arma el papel de trabajo
@@ -66,7 +67,13 @@ export async function loadAxiInput(tx: Tx, s: Omit<AxiScope, "profileId">, fisca
         espGroup: (a.eeccEspGroup as EspGroup | null) ?? null, monetary: a.eeccMonetary,
         erGroup: (a.eeccErGroup as ErGroup | null) ?? null, expenseNature: (a.eeccExpenseNature as ExpenseNature | null) ?? null,
     }));
-    const lines: AxiLine[] = entries.flatMap((e) => e.lines.map((l) => ({ entryId: e.id, date: iso(e.date), accountId: l.accountId, amount: D(l.debit).sub(D(l.credit)) })));
+    let lines: AxiLine[] = entries.flatMap((e) => e.lines.map((l) => ({ entryId: e.id, date: iso(e.date), accountId: l.accountId, amount: D(l.debit).sub(D(l.credit)) })));
+    // Amortizaciones y bajas registradas desde el registro de bienes: por el mes de alta de cada bien (E3a).
+    const depr = await depreciationOriginLines(tx, s, fiscalYearId, lines);
+    if (depr) {
+        const date = iso(fy.endDate);
+        lines = [...lines.filter((l) => l.entryId !== depr.entryId), ...depr.lines.map((l) => ({ entryId: depr.entryId, date, accountId: l.accountId, amount: l.amount, originMonth: l.originMonth }))];
+    }
     const chosen = recpamAccountId !== undefined ? recpamAccountId : previous?.recpamAccountId ?? suggestRecpamAccount(accounts);
     const input: AxiInput = {
         fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },

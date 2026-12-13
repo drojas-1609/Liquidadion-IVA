@@ -244,6 +244,7 @@ model Client {
   chartAccounts             ChartAccount[]
   journalEntries            JournalEntry[]
   fiscalYears               FiscalYear[]
+  fixedAssets               FixedAsset[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
   accountRules              ClientAccountRule[]
@@ -1157,8 +1158,12 @@ model ChartAccount {
   createdById         String?  @db.Uuid
   updatedById         String?  @db.Uuid
 
-  client       Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  journalLines JournalLine[]
+  client                 Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  journalLines           JournalLine[]
+  fixedAssetsAsset       FixedAsset[]  @relation("FixedAssetAsset")
+  fixedAssetsAccumulated FixedAsset[]  @relation("FixedAssetAccumulated")
+  fixedAssetsExpense     FixedAsset[]  @relation("FixedAssetExpense")
+  fixedAssetsDisposal    FixedAsset[]  @relation("FixedAssetDisposal")
 
   @@unique([clientId, code])
   @@unique([clientId, role])
@@ -1191,10 +1196,11 @@ model JournalEntry {
   createdById    String?  @db.Uuid
   updatedById    String?  @db.Uuid
 
-  client     Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  fiscalYear FiscalYear?   @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
-  lines      JournalLine[]
-  axiRun     EeccAxiRun?
+  client        Client             @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear    FiscalYear?        @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  lines         JournalLine[]
+  axiRun        EeccAxiRun?
+  fixedAssetRun EeccFixedAssetRun?
 
   @@unique([clientId, number])
   @@unique([clientId, sourceKey])
@@ -1224,9 +1230,10 @@ model FiscalYear {
   updatedAt       DateTime @updatedAt
   createdById     String?  @db.Uuid
 
-  client  Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  entries JournalEntry[]
-  axiRun  EeccAxiRun?
+  client        Client             @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entries       JournalEntry[]
+  axiRun        EeccAxiRun?
+  fixedAssetRun EeccFixedAssetRun?
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -2101,31 +2108,91 @@ model FacpceIndexImport {
 
 /// Ajuste por inflación (AXI) del ejercicio: papel de trabajo y asiento propuesto (etapa EECC E2b).
 model EeccAxiRun {
-  id                  String    @id @default(cuid())
-  organizationId      String
-  fiscalYearId        String    @unique
+  id               String    @id @default(cuid())
+  organizationId   String
+  fiscalYearId     String    @unique
   /// PROPOSED (calculado, sin asiento) | POSTED (asiento borrador en el libro ajustado).
-  status              String    @default("PROPOSED") @db.VarChar(10)
+  status           String    @default("PROPOSED") @db.VarChar(10)
   /// sha256 de los datos que determinan el cálculo: si cambia, el papel quedó viejo.
-  fingerprint         String    @db.VarChar(64)
-  closeMonth          String    @db.VarChar(7)
-  blocked             Boolean
-  paper               Json
-  recpamAccountId     String?
-  recpamResidual      Decimal   @db.Decimal(15, 2)
-  recpamByMonetary    Decimal   @db.Decimal(15, 2)
-  recpamDifference    Decimal   @db.Decimal(15, 2)
-  tolerance           Decimal   @db.Decimal(15, 2)
+  fingerprint      String    @db.VarChar(64)
+  closeMonth       String    @db.VarChar(7)
+  blocked          Boolean
+  paper            Json
+  recpamAccountId  String?
+  recpamResidual   Decimal   @db.Decimal(15, 2)
+  recpamByMonetary Decimal   @db.Decimal(15, 2)
+  recpamDifference Decimal   @db.Decimal(15, 2)
+  tolerance        Decimal   @db.Decimal(15, 2)
   /// Justificación de una diferencia de RECPAM mayor que la tolerancia.
-  justification       String?   @db.VarChar(2000)
-  justifiedAt         DateTime?
-  justifiedById       String?   @db.Uuid
-  entryId             String?   @unique
-  computedAt          DateTime  @default(now())
-  computedById        String    @db.Uuid
-  postedAt            DateTime?
-  postedById          String?   @db.Uuid
-  updatedAt           DateTime  @updatedAt
+  justification    String?   @db.VarChar(2000)
+  justifiedAt      DateTime?
+  justifiedById    String?   @db.Uuid
+  entryId          String?   @unique
+  computedAt       DateTime  @default(now())
+  computedById     String    @db.Uuid
+  postedAt         DateTime?
+  postedById       String?   @db.Uuid
+  updatedAt        DateTime  @updatedAt
+
+  fiscalYear FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entry      JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([organizationId])
+}
+
+/// Bien de uso (Anexo I) o activo intangible (Anexo II) del cliente (etapa EECC E3a).
+/// Amortización lineal por la vida útil en años; año completo en el ejercicio de alta y nada en el de baja (criterio del estudio, 12/12/2026).
+model FixedAsset {
+  id                   String    @id @default(cuid())
+  organizationId       String
+  clientId             String
+  /// I (bienes de uso) | II (activos intangibles).
+  annex                String    @db.VarChar(2)
+  /// Rubro del anexo (renglón): Rodados, Muebles y útiles, Inmuebles, Software…
+  category             String    @db.VarChar(80)
+  description          String    @db.VarChar(200)
+  acquisitionDate      DateTime  @db.Date
+  /// Costo de origen en moneda de la fecha de alta.
+  cost                 Decimal   @db.Decimal(15, 2)
+  /// Vida útil en años; 0 = no se amortiza (terrenos).
+  usefulLifeYears      Int
+  assetAccountId       String
+  accumulatedAccountId String?
+  expenseAccountId     String?
+  disposalDate         DateTime? @db.Date
+  /// Cuenta de resultado de la baja (valor residual que se da de baja).
+  disposalAccountId    String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  createdById          String?   @db.Uuid
+
+  client             Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  assetAccount       ChartAccount  @relation("FixedAssetAsset", fields: [assetAccountId], references: [id], onDelete: Restrict)
+  accumulatedAccount ChartAccount? @relation("FixedAssetAccumulated", fields: [accumulatedAccountId], references: [id], onDelete: Restrict)
+  expenseAccount     ChartAccount? @relation("FixedAssetExpense", fields: [expenseAccountId], references: [id], onDelete: Restrict)
+  disposalAccount    ChartAccount? @relation("FixedAssetDisposal", fields: [disposalAccountId], references: [id], onDelete: Restrict)
+
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// Amortizaciones del ejercicio (etapa EECC E3a): papel de trabajo (Anexos I y II) y asiento propuesto en el libro histórico.
+model EeccFixedAssetRun {
+  id             String    @id @default(cuid())
+  organizationId String
+  fiscalYearId   String    @unique
+  /// PROPOSED → POSTED (asiento registrado).
+  status         String    @default("PROPOSED") @db.VarChar(10)
+  fingerprint    String    @db.VarChar(64)
+  blocked        Boolean
+  paper          Json
+  entryId        String?   @unique
+  computedAt     DateTime  @default(now())
+  computedById   String    @db.Uuid
+  postedAt       DateTime?
+  postedById     String?   @db.Uuid
+  updatedAt      DateTime  @updatedAt
 
   fiscalYear FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   entry      JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)

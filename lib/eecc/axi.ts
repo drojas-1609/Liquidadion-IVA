@@ -49,8 +49,12 @@ export interface AxiAccount {
     expenseNature: ExpenseNature | null;
 }
 
-/** Línea de un asiento del libro histórico del ejercicio (sin la apertura). */
-export interface AxiLine { entryId: string; date: string; accountId: string; amount: Dec }
+/**
+ * Línea de un asiento del libro histórico del ejercicio (sin la apertura).
+ * `originMonth`: mes de origen distinto del de la fecha (amortizaciones y bajas
+ * por el alta de cada bien, etapa E3a; RT 54 ¶191 a).
+ */
+export interface AxiLine { entryId: string; date: string; accountId: string; amount: Dec; originMonth?: YearMonth }
 
 export interface AxiInput {
     fiscalYear: { startDate: string; endDate: string };
@@ -142,11 +146,13 @@ export function computeAxi(input: AxiInput): AxiResult {
     }
     if (capitalization) warn("CAPITALIZATION", "Hay asientos entre el capital o los aportes y otras cuentas del patrimonio neto: se reexpresaron desde el cierre anterior (RT 54 ¶193). Si capitalizan aportes irrevocables integrados en este ejercicio, corresponde la fecha del aporte (¶191 b): revisalo.");
     type Bucket = { nominal: Dec; qualitative: boolean };
+    const byImputation = new Set<string>(); // cuentas con movimientos reexpresados por el mes del asiento
     const movements = new Map<string, Map<string, Bucket>>(); // cuenta → (mes|Q) → importe
     for (const l of input.lines) {
         if (l.date < startDate || l.date > endDate) continue;
         const q = qualitative.has(l.entryId);
-        const month = q ? openingMonth : monthOf(l.date);
+        const month = q ? openingMonth : l.originMonth ?? monthOf(l.date);
+        if (!l.originMonth) byImputation.add(l.accountId);
         const key = `${month}|${q ? "Q" : ""}`;
         const m = movements.get(l.accountId) ?? new Map<string, Bucket>();
         const b = m.get(key) ?? { nominal: ZERO, qualitative: q };
@@ -200,7 +206,7 @@ export function computeAxi(input: AxiInput): AxiResult {
             else if (t === "MANY") block("ADJ_ACCOUNT", `Hay más de una cuenta con el rubro ${what}: dejá una sola.`, a.id);
             else target = t.id;
         }
-        if (treatment === "RESTATED" && (a.erGroup === "COST" || a.expenseNature === "DEPRECIATION")) {
+        if (treatment === "RESTATED" && byImputation.has(a.id) && (a.erGroup === "COST" || a.expenseNature === "DEPRECIATION")) {
             warn("CONSUMPTION", `${label(a)}: costo o amortización reexpresados por mes de imputación. La RT 54 ¶191 a) usa la fecha de los bienes consumidos (inventario y bienes de uso, etapa E3): revisalo.`, a.id);
         }
         const oc = coef(openingMonth);
