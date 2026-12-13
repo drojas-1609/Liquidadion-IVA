@@ -24,7 +24,7 @@
 import type { Prisma } from "@prisma/client";
 import { parseAmount } from "../accounting/opening";
 import type { PdfRow } from "../bank-statements/pdf-rows";
-import { sum, ZERO } from "../decimal";
+import { D, sum, ZERO } from "../decimal";
 import { ASSET_GROUPS, LIABILITY_GROUPS, type EspGroup } from "./catalog";
 import type { ErLine, Term } from "./statements";
 
@@ -284,3 +284,124 @@ export const readingCounts = (r: ComparativeReading) => ({
     er: r.lines.filter((l) => l.statement === "ER").length,
     unread: r.unread.length,
 });
+
+// ——— Renglones guardados del comparativo (revisados por el contador) ———
+
+/**
+ * Renglón guardado. ITEM: rubro del ESP (grupo + plazo) o renglón del ER;
+ * EQUITY: patrimonio neto total; TOTAL: total impreso (sólo para controlar);
+ * UNASSIGNED: leído pero sin asignar; IGNORED: el contador lo descartó.
+ */
+export interface StoredLine {
+    statement: "ESP" | "ER";
+    kind: "ITEM" | "EQUITY" | "TOTAL" | "UNASSIGNED" | "IGNORED";
+    group?: EspGroup; term?: Term; line?: ErLine; total?: EspTotalKey | ErTotalKey;
+    label: string;
+    /** Importe con dos decimales, como se presentó. */
+    amount: string;
+}
+export const COMPARATIVE_MAX_LINES = 200;
+
+/** Pasa la lectura del PDF a renglones guardables. */
+export function storedFromReading(r: ComparativeReading): StoredLine[] {
+    const out: StoredLine[] = r.lines.map((l) => {
+        const base = { statement: l.statement, label: l.label.slice(0, 200), amount: l.amount.toFixed(2) };
+        if (l.kind === "EQUITY") return { ...base, kind: "EQUITY" };
+        if (l.kind === "TOTAL") return { ...base, kind: "TOTAL", total: l.total };
+        return "group" in l ? { ...base, kind: "ITEM", group: l.group, term: l.term } : { ...base, kind: "ITEM", line: l.line };
+    });
+    for (const u of r.unread) out.push({ statement: u.statement, kind: "UNASSIGNED", label: u.label.slice(0, 200), amount: u.amount.toFixed(2), ...(u.term ? { term: u.term } : {}) });
+    return out.slice(0, COMPARATIVE_MAX_LINES);
+}
+
+const ESP_TOTAL_KEYS: readonly EspTotalKey[] = ["ASSET_CURRENT", "ASSET_NON_CURRENT", "ASSETS", "LIAB_CURRENT", "LIAB_NON_CURRENT", "LIABILITIES", "LIAB_EQUITY"];
+const ER_TOTAL_KEYS: readonly ErTotalKey[] = ["GROSS", "PRE_TAX", "RESULT"];
+const ER_LINE_KEYS: readonly ErLine[] = ["SALES", "COST", "SELLING", "ADMIN", "OTHER_INCOME_EXPENSE", "FIN_HOLDING", "INCOME_TAX"];
+
+/** Valida los renglones que manda la pantalla de revisión. Devuelve null si algo no es válido. */
+export function parseStoredLines(raw: unknown): StoredLine[] | null {
+    if (!Array.isArray(raw) || raw.length > COMPARATIVE_MAX_LINES) return null;
+    const out: StoredLine[] = [];
+    for (const x of raw) {
+        if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+        const o = x as Record<string, unknown>;
+        if (o.statement !== "ESP" && o.statement !== "ER") return null;
+        if (typeof o.label !== "string" || o.label.trim() === "" || o.label.length > 200) return null;
+        const amount = typeof o.amount === "string" || typeof o.amount === "number" ? parseAmount(o.amount) : null;
+        if (amount === null) return null;
+        const base = { statement: o.statement, label: o.label.trim(), amount: amount.toFixed(2) } as const;
+        switch (o.kind) {
+            case "ITEM":
+                if (o.statement === "ESP") {
+                    const g = o.group as EspGroup;
+                    if (![...ASSET_GROUPS, ...LIABILITY_GROUPS].includes(g) || (o.term !== "CURRENT" && o.term !== "NON_CURRENT")) return null;
+                    out.push({ ...base, kind: "ITEM", group: g, term: o.term });
+                } else {
+                    if (!ER_LINE_KEYS.includes(o.line as ErLine)) return null;
+                    out.push({ ...base, kind: "ITEM", line: o.line as ErLine });
+                }
+                break;
+            case "EQUITY":
+                if (o.statement !== "ESP") return null;
+                out.push({ ...base, kind: "EQUITY" });
+                break;
+            case "TOTAL": {
+                const ok = o.statement === "ESP" ? ESP_TOTAL_KEYS.includes(o.total as EspTotalKey) : ER_TOTAL_KEYS.includes(o.total as ErTotalKey);
+                if (!ok) return null;
+                out.push({ ...base, kind: "TOTAL", total: o.total as EspTotalKey | ErTotalKey });
+                break;
+            }
+            case "UNASSIGNED": case "IGNORED":
+                out.push({ ...base, kind: o.kind });
+                break;
+            default: return null;
+        }
+    }
+    return out;
+}
+
+const toRead = (l: StoredLine, page = 0): ReadLine | null => {
+    const amount = D(l.amount);
+    if (l.kind === "EQUITY") return { statement: "ESP", kind: "EQUITY", label: l.label, amount, page };
+    if (l.kind === "TOTAL" && l.statement === "ESP") return { statement: "ESP", kind: "TOTAL", total: l.total as EspTotalKey, label: l.label, amount, page };
+    if (l.kind === "TOTAL") return { statement: "ER", kind: "TOTAL", total: l.total as ErTotalKey, label: l.label, amount, page };
+    if (l.kind === "ITEM" && l.statement === "ESP") return { statement: "ESP", kind: "ITEM", group: l.group!, term: l.term!, label: l.label, amount, page };
+    if (l.kind === "ITEM") return { statement: "ER", kind: "ITEM", line: l.line!, label: l.label, amount, page };
+    return null;
+};
+
+/**
+ * Controles para confirmar: nada sin asignar con importe, patrimonio neto
+ * presente y activo − pasivo = patrimonio neto. Los totales impresos que no
+ * cuadran se avisan (el contador puede corregir los renglones).
+ */
+export function checkStoredLines(lines: readonly StoredLine[]): ReadIssue[] {
+    const issues: ReadIssue[] = [];
+    const pending = lines.filter((l) => l.kind === "UNASSIGNED" && !D(l.amount).isZero());
+    if (pending.length) issues.push({ level: "ERROR", code: "UNASSIGNED", message: `Hay ${pending.length} renglón(es) con importe sin asignar: asignalos a un rubro o renglón, o descartalos.` });
+    const read = lines.map((l) => toRead(l)).filter((x): x is ReadLine => x !== null);
+    const equity = read.find((l) => l.kind === "EQUITY");
+    if (lines.filter((l) => l.kind === "EQUITY").length > 1) issues.push({ level: "ERROR", code: "EQUITY_TWICE", message: "Hay más de un renglón de patrimonio neto." });
+    if (!equity) issues.push({ level: "ERROR", code: "NO_EQUITY", message: "Falta el patrimonio neto del ejercicio anterior." });
+    else {
+        const items = read.filter((l): l is Extract<ReadLine, { statement: "ESP"; kind: "ITEM" }> => l.statement === "ESP" && l.kind === "ITEM");
+        const assets = sum(items.filter((l) => ASSET_GROUPS.includes(l.group)).map((l) => l.amount));
+        const liab = sum(items.filter((l) => LIABILITY_GROUPS.includes(l.group)).map((l) => l.amount));
+        const diff = assets.sub(liab).sub(equity.amount);
+        if (!diff.isZero()) issues.push({ level: "ERROR", code: "UNBALANCED", message: `Activo − pasivo (${fmt(assets.sub(liab))}) no da el patrimonio neto (${fmt(equity.amount)}): diferencia ${fmt(diff)}.` });
+    }
+    return [...issues, ...readingChecks(read, []).filter((i) => i.code === "TOTAL_MISMATCH")];
+}
+
+/** Cifras para el motor de estados a partir de los renglones confirmados. */
+export function figuresFromStored(lines: readonly StoredLine[]): { esp: { group: EspGroup; term: Term; amount: Dec }[]; equity: Dec; er: { line: ErLine; amount: Dec }[] } {
+    const esp: { group: EspGroup; term: Term; amount: Dec }[] = [];
+    const er: { line: ErLine; amount: Dec }[] = [];
+    let equity = ZERO;
+    for (const l of lines) {
+        if (l.kind === "EQUITY") equity = D(l.amount);
+        else if (l.kind === "ITEM" && l.statement === "ESP") esp.push({ group: l.group!, term: l.term!, amount: D(l.amount) });
+        else if (l.kind === "ITEM") er.push({ line: l.line!, amount: D(l.amount) });
+    }
+    return { esp, equity, er };
+}

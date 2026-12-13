@@ -64,6 +64,8 @@ const EXPECTED = {
   "app/api/clients/[id]/fiscal-years/[fyId]/fixed-assets/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/inventory/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/investments/route.ts": { models: [], serializer: null },
+  // Estados básicos: el papel (serializeStatements) sale con importes en texto (toFixed); los renglones del comparativo se guardan como texto. GET ?format=xlsx devuelve el Excel.
+  "app/api/clients/[id]/fiscal-years/[fyId]/statements/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/[assetId]/route.ts": { models: [], serializer: null },
   // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
