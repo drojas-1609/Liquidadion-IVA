@@ -137,6 +137,11 @@ export const AUDIT_ACTIONS = [
   "eecc.depreciation_compute",
   "eecc.depreciation_post",
   "eecc.depreciation_unpost",
+  "eecc.inventory_import",
+  "eecc.inventory_clear",
+  "eecc.inventory_compute",
+  "eecc.inventory_post",
+  "eecc.inventory_unpost",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -346,6 +351,12 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.depreciation_compute": ["blocked"],
   "eecc.depreciation_post": ["number", "replaced"],
   "eecc.depreciation_unpost": [],
+  // Inventario al cierre (targetType "FiscalYear"). NUNCA importes, artículos ni nombres de archivo.
+  "eecc.inventory_import": ["items"],
+  "eecc.inventory_clear": [],
+  "eecc.inventory_compute": ["blocked"],
+  "eecc.inventory_post": ["number", "replaced"],
+  "eecc.inventory_unpost": [],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.
