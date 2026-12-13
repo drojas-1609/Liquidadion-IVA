@@ -1,9 +1,12 @@
 import * as XLSX from "xlsx";
 import type { StmtPaper } from "./statements";
+import type { EepnPaper } from "./equity-statement";
+import type { AnnexPaper } from "./annexes";
 
 /**
- * Estados básicos en Excel (etapa EECC E4a): situación patrimonial, resultados,
- * notas 4 y 5, controles y observaciones. Importes como número con formato
+ * Estados en Excel (etapas EECC E4a y E4b): situación patrimonial, resultados,
+ * evolución del patrimonio neto, anexos I a IV y VI, notas 4 y 5, controles y
+ * observaciones. Importes como número con formato
  * contable (negativos entre paréntesis, cero como «-»). El PDF para la firma es E5.
  */
 const NUM_FMT = '#,##0.00;(#,##0.00);"-"';
@@ -22,7 +25,7 @@ function sheet(rows: (string | number)[][], widths: number[]) {
 
 export interface StmtExportMeta { client: string; fiscalYear: string; number: number | null; startDate: string; endDate: string }
 
-export function statementsWorkbook(p: StmtPaper, meta: StmtExportMeta): Buffer {
+export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper }, meta: StmtExportMeta): Buffer {
     const wb = XLSX.utils.book_new();
     const prior = p.comparative !== null;
     const head = (title: string, subtitle: string) => [
@@ -58,6 +61,41 @@ export function statementsWorkbook(p: StmtPaper, meta: StmtExportMeta): Buffer {
         ...p.er.map((r) => [r.subtotal ? r.label : `  ${r.label}`, r.ref, ...amounts(r.current, r.prior)]),
     ], [60, 14, 18, 18]), "Resultados");
 
+    // Evolución del patrimonio neto.
+    const eq = x.equity;
+    XLSX.utils.book_append_sheet(wb, sheet([
+        ...head("ESTADO DE EVOLUCIÓN DEL PATRIMONIO NETO", `Por el ejercicio finalizado el ${fmtDate(meta.endDate)}${comparing}`).slice(0, 5),
+        ["Rubros", ...eq.columns.map((c) => c.label), "Total aportes de los propietarios", "Total resultados acumulados", `Total al ${fmtDate(meta.endDate)}`, ...(prior ? [`Total al ${fmtDate(p.comparative!.endDate)}`] : [])],
+        ...eq.rows.map((r) => [r.subtotal ? r.label : `  ${r.label}`, ...eq.columns.map((c) => n(r.cells[c.key])), n(r.contributions), n(r.accumulated), n(r.total), ...(prior ? [n(r.prior)] : [])]),
+        ...(prior && !eq.priorBreakdown ? [[], ["  (Comparativo: resultado y saldos al cierre según EECC del ejercicio anterior, sin desglose)"]] : []),
+    ], [52, ...eq.columns.map(() => 16), 18, 18, 18, 18]), "Evolución del PN");
+
+    // Anexos.
+    const ax = x.annexes;
+    const an: (string | number)[][] = [["ANEXOS A LOS ESTADOS CONTABLES"]];
+    for (const a of ax.fixedAssets) {
+        an.push([], [a.title.toUpperCase()],
+            ["Rubro", "Valor al inicio", "Altas", "Bajas", "Valor al cierre", "Amort. acum. al inicio", "Bajas", "Del ejercicio", "Amort. acum. al cierre", `Neto al ${fmtDate(meta.endDate)}`, "Neto al inicio"]);
+        for (const r of [...a.rows.map((x) => ({ label: `  ${x.category}`, f: x.figures })), { label: "Totales", f: a.total }]) {
+            const f = r.f;
+            an.push([r.label, n(f.costStart), n(f.additions), n(f.disposals), n(f.costEnd), n(f.accumStart), n(f.accumDisposals), n(f.depreciation), n(f.accumEnd), n(f.netEnd), n(f.netStart)]);
+        }
+    }
+    an.push([], ["ANEXO III — COSTO DE LOS BIENES VENDIDOS Y SERVICIOS PRESTADOS"], ["", fmtDate(meta.endDate), ...(prior ? [fmtDate(p.comparative!.endDate)] : [])]);
+    for (const r of ax.annex3.rows) an.push([r.subtotal ? r.label : `  ${r.label}`, n(r.current), ...(prior ? [n(r.prior)] : [])]);
+    an.push([], ["ANEXO IV — INFORMACIÓN REQUERIDA POR EL ART. 64 INC. B) DE LA LEY 19.550"],
+        ["Concepto", ...ax.annex4.columns.map((c) => c.label), `Total al ${fmtDate(meta.endDate)}`, ...(prior ? [`Total al ${fmtDate(p.comparative!.endDate)}`] : [])]);
+    for (const r of ax.annex4.rows) an.push([`  ${r.label}`, ...ax.annex4.columns.map((c) => n(r.cells[c.key])), n(r.total), ...(prior ? [n(r.prior)] : [])]);
+    an.push(["Totales", ...ax.annex4.columns.map((c) => n(ax.annex4.totals[c.key])), n(ax.annex4.total), ...(prior ? [n(ax.annex4.priorTotal)] : [])]);
+    if (ax.annex6.items.length) {
+        an.push([], ["ANEXO VI — INVERSIONES"], ["Características", "Moneda", "Cantidad", "Cotización", "Tipo de cambio", "Valor contable"]);
+        for (const i of ax.annex6.items) an.push([`  ${i.kindLabel} — ${i.description}`, i.currency, Number(i.quantity), Number(i.unitPrice), i.exchangeRate ? Number(i.exchangeRate) : "", n(i.value)]);
+        an.push(["Total", "", "", "", "", n(ax.annex6.total)], [], ["Por cuenta", "Costo reexpresado", "Valor contable"]);
+        for (const a of ax.annex6.accounts) an.push([`  ${a.label}`, a.restatedCost === null ? "—" : n(a.restatedCost), n(a.value)]);
+        if (prior) an.push([`Valor contable al ${fmtDate(p.comparative!.endDate)}`, "", n(ax.annex6.priorTotal)]);
+    }
+    XLSX.utils.book_append_sheet(wb, sheet(an, [48, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]), "Anexos");
+
     const notes: (string | number)[][] = [["NOTAS A LOS ESTADOS CONTABLES"], [], ["", "", fmtDate(meta.endDate), ...(prior ? [fmtDate(p.comparative!.endDate)] : [])], ["NOTA 4 — COMPOSICIÓN DE LOS PRINCIPALES RUBROS"]];
     for (const note of p.compositionNotes) {
         notes.push([], [`${note.number}. ${note.title}`]);
@@ -73,7 +111,7 @@ export function statementsWorkbook(p: StmtPaper, meta: StmtExportMeta): Buffer {
     XLSX.utils.book_append_sheet(wb, sheet([
         ["Controles"],
         ["Código", "Control", "Resultado", "Diferencia"],
-        ...p.controls.map((c) => [c.code, c.label, c.ok ? "Cumple" : "NO CUMPLE", n(c.difference)]),
+        ...[...p.controls, ...x.equity.controls, ...x.annexes.controls].map((c) => [c.code, c.label, c.ok ? "Cumple" : "NO CUMPLE", n(c.difference)]),
         [],
         ["Comparativo"],
         ...(p.comparative
@@ -81,7 +119,10 @@ export function statementsWorkbook(p: StmtPaper, meta: StmtExportMeta): Buffer {
             : [["—", "Sin comparativo"]]),
         [],
         ["Observaciones"],
-        ...(p.issues.length ? p.issues.map((i) => [i.level === "BLOCK" ? "Bloquea" : "Revisar", i.message]) : [["—", "Sin observaciones"]]),
+        ...(() => {
+            const all = [...p.issues, ...x.equity.issues, ...x.annexes.issues];
+            return all.length ? all.map((i) => [i.level === "BLOCK" ? "Bloquea" : "Revisar", i.message]) : [["—", "Sin observaciones"]];
+        })(),
     ], [12, 80, 14, 16]), "Controles");
 
     return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;

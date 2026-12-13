@@ -151,6 +151,7 @@ export const AUDIT_ACTIONS = [
   "eecc.comparative_save",
   "eecc.comparative_confirm",
   "eecc.comparative_delete",
+  "eecc.entry_class",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -375,6 +376,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.comparative_save": ["lines"],
   "eecc.comparative_confirm": [],
   "eecc.comparative_delete": [],
+  "eecc.entry_class": ["purpose", "category"],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.
