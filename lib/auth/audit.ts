@@ -52,6 +52,7 @@ export const AUDIT_ACTIONS = [
   // Ejercicios contables y asiento de apertura (Contabilidad).
   "fiscal_year.create",
   "fiscal_year.opening_save",
+  "fiscal_year.close",
   // Reglas de sugerencia de cuentas del cliente (POST / DELETE /api/clients/[id]/account-rules).
   "account_rule.save",
   "account_rule.delete",
@@ -107,6 +108,8 @@ export const AUDIT_ACTIONS = [
   "journal.entry_generate",
   "journal.tax_payment",
   "journal.entry_delete",
+  "journal.entry_manual",
+  "journal.entry_update",
   "drive.connect",
   "drive.disconnect",
   "drive.backup_upload",
@@ -261,6 +264,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "journal.entry_generate": ["kind", "number", "replaced"],
   "journal.tax_payment": ["tax", "number", "idcbPercent"],
   "journal.entry_delete": ["kind", "number"],
+  "journal.entry_manual": ["number", "lines"],
+  "journal.entry_update": ["kind", "number", "lines"],
   "drive.connect": ["rootFolderName"],
   "drive.disconnect": [],
   "drive.backup_upload": ["category", "queued"],
@@ -317,6 +322,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "counterparty.arca_change_ack": ["count"],
   // Sin importes ni cuentas: fechas, libro y conteos.
   "fiscal_year.create": ["startDate", "endDate"],
+  "fiscal_year.close": ["endDate", "nextFiscalYearId"],
   "fiscal_year.opening_save": ["ledger", "lines", "number", "replaced", "createdFichas"],
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],

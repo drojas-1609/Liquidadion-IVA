@@ -7,6 +7,9 @@ import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { listFiscalYears, loadOpeningLines } from "@/lib/accounting/fiscal-years";
 import { OpeningEditor, type EditorLine } from "./opening-editor";
+import { CloseYearButton } from "./close-year";
+
+const STATUS_LABEL: Record<string, string> = { OPEN: "Abierto", CLOSING: "En cierre", CLOSED: "Cerrado", ISSUED: "Estados contables emitidos" };
 
 export const dynamic = "force-dynamic";
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
@@ -36,14 +39,18 @@ export default async function FiscalYearPage({ params }: { params: Promise<{ id:
         <div className="container">
             <Link href={`/client/${id}/accounts/ejercicios`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Ejercicios contables</Link>
             <h1>{fy.name}</h1>
+            <p><span className="badge">{STATUS_LABEL[fy.status] ?? fy.status}</span></p>
+            {fy.status === "OPEN" || fy.status === "CLOSING"
+                ? (canEdit && <CloseYearButton clientId={id} fiscalYearId={fy.id} name={fy.name} />)
+                : <p className="hint">Ejercicio cerrado: sus fechas no admiten asientos nuevos, cambios ni bajas.</p>}
             <p className="muted">{clientName} · del {dmy(fy.startDate)} al {dmy(fy.endDate)}. La apertura lleva los saldos de activo, pasivo y patrimonio neto al inicio del ejercicio; Proveedores y Deudores se pueden detallar por ficha (CUIT) para que los pagos y cobros los cancelen.</p>
             <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/bienes-de-uso`}>Bienes de uso e intangibles (Anexos I y II, amortizaciones y asiento) &rarr;</Link></p>
             <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/bienes-de-cambio`}>Bienes de cambio (recuento al cierre, Anexo III y costo de ventas) &rarr;</Link></p>
             <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/inversiones`}>Inversiones (tenencia a la cotización de cierre y resultado por tenencia) &rarr;</Link></p>
             <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/axi`}>Ajuste por inflación del ejercicio (papel de trabajo y asiento) &rarr;</Link></p>
             <p><Link href={`/client/${id}/accounts/ejercicios/${fy.id}/estados`}>Estados contables (situación patrimonial, resultados, evolución del patrimonio neto, anexos, notas, comparativo y controles) &rarr;</Link></p>
-            <OpeningEditor clientId={id} fiscalYearId={fy.id} ledger="HISTORIC" title="Apertura a valores históricos" entry={fy.openings.HISTORIC ?? null} accounts={accounts} initial={historic} canEdit={canEdit} />
-            <OpeningEditor clientId={id} fiscalYearId={fy.id} ledger="ADJUSTED" title="Apertura ajustada por inflación (AXI) · libro ajustado" entry={fy.openings.ADJUSTED ?? null} accounts={accounts} initial={adjusted} canEdit={canEdit} canCopyHistoric={historic.length > 0} />
+            <OpeningEditor clientId={id} fiscalYearId={fy.id} ledger="HISTORIC" title="Apertura a valores históricos" entry={fy.openings.HISTORIC ?? null} accounts={accounts} initial={historic} canEdit={canEdit && (fy.status === "OPEN" || fy.status === "CLOSING")} />
+            <OpeningEditor clientId={id} fiscalYearId={fy.id} ledger="ADJUSTED" title="Apertura ajustada por inflación (AXI) · libro ajustado" entry={fy.openings.ADJUSTED ?? null} accounts={accounts} initial={adjusted} canEdit={canEdit && (fy.status === "OPEN" || fy.status === "CLOSING")} canCopyHistoric={historic.length > 0} />
         </div>
     );
 }
