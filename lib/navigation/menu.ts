@@ -97,7 +97,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                 { label: "Reglas de cuentas", href: `${c}/accounts/reglas` },
                 { label: "Ejercicios contables", href: `${c}/accounts/ejercicios` },
                 { label: "Pagos y conciliación", href: `${c}/conciliacion` },
-                { label: "Estados contables", hint: `Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
+                { label: "Estados contables", href: `${c}/eecc`, hint: `Datos de la sociedad y preparación. Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
             ],
         },
         { key: "sueldos", label: "Sueldos", items: [{ label: "F.931 y boletas sindicales", href: `${c}/payroll` }] },

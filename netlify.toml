@@ -1,3 +1,10 @@
+# El escáner de secretos de Netlify encontraba el valor de una variable de entorno
+# dentro del caché de Turbopack que el plugin de Next.js restaura y guarda entre
+# builds (.netlify/.next/cache). Ese caché no se publica, así que se excluye sólo
+# esa carpeta; el escaneo sigue activo para todo lo que se despliega.
+[build.environment]
+  SECRETS_SCAN_OMIT_PATHS = ".netlify/.next/cache/**"
+
 [functions."arca-download-background"]
   node_bundler = "esbuild"
   external_node_modules = ["@sparticuz/chromium", "playwright-core"]

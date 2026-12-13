@@ -117,6 +117,35 @@ export const AUDIT_ACTIONS = [
   // Consulta a ARCA en producción: quién, organización, cuándo (createdAt) y resultado.
   // Dos filas por consulta con el mismo targetId interno: intento (STARTED) y resultado.
   "arca.cuit_lookup",
+  // EECC (datos societarios, registros, atributos del plan, ejercicio y
+  // contadores del estudio). Sin nombres, CUIT ni importes.
+  "eecc.corporate_save",
+  "eecc.record_create",
+  "eecc.record_update",
+  "eecc.record_delete",
+  "eecc.chart_attributes_save",
+  "eecc.chart_attributes_suggest",
+  "eecc.fiscal_year_save",
+  "eecc.axi_compute",
+  "eecc.axi_tolerance",
+  "eecc.axi_justify",
+  "eecc.axi_post",
+  "eecc.axi_unpost",
+  "eecc.fixed_asset_create",
+  "eecc.fixed_asset_update",
+  "eecc.fixed_asset_delete",
+  "eecc.depreciation_compute",
+  "eecc.depreciation_post",
+  "eecc.depreciation_unpost",
+  "eecc.inventory_import",
+  "eecc.inventory_clear",
+  "eecc.inventory_compute",
+  "eecc.inventory_post",
+  "eecc.inventory_unpost",
+  "eecc.auditor_create",
+  "eecc.auditor_update",
+  "eecc.index_import",
+  "eecc.index_revision_accept",
   // Usuarios del estudio (Configuración → Usuarios). Sin correos, nombres ni
   // listas de clientes: sólo rol, alcance, cantidad de clientes y módulos.
   "member.invite",
@@ -297,6 +326,37 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // TAXRECORD_CHANGED_FIELDS. NUNCA importe, descripción ni fecha.
   "taxrecord.update": ["periodId", "typeBefore", "typeAfter", "changedFields"],
   "taxrecord.delete": ["periodId", "type"],
+  "eecc.corporate_save": ["jurisdiction", "legalForm"],
+  "eecc.record_create": ["kind", "recordId"],
+  "eecc.record_update": ["kind", "recordId"],
+  "eecc.record_delete": ["kind", "recordId"],
+  "eecc.chart_attributes_save": ["accounts"],
+  "eecc.chart_attributes_suggest": ["applied"],
+  "eecc.fiscal_year_save": ["number", "entitySize"],
+  "eecc.auditor_create": [],
+  "eecc.auditor_update": ["active"],
+  // Índices FACPCE (serie única del sistema): targetType "FacpceIndexImport" o "FacpceIndex".
+  "eecc.index_import": ["added", "discrepancies"],
+  "eecc.index_revision_accept": ["month"],
+  // Ajuste por inflación (targetType "FiscalYear"). NUNCA importes ni la justificación.
+  "eecc.axi_compute": ["blocked", "withinTolerance"],
+  "eecc.axi_tolerance": [],
+  "eecc.axi_justify": [],
+  "eecc.axi_post": ["number", "replaced"],
+  "eecc.axi_unpost": [],
+  // Bienes de uso e intangibles (targetType "FixedAsset" o "FiscalYear"). NUNCA importes ni descripciones.
+  "eecc.fixed_asset_create": ["annex"],
+  "eecc.fixed_asset_update": ["annex"],
+  "eecc.fixed_asset_delete": [],
+  "eecc.depreciation_compute": ["blocked"],
+  "eecc.depreciation_post": ["number", "replaced"],
+  "eecc.depreciation_unpost": [],
+  // Inventario al cierre (targetType "FiscalYear"). NUNCA importes, artículos ni nombres de archivo.
+  "eecc.inventory_import": ["items"],
+  "eecc.inventory_clear": [],
+  "eecc.inventory_compute": ["blocked"],
+  "eecc.inventory_post": ["number", "replaced"],
+  "eecc.inventory_unpost": [],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.
