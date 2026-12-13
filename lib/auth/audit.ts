@@ -126,6 +126,11 @@ export const AUDIT_ACTIONS = [
   "eecc.chart_attributes_save",
   "eecc.chart_attributes_suggest",
   "eecc.fiscal_year_save",
+  "eecc.axi_compute",
+  "eecc.axi_tolerance",
+  "eecc.axi_justify",
+  "eecc.axi_post",
+  "eecc.axi_unpost",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -322,6 +327,12 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // Índices FACPCE (serie única del sistema): targetType "FacpceIndexImport" o "FacpceIndex".
   "eecc.index_import": ["added", "discrepancies"],
   "eecc.index_revision_accept": ["month"],
+  // Ajuste por inflación (targetType "FiscalYear"). NUNCA importes ni la justificación.
+  "eecc.axi_compute": ["blocked", "withinTolerance"],
+  "eecc.axi_tolerance": [],
+  "eecc.axi_justify": [],
+  "eecc.axi_post": ["number", "replaced"],
+  "eecc.axi_unpost": [],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

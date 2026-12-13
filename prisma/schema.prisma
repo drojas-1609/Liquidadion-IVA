@@ -1194,6 +1194,7 @@ model JournalEntry {
   client     Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   fiscalYear FiscalYear?   @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
   lines      JournalLine[]
+  axiRun     EeccAxiRun?
 
   @@unique([clientId, number])
   @@unique([clientId, sourceKey])
@@ -1217,12 +1218,15 @@ model FiscalYear {
   entitySizeBasis String?  @db.VarChar(1000)
   /// OPEN → CLOSING → CLOSED → ISSUED (especificación EECC 2.4).
   status          String   @default("OPEN") @db.VarChar(10)
+  /// Tolerancia del RECPAM (residual vs. partidas monetarias), en pesos. Superarla bloquea la emisión salvo justificación.
+  recpamTolerance Decimal  @default(1) @db.Decimal(15, 2)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   createdById     String?  @db.Uuid
 
   client  Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   entries JournalEntry[]
+  axiRun  EeccAxiRun?
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -2093,4 +2097,39 @@ model FacpceIndexImport {
   indices FacpceIndex[]
 
   @@index([createdAt])
+}
+
+/// Ajuste por inflación (AXI) del ejercicio: papel de trabajo y asiento propuesto (etapa EECC E2b).
+model EeccAxiRun {
+  id                  String    @id @default(cuid())
+  organizationId      String
+  fiscalYearId        String    @unique
+  /// PROPOSED (calculado, sin asiento) | POSTED (asiento borrador en el libro ajustado).
+  status              String    @default("PROPOSED") @db.VarChar(10)
+  /// sha256 de los datos que determinan el cálculo: si cambia, el papel quedó viejo.
+  fingerprint         String    @db.VarChar(64)
+  closeMonth          String    @db.VarChar(7)
+  blocked             Boolean
+  paper               Json
+  recpamAccountId     String?
+  recpamResidual      Decimal   @db.Decimal(15, 2)
+  recpamByMonetary    Decimal   @db.Decimal(15, 2)
+  recpamDifference    Decimal   @db.Decimal(15, 2)
+  tolerance           Decimal   @db.Decimal(15, 2)
+  /// Justificación de una diferencia de RECPAM mayor que la tolerancia.
+  justification       String?   @db.VarChar(2000)
+  justifiedAt         DateTime?
+  justifiedById       String?   @db.Uuid
+  entryId             String?   @unique
+  computedAt          DateTime  @default(now())
+  computedById        String    @db.Uuid
+  postedAt            DateTime?
+  postedById          String?   @db.Uuid
+  updatedAt           DateTime  @updatedAt
+
+  fiscalYear FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entry      JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([organizationId])
 }

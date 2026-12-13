@@ -58,6 +58,8 @@ const EXPECTED = {
   "app/api/clients/[id]/eecc/[kind]/[recordId]/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/eecc/chart-attributes/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/eecc/route.ts": { models: [], serializer: null },
+  // Ajuste por inflación: el papel de trabajo sale con importes y coeficientes ya en texto (serializeAxi, toFixed); GET ?format=xlsx devuelve el Excel.
+  "app/api/clients/[id]/fiscal-years/[fyId]/axi/route.ts": { models: [], serializer: null },
   // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
   "app/api/organization/auditors/route.ts": { models: [], serializer: null },
   "app/api/organization/auditors/[auditorId]/route.ts": { models: [], serializer: null },
