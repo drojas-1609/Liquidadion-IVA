@@ -249,6 +249,7 @@ model Client {
   inventoryRuns             EeccInventoryRun[]
   investmentItems           EeccInvestmentItem[]
   investmentRuns            EeccInvestmentRun[]
+  eeccComparatives          EeccComparative[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
   accountRules              ClientAccountRule[]
@@ -1248,6 +1249,7 @@ model FiscalYear {
   inventoryItems  EeccInventoryItem[]
   investmentRun   EeccInvestmentRun?
   investmentItems EeccInvestmentItem[]
+  eeccComparative EeccComparative?
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -2336,6 +2338,40 @@ model EeccInvestmentRun {
   fiscalYear    FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   resultAccount ChartAccount? @relation("InvestmentRunResult", fields: [resultAccountId], references: [id], onDelete: Restrict)
   entry         JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// EECC E4a: cifras del ejercicio anterior para el comparativo, cuando ese
+/// ejercicio no se llevó en la app. Se leen del PDF de los EECC presentados (o se
+/// cargan a mano) y el contador las revisa y confirma antes de usarlas. Importes
+/// en la moneda de cierre del ejercicio anterior, tal como se presentaron.
+model EeccComparative {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  fiscalYearId   String    @unique
+  /// PDF (leído del EECC presentado) o MANUAL (cargado a mano).
+  source         String    @db.VarChar(10)
+  sourceName     String?   @db.VarChar(200)
+  sourceSha256   String?   @db.VarChar(64)
+  priorEndDate   DateTime  @db.Date
+  /// DRAFT (a revisar) → CONFIRMED (revisado por el contador).
+  status         String    @default("DRAFT") @db.VarChar(10)
+  /// Renglones del ESP y del ER, con rubro o renglón asignado.
+  lines          Json
+  /// Resultado de la lectura: avisos y renglones sin reconocer.
+  reading        Json?
+  importedAt     DateTime  @default(now())
+  importedById   String    @db.Uuid
+  confirmedAt    DateTime?
+  confirmedById  String?   @db.Uuid
+  updatedAt      DateTime  @updatedAt
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([fiscalYearId, organizationId])
   @@index([clientId, organizationId])
