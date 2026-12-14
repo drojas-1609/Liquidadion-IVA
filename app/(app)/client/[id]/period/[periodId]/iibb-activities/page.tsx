@@ -2,7 +2,7 @@ import { CmSettlement } from "./cm-settlement";
 import type { Group } from "@/lib/iibb/cm-settlement";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import { CmDraft } from "./cm-draft";
-import { pointsAt } from "@/lib/iibb/cm-point";
+import { rulesAt } from "@/lib/iibb/cm-point";
 import { Prisma } from "@prisma/client";
 import { CmEditor } from "./cm-editor";
 import { resolveCm, emptyRule, regime } from "@/lib/iibb/cm-rule";
@@ -34,7 +34,7 @@ const SOURCE = { MANUAL: "corrección manual", POS: "punto de venta", PRINCIPAL:
 // manual por comprobante (la de punto de venta y la principal son automáticas).
 export default async function IibbActivitiesPeriodPage({ params, searchParams }: {
     params: Promise<{ id: string; periodId: string }>;
-    searchParams?: Promise<{ page?: string | string[]; vista?: string; pv?: string | string[] }>;
+    searchParams?: Promise<{ page?: string | string[]; vista?: string; liquidar?: string; pv?: string | string[] }>;
 }) {
     const { id, periodId } = await params;
     const sp = await searchParams;
@@ -50,7 +50,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: {
                 name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
                 jurisdictions: { select: { jurisdictionCode: true, isHeadquarters: true } },
-                activities: { select: { ...fiscalFields, description: true }, orderBy: { code: "asc" } },
+                activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode:true, treatment:true, rate:true } } }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true } },
             },
         });
@@ -76,10 +76,21 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         ]);
         const splitRows = await prisma.invoiceIibbCostSplit.findMany({ where: { organizationId, invoiceId: { in: costInvoices.filter((i) => i.manual).map((i) => i.id) } }, select: { invoiceId: true, activityCode: true, amount: true } });
         const cm = client.iibbRegistration === "CONVENIO_MULTILATERAL" && sp?.vista === "cm";
-        const points = cm ? pointsAt(await prisma.clientCmPoint.findMany({
+        const points = cm ? rulesAt(await prisma.clientCmPoint.findMany({
             where: { clientId: id, organizationId, ...(pm.closedAt ? { createdAt: { lt: pm.closedAt } } : {}) },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        }), pm.year * 100 + pm.month) : new Map<number, string | null>();
+        }), pm.year * 100 + pm.month) : new Map<number, import("@/lib/iibb/cm-point").Point>();
+        const annual = cm ? await prisma.clientIibbRateYear.findMany({
+            where: { organizationId, clientId:id, fiscalYear:pm.year },
+            select: { activityCode:true, jurisdictionCode:true, treatment:true, rate:true },
+        }) : [];
+        const rates: Record<string,string> = {};
+        for (const activity of client.activities) for (const {jurisdictionCode} of client.jurisdictions) {
+            const selected = annual.find(r=>r.activityCode===activity.code && r.jurisdictionCode===jurisdictionCode)
+                ?? activity.rates.find(r=>r.jurisdictionCode===jurisdictionCode);
+            if (selected?.treatment==="EXEMPT") rates[activity.code+"-"+jurisdictionCode]="EXEMPT";
+            else if (selected?.rate != null) rates[activity.code+"-"+jurisdictionCode]=selected.rate.toString();
+        }
         const rules = cm ? await prisma.cmSalesRule.findMany({ where: { organizationId, periodId } }) : [];
         const records = cm ? await prisma.clientCounterparty.findMany({
             where: { organizationId, clientId: id }, select: { docType: true, docNumber: true, province: true },
@@ -94,7 +105,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: { jurisdictionCode:true, type:true, amount:true },
         }) : [];
         const credits = deductions.map(t=>({ code:t.jurisdictionCode ?? "", kind:t.type, amount:t.amount.times(100).toFixed(0) }));
-        return { credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
+        return { rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit, label } = guard.data;
@@ -145,7 +156,8 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         const doc = legacy ? inv.entityCuit?.replace(/\D/g, "") : inv.counterpartyDocNumber?.trim();
         const type = legacy ? 80 : inv.counterpartyDocType;
         const province = doc && !/^0+$/.test(doc) && type != null ? provinces.get(docKey(type, doc)) : null;
-        const resolved = resolveCm(ruleMap.get("inv:" + inv.id) ?? emptyRule, ruleMap.get("pv:" + inv.pointOfSale) ?? emptyRule, province ?? null, seat, points.get(inv.pointOfSale));
+        const resolved = resolveCm(ruleMap.get("inv:" + inv.id) ?? emptyRule, ruleMap.get("pv:" + inv.pointOfSale) ?? emptyRule, province ?? null, seat, points.get(inv.pointOfSale)?.jurisdiction);
+        resolved.article ??= points.get(inv.pointOfSale)?.article ?? null;
         return {
             resolved,
             signed: inv.voucherCode != null && inv.grossIncomeTaxBaseAmount != null
@@ -195,7 +207,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             <header className="page-header" style={{ marginBottom: 0 }}>
                 <div>
                     <p className="eyebrow"><Link href={`/client/${id}/period/${periodId}/iibb-liquidation`}>← Volver a la liquidación de IIBB</Link></p>
-                    <h1>Ventas por actividad de IIBB · {label}</h1>
+                    <h1>{sp?.liquidar ? "Liquidación de IIBB · CM03" : "Ventas por actividad de IIBB"} · {label}</h1>
                     <p className="subtitle">
                         {client.name}. Por defecto cada venta va a la actividad de su punto de venta o, si no tiene, a la principal (<Link href={`/client/${id}/iibb`}>configurar</Link>). Corregí acá sólo los comprobantes que correspondan a otra actividad.
                     </p>
@@ -207,7 +219,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={`/client/${id}/iibb/cm-ventas?anio=${label.slice(-4)}`}>Informe anual por domicilio</Link>
                 <Link className="btn btn-secondary" href={`/client/${id}/iibb#pdv-cm`}>Vincular PDV a jurisdicción</Link>
             </nav>}
-            {cm && <p>Clasificación de ingresos del período. Se prioriza la corrección individual, luego la regla mensual, el vínculo habitual del PDV, la ficha del comprador y finalmente la sede sugerida. Revisá los casos especiales. Estas reglas no cambian el informe anual por domicilio ni la liquidación.</p>}
+            {cm && <p>Clasificación de ingresos del período. Se prioriza la corrección individual, luego la regla mensual, el vínculo habitual del PDV, la ficha del comprador y finalmente la sede sugerida. Revisá los casos especiales. Estas reglas alimentan el CM03. El informe anual por domicilio se conserva por separado.</p>}
             {cm && totals.size > 0 && <section className="card">
                 <h2>Ingresos por jurisdicción · todos los puntos del período</h2>
                 <table className="table">
@@ -217,9 +229,9 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                     <tfoot><tr><th>Total</th><td>{sales.length}</td><td>{formatMoney([...totals.values()].reduce((n, g) => n.plus(g.amount), new Prisma.Decimal(0)).toFixed(2))}</td></tr></tfoot>
                 </table>
             </section>}
-            {cm && <CmSettlement key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions])}
-                codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
-            {cm && <CmDraft key={JSON.stringify([...eligible]) + excluded + periodId} codes={client.jurisdictions.map(j => j.jurisdictionCode).sort()}
+            {cm && <CmSettlement key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
+                rates={guard.data.rates} clientId={id} expanded={!!sp?.liquidar} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
+            {cm && <CmDraft rates={guard.data.rates} key={JSON.stringify([...eligible]) + excluded + periodId} codes={client.jurisdictions.map(j => j.jurisdictionCode).sort()}
                 bases={[...eligible].map(([a,b]) => [a,b.toFixed(2)])} excluded={excluded} />}
             {!cm && !jur && <p role="alert">El cliente no es local de una sola jurisdicción: esta asignación todavía no cambia la liquidación.</p>}
             {client.activities.length > 0 && <p>Clasificación IIBB · {client.activities[0].nomenclator} · {client.activities.map(a=>a.code).join(" · ")}</p>}
@@ -235,7 +247,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                                     <td>{String(p).padStart(5, "0")}</td>
                                     <td>{[...m.entries()].map(([k, n]) => `${k}: ${n}`).join(" · ")}</td>
                                     {cm && <td>
-                                        {ruleMap.get("pv:" + p)?.jurisdiction ?? (points.get(p) ? points.get(p) + " (habitual)" : "Automática")} · Art. {ruleMap.get("pv:" + p)?.article ?? "pendiente"}
+                                        {ruleMap.get("pv:" + p)?.jurisdiction ?? (points.get(p)?.jurisdiction ? points.get(p)?.jurisdiction + " (habitual)" : "Automática")} · Art. {ruleMap.get("pv:" + p)?.article ?? points.get(p)?.article ?? "pendiente"}
                                         {editor("pv:" + p)}
                                     </td>}
                                     <td><Link href={href(1, p)}>Ver comprobantes</Link></td>

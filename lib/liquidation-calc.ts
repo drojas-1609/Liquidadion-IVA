@@ -102,7 +102,7 @@ export interface PeriodForCalc {
    * sola jurisdicción). Con ella, las deducciones de OTRA jurisdicción no se
    * computan (quedan en `excludedOtherJurisdictions`); las sin jurisdicción sí.
    */
-  client: { defaultIibbRate: Prisma.Decimal | null; iibbJurisdiction?: string | null };
+  client: { fiscalOnly?: boolean; defaultIibbRate: Prisma.Decimal | null; iibbJurisdiction?: string | null };
   /** Posición de IIBB del período; ausente = sin saldo anterior ni otros conceptos. */
   iibbPosition?: IibbPositionForCalc | null;
   /** Configuración de IVA del período; ausente = NONE, sin coeficiente, sin saldo anterior. */
@@ -183,6 +183,7 @@ export interface LiquidationResult {
    * bancarias = SIRCREB.
    */
   iibb: {
+    pending?: boolean;
     /** Alícuota única o, por actividad, la efectiva (impuesto / base). */
     rate: Prisma.Decimal;
     base: Prisma.Decimal;
@@ -297,7 +298,7 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   const balanceToPay = ivaPayable.isPositive() && !ivaPayable.isZero() ? ivaPayable : zero;
   const freeBalanceInFavor = ivaPayable.isNegative() ? ivaPayable.negated() : zero;
 
-  const fallbackIibbRate = period.client.defaultIibbRate ?? D("3");
+  const fallbackIibbRate = period.client.fiscalOnly ? zero : period.client.defaultIibbRate ?? zero;
   const iibbBase = sum(sales.map((s) => s.grossIncomeTaxBase));
   let iibbRate = fallbackIibbRate;
   let iibbTax = roundMoney(D(iibbBase).times(iibbRate).div(100));
@@ -316,6 +317,7 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
     iibbMinimum = r.minimum;
     iibbAdditionals = r.additionals;
   }
+  const pending = period.client.fiscalOnly && (!iibbByAct || iibbByAct.some(l=>l.rateSource==="FALLBACK"));
   const iibbJur = period.client.iibbJurisdiction ?? null;
   const iibbAll = period.taxRecords.filter((t) => isIibbRetention(t.type));
   const counted = iibbAll.filter((t) => iibbJur === null || t.jurisdictionCode == null || t.jurisdictionCode === iibbJur);
@@ -368,6 +370,7 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
       freeBalanceInFavor,
     },
     iibb: {
+      ...(pending ? {pending:true} : {}),
       rate: iibbRate,
       base: iibbBase,
       tax: iibbTax,

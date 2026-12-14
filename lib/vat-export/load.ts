@@ -128,7 +128,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
         calc: {
             invoices: rows,
             taxRecords: p.taxRecords,
-            client: { defaultIibbRate: p.client.defaultIibbRate, iibbJurisdiction: localIibbJurisdiction(p.client) },
+            client: { fiscalOnly:true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(p.client) },
             iibbPosition: iibbPositionWithPrevious(p.iibbPosition, p.iibbPosition ? null : await previousIibbBalance(db, { organizationId: scope.organizationId, clientId: p.clientId, month: p.month, year: p.year })),
             vatSettings: s ? { creditProrationMode: s.creditProrationMode, globalCoefficient: s.globalCoefficient, turivaIncluded: s.turivaIncluded, previousTechnicalBalance: s.previousTechnicalBalance, previousFreeBalance: s.previousFreeBalance } : null,
             vatCreditAdjustments: p.vatCreditAdjustments,

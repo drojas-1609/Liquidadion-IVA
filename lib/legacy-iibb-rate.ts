@@ -8,7 +8,7 @@
  */
 
 /** Valor inicial del alta cuando el cuerpo no trae `defaultIibbRate` (contrato vigente de la API). */
-export const LEGACY_INITIAL_IIBB_RATE = "3";
+export const LEGACY_INITIAL_IIBB_RATE = "0";
 
 /**
  * Aclaración junto a la alícuota en la liquidación y el Excel. Sólo texto: no

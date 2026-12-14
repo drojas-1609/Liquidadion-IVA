@@ -116,7 +116,7 @@ describe("POST /api/clients — contactos", () => {
         const res = await post(valid);
         expect(res.status).toBe(201);
         const dto = await res.json();
-        expect(dto).toMatchObject({ phone: PHONE, contactEmail: EMAIL, iibbRegistration: null, defaultIibbRate: "3" });
+        expect(dto).toMatchObject({ phone: PHONE, contactEmail: EMAIL, iibbRegistration: null, defaultIibbRate: "0" });
         expect(rec.created.client).toMatchObject({ phone: PHONE, contactEmail: EMAIL, iibbRegistration: null });
         expect(rec.audits[0].metadata).toEqual({ condition: "Responsable Inscripto", iibbRegistration: null });
         expect(JSON.stringify(rec.audits)).not.toMatch(/5555|estudio\.test/);

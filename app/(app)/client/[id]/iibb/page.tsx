@@ -30,7 +30,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
             where: { id, organizationId },
             select: {
                 id: true, name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
-                cmPoints: { select: { pointOfSale: true, jurisdiction: true, since: true, until: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
+                cmPoints: { select: { pointOfSale: true, jurisdiction: true, article: true, since: true, until: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
                 jurisdictions: { select: { jurisdictionCode: true } },
                 activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true }, orderBy: { pointOfSale: "asc" } },
@@ -112,7 +112,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
             {client.iibbRegistration === "CONVENIO_MULTILATERAL" && <CmPoints id={id} seen={seenPos} history={client.cmPoints} editable={canEdit} />}
             {!jur && (
                 <p role="alert">
-                    El cálculo por actividad aplica, por ahora, a clientes inscriptos como <strong>local</strong> en una sola jurisdicción. Para Convenio Multilateral la liquidación sigue con la alícuota de la ficha hasta la fase de coeficientes (CM05).
+                    El cálculo por actividad aplica, por ahora, a clientes inscriptos como <strong>local</strong> en una sola jurisdicción. En Convenio Multilateral se aplican los artículos configurados y las alícuotas por fisco en CM03.
                 </p>
             )}
             {activities.length === 0 ? (
@@ -124,7 +124,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                         <thead><tr><th>Actividad</th><th style={{ textAlign: "right" }}>Alícuota</th></tr></thead>
                         <tbody>{activities.map((a) => <tr key={a.code}><td>{a.label}{a.code === client.iibbPrincipalActivityCode ? " (principal)" : ""}</td><td style={{ textAlign: "right" }}>{a.rate}</td></tr>)}</tbody>
                     </table>
-                    <p style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginTop: "var(--spacing-sm)" }}>Las alícuotas se editan en <Link href={`/client/${id}/edit`}>Datos del cliente</Link>. Una actividad «sin informar» se liquida con la alícuota de respaldo de la ficha y queda advertida en la liquidación.</p>
+                    <p style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginTop: "var(--spacing-sm)" }}>Las alícuotas se editan en <Link href={`/client/${id}/edit`}>Datos del cliente</Link>. Una actividad sin tasa ni exención bloquea la liquidación hasta completar la ficha.</p>
                 </section>
             )}
             {activities.length > 0 && (

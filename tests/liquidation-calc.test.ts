@@ -55,15 +55,15 @@ describe("lib/liquidation-calc", () => {
     expect(r.sales.vat.toFixed(2)).toBe("15.00");
   });
 
-  it("defaultIibbRate null -> usa 3 por defecto", () => {
+  it("defaultIibbRate null -> no inventa alícuota", () => {
     const period: PeriodForCalc = {
       client: { defaultIibbRate: null },
       invoices: [inv("SALES", "1000.00", "21")],
       taxRecords: [],
     };
     const r = computeLiquidation(period);
-    expect(r.iibb.rate.toString()).toBe("3");
-    expect(r.iibb.tax.toFixed(2)).toBe("30.00");
+    expect(r.iibb.rate.toString()).toBe("0");
+    expect(r.iibb.tax.toFixed(2)).toBe("0.00");
   });
 });
 

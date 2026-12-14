@@ -17,6 +17,7 @@ import { appendDetailSheets, type DetailInvoice, type DetailTaxRecord } from "./
  */
 
 type LiquidationData = LiquidationDTO & {
+    pendingIibb?: boolean;
     period: string;
     client: string;
     cuit: string;
@@ -104,6 +105,10 @@ export const generateLiquidationExcel = (data: LiquidationData) => {
             "Incluye deducciones de otras jurisdicciones no computadas en esta DDJJ: " + data.iibb.excludedOtherJurisdictions],
     ];
 
+    if (data.pendingIibb) {
+        const start = displayData.findIndex(r=>r[0]==="Base Imponible IIBB");
+        if(start>=0) displayData.splice(start+1,displayData.length-start-2,["IIBB pendiente · revisar configuración o liquidar por jurisdicción en CM03"]);
+    }
     const ws = XLSX.utils.aoa_to_sheet(displayData);
     ws["!cols"] = [{ wch: 75 }, { wch: 20 }, { wch: 100 }];
     XLSX.utils.book_append_sheet(wb, ws, "Liquidacion");
