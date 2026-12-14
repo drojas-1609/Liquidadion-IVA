@@ -3,6 +3,8 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { closeFiscalYear, createFiscalYear, saveOpening } from "@/lib/accounting/fiscal-years";
 import { createManualEntry, saveJournalEntry, updateJournalEntry } from "@/lib/accounting/journal-service";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
+import { deliverReopenNotice, reopenFiscalYear } from "@/lib/accounting/fiscal-year-reopen";
+import { saveFiscalYearEecc } from "@/lib/eecc/service";
 
 /**
  * Libro diario: asientos manuales, corrección de asientos y bloqueo del
@@ -20,7 +22,7 @@ const scopeA = { organizationId: ORG_A, clientId: CLIENT_A, profileId: PROFILE }
 const scopeB = { organizationId: ORG_B, clientId: CLIENT_B, profileId: PROFILE };
 const D = (v: string | number) => new Prisma.Decimal(v);
 
-describe.skipIf(!raw)("Libro diario · asientos manuales y ejercicio cerrado en PostgreSQL", () => {
+describe.skipIf(!raw)("Libro diario · asientos manuales, ejercicio cerrado y reapertura en PostgreSQL", () => {
     let db: PrismaClient;
     let caja = "", rna = "", deuda = "", fy1 = "";
     const lines = (a: string, b: string, amount: string) => [
@@ -31,6 +33,7 @@ describe.skipIf(!raw)("Libro diario · asientos manuales y ejercicio cerrado en 
         for (const org of [ORG_A, ORG_B]) {
             await db.journalEntry.deleteMany({ where: { organizationId: org } });
             await db.client.deleteMany({ where: { organizationId: org } });
+            await db.studioAuditor.deleteMany({ where: { organizationId: org } });
             await db.auditLog.deleteMany({ where: { organizationId: org } });
             await db.organization.deleteMany({ where: { id: org } });
         }
@@ -114,5 +117,58 @@ describe.skipIf(!raw)("Libro diario · asientos manuales y ejercicio cerrado en 
         await expect(db.$transaction((tx) => updateJournalEntry(tx, scopeA, opening.id, { date: "1994-01-01", description: "x", lines: lines(caja, rna, "10") }))).rejects.toBeInstanceOf(ConflictError);
         const close = await db.auditLog.findFirstOrThrow({ where: { organizationId: ORG_A, action: "fiscal_year.close" }, select: { targetId: true, metadata: true } });
         expect(close).toEqual({ targetId: fy1, metadata: { endDate: "1993-12-31", nextFiscalYearId: fy2 } });
+    });
+
+    it("la línea del asiento manual guarda la ficha del cliente", async () => {
+        const ficha = await db.clientCounterparty.create({ data: { organizationId: ORG_A, clientId: CLIENT_A, docType: 80, docNumber: "20700000150", name: "PROVEEDOR SINTETICO" }, select: { id: true } });
+        const r = await db.$transaction((tx) => createManualEntry(tx, scopeA, { date: "1994-03-01", description: "con ficha", lines: [
+            { accountId: deuda, debit: "5", credit: "", memo: "", counterpartyId: ficha.id },
+            { accountId: caja, debit: "", credit: "5", memo: "", counterpartyId: null },
+        ] }));
+        const ls = await db.journalLine.findMany({ where: { entryId: r.id }, select: { counterpartyId: true }, orderBy: { position: "asc" } });
+        expect(ls.map((l) => l.counterpartyId)).toEqual([ficha.id, null]);
+    });
+
+    it("reabrir exige firmante con correo y motivo; avisa, deja el ejercicio abierto y admite reintentos", async () => {
+        const reason = { reason: "falta registrar una factura de diciembre" };
+        await expect(db.$transaction((tx) => reopenFiscalYear(tx, scopeA, fy1, reason))).rejects.toThrow(/asigná el contador firmante/);
+        const auditor = await db.studioAuditor.create({ data: { organizationId: ORG_A, fullName: "CONTADORA SINTETICA", title: "Contadora Pública", registration: "Mat. sintética", cuit: "27-70000013-6" }, select: { id: true } });
+        const other = await db.studioAuditor.create({ data: { organizationId: ORG_B, fullName: "OTRO ESTUDIO", title: "CP", registration: "x", cuit: "27-70000014-4", email: "otro@example.test" }, select: { id: true } });
+        await expect(db.$transaction((tx) => saveFiscalYearEecc(tx, scopeA, fy1, { auditorId: other.id }))).rejects.toBeInstanceOf(ValidationError);
+        await db.$transaction((tx) => saveFiscalYearEecc(tx, scopeA, fy1, { auditorId: auditor.id }));
+        await expect(db.$transaction((tx) => reopenFiscalYear(tx, scopeA, fy1, reason))).rejects.toThrow(/cargá el correo/);
+        await db.studioAuditor.update({ where: { id: auditor.id }, data: { email: "firmante@example.test" } });
+        await expect(db.$transaction((tx) => reopenFiscalYear(tx, scopeA, fy1, { reason: "corto" }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => reopenFiscalYear(tx, scopeB, fy1, reason))).rejects.toBeInstanceOf(NotFoundError);
+
+        const r = await db.$transaction((tx) => reopenFiscalYear(tx, scopeA, fy1, reason));
+        expect((await db.fiscalYear.findUniqueOrThrow({ where: { id: fy1 }, select: { status: true } })).status).toBe("OPEN");
+        await expect(db.$transaction((tx) => reopenFiscalYear(tx, scopeA, fy1, reason))).rejects.toThrow(/no está cerrado/);
+
+        const sent: { to: string; subject: string; text: string }[] = [];
+        expect(await deliverReopenNotice(db, scopeA, r.reopeningId, async (n) => { sent.push(n); return "FAILED"; })).toBe("FAILED");
+        expect(await deliverReopenNotice(db, scopeA, r.reopeningId, async (n) => { sent.push(n); return "SENT"; })).toBe("SENT");
+        await expect(deliverReopenNotice(db, scopeA, r.reopeningId, async () => "SENT")).rejects.toBeInstanceOf(ConflictError);
+        expect(sent).toHaveLength(2);
+        expect(sent[1].to).toBe("firmante@example.test");
+        expect(sent[1].text).toContain("falta registrar una factura de diciembre");
+        const row = await db.fiscalYearReopening.findUniqueOrThrow({ where: { id: r.reopeningId }, select: { noticeStatus: true, noticeAttempts: true, noticeSentAt: true, auditorId: true } });
+        expect(row).toMatchObject({ noticeStatus: "SENT", noticeAttempts: 2, auditorId: auditor.id });
+        expect(row.noticeSentAt).not.toBeNull();
+
+        // Reabierto, las fechas vuelven a admitir asientos.
+        await db.$transaction((tx) => createManualEntry(tx, scopeA, { date: "1993-12-31", description: "ajuste posterior a la reapertura", lines: lines(rna, deuda, "7") }));
+
+        // La traza no guarda el motivo ni el correo.
+        const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: { in: ["fiscal_year.reopen", "fiscal_year.reopen_notice"] } }, select: { action: true, metadata: true }, orderBy: { createdAt: "asc" } });
+        expect(audits).toEqual([
+            { action: "fiscal_year.reopen", metadata: { endDate: "1993-12-31", reopeningId: r.reopeningId } },
+            { action: "fiscal_year.reopen_notice", metadata: { reopeningId: r.reopeningId, status: "FAILED", attempt: 1 } },
+            { action: "fiscal_year.reopen_notice", metadata: { reopeningId: r.reopeningId, status: "SENT", attempt: 2 } },
+        ]);
+
+        // Con los EECC emitidos no se reabre.
+        await db.fiscalYear.update({ where: { id: fy1 }, data: { status: "ISSUED" } });
+        await expect(db.$transaction((tx) => reopenFiscalYear(tx, scopeA, fy1, reason))).rejects.toThrow(/ya se emitieron/);
     });
 });

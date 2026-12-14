@@ -36,14 +36,16 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
             },
         });
         if (!client) throw new NotFoundError();
-        const [fiscalYears, allAccounts] = await Promise.all([
+        const [fiscalYears, allAccounts, counterparties] = await Promise.all([
             prisma.fiscalYear.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true, startDate: true, endDate: true, status: true }, orderBy: { startDate: "desc" } }),
             prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { id: true, code: true, name: true }, orderBy: { code: "asc" } }),
+            prisma.clientCounterparty.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true, docNumber: true }, orderBy: { name: "asc" }, take: 5000 }),
         ]);
-        return { client, fiscalYears, allAccounts, canEdit: roleAllows(ROLES_UPDATE, role) };
+        return { client, fiscalYears, allAccounts, counterparties, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { client, fiscalYears, allAccounts, canEdit } = guard.data;
+    const { client, fiscalYears, allAccounts, counterparties, canEdit } = guard.data;
+    const fichaOptions = counterparties.map((c) => ({ id: c.id, label: `${c.name} · ${c.docNumber}` }));
     const accountOptions = allAccounts.map((a) => ({ id: a.id, label: `${a.code} · ${a.name}` }));
     const lockedYears = fiscalYears.filter((f) => (LOCKED_FY_STATUSES as readonly string[]).includes(f.status));
     const lockedBy = (d: Date) => lockedYears.find((f) => f.startDate <= d && f.endDate >= d) ?? null;
@@ -64,7 +66,7 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                 <section className="card" aria-labelledby="manual-title">
                     <h2 id="manual-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Asiento manual</h2>
                     <p className="hint">Para lo que no sale de un proceso automático (reunión de socios, ajustes, reclasificaciones). Las fechas de un ejercicio cerrado no admiten asientos nuevos ni cambios.</p>
-                    <ManualEntryEditor clientId={id} accounts={accountOptions} />
+                    <ManualEntryEditor clientId={id} accounts={accountOptions} fichas={fichaOptions} />
                 </section>
             )}
             <section className="card" aria-labelledby="export-title">
@@ -118,7 +120,7 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                                     </tbody>
                                 </table>
                                 {editable && (
-                                    <EditEntryButton clientId={id} accounts={accountOptions} automatic={e.sourceKey !== null} entry={{
+                                    <EditEntryButton clientId={id} accounts={accountOptions} fichas={fichaOptions} automatic={e.sourceKey !== null} entry={{
                                         id: e.id, number: e.number, date: e.date.toISOString().slice(0, 10), description: e.description,
                                         lines: e.lines.map((l) => ({ accountId: l.accountId, counterpartyId: l.counterpartyId, debit: l.debit.toFixed(2), credit: l.credit.toFixed(2), memo: l.memo ?? "" })),
                                     }} />
