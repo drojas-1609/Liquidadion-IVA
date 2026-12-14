@@ -1,12 +1,13 @@
 "use client";
+import {studio} from "@/lib/iibb/cm-annual";
 import Link from "next/link";
 import { useState } from "react";
 import { display } from "@/lib/iibb/cm-draft";
 import { settlement, kinds, type Group, type Credit } from "@/lib/iibb/cm-settlement";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 
-export function CmSettlement({ rates,clientId,expanded,codes, groups, credits, pending }: {
-    rates:Record<string,string>; clientId:string; expanded:boolean; codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
+export function CmSettlement({ year,rates,clientId,expanded,codes, groups, credits, pending }: {
+    year:number; rates:Record<string,string>; clientId:string; expanded:boolean; codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
     const [message,setMessage] = useState("");
     const [rows,setRows] = useState<ReturnType<typeof settlement>>([]);
@@ -34,7 +35,9 @@ export function CmSettlement({ rates,clientId,expanded,codes, groups, credits, p
             e.preventDefault();
             if (blocked) return;
             const data = new FormData(e.currentTarget);
-            try { setRows(settlement(codes,groups,credits,key=>{
+            try {
+                if(data.get("office")==="multi")studio(data,codes).forEach((v,i)=>data.set("cost"+codes[i],String(v/BigInt(100))+"."+String(v%BigInt(100)).padStart(2,"0")));
+                setRows(settlement(codes,groups,credits,key=>{
                 if(key.startsWith("rate")) { const r=rates[key.slice(4)];return r==="EXEMPT"?"0":r; }
                 return String(data.get(key)??"");
             })); }
@@ -43,8 +46,13 @@ export function CmSettlement({ rates,clientId,expanded,codes, groups, credits, p
             {has10 && <>
                 <p>Art. 10 · Verificá el lugar efectivo de prestación de cada grupo (80 %). El 20 % restante se distribuye según los gastos de las oficinas. Si el origen sugerido difiere de la prestación, corregilo antes de calcular.</p>
                 <label>Estudio u oficina {select("office","Jurisdicción del estudio")}</label>
-                {multi && <fieldset><legend>Gastos computables de cada oficina en pesos o porcentajes relativos</legend>
-                    {codes.map(c=><label key={c}>{jurisdictionLabel(c)} {field("cost"+c,"Gastos de oficina "+c)}</label>)}
+                {multi && <fieldset><legend>Gastos de las oficinas · RG CA 1/2021</legend>
+                    <p>Marcá solo jurisdicciones con oficina. Incluí gastos computables y no computables efectivamente soportados en {year-1} o del último balance cerrado en ese año. Distribuí cada gasto común una sola vez y documentá el criterio. Los campos vacíos se toman como cero.</p>
+                    <label><input name="first" type="checkbox"/> Primer año con varias oficinas en {year}. Dividir el 20 % en partes iguales e ignorar importes.</label>
+                    {codes.map(c=><fieldset key={c}><legend><label><input name={"active"+c} type="checkbox"/>{jurisdictionLabel(c)}</label></legend>
+                        {Object.entries({rent:"Alquiler",services:"Servicios",admin:"Administración",other:"Otros directos",shared:"Comunes asignados"}).map(([k,l])=><label key={k}>{l} {field(k+c,l+" "+c)} </label>)}
+                        <label>Criterio de prorrateo <input name={"note"+c}/></label>
+                    </fieldset>)}
                 </fieldset>}
             </>}
             {groups.map((g,i)=><div key={i}>
