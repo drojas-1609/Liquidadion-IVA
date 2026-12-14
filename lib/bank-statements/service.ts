@@ -1,4 +1,5 @@
 import "server-only";
+import { sheetExtension, parseBankSheet } from "./sheet";
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { recordAudit } from "../auth/audit";
@@ -24,8 +25,9 @@ export const MAX_MOVEMENTS = 10_000;
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** Lee y valida el PDF. Errores de formato → ValidationError (400). */
-export async function readStatement(bytes: Uint8Array): Promise<{ sha: string; parsed: ParsedStatement }> {
+export async function readStatement(bytes: Uint8Array, opening?: string): Promise<{ sha: string; parsed: ParsedStatement }> {
     if (bytes.length === 0 || bytes.length > MAX_STATEMENT_BYTES) throw new ValidationError("El archivo debe pesar menos de 4 MB.", "file");
+    if (sheetExtension(bytes)) return { sha: sha256(bytes), parsed: parseBankSheet(bytes, opening) };
     let rows;
     try {
         rows = await pdfRows(bytes);
@@ -82,8 +84,8 @@ export async function findAccountFor(db: Db, scope: BankScope, parsed: Pick<Pars
 }
 
 /** Vista previa: no escribe. */
-export async function previewStatement(db: Db, scope: BankScope, bytes: Uint8Array) {
-    const { sha, parsed } = await readStatement(bytes);
+export async function previewStatement(db: Db, scope: BankScope, bytes: Uint8Array, opening?: string) {
+    const { sha, parsed } = await readStatement(bytes, opening);
     const client = await db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } });
     if (!client) throw new NotFoundError();
     const account = await findAccountFor(db, scope, parsed);

@@ -28,6 +28,7 @@ import {
  * recargar la página (GET completo); nunca se repite la mutación.
  */
 export function PeriodStatusActions({
+    taxesHref,
     periodId,
     periodLabel,
     closed,
@@ -35,6 +36,7 @@ export function PeriodStatusActions({
     canClose,
     canReopen,
 }: {
+    taxesHref?: string;
     periodId: string;
     periodLabel: string;
     closed: boolean;
@@ -128,6 +130,7 @@ export function PeriodStatusActions({
                                 ¿Cerrar el período <strong>{periodLabel}</strong>? {PERIOD_CLOSE_SCOPE_NOTICE}
                             </p>
                             <p style={{ marginBottom: "var(--spacing-sm)", color: "var(--secondary)" }}>{PERIOD_CLOSE_IIBB_NOTICE}</p>
+                            {taxesHref && <p>Antes del cierre, <a href={taxesHref}>revisá las deducciones de IIBB</a> contra los tickets, certificados y el detalle del organismo.</p>}
                         </>
                     )}
                     <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--spacing-sm)" }}>

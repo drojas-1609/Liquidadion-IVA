@@ -1733,7 +1733,7 @@ model FinancialAccount {
   clientId         String
   /// BANK | WALLET | CARD
   kind             String   @db.VarChar(10)
-  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA
+  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA | CARD_BH_VISA | HIPOTECARIO | SANTA_CRUZ
   format           String   @db.VarChar(20)
   label            String   @db.VarChar(80)
   /// CBU/CVU o número de cuenta (sólo dígitos) para reconocer el extracto.

@@ -1,3 +1,4 @@
+import {Annual} from "./annual";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import { CmPoints } from "./cm-points";
 import Link from "next/link";
@@ -109,6 +110,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                     </p>
                 </div>
             </header>
+            {client.iibbRegistration === "CONVENIO_MULTILATERAL" && <Annual key={id} codes={client.jurisdictions.map(j=>j.jurisdictionCode)}/>}
             {client.iibbRegistration === "CONVENIO_MULTILATERAL" && <CmPoints id={id} seen={seenPos} history={client.cmPoints} editable={canEdit} />}
             {!jur && (
                 <p role="alert">

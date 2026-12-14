@@ -58,7 +58,7 @@ export type IibbImportFormat =
     | "RENTAS_CIUDAD_BANCARIAS"
     | "SANTA_CRUZ_RETENCIONES"
     | "SANTA_CRUZ_PERCEPCIONES"
-    | "SANTA_CRUZ_BANCARIAS";
+    | "SANTA_CRUZ_BANCARIAS" | "SIFERE_SIRCREB" | "SIFERE_CONSULTAS";
 
 export const IIBB_IMPORT_FORMATS: Readonly<Record<IibbImportFormat, { label: string; jurisdictionCode: string; type: IibbDeductionType }>> = {
     ESICOL_PERCEPCIONES: { label: "e-SICOL (AGIP) — percepciones", jurisdictionCode: "901", type: "PERCEPCION IIBB" },
@@ -69,6 +69,8 @@ export const IIBB_IMPORT_FORMATS: Readonly<Record<IibbImportFormat, { label: str
     RENTAS_CIUDAD_BANCARIAS: { label: "Rentas Ciudad (AGIP) — recaudaciones bancarias", jurisdictionCode: "901", type: "SIRCREB" },
     SANTA_CRUZ_RETENCIONES: { label: "Santa Cruz — retenciones", jurisdictionCode: "920", type: "RETENCION IIBB" },
     SANTA_CRUZ_PERCEPCIONES: { label: "Santa Cruz — percepciones", jurisdictionCode: "920", type: "PERCEPCION IIBB" },
+    SIFERE_CONSULTAS: { label: "SIFERE Consultas — retencionesExport (SIRCREB)", jurisdictionCode: "", type: "SIRCREB" },
+    SIFERE_SIRCREB: { label: "SIFERE — SIRCREB", jurisdictionCode: "", type: "SIRCREB" },
     SANTA_CRUZ_BANCARIAS: { label: "Santa Cruz — recaudaciones bancarias", jurisdictionCode: "920", type: "SIRCREB" },
 };
 
@@ -422,7 +424,29 @@ export function parseIibbDeductions(bytes: Uint8Array): IibbImportParse {
     const ordinal = new Map<string, number>();
     let format: IibbImportFormat | null = null;
     let read: ((l: string, n: number) => IibbImportRow) | null = null;
-    if (len === 65 && /^\d{11}/.test(first)) { format = "ESICOL_PERCEPCIONES"; read = esicolPercepcion; }
+    const ordinals=new Map<string,Map<string,number>>();
+    function ordinalByCode(code:string){
+        if(!ordinals.has(code))ordinals.set(code,new Map());
+        return ordinals.get(code)!;
+    }
+    // SIFERE: período y CBU permiten compartir la identidad con la descarga provincial.
+    // Validar todas las filas antes de elegir el formato (e-SICOL también tiene 65 caracteres).
+    // Consultas también comparte largo con e-SICOL (59), pero incluye el CUIT con guiones.
+    const consultas=len===59 && first[5]==="-";
+    if (consultas || (len === 65 && first.startsWith("04") && first[7]==="-")) {
+        const pattern = consultas
+            ? /^(90[1-9]|91\d|92[0-4])\d{2}-\d{8}-\d(20\d{2})\/(0[1-9]|1[0-2])(\d{22})(?:CAP|CCP)(\d{8},\d{2})$/
+            : /^04(90[1-9]|91\d|92[0-4])\d{2}-\d{8}-\d(20\d{2})\/(0[1-9]|1[0-2])(\d{22})(?:CAP|CCP)(\d{12}\.\d{2})$/;
+        if (lines.some(x=>!pattern.test(x.l))) return {format:null,rows:[],fileErrors:["Revisá el formato del detalle SIRCREB. Se admiten cuentas CAP y CCP con importes positivos."]};
+        format=consultas?"SIFERE_CONSULTAS":"SIFERE_SIRCREB";
+        read=(l,n)=>{
+            const [,code,y,m,cbu,value]=pattern.exec(l)!;
+            const row=santaCruzBancaria(y+m+cbu+value.replace(".",",").padStart(15,"0"),n,ordinalByCode(code));
+            row.jurisdictionCode=code;
+            return row;
+        };
+    }
+    else if (len === 65 && /^\d{11}/.test(first)) { format = "ESICOL_PERCEPCIONES"; read = esicolPercepcion; }
     else if (len === 59 && /^\d{19}/.test(first)) { format = "ESICOL_RETENCIONES"; read = esicolRetencion; }
     else if (len === 63 && /^\d{19}/.test(first)) { format = "ESICOL_BANCARIAS"; read = (l, n) => esicolBancaria(l, n, ordinal); }
     else if (len === 51 && /^\d{2}\/\d{2}\/\d{4}\d{11}/.test(first)) { format = "SANTA_CRUZ_RETENCIONES"; read = santaCruzRetencion; }
@@ -430,4 +454,10 @@ export function parseIibbDeductions(bytes: Uint8Array): IibbImportParse {
     else if (len === 43 && /^\d{28}/.test(first)) { format = "SANTA_CRUZ_BANCARIAS"; read = (l, n) => santaCruzBancaria(l, n, ordinal); }
     if (!format || !read) return { format: null, rows: [], fileErrors: [`formato no reconocido (registros de ${len} caracteres)`] };
     return { format, rows: lines.map((x) => read!(x.l, x.n)), fileErrors: [] };
+}
+
+export function matchesConsulta(name:unknown,cuit:string,year:number,month:number):boolean {
+    if(typeof name!=="string")return false;
+    const parts=/^retencionesExport_(\d{11})_(20\d{2})(0[1-9]|1[0-2])(?: \(\d+\))?\.txt$/i.exec(name);
+    return !!parts && parts[1]===cuit.replace(/[- ]/g,"") && Number(parts[2])===year && Number(parts[3])===month;
 }

@@ -1,3 +1,4 @@
+import { History } from "./history";
 import { CmSettlement } from "./cm-settlement";
 import type { Group } from "@/lib/iibb/cm-settlement";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
@@ -48,7 +49,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         const client = await prisma.client.findFirst({
             where: { id, organizationId },
             select: {
-                name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
+                cuit: true, name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
                 jurisdictions: { select: { jurisdictionCode: true, isHeadquarters: true } },
                 activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode:true, treatment:true, rate:true } } }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true } },
@@ -202,12 +203,33 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
     const pages = Math.max(1, Math.ceil(total / PAGE));
     const href = (p: number, pvv: number | null = pv, showCm = cm) => `${base}?${new URLSearchParams({ ...(showCm ? { vista: "cm" } : {}), ...(p > 1 ? { page: String(p) } : {}), ...(pvv != null ? { pv: String(pvv) } : {}) }).toString()}`;
 
+    if(cm && sp?.liquidar==="1"){
+        const periodUrl=`/client/${id}/period/${periodId}`;
+        return <div className="container stack-lg">
+            <header className="page-header"><div>
+                <Link href={periodUrl}>← Volver al período</Link>
+                <h1>Liquidación de Ingresos Brutos</h1>
+                <p className="subtitle">Cliente: {client.name} · Período: {label} · Convenio Multilateral · {sales.length} comprobantes · Ingresos antes de distribuir $ {formatMoney([...totals.values()].reduce((n,g)=>n.plus(g.amount),new Prisma.Decimal(0)).toFixed(2))}</p>
+            </div></header>
+            <nav aria-label="Preparar CM03" style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+                <Link className="btn btn-secondary" href={href(1,null,true)}>Ventas por actividad</Link>
+                <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
+            </nav>
+            {cm && <CmSettlement year={Number(guard.data.label.split("/")[1])} key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
+                client={client.name} period={label}
+                descriptions={Object.fromEntries(client.activities.map(a=>[a.code,a.description]))}
+                origins={Object.fromEntries(client.jurisdictions.map(({jurisdictionCode:c})=>[c,totals.get(jurisdictionLabel(c))?.amount.times(100).toFixed(0)??"0"]))}
+                rates={guard.data.rates} clientId={id} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
+            <History key={periodId} cuit={client.cuit} period={label}/>
+            <Link href={periodUrl+"/liquidation"}>Ver la liquidación de IVA del período →</Link>
+        </div>;
+    }
     return (
         <div className="container stack-lg">
             <header className="page-header" style={{ marginBottom: 0 }}>
                 <div>
                     <p className="eyebrow"><Link href={`/client/${id}/period/${periodId}/iibb-liquidation`}>← Volver a la liquidación de IIBB</Link></p>
-                    <h1>{sp?.liquidar ? "Liquidación de IIBB · CM03" : "Ventas por actividad de IIBB"} · {label}</h1>
+                    <h1>Ventas por actividad de IIBB · {label}</h1>
                     <p className="subtitle">
                         {client.name}. Por defecto cada venta va a la actividad de su punto de venta o, si no tiene, a la principal (<Link href={`/client/${id}/iibb`}>configurar</Link>). Corregí acá sólo los comprobantes que correspondan a otra actividad.
                     </p>
@@ -229,8 +251,6 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                     <tfoot><tr><th>Total</th><td>{sales.length}</td><td>{formatMoney([...totals.values()].reduce((n, g) => n.plus(g.amount), new Prisma.Decimal(0)).toFixed(2))}</td></tr></tfoot>
                 </table>
             </section>}
-            {cm && <CmSettlement key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
-                rates={guard.data.rates} clientId={id} expanded={!!sp?.liquidar} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
             {cm && <CmDraft rates={guard.data.rates} key={JSON.stringify([...eligible]) + excluded + periodId} codes={client.jurisdictions.map(j => j.jurisdictionCode).sort()}
                 bases={[...eligible].map(([a,b]) => [a,b.toFixed(2)])} excluded={excluded} />}
             {!cm && !jur && <p role="alert">El cliente no es local de una sola jurisdicción: esta asignación todavía no cambia la liquidación.</p>}
