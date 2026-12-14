@@ -253,7 +253,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // Corrección manual de actividad de IIBB: cantidad de comprobantes y período.
   "invoice.iibb_activity": ["count", "periodId", "code"],
   "invoice.cm_rule": ["periodId", "target", "jurisdiction", "article"],
-  "client.cm_point": ["pointOfSale", "jurisdiction", "since", "until"],
+  "client.cm_point": ["pointOfSale", "jurisdiction", "since", "until", "article"],
   // Ajustes del costo de prestadores (base por diferencia): cantidad; nunca importes ni notas.
   "period.iibb_cost_adjustment": ["count"],
   // Reparto manual del costo de una compra entre actividades: cantidad de partes; nunca importes.

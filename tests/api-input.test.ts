@@ -62,10 +62,10 @@ describe("lib/api-input", () => {
     if (!bad.ok) expect(bad.field).toBe("amount");
   });
 
-  it("clients: defaultIibbRate ausente -> 3; presente inválido -> 422", () => {
+  it("clients: defaultIibbRate ausente -> 0; presente inválido -> 422", () => {
     const ok = buildClientInput({ name: "X SA", cuit: "30-11111111-8", condition: "Responsable Inscripto", phone: "+54 11 5555-0100", contactEmail: "contacto@estudio.test" });
     expect(ok.ok).toBe(true);
-    if (ok.ok) expect(ok.data.defaultIibbRate.toString()).toBe("3");
+    if (ok.ok) expect(ok.data.defaultIibbRate.toString()).toBe("0");
 
     const ok2 = buildClientInput({ name: "X SA", cuit: "30-11111111-8", condition: "Responsable Inscripto", phone: "+54 11 5555-0100", contactEmail: "contacto@estudio.test", defaultIibbRate: "3.5" });
     if (ok2.ok) expect(ok2.data.defaultIibbRate.toString()).toBe("3.5");

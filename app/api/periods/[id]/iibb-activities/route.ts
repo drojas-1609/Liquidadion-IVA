@@ -1,3 +1,4 @@
+import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, resolveActiveOrganization, requireOrganizationRole, requirePeriodAccess, parseJsonBody, withApiAuthz } from "@/lib/auth/authz";
@@ -23,7 +24,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
 
     const count = await prisma.$transaction(async (tx) => {
             await lockPeriodForWrite(tx, id, organizationId);
-            const codes = (await tx.clientActivity.findMany({ where: { clientId: access.period.clientId, organizationId }, select: { code: true } })).map((a) => a.code);
+            const codes = (fiscalRows(await tx.clientActivity.findMany({ where: { clientId: access.period.clientId, organizationId }, select: { ...fiscalFields, client: { select: fiscalProfile } } }))).map((a) => a.code);
             const parsed = buildActivityAssignmentInput(body, codes);
             if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
             const byCode = new Map<string | null, string[]>();

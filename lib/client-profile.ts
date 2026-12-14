@@ -9,6 +9,7 @@
  * Nada de esto interviene en la liquidación: el cálculo sigue usando
  * `Client.defaultIibbRate`.
  */
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { isJurisdictionCode, jurisdictionLabel } from "./iibb/jurisdictions";
 import {
     IIBB_JURISDICTION_RULES,
@@ -440,8 +441,8 @@ export function validateIibbProfile(raw: unknown): FieldResult<IibbProfileData> 
     let principalCode: string | null | undefined;
     if (b.principalCode !== undefined) {
         if (b.principalCode === null || b.principalCode === "") principalCode = null;
-        else if (typeof b.principalCode === "string" && activities.some((a) => a.code === b.principalCode)) principalCode = b.principalCode;
-        else return fail("iibb.principalCode", "la actividad principal debe ser una de las actividades de la ficha");
+        else if (typeof b.principalCode === "string" && fiscalActivities(activities, registration, jurisdictions.map(j=>j.code)).some((a) => a.code === b.principalCode)) principalCode = b.principalCode;
+        else return fail("iibb.principalCode", "la principal de IIBB debe pertenecer al nomenclador fiscal aplicable");
     }
     const confirmRemovedJurisdictions = cj.map(({ id, set }) => ({ code: id, associations: set }));
     const confirmRemovedActivities = ca.map(({ id, set }) => ({ key: id, jurisdictions: set }));

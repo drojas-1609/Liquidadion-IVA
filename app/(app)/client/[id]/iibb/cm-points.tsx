@@ -24,7 +24,7 @@ export function CmPoints({ id, history, seen, editable }: {
             try {
                 const res = await fetch(`/api/clients/${encodeURIComponent(id)}/cm-points`, {
                     method: "PUT", headers: {"Content-Type":"application/json"},
-                    body: JSON.stringify({ pointOfSale, jurisdiction: form.get("jur") === "auto" ? null : form.get("jur"), since: value("from"), until: value("to") || null }),
+                    body: JSON.stringify({ pointOfSale, article: value("article") || null, jurisdiction: form.get("jur") === "auto" ? null : form.get("jur"), since: value("from"), until: value("to") || null }),
                 });
                 if (!res.ok) { setMsg((await res.json()).error?.message ?? "No se pudo guardar."); return; }
                 setMsg("Regla guardada para el PDV " + String(pointOfSale).padStart(5,"0"));
@@ -39,6 +39,10 @@ export function CmPoints({ id, history, seen, editable }: {
                 {JURISDICTIONS.map(j => <option key={j.code} value={j.code}>{jurisdictionLabel(j.code)}</option>)}
                 <option value="auto">Quitar vínculo</option>
             </select></label>
+            <label className="field">Artículo habitual<select name="article" defaultValue="">
+                <option value="">Sin definir</option>
+                {Array.from({length:13},(_,i)=>i+2).map(n=><option key={n} value={n}>Art. {n}</option>)}
+            </select></label>
             <label className="field">Desde<input type="month" name="from" required /></label>
             <label className="field">Hasta (opcional)<input type="month" name="to" /></label>
             <button className="btn btn-primary" disabled={busy}>Guardar vínculo</button>
@@ -46,9 +50,9 @@ export function CmPoints({ id, history, seen, editable }: {
         <span role="status">{msg}</span>
         <h3>Historial de cambios · más recientes primero</h3>
         {history.length === 0 ? <p>Sin vínculos guardados.</p> : <table className="table">
-            <thead><tr><th>PDV</th><th>Jurisdicción</th><th>Desde</th><th>Hasta</th></tr></thead>
+            <thead><tr><th>PDV</th><th>Jurisdicción</th><th>Artículo</th><th>Desde</th><th>Hasta</th></tr></thead>
             <tbody>{history.map((p,i) => <tr key={i}><td>{String(p.pointOfSale).padStart(5,"0")}</td>
-                <td>{p.jurisdiction ? jurisdictionLabel(p.jurisdiction) : "Sin vínculo"}</td><td>{date(p.since)}</td><td>{p.until ? date(p.until) : "Sin vencimiento"}</td></tr>)}</tbody>
+                <td>{p.jurisdiction ? jurisdictionLabel(p.jurisdiction) : "Sin vínculo"}</td><td>{p.article ?? "—"}</td><td>{date(p.since)}</td><td>{p.until ? date(p.until) : "Sin vencimiento"}</td></tr>)}</tbody>
         </table>}
     </section>;
 }

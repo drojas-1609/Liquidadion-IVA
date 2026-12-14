@@ -32,7 +32,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
         const found = await prisma.period.findFirst({
             where: { id: periodId, organizationId },
             include: {
-                client: { select: { name: true, activities: { select: { code: true, description: true }, orderBy: { code: "asc" } } } },
+                client: { select: { name: true, iibbRegistration:true, activities: { select: { code: true, description: true }, orderBy: { code: "asc" } } } },
                 iibbPosition: true,
                 vatSettings: { select: { previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
                 vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true } },
@@ -67,6 +67,10 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const period = guard.data;
 
+    if (view === "IIBB" && period.client.iibbRegistration === "CONVENIO_MULTILATERAL") {
+        const { default: Sales } = await import("../iibb-activities/page");
+        return Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) });
+    }
     // Falla cerrada: con líneas sujetas a prorrateo global y sin coeficiente no
     // se muestra una liquidación parcial.
     let r: LiquidationResult;
@@ -83,6 +87,13 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
         );
     }
 
+    if (view === "IIBB" && r.iibb.pending) return <div className="container stack">
+        <h1>Liquidación de IIBB</h1>
+        <div className="card" role="alert">Configurá las actividades, jurisdicciones y alícuotas pendientes o indicá la exención antes de liquidar.
+        {r.iibb.byActivity?.filter(l=>l.rateSource==="FALLBACK").map(l=><p key={l.code ?? "-"}>{l.code ?? "Ventas sin actividad"} · {period.iibbJurisdictionLabel}</p>)}</div>
+        <Link href={`/client/${id}/edit`}>Configurar datos del cliente</Link>
+        <Link href={`/client/${id}/period/${periodId}/iibb-activities`}>Revisar ventas por actividad</Link>
+    </div>;
     return (
         <div className="container" style={{ maxWidth: "800px" }}>
             <div style={{ marginBottom: "var(--spacing-xl)" }}>

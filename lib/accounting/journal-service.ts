@@ -70,6 +70,7 @@ export async function buildPeriodEntry(tx: Tx, scope: { organizationId: string; 
     if (!input) return null;
     const liq = computeLiquidation(input);
     if (kind === "VAT_POSITION") return buildVatEntry(liq.iva, period.month, period.year);
+    if (liq.iibb.pending) return null;
     // SIRTAC por separado, con el mismo filtro de jurisdicción que la liquidación.
     const jur = input.client.iibbJurisdiction ?? null;
     const sirtac = sum(input.taxRecords.filter((t) => t.type === "SIRTAC" && (jur === null || t.jurisdictionCode == null || t.jurisdictionCode === jur)).map((t) => t.amount));

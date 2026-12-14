@@ -1,3 +1,4 @@
+import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { InvoiceForCalc, PeriodForCalc } from "./liquidation-calc";
@@ -188,7 +189,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                     iibbPrincipalActivityCode: true,
                     jurisdictions: { select: { jurisdictionCode: true } },
                     posActivities: { select: { pointOfSale: true, activityCode: true } },
-                    activities: { select: { code: true, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } } },
+                    activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } } },
                 },
             },
             iibbPosition: { select: { previousBalance: true, paymentsOnAccount: true, otherCredits: true, otherDebits: true } },
@@ -265,7 +266,8 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
     // IIBB por actividad: sólo contribuyente LOCAL de una jurisdicción con actividades cargadas.
     const jur = localIibbJurisdiction(period.client);
     let iibbActivities: PeriodForCalc["iibbActivities"] = null;
-    if (jur && period.client.activities.length > 0) {
+    const fiscal = jur ? profileActivities(period.client) : [];
+    if (jur && fiscal.length > 0) {
         const [modeledSales, legacySales] = await Promise.all([
             db.invoice.groupBy({
                 by: ["voucherCode", "pointOfSale", "iibbActivityCode"],
@@ -305,11 +307,12 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
             config: {
                 jurisdictionCode: jur,
                 fiscalYear: period.year,
+                strictFiscalCodes: true,
                 principalCode: period.client.iibbPrincipalActivityCode,
                 posMap: Object.fromEntries(period.client.posActivities.map((p) => [p.pointOfSale, p.activityCode])),
                 ...(Object.keys(costs).length > 0 ? { costs } : {}),
                 ...(pendingCount > 0 ? { pendingCostInvoices: pendingCount } : {}),
-                activities: period.client.activities.map((a) => {
+                activities: fiscal.map((a) => {
                     const r = a.rates.find((x) => x.jurisdictionCode === jur);
                     return { code: a.code, description: a.description, ...pickYearRate(yearMap, r, jur, a.code) };
                 }),
@@ -321,7 +324,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         iibbActivities,
         invoices,
         taxRecords: period.taxRecords,
-        client: { defaultIibbRate: period.client.defaultIibbRate, iibbJurisdiction: localIibbJurisdiction(period.client) },
+        client: { fiscalOnly: true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(period.client) },
         iibbPosition: iibbPositionWithPrevious(period.iibbPosition, auto),
         iibbPreviousBalanceAuto: period.iibbPosition ? null : auto,
         vatSettings: period.vatSettings,
