@@ -1,3 +1,4 @@
+import type { EntityReading } from "./entity-pdf";
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
@@ -375,7 +376,7 @@ async function assertComparativeEditable(tx: Tx, s: Read, fiscalYearId: string) 
 }
 
 /** Guarda lo leído del PDF como borrador (reemplaza uno anterior). */
-export async function importComparativePdf(tx: Tx, s: StmtScope, fiscalYearId: string, file: { name: string; sha256: string; reading: ComparativeReading }) {
+export async function importComparativePdf(tx: Tx, s: StmtScope, fiscalYearId: string, file: { name: string; sha256: string; reading: ComparativeReading; entity?: EntityReading }) {
     const fy = await assertComparativeEditable(tx, s, fiscalYearId);
     if (file.reading.issues.some((i) => i.level === "ERROR")) return { ok: false, issues: file.reading.issues };
     const expected = iso(dayBefore(fy.startDate));
@@ -386,7 +387,7 @@ export async function importComparativePdf(tx: Tx, s: StmtScope, fiscalYearId: s
     const lines = storedFromReading(file.reading);
     const data = {
         source: "PDF", sourceName: file.name.slice(0, 200) || "eecc.pdf", sourceSha256: file.sha256, priorEndDate: at(file.reading.endDate ?? expected),
-        status: "DRAFT", lines: lines as unknown as Prisma.InputJsonValue, reading: { issues } as unknown as Prisma.InputJsonValue,
+        status: "DRAFT", lines: lines as unknown as Prisma.InputJsonValue, reading: { issues, ...(file.entity ? { entity: file.entity } : {}) } as unknown as Prisma.InputJsonValue,
         importedAt: new Date(), importedById: s.profileId, confirmedAt: null, confirmedById: null,
     };
     await tx.eeccComparative.upsert({

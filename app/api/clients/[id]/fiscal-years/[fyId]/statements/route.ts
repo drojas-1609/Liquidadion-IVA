@@ -7,6 +7,7 @@ import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { ValidationError } from "@/lib/auth/errors";
 import { PdfLimitError, looksLikePdf, pdfRows } from "@/lib/bank-statements/pdf-rows";
 import { readComparativePdf } from "@/lib/eecc/comparative-pdf";
+import { readEntityFromPdf } from "@/lib/eecc/entity-pdf";
 import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines } from "@/lib/eecc/statements-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 
@@ -44,7 +45,7 @@ async function readPdf(b: Record<string, unknown>) {
         throw new ValidationError("El archivo no es un PDF legible.", "file");
     }
     const name = typeof b.name === "string" ? b.name.slice(0, 200) : "";
-    return { name, sha256: createHash("sha256").update(bytes).digest("hex"), reading: readComparativePdf(rows) };
+    return { name, sha256: createHash("sha256").update(bytes).digest("hex"), reading: readComparativePdf(rows), entity: readEntityFromPdf(rows) };
 }
 
 // POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category }
