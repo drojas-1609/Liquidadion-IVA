@@ -172,7 +172,7 @@ export interface AssignInput {
 
 /** Imputación manual de un movimiento (y, con «Recordar», regla + reimputación). */
 export async function assignMovement(tx: Tx, scope: BankScope, movementId: string, input: AssignInput) {
-    const mov = await tx.bankMovement.findFirst({ where: { id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
+    const mov = await tx.bankMovement.findFirst({ where: { receipt:null, id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
     if (!mov) throw new NotFoundError();
     const ctx = await loadMatchContext(tx, scope, mov.financialAccountId);
     let counterpartyId: string | null = null;
@@ -252,8 +252,13 @@ export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAcco
     if (!fa) throw new NotFoundError();
     const from = new Date(Date.UTC(year, month - 1, 1));
     const to = new Date(Date.UTC(year, month, 1));
-    const movs = await tx.bankMovement.findMany({ where: { financialAccountId: fa.id, date: { gte: from, lt: to } }, select: { amount: true, status: true, target: true, accountCode: true, counterpartyId: true } });
-    if (movs.length === 0) throw new ValidationError("No hay movimientos cargados para ese mes.", "month");
+    const movs = await tx.bankMovement.findMany({ where: { receipt:null, financialAccountId: fa.id, date: { gte: from, lt: to } }, select: { date:true, amount: true, status: true, target: true, accountCode: true, counterpartyId: true } });
+    if (!movs.length) throw new ValidationError("No hay movimientos sin contabilizar para ese mes.", "month");
+    const payments=await tx.paymentReceipt.findMany({where:{organizationId:scope.organizationId,clientId:scope.clientId,movementId:null,
+        date:{gte:from,lt:to},entry:{lines:{some:{credit:{gt:0},account:{code:fa.chartAccountCode}}}}},
+        select:{date:true,amount:true}});
+    if(payments.some(p=>movs.some(m=>+m.date===+p.date && m.amount.eq(p.amount.negated()))))
+        throw new ValidationError("Hay un pago con comprobante que coincide en fecha, cuenta e importe. Vinculá el débito desde Sueldos o Libro diario antes de generar el asiento.");
 
     const [transitId, suspenseId] = [await ensureRoleAccount(tx, scope, "INTERNAL_TRANSFER"), await ensureRoleAccount(tx, scope, "SUSPENSE")];
     const plan = await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, code: true, name: true, role: true, active: true, imputable: true } });

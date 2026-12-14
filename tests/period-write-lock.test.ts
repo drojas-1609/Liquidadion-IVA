@@ -310,6 +310,7 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/iibb-position/route.ts": ["PUT"],
   // F.931 (Sueldos): crédito Anexo I en el ajuste de crédito fiscal del período.
   "app/api/periods/[id]/payroll-f931/route.ts": ["PUT"],
+  "app/(app)/client/[id]/period/[periodId]/iibb-activities/page.tsx": ["saveAction"],
   "app/api/periods/[id]/cm-sales/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-activities/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-cost-adjustments/route.ts": ["PUT"],
@@ -366,9 +367,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 31 handlers en 29 archivos (29 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(29);
-    expect(Object.values(WRITERS).flat()).toHaveLength(31);
+  it("el inventario es exacto: 32 handlers en 30 archivos (30 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(30);
+    expect(Object.values(WRITERS).flat()).toHaveLength(32);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
@@ -882,7 +883,7 @@ describe("cobertura estructural — fuentes sintéticas: lockPeriodForWrite", ()
 
 /** Segmento de código de cada handler exportado (`export const METHOD = …`) y el preámbulo del archivo. */
 function splitHandlers(src: string): { prelude: string; handlers: Record<string, string> } {
-  const marks = [...src.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = /g)].map((m) => ({ method: m[1], at: m.index! }));
+  const marks = [...src.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = |async function (saveAction)\(/g)].map((m) => ({ method: m[1] ?? m[2], at: m.index! }));
   const handlers: Record<string, string> = {};
   marks.forEach((m, i) => (handlers[m.method] = src.slice(m.at, marks[i + 1]?.at ?? src.length)));
   return { prelude: src.slice(0, marks[0]?.at ?? src.length), handlers };
