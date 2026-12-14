@@ -34,10 +34,11 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
         const data = await loadEeccData(prisma, organizationId, id);
         const year = data.fiscalYears.find((f) => f.id === fy) ?? data.fiscalYears[0] ?? null;
         const missing = await readinessFor(prisma, data, organizationId, id, year?.id ?? null);
-        return { data, year, missing, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const auditors = await prisma.studioAuditor.findMany({ where: { organizationId, OR: [{ active: true }, ...(year?.auditorId ? [{ id: year.auditorId }] : [])] }, select: { id: true, fullName: true, email: true }, orderBy: { fullName: "asc" } });
+        return { data, year, missing, auditors, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { data, year, missing, canEdit } = guard.data;
+    const { data, year, missing, auditors, canEdit } = guard.data;
     const api = `/api/clients/${encodeURIComponent(id)}/eecc`;
     const partnerOpts = data.partners.map((p) => ({ value: p.id, label: p.fullName }));
     const minuteOpts = minuteOptions(data.minutes);
@@ -101,8 +102,9 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
                         { name: "number", label: "N° de ejercicio económico", type: "number", width: 90 },
                         { name: "entitySize", label: "Clasificación del ente", type: "select", options: opts(ENTITY_SIZES, ENTITY_SIZE_LABEL) },
                         { name: "entitySizeBasis", label: "Fundamento de la clasificación", type: "textarea" },
+                        { name: "auditorId", label: "Contador firmante (recibe el aviso si se reabre el ejercicio)", type: "select", options: auditors.map((a) => ({ value: a.id, label: a.email ? a.fullName : `${a.fullName} (sin correo)` })) },
                     ]}
-                    initial={toValues({ number: year.number, entitySize: year.entitySize, entitySizeBasis: year.entitySizeBasis })} />
+                    initial={toValues({ number: year.number, entitySize: year.entitySize, entitySizeBasis: year.entitySizeBasis, auditorId: year.auditorId })} />
             )}
 
             <RecordList formId="partners" title="Socios / accionistas" baseUrl={`${api}/partners`} canEdit={canEdit} empty="Sin socios cargados."

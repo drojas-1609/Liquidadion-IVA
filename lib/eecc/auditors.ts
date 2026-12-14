@@ -9,7 +9,7 @@ import { asValidation } from "./service";
 type Tx = Prisma.TransactionClient;
 
 export async function listAuditors(db: Tx, organizationId: string) {
-    return db.studioAuditor.findMany({ where: { organizationId }, orderBy: [{ active: "desc" }, { fullName: "asc" }], select: { id: true, fullName: true, title: true, registration: true, cuit: true, active: true } });
+    return db.studioAuditor.findMany({ where: { organizationId }, orderBy: [{ active: "desc" }, { fullName: "asc" }], select: { id: true, fullName: true, title: true, registration: true, cuit: true, email: true, active: true } });
 }
 
 const dup = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";

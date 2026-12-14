@@ -31,13 +31,14 @@ export default async function AuditorsSettingsPage() {
             </div>
             <RecordList formId="auditors" title="Contadores del estudio" baseUrl="/api/organization/auditors" canEdit={canEdit} allowDelete={false}
                 empty="Todavía no hay contadores cargados."
-                rows={auditors}
-                columns={[{ label: "Nombre", field: "fullName" }, { label: "Título", field: "title" }, { label: "Matrícula", field: "registration" }, { label: "CUIT", field: "cuit" }, { label: "Activo", field: "active", bool: true }]}
+                rows={auditors.map((a) => ({ ...a, email: a.email ?? "" }))}
+                columns={[{ label: "Nombre", field: "fullName" }, { label: "Título", field: "title" }, { label: "Matrícula", field: "registration" }, { label: "CUIT", field: "cuit" }, { label: "Correo", field: "email" }, { label: "Activo", field: "active", bool: true }]}
                 fields={[
                     { name: "fullName", label: "Nombre y apellido", type: "text", required: true, width: 260 },
                     { name: "title", label: "Título (como se imprime)", type: "text", required: true, width: 260, placeholder: "Contador Público (U.N.)" },
                     { name: "registration", label: "Matrícula (como se imprime)", type: "text", required: true, width: 300, placeholder: "C.P.C.E.S.C. – Mat. T° I F° 1" },
                     { name: "cuit", label: "CUIT", type: "text", required: true, width: 140 },
+                    { name: "email", label: "Correo (recibe el aviso si se reabre un ejercicio que firma)", type: "text", width: 300 },
                     { name: "active", label: "Activo", type: "checkbox", defaultValue: true },
                 ]} />
         </div>
