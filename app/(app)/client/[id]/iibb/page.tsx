@@ -1,3 +1,4 @@
+import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import { CmPoints } from "./cm-points";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
@@ -31,12 +32,13 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                 id: true, name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
                 cmPoints: { select: { pointOfSale: true, jurisdiction: true, since: true, until: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
                 jurisdictions: { select: { jurisdictionCode: true } },
-                activities: { select: { code: true, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } }, orderBy: { code: "asc" } },
+                activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true }, orderBy: { pointOfSale: "asc" } },
                 iibbProviders: { select: { cuit: true, name: true, activityCode: true, mode: true, rateMap: true }, orderBy: { name: "asc" } },
             },
         });
         if (!client) throw new NotFoundError();
+        client.activities = profileActivities(client);
         const thisYear = currentFiscalYear();
         const incomeYears = [thisYear - 1, thisYear - 2];
         const [incomes, rateYears, references] = await Promise.all([
@@ -92,7 +94,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
     const activities = client.activities.map((a) => {
         const r = jur ? a.rates.find((x) => x.jurisdictionCode === jur) : undefined;
         const rate = !r ? "sin informar" : fmtRate({ rate: r.rate?.toString() ?? null, treatment: r.treatment, minimum: r.minimumAmount?.toString() ?? null, additional: r.additionalLabel && r.additionalRate != null ? { label: r.additionalLabel, rate: r.additionalRate.toString() } : null });
-        return { code: a.code, label: `${a.code} · ${a.description}`, rate };
+        return { code: a.code, label: `${a.nomenclator} ${a.code} · ${a.description}`, rate };
     });
 
     return (
@@ -114,7 +116,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                 </p>
             )}
             {activities.length === 0 ? (
-                <p role="alert">El cliente no tiene actividades cargadas. Cargalas en <Link href={`/client/${id}/edit`}>Datos del cliente</Link> (o desde la constancia de inscripción).</p>
+                <p role="alert">Faltan actividades NAES o del nomenclador provincial aplicable. Cargalas en <Link href={`/client/${id}/edit`}>Datos del cliente</Link> (o desde la constancia de inscripción).</p>
             ) : (
                 <section className="card" aria-labelledby="act-title">
                     <h2 id="act-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Actividades y alícuotas{jur ? ` en ${jur}` : ""}</h2>

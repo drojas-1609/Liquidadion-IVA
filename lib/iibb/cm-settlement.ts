@@ -1,0 +1,46 @@
+import { units, distribute } from "./cm-draft";
+
+export type Group = { activity: string; article: number; place: string; amount: string };
+export type Credit = { code: string; kind: string; amount: string };
+export const kinds = ["RETENCION IIBB", "PERCEPCION IIBB", "SIRCREB", "SIRTAC"];
+const zero = BigInt(0);
+
+export function professional(base: bigint, place: string, office: string, codes: string[]) {
+    if (!codes.includes(place) || !codes.includes(office)) throw Error("Confirmá la jurisdicción de prestación y la del estudio.");
+    if (base < zero) throw Error("Honorarios negativos. Revisá las notas de crédito.");
+    const service = place === office ? base : (base * BigInt(4) + BigInt(2)) / BigInt(5);
+    return codes.map(c => c === place ? service : c === office ? base - service : zero);
+}
+
+export function settlement(codes: string[], groups: Group[], credits: Credit[], read: (name:string)=>string) {
+    const input = (name:string,d=2) => units(read(name).trim(),d);
+    if (!groups.length || !codes.length) throw Error("Faltan ventas o jurisdicciones.");
+    const bases = new Map<string,bigint[]>();
+    groups.forEach((g,i) => {
+        const amount = BigInt(g.amount);
+        if (amount < zero) throw Error("Base negativa. Requiere revisión manual.");
+        const split = g.article === 2
+            ? distribute(amount, codes.map(c=>input("cu"+c,4)), codes.map(()=>zero)).map(r=>r.amount)
+            : g.article === 10
+            ? professional(amount,read("place"+i),read("office"),codes)
+            : codes.map(c=>input("manual"+i+"-"+c));
+        if (split.reduce((a,b)=>a+b,zero) !== amount) throw Error("La distribución manual debe coincidir con la base del artículo " + g.article);
+        const previous = bases.get(g.activity);
+        bases.set(g.activity, split.map((b,j)=>b+(previous?.[j] ?? zero)));
+    });
+    if (credits.some(t=>!codes.includes(t.code)||!kinds.includes(t.kind))) throw Error("Hay deducciones pendientes de clasificación.");
+    return codes.map((code,j)=>{
+        let tax = zero;
+        const detail = Array.from(bases, ([activity, values])=>{
+            const base = values[j];
+            const rate = base === zero ? zero : input("rate"+activity+"-"+code,4);
+            if (rate > 1000000) throw Error("Alícuota mayor al 100 %.");
+            const amount = (base*rate + BigInt(500000))/BigInt(1000000);
+            tax += amount;
+            return {activity,base,amount};
+        });
+        const deductions = credits.filter(t=>t.code===code).reduce((s,t)=>s+BigInt(t.amount),zero);
+        const balance = tax + input("debit"+code) - deductions - input("prior"+code) - input("payment"+code);
+        return {code,detail,tax,deductions,payable: balance>zero ? balance : zero, favor: balance<zero ? -balance : zero};
+    });
+}

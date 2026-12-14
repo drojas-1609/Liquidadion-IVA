@@ -1,5 +1,6 @@
 "use client";
 
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -515,7 +516,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
     // ── Envío ───────────────────────────────────────────────────────────────
     function buildIibbDraft() {
         // Principal: sólo si la actividad sigue en la ficha (si se quitó, queda sin definir).
-        const principal = principalCode && activities.some((a) => a.code === principalCode) ? principalCode : null;
+        const principal = principalCode && fiscalActivities(activities, reg, [...selectedCodes]).some((a) => a.code === principalCode) ? principalCode : null;
         return { registration: reg, jurisdictions, activities: activities.map((a) => activityPayload(a, selectedCodes)), principalCode: principal };
     }
 
@@ -932,7 +933,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                                 <div key={a.uid} className="card" role="group" aria-label={`Actividad ${idx + 1}`} style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-sm)" }}>
                                     <div style={{ display: "flex", gap: "var(--spacing-xs)", alignItems: "center", flexWrap: "wrap" }}>
                                         <strong>Actividad {idx + 1}</strong>
-                                        {a.code.trim() !== "" && (
+                                        {a.code.trim() !== "" && fiscalActivities(activities, reg, [...selectedCodes]).includes(a) && (
                                             <label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "var(--spacing-sm)" }}>
                                                 <input
                                                     type="checkbox"
@@ -1060,7 +1061,9 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                                         </>
                                     )}
 
-                                    {selectedCodes.length > 0 ? (
+                                    {!fiscalActivities(activities, reg, selectedCodes).includes(a) ? (
+                                        <p style={HINT}>Esta actividad se conserva en la ficha y queda fuera de la clasificación y las alícuotas de IIBB.</p>
+                                    ) : selectedCodes.length > 0 ? (
                                         <div style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)" }}>
                                             {selectedCodes.map((code) => {
                                                 const r = a.rates[code] ?? EMPTY_RATE;
