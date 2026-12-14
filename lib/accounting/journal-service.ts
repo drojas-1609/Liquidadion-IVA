@@ -49,6 +49,8 @@ export async function saveJournalEntry(tx: Tx, scope: JournalScope, draft: Draft
         ? await tx.journalEntry.findUnique({ where: { clientId_sourceKey: { clientId: scope.clientId, sourceKey: opts.sourceKey } }, select: { id: true, number: true, organizationId: true } })
         : null;
     if (existing && existing.organizationId === scope.organizationId) {
+        if(await tx.paymentReceipt.count({where:{organizationId:scope.organizationId,clientId:scope.clientId,obligationId:existing.id}}))
+            throw new JournalAccountError("El asiento ya tiene pagos vinculados. Revisá los comprobantes antes de reemplazarlo.","periodId");
         await tx.journalLine.deleteMany({ where: { entryId: existing.id } });
         await tx.journalEntry.update({ where: { id: existing.id }, data: header });
         await tx.journalLine.createMany({ data: lines.map((l) => ({ ...l, entryId: existing.id })) });

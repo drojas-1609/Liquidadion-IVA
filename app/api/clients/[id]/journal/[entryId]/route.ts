@@ -4,7 +4,7 @@ import { requireAuthenticatedProfile, resolveActiveOrganization, requireClientAc
 import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
-import { NotFoundError } from "@/lib/auth/errors";
+import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 
 type Ctx = { params: Promise<{ id: string; entryId: string }> };
 
@@ -19,6 +19,8 @@ export const DELETE = withApiAuthz(async (_request: Request, ctx: Ctx) => {
     await prisma.$transaction(async (tx) => {
         const entry = await tx.journalEntry.findFirst({ where: { id: entryId, clientId: id, organizationId }, select: { id: true, number: true, kind: true } });
         if (!entry) throw new NotFoundError();
+        if(entryId && await tx.paymentReceipt.count({where:{organizationId,clientId:id,OR:[{entryId:entryId},{obligationId:entryId}]}}))
+            throw new ValidationError("Hay un comprobante de pago vinculado a este asiento.");
         await tx.journalEntry.delete({ where: { id: entry.id } });
         await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "journal.entry_delete", targetType: "Client", targetId: id, metadata: { kind: entry.kind, number: entry.number } });
     });

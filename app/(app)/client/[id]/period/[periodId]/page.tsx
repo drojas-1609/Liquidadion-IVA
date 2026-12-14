@@ -1,3 +1,4 @@
+import type { Workpaper } from "@/lib/iibb/cm-workpaper";
 import { Position } from "./position";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
@@ -32,7 +33,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         // comprobante (con 18.002 la carga completa respondía 500 en la Preview).
         const found = await prisma.period.findFirst({
             where: { id: periodId, organizationId },
-            select: { client: { select: { iibbRegistration: true } }, id: true, month: true, year: true, status: true, updatedAt: true, vatSettings: { select: { turivaIncluded: true, creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true } } },
+            select: { cmDraft:true, client: { select: { iibbRegistration: true } }, id: true, month: true, year: true, status: true, updatedAt: true, vatSettings: { select: { turivaIncluded: true, creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true } } },
         });
         if (!found) throw new NotFoundError();
         const liquidation = await loadPeriodLiquidationInput(prisma, { organizationId, periodId: found.id });
@@ -218,7 +219,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
                         Presentación ARCA (archivos y controles)
                     </Link>
                 </div>
-                <Position href={`/client/${id}/period/${periodId}/iibb-liquidation`}
+                <Position saved={(period.cmDraft?.data as Workpaper|null)?.balances} href={`/client/${id}/period/${periodId}/iibb-liquidation`}
                     cm={period.client?.iibbRegistration === "CONVENIO_MULTILATERAL"}
                     pending={!!r.iibb?.pending}
                     local={liquidation.client?.iibbJurisdiction && r.iibb ? {

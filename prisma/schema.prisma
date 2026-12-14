@@ -204,18 +204,19 @@ model OrgSetting {
 }
 
 model Client {
-  billingAccess BillingAccess[]
-  cmPoints ClientCmPoint[]
-  id              String   @id @default(cuid())
+  paymentReceipts PaymentReceipt[]
+  billingAccess   BillingAccess[]
+  cmPoints        ClientCmPoint[]
+  id              String           @id @default(cuid())
   name            String
   cuit            String
   condition       String
   address         String?
-  defaultIibbRate Decimal  @default(0.000000) @db.Decimal(9, 6)
+  defaultIibbRate Decimal          @default(0.000000) @db.Decimal(9, 6)
   /// Datos iniciales de IVA Simple predeterminados (lib/arca-sync/initial-data.ts).
   arcaInitialData Json?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   // Ficha del cliente (contactos e IIBB). Todo NULLABLE: los clientes
   // históricos quedan sin dato (información pendiente), sin valores ficticios.
@@ -396,6 +397,7 @@ enum PeriodStatus {
 }
 
 model Period {
+  cmDraft        CmWorkpaper?
   cmRules        CmSalesRule[]
   id             String        @id @default(cuid())
   month          Int
@@ -1190,23 +1192,25 @@ model ChartAccount {
 /// período y se puede registrar con el período cerrado. Numeración correlativa
 /// por cliente.
 model JournalEntry {
-  id             String   @id @default(cuid())
+  receipt        PaymentReceipt?  @relation("ReceiptEntry")
+  settlements    PaymentReceipt[] @relation("ReceiptDebt")
+  id             String           @id @default(cuid())
   organizationId String
   clientId       String
   number         Int
-  date           DateTime @db.Date
-  kind           String   @db.VarChar(20)
-  description    String   @db.VarChar(200)
+  date           DateTime         @db.Date
+  kind           String           @db.VarChar(20)
+  description    String           @db.VarChar(200)
   periodId       String?
-  sourceKey      String?  @db.VarChar(80)
+  sourceKey      String?          @db.VarChar(80)
   /// Libro: HISTORIC (valores históricos) | ADJUSTED (ajustado por inflación, separado).
-  ledger         String   @default("HISTORIC") @db.VarChar(10)
+  ledger         String           @default("HISTORIC") @db.VarChar(10)
   /// Ejercicio contable (asientos de apertura).
   fiscalYearId   String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  createdById    String?  @db.Uuid
-  updatedById    String?  @db.Uuid
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  createdById    String?          @db.Uuid
+  updatedById    String?          @db.Uuid
 
   client        Client             @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   fiscalYear    FiscalYear?        @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
@@ -1312,27 +1316,28 @@ model DriveFolder {
 /// contenido hasta subirlo a Drive; al subirlo se borra el contenido. Un mismo
 /// archivo (sha256) en la misma categoría del cliente se respalda una sola vez.
 model DocumentBackup {
-  id             String    @id @default(cuid())
+  receipt        PaymentReceipt?
+  id             String          @id @default(cuid())
   organizationId String
   clientId       String
   periodId       String?
-  category       String    @db.VarChar(20)
-  source         String    @db.VarChar(40)
-  description    String    @db.VarChar(200)
-  folderPath     String    @db.VarChar(600)
-  fileName       String    @db.VarChar(255)
-  mimeType       String    @db.VarChar(120)
+  category       String          @db.VarChar(20)
+  source         String          @db.VarChar(40)
+  description    String          @db.VarChar(200)
+  folderPath     String          @db.VarChar(600)
+  fileName       String          @db.VarChar(255)
+  mimeType       String          @db.VarChar(120)
   size           Int
-  sha256         String    @db.Char(64)
+  sha256         String          @db.Char(64)
   content        Bytes?
-  status         String    @default("PENDING") @db.VarChar(10)
-  attempts       Int       @default(0)
-  lastError      String?   @db.VarChar(300)
-  driveFileId    String?   @db.VarChar(100)
-  driveLink      String?   @db.VarChar(300)
-  createdAt      DateTime  @default(now())
+  status         String          @default("PENDING") @db.VarChar(10)
+  attempts       Int             @default(0)
+  lastError      String?         @db.VarChar(300)
+  driveFileId    String?         @db.VarChar(100)
+  driveLink      String?         @db.VarChar(300)
+  createdAt      DateTime        @default(now())
   uploadedAt     DateTime?
-  createdById    String?   @db.Uuid
+  createdById    String?         @db.Uuid
 
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
@@ -1792,40 +1797,41 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
-  id                 String    @id @default(cuid())
+  receipt            PaymentReceipt?
+  id                 String          @id @default(cuid())
   organizationId     String
   clientId           String
   financialAccountId String
   statementId        String
-  date               DateTime  @db.Date
+  date               DateTime        @db.Date
   seq                Int
-  description        String    @db.VarChar(500)
-  reference          String?   @db.VarChar(40)
+  description        String          @db.VarChar(500)
+  reference          String?         @db.VarChar(40)
   /// Con signo: positivo = entrada, negativo = salida.
-  amount             Decimal   @db.Decimal(15, 2)
-  balance            Decimal   @db.Decimal(15, 2)
+  amount             Decimal         @db.Decimal(15, 2)
+  balance            Decimal         @db.Decimal(15, 2)
   /// sha256(cuenta|fecha|importe|saldo|referencia|n° de repetición): deduplica extractos superpuestos.
-  fingerprint        String    @db.Char(64)
+  fingerprint        String          @db.Char(64)
   /// PENDING | SUGGESTED | CONFIRMED
-  status             String    @default("PENDING") @db.VarChar(10)
+  status             String          @default("PENDING") @db.VarChar(10)
   /// COUNTERPARTY | ACCOUNT | OWN_TRANSFER
-  target             String?   @db.VarChar(15)
+  target             String?         @db.VarChar(15)
   counterpartyId     String?
   /// Cuenta del plan (código) cuando se imputa a cuenta, o la contrapartida usada.
-  accountCode        String?   @db.VarChar(20)
+  accountCode        String?         @db.VarChar(20)
   /// RULE | CUIT | NAME | DEFAULT | MANUAL | OWN
-  matchSource        String?   @db.VarChar(10)
+  matchSource        String?         @db.VarChar(10)
   ruleId             String?
   /// Tarjetas: importe en dólares (mismo signo que amount), fecha de origen del consumo,
   /// cuota k/N con la clave de su plan y tipo PURCHASE | INSTALLMENT | TAX | CREDIT.
-  usdAmount          Decimal?  @db.Decimal(15, 2)
-  originDate         DateTime? @db.Date
+  usdAmount          Decimal?        @db.Decimal(15, 2)
+  originDate         DateTime?       @db.Date
   installmentNo      Int?
   installmentOf      Int?
-  installmentKey     String?   @db.VarChar(160)
-  itemKind           String?   @db.VarChar(12)
-  updatedAt          DateTime  @updatedAt
-  updatedById        String?   @db.Uuid
+  installmentKey     String?         @db.VarChar(160)
+  itemKind           String?         @db.VarChar(12)
+  updatedAt          DateTime        @updatedAt
+  updatedById        String?         @db.Uuid
 
   client           Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   financialAccount FinancialAccount    @relation(fields: [financialAccountId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
@@ -2394,39 +2400,74 @@ model CmSalesRule {
 }
 
 model ClientCmPoint {
-  article Int?
-  id String @id @default(cuid())
+  article        Int?
+  id             String   @id @default(cuid())
   organizationId String
-  clientId String
-  pointOfSale Int
-  jurisdiction String?
-  since Int
-  until Int?
-  createdAt DateTime @default(now())
-  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  clientId       String
+  pointOfSale    Int
+  jurisdiction   String?
+  since          Int
+  until          Int?
+  createdAt      DateTime @default(now())
+  client         Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
   @@index([clientId, organizationId, createdAt])
 }
 
 /// Usuario externo sin membresía del estudio. Un único emisor por identidad.
 model BillingAccess {
-  userId String @id @db.Uuid
+  userId         String         @id @db.Uuid
   organizationId String
-  clientId String
-  active Boolean @default(false)
-  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
-  drafts BillingDraft[]
+  clientId       String
+  active         Boolean        @default(false)
+  client         Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  drafts         BillingDraft[]
+
   @@unique([userId, clientId, organizationId])
 }
 
 model BillingDraft {
-  id String @id @default(cuid())
-  userId String @db.Uuid
-  clientId String
+  id             String        @id @default(cuid())
+  userId         String        @db.Uuid
+  clientId       String
   organizationId String
-  recipient String
-  concept String
-  amount Decimal @db.Decimal(18,2)
-  createdAt DateTime @default(now())
-  access BillingAccess @relation(fields: [userId, clientId, organizationId], references: [userId, clientId, organizationId], onDelete: Restrict, onUpdate: Restrict)
+  recipient      String
+  concept        String
+  amount         Decimal       @db.Decimal(18, 2)
+  createdAt      DateTime      @default(now())
+  access         BillingAccess @relation(fields: [userId, clientId, organizationId], references: [userId, clientId, organizationId], onDelete: Restrict, onUpdate: Restrict)
+
   @@index([userId, createdAt])
+}
+
+/// Un comprobante cancela total o parcialmente un devengamiento.
+model PaymentReceipt {
+  client         Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  entryId        String         @id
+  obligationId   String
+  backupId       String         @unique
+  movementId     String?        @unique
+  clientId       String
+  organizationId String
+  reference      String         @db.VarChar(60)
+  amount         Decimal        @db.Decimal(15, 2)
+  date           DateTime       @db.Date
+  accountId      String
+  entry          JournalEntry   @relation("ReceiptEntry", fields: [entryId], references: [id], onDelete: Restrict)
+  obligation     JournalEntry   @relation("ReceiptDebt", fields: [obligationId], references: [id], onDelete: Restrict)
+  backup         DocumentBackup @relation(fields: [backupId], references: [id], onDelete: Restrict)
+  movement       BankMovement?  @relation(fields: [movementId], references: [id], onDelete: Restrict)
+
+  @@unique([clientId, reference])
+  @@index([organizationId, clientId, obligationId])
+  @@index([obligationId])
+}
+
+model CmWorkpaper {
+  periodId       String
+  organizationId String
+  data           Json
+  period         Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@id([periodId, organizationId])
 }
