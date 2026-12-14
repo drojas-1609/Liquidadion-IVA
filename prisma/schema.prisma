@@ -204,6 +204,7 @@ model OrgSetting {
 }
 
 model Client {
+  cmPoints ClientCmPoint[]
   id              String   @id @default(cuid())
   name            String
   cuit            String
@@ -2450,4 +2451,17 @@ model CmSalesRule {
   period         Period  @relation(fields: [periodId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@id([periodId, organizationId, target])
+}
+
+model ClientCmPoint {
+  id String @id @default(cuid())
+  organizationId String
+  clientId String
+  pointOfSale Int
+  jurisdiction String?
+  since Int
+  until Int?
+  createdAt DateTime @default(now())
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  @@index([clientId, organizationId, createdAt])
 }

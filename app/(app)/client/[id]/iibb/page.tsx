@@ -1,3 +1,4 @@
+import { CmPoints } from "./cm-points";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -28,6 +29,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
             where: { id, organizationId },
             select: {
                 id: true, name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
+                cmPoints: { select: { pointOfSale: true, jurisdiction: true, since: true, until: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
                 jurisdictions: { select: { jurisdictionCode: true } },
                 activities: { select: { code: true, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true }, orderBy: { pointOfSale: "asc" } },
@@ -105,6 +107,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                     </p>
                 </div>
             </header>
+            {client.iibbRegistration === "CONVENIO_MULTILATERAL" && <CmPoints id={id} seen={seenPos} history={client.cmPoints} editable={canEdit} />}
             {!jur && (
                 <p role="alert">
                     El cálculo por actividad aplica, por ahora, a clientes inscriptos como <strong>local</strong> en una sola jurisdicción. Para Convenio Multilateral la liquidación sigue con la alícuota de la ficha hasta la fase de coeficientes (CM05).

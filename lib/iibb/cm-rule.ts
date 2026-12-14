@@ -16,10 +16,10 @@ export function regime(article: number | null) {
     return article === null ? "Pendiente" : article >= 6 && article <= 13 ? "Especial" : "General";
 }
 
-export function resolveCm(manual: Rule, pos: Rule, province: string | null, seat: string | null) {
+export function resolveCm(manual: Rule, pos: Rule, province: string | null, seat: string | null, habitual?: string | null) {
     return {
-        jurisdiction: manual.jurisdiction ?? pos.jurisdiction ?? province ?? seat,
-        source: manual.jurisdiction ? "Manual" : pos.jurisdiction ? "Punto de venta" : province ? "Ficha" : seat ? "Sede sugerida" : "Pendiente",
+        jurisdiction: manual.jurisdiction ?? pos.jurisdiction ?? habitual ?? province ?? seat,
+        source: manual.jurisdiction ? "Manual" : pos.jurisdiction ? "Punto de venta" : habitual ? "PDV habitual" : province ? "Ficha" : seat ? "Sede sugerida" : "Pendiente",
         article: manual.article ?? pos.article,
     };
 }
