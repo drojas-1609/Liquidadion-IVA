@@ -101,6 +101,7 @@ const EXPECTED = {
   "app/api/clients/[id]/iibb-activities/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/gross-income/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/iibb-annual-review/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/cm-points/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/cm-sales/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/iibb-activities/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/iibb-cost-adjustments/route.ts": { models: [], serializer: null },
