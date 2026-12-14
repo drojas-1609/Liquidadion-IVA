@@ -1,9 +1,11 @@
+import {useState} from "react";
+import styles from "./cm-report.module.css";
 import {display} from "@/lib/iibb/cm-draft";
-import {kinds,type Credit,type settlement} from "@/lib/iibb/cm-settlement";
+import {kinds,type Credit,type Group,type settlement} from "@/lib/iibb/cm-settlement";
 import {jurisdictionLabel} from "@/lib/iibb/jurisdictions";
 
 type Props = {
-    codes:string[]; activities:string[]; descriptions:Record<string,string>; rates:Record<string,string>;
+    groups?:Group[]; codes:string[]; activities:string[]; descriptions:Record<string,string>; rates:Record<string,string>;
     origins:Record<string,string>; credits:Credit[]; rows:ReturnType<typeof settlement>;
     adjustments:Record<string,bigint>; period:string; client:string;
 };
@@ -12,13 +14,15 @@ const money=(v?:bigint)=>v===undefined?"Pendiente":"$ "+display(v);
 const labels=["Retenciones de IIBB","Percepciones de IIBB","Recaudaciones bancarias (SIRCREB)","Retenciones SIRTAC"];
 const excel=(v?:bigint)=>v===undefined?"Pendiente":Number(v)/100;
 
-export function CmReport({codes,activities,descriptions,rates,origins,credits,rows,adjustments,period,client}:Props){
+export function CmReport({groups=[],codes,activities,descriptions,rates,origins,credits,rows,adjustments,period,client}:Props){
+    const [expanded,setExpanded]=useState<string[]>([]);
     const cards=codes.map(code=>{
         const row=rows.find(r=>r.code===code);
         const detail=activities.map(activity=>{
             const rate=rates[activity+"-"+code];
             const a=row?.detail.find(d=>d.activity===activity);
-            return {name:[activity,descriptions[activity]].filter(Boolean).join(" · "),rate:rate==="EXEMPT"?"Exento":rate?rate.replace(".",",")+" %":"Pendiente",base:a?.base,tax:a?.amount};
+            const articles=[...new Set(groups.filter(g=>g.activity===activity).map(g=>g.article))].join(", ");
+            return {articles,name:[activity,descriptions[activity]].filter(Boolean).join(" · "),rate:rate==="EXEMPT"?"Exento":rate?rate.replace(".",",")+" %":"Pendiente",base:a?.base,tax:a?.amount};
         });
         const base=row?.detail.reduce((a,d)=>a+d.base,zero);
         const items:[string,bigint|undefined][]=[
@@ -28,50 +32,101 @@ export function CmReport({codes,activities,descriptions,rates,origins,credits,ro
             ["Otros débitos (suman al impuesto)",adjustments["debit"+code]],
             ["Total deducciones",row?row.deductions+adjustments["prior"+code]+adjustments["payment"+code]:undefined]
         ];
-        return {code,title:jurisdictionLabel(code),origin:BigInt(origins[code]??0),row,detail,base,items};
+        const ratesUsed=[...new Set(detail.filter(a=>!row||a.base!==zero).map(a=>a.rate))];
+        const rate=ratesUsed.length>1?"Varias":ratesUsed[0]??"—";
+        const deductions=items.at(-1)?.[1];
+        const debit=adjustments["debit"+code];
+        return {code,title:jurisdictionLabel(code),origin:BigInt(origins[code]??0),row,detail,base,items,rate,deductions,debit};
     });
+    const complete=cards.length>0 && cards.every(c=>c.row);
+    const sum=(fn:(c:typeof cards[number])=>bigint|undefined)=>complete?cards.reduce((a,c)=>a+(fn(c)??zero),zero):undefined;
+    const totals={
+        origin:cards.reduce((a,c)=>a+c.origin,zero),base:sum(c=>c.base),tax:sum(c=>c.row?.tax),
+        deductions:sum(c=>c.deductions),debit:sum(c=>c.debit),payable:sum(c=>c.row?.payable),favor:sum(c=>c.row?.favor)
+    };
+    const headers=["Jurisdicción","Origen","Base imp.","Alícuota","Imp. det.","Deducciones","Débitos","A pagar","A favor"];
+    const summary=[
+        ...cards.map(c=>[c.title,excel(c.origin),excel(c.base),c.rate,excel(c.row?.tax),excel(c.deductions),excel(c.debit),excel(c.row?.payable),excel(c.row?.favor)]),
+        ["Total",excel(totals.origin),excel(totals.base),"",excel(totals.tax),excel(totals.deductions),excel(totals.debit),excel(totals.payable),excel(totals.favor)]
+    ];
     async function download(){
         const x=await import("xlsx");
         const book=x.utils.book_new();
+        const overview=x.utils.aoa_to_sheet([
+            ["Convenio Multilateral · CM03",period,complete?"Papel de trabajo":"Borrador pendiente de cálculo"],[client],headers,...summary
+        ]);
+        overview["!cols"]=headers.map((_,i)=>({wch:i===0?42:19}));
+        for(const key of Object.keys(overview))if(overview[key].t==="n")overview[key].z='#,##0.00';
+        x.utils.book_append_sheet(book,overview,"Resumen CM03");
         for(const c of cards){
             const sheet=x.utils.aoa_to_sheet([
                 ["Liquidación de Ingresos Brutos",period],[client],["Convenio Multilateral",c.title],
                 [c.row?"Papel de trabajo CM03":"Borrador pendiente de cálculo"],
                 ["Ingresos de origen",excel(c.origin)],["Base imponible distribuida",excel(c.base)],
-                ["Actividad","Base","Alícuota","Impuesto"],
-                ...c.detail.map(d=>[d.name,excel(d.base),d.rate,excel(d.tax)]),
+                ["Actividad","Base","Alícuota","Impuesto","Artículo"],
+                ...c.detail.map(d=>[d.name,excel(d.base),d.rate,excel(d.tax),d.articles]),
                 ["Total liquidación del impuesto",excel(c.row?.tax)],["Deducciones y ajustes"],
                 ...c.items.map(([l,v])=>[l,excel(v)]),
                 ["Saldo a favor de DGR",excel(c.row?.payable)],["Saldo a favor del contribuyente",excel(c.row?.favor)]
             ]);
-            sheet["!cols"]=[{wch:65},{wch:28},{wch:18},{wch:22}];
+            sheet["!cols"]=[{wch:65},{wch:28},{wch:18},{wch:22},{wch:14}];
             for(const key of Object.keys(sheet))if(sheet[key]?.t==="n")sheet[key].z='#,##0.00';
             x.utils.book_append_sheet(book,sheet,c.code);
         }
         x.writeFile(book,"IIBB-CM03-"+period.replace("/","-")+".xlsx");
     }
-    return <>
-        <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+    const amount=(value?:bigint)=>value===undefined?<span className={styles.muted}>—</span>:money(value);
+    const all=expanded.length===codes.length;
+    return <section className={styles.report}>
+        <div className={styles.toolbar}>
+            <h2>Resumen CM03</h2>
             <a className="btn btn-secondary" href="#datos-cm03">Datos de la DDJJ y cálculo</a>
-            {!!codes.length&&<button className="btn btn-primary" type="button" onClick={download}>Exportar a Excel{!rows.length?" · borrador":""}</button>}
+            {!!codes.length&&<button className="btn btn-primary" type="button" onClick={download}>Exportar a Excel{!complete?" · borrador":""}</button>}
         </div>
-        {cards.map(({code,title,origin,row,detail,base,items})=><section className="card" key={code}>
-            <h2 style={{borderBottom:"1px solid var(--border)",paddingBottom:14,marginBottom:18}}>Ingresos Brutos (IIBB) — {title}</h2>
-            <h3>Liquidación del impuesto</h3>
-            <p style={{marginBlock:12}}>Ingresos de origen antes de distribuir · {money(origin)}</p>
-            <div className="table-wrap"><table className="table">
-                <thead><tr><th>Actividad</th><th className="num">Base</th><th className="num">Alícuota</th><th className="num">Impuesto</th></tr></thead>
-                <tbody>{detail.map(d=><tr key={d.name}><td>{d.name}</td><td className="num">{money(d.base)}</td><td className="num">{d.rate}</td><td className="num">{money(d.tax)}</td></tr>)}</tbody>
-                <tfoot><tr><th>Total liquidación del impuesto</th><th className="num">{money(base)}</th><td/><th className="num">{money(row?.tax)}</th></tr></tfoot>
-            </table></div>
-            <h3 style={{marginBlock:14}}>Deducciones y ajustes</h3>
-            {items.map(([label,value],i)=><div key={label} style={{display:"flex",justifyContent:"space-between",gap:12,paddingBlock:5,...(i===items.length-1?{borderTop:"1px dashed var(--border)",fontWeight:600}:{})}}>
-                <span>{label}</span><span>{money(value)}</span>
-            </div>)}
-            <div style={{display:"flex",justifyContent:"space-between",gap:12,marginTop:16,padding:16,fontWeight:700,fontSize:"1.15rem",background:"var(--surface-hover)",borderRadius:"var(--radius-md)"}}>
-                {row?<><span>{row.favor>zero?"Saldo a favor del contribuyente":row.payable>zero?"Saldo a favor de DGR":"Sin saldo"}</span>
-                    <span style={{color:row.payable>zero?"var(--error)":"var(--success)"}}>{money(row.favor||row.payable)}</span></>:<><span>Saldo pendiente de cálculo</span><a href="#datos-cm03">Completar datos</a></>}
-            </div>
-        </section>)}
-    </>;
+        {!!codes.length && <>
+        <div className={styles.legend}>
+            <span>{complete?"Importes en pesos. Los saldos se totalizan por separado.":"Los guiones indican importes pendientes de cálculo."}</span>
+            <button type="button" onClick={()=>setExpanded(all?[]:codes)}>{all?"Ocultar detalle":"Desplegar todas"}</button>
+        </div>
+        <div className={styles.scroll} tabIndex={0} role="region" aria-label="Liquidación por jurisdicción">
+            <table className={styles.grid}>
+                <thead>
+                    <tr><th rowSpan={2} scope="col">Jurisdicción</th><th colSpan={4} scope="colgroup">Liquidación del impuesto</th>
+                        <th colSpan={2} scope="colgroup">Deducciones y ajustes</th><th colSpan={2} scope="colgroup">Saldos</th></tr>
+                    <tr>{headers.slice(1).map(h=><th key={h} scope="col">{h}</th>)}</tr>
+                </thead>
+                {cards.map(({code,title,origin,base,rate,row,detail,items,deductions,debit})=>{
+                    const open=expanded.includes(code);
+                    return <tbody key={code}>
+                        <tr>
+                            <th scope="row"><button type="button" aria-expanded={open} aria-controls={"cm-"+code} title={title}
+                                onClick={()=>setExpanded(prev=>prev.includes(code)?prev.filter(c=>c!==code):[...prev,code])}>
+                                <span aria-hidden="true">{open?"▾":"▸"}</span> {code==="901"?"901 · CABA":title}
+                            </button></th>
+                            <td>{money(origin)}</td><td>{amount(base)}</td><td>{rate}</td><td>{amount(row?.tax)}</td>
+                            <td>{amount(deductions)}</td><td>{amount(debit)}</td>
+                            <td className={row?.payable?styles.pay:undefined} title={!row?"Saldo pendiente de cálculo":row.payable?"Saldo a favor de DGR":"Sin saldo a pagar"}>{amount(row?.payable)}</td>
+                            <td className={row?.favor?styles.favor:undefined} title="Saldo a favor del contribuyente">{amount(row?.favor)}</td>
+                        </tr>
+                        <tr id={"cm-"+code} hidden={!open}><td colSpan={9} className={styles.detail}>
+                            <div className={styles.split}>
+                                <table className="table" aria-label={"Actividades de "+title}>
+                                    <thead><tr><th>Actividad NAES</th><th>Art.</th><th className="num">Base</th><th className="num">Alícuota</th><th className="num">Impuesto</th></tr></thead>
+                                    <tbody>{detail.map(d=><tr key={d.name}><td>{d.name}</td><td>{d.articles||"—"}</td>
+                                        <td className="num">{amount(d.base)}</td><td className="num">{d.rate}</td><td className="num">{amount(d.tax)}</td></tr>)}</tbody>
+                                </table>
+                                <dl>{items.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{amount(value)}</dd></div>)}</dl>
+                            </div>
+                        </td></tr>
+                    </tbody>;
+                })}
+                <tfoot><tr><th scope="row">Total</th><td>{money(totals.origin)}</td><td>{amount(totals.base)}</td><td/>
+                    <td>{amount(totals.tax)}</td><td>{amount(totals.deductions)}</td><td>{amount(totals.debit)}</td>
+                    <td className={totals.payable?styles.pay:undefined}>{amount(totals.payable)}</td>
+                    <td className={totals.favor?styles.favor:undefined}>{amount(totals.favor)}</td>
+                </tr></tfoot>
+            </table>
+        </div>
+        </>}
+    </section>;
 }

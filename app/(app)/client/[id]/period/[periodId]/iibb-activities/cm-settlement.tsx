@@ -37,7 +37,7 @@ export function CmSettlement({ client,period,origins,descriptions,year,rates,cli
             {!!rows.length&&<p role="status">CM03 calculado · Los saldos se muestran por jurisdicción.</p>}
         {!rows.length && <p role="status"><strong>Liquidación pendiente de cálculo.</strong> {has10&&!office?"Elegí la ubicación del estudio. Si tenés varias oficinas, completá los gastos por jurisdicción. ":""}Revisá los datos y pulsá Recalcular IIBB.</p>}
         </div>
-        <CmReport {...{codes,activities,descriptions,rates,origins,credits,rows,adjustments,period,client}}/>
+        <CmReport {...{groups,codes,activities,descriptions,rates,origins,credits,rows,adjustments,period,client}}/>
         <section id="datos-cm03" className="card stack" style={{scrollMarginTop:80}}>
         <h2>Datos de la DDJJ de IIBB · CM03</h2>
         <p>Papel de trabajo sin guardar ni presentar. Al salir se pierden los ajustes ingresados. Revisá exenciones, mínimos, adicionales y ajustes. Ingresá importes sin separador de miles.</p>
