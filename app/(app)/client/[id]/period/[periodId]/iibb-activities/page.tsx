@@ -208,16 +208,20 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         return <div className="container stack-lg">
             <header className="page-header"><div>
                 <Link href={periodUrl}>← Volver al período</Link>
-                <h1>Liquidación de IIBB · CM03 · {label}</h1>
-                <p>{client.name} · {sales.length} comprobantes · Ingresos antes de distribuir $ {formatMoney([...totals.values()].reduce((n,g)=>n.plus(g.amount),new Prisma.Decimal(0)).toFixed(2))}</p>
+                <h1>Liquidación de Ingresos Brutos</h1>
+                <p className="subtitle">Cliente: {client.name} · Período: {label} · Convenio Multilateral · {sales.length} comprobantes · Ingresos antes de distribuir $ {formatMoney([...totals.values()].reduce((n,g)=>n.plus(g.amount),new Prisma.Decimal(0)).toFixed(2))}</p>
             </div></header>
             <nav aria-label="Preparar CM03" style={{display:"flex",gap:12,flexWrap:"wrap"}}>
-                <Link className="btn btn-secondary" href={href(1,null,true)}>Revisar ventas por jurisdicción</Link>
+                <Link className="btn btn-secondary" href={href(1,null,true)}>Ventas por actividad</Link>
                 <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
             </nav>
-            <History key={periodId} cuit={client.cuit} period={label}/>
             {cm && <CmSettlement year={Number(guard.data.label.split("/")[1])} key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
-                rates={guard.data.rates} clientId={id} expanded codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
+                client={client.name} period={label}
+                descriptions={Object.fromEntries(client.activities.map(a=>[a.code,a.description]))}
+                origins={Object.fromEntries(client.jurisdictions.map(({jurisdictionCode:c})=>[c,totals.get(jurisdictionLabel(c))?.amount.times(100).toFixed(0)??"0"]))}
+                rates={guard.data.rates} clientId={id} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
+            <History key={periodId} cuit={client.cuit} period={label}/>
+            <Link href={periodUrl+"/liquidation"}>Ver la liquidación de IVA del período →</Link>
         </div>;
     }
     return (
