@@ -1,3 +1,4 @@
+import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -39,7 +40,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const cuit = inv.counterpartyDocNumber ?? (inv.entityCuit ?? "").replace(/-/g, "");
         const provider = await tx.clientIibbProvider.findFirst({ where: { clientId, organizationId, cuit }, select: { id: true } });
         if (!provider) throw new ValidationError("el proveedor de la factura no está marcado como prestador en la ficha IIBB", "invoiceId");
-        const codes = new Set((await tx.clientActivity.findMany({ where: { clientId, organizationId }, select: { code: true } })).map((a) => a.code));
+        const codes = new Set((fiscalRows(await tx.clientActivity.findMany({ where: { clientId, organizationId }, select: { ...fiscalFields, client: { select: fiscalProfile } } }))).map((a) => a.code));
         const net = invoiceNet({
             id: inv.id, sign: 1, splits: [],
             vatNets: inv.vatLines.map((l) => ({ code: l.vatRateCode, net: l.netAmount })),

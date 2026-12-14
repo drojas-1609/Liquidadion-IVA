@@ -1,3 +1,4 @@
+import { profileActivities, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -23,9 +24,9 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const body = await parseJsonBody(request);
 
     await prisma.$transaction(async (tx) => {
-        const client = await tx.client.findFirst({ where: { id, organizationId }, select: { id: true, activities: { select: { code: true } } } });
+        const client = await tx.client.findFirst({ where: { id, organizationId }, select: { id: true, ...fiscalProfile, activities: { select: fiscalFields } } });
         if (!client) throw new NotFoundError();
-        const parsed = buildActivityConfigInput(body, client.activities.map((a) => a.code));
+        const parsed = buildActivityConfigInput(body, profileActivities(client).map((a) => a.code));
         if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
         const { principalCode, pos, providers } = parsed.value;
         await tx.client.update({ where: { id }, data: { iibbPrincipalActivityCode: principalCode, updatedById: profileId } });

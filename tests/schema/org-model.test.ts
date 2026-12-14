@@ -78,6 +78,6 @@ describe("schema.prisma — modelo de organización (Tarea 3A)", () => {
     expect(inv).toMatch(/netAmount\s+Decimal\s+@db\.Decimal\(18, 2\)/);
     // Fase A: vatRate pasa a nullable (columna heredada); tipo y escala sin cambios.
     expect(inv).toMatch(/vatRate\s+Decimal\??\s+@db\.Decimal\(9, 6\)/);
-    expect(modelBlock("Client")).toMatch(/defaultIibbRate\s+Decimal\s+@default\(3\.000000\)\s+@db\.Decimal\(9, 6\)/);
+    expect(modelBlock("Client")).toMatch(/defaultIibbRate\s+Decimal\s+@default\(0\.000000\)\s+@db\.Decimal\(9, 6\)/);
   });
 });
