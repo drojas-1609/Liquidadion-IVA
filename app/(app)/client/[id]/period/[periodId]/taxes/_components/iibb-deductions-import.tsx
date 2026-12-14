@@ -101,7 +101,7 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
         <section className="card" aria-labelledby="iibb-import" style={{ marginBottom: "var(--spacing-lg)" }}>
             <h2 id="iibb-import" style={{ fontSize: "1.125rem", fontWeight: 600, marginBottom: "var(--spacing-sm)" }}>Importar deducciones de IIBB informadas por el fisco</h2>
             <p style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
-                Archivos tal como se descargan: e-SICOL o Rentas Ciudad (AGIP, CABA), Santa Cruz y el TXT de recaudaciones SIRCREB de SIFERE (CAP y CCP). Verificá el CUIT del archivo y el período antes de confirmar.
+                Archivos tal como se descargan: e-SICOL o Rentas Ciudad (AGIP, CABA), Santa Cruz y TXT bancarios de SIFERE (CAP y CCP), incluido retencionesExport_CUIT_AAAAMM.txt de Consultas. Verificá el CUIT del archivo y el período antes de confirmar.
                 El formato y la jurisdicción se reconocen solos. Si subís el mismo dato en los dos formatos de AGIP, no se duplica.
                 Lo que el fisco no informa se controla contra los comprobantes físicos y se carga a mano.
             </p>

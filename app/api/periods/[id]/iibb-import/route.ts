@@ -1,3 +1,4 @@
+import { matchesConsulta } from "@/lib/iibb-import/formats";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
@@ -41,6 +42,11 @@ function decode(v: unknown): Uint8Array {
 //    en tramos: `pending` si quedó trabajo) + AuditLog taxrecord.iibb_import
 //    (formato, conteos y huella; sin importes, CUIT ni CBU).
 function checkSifereFile(preview:IibbImportPreview,name:unknown,period:{client:{cuit:string};month:number;year:number}){
+    if(preview.format==="SIFERE_CONSULTAS"){
+        if(!matchesConsulta(name,period.client.cuit,period.year,period.month))
+            throw new ValidationError("Verificá el CUIT y período del archivo retencionesExport_CUIT_AAAAMM.txt.","file");
+        return;
+    }
     if(preview.format!=="SIFERE_SIRCREB")return;
     const parts=typeof name==="string"?/^(\d{11})_(\d{4})_(\d{1,2})_\d+-sircreb_recaudaciones(?: \(\d+\))?\.txt$/i.exec(name):null;
     if(!parts||parts[1]!==period.client.cuit.replace(/[- ]/g,"")||Number(parts[2])!==period.year||Number(parts[3])!==period.month)
