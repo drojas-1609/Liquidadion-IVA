@@ -1,4 +1,5 @@
 "use client";
+import { usePosition } from "../position";
 import {studio} from "@/lib/iibb/cm-annual";
 import Link from "next/link";
 import { useState, useRef, useEffect } from "react";
@@ -10,6 +11,7 @@ import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 export function CmSettlement({ client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending }: {
     client:string; period:string; origins:Record<string,string>; descriptions:Record<string,string>; year:number; rates:Record<string,string>; clientId:string;  codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
+    const { save } = usePosition();
     const [message,setMessage] = useState("");
     const [rows,setRows] = useState<ReturnType<typeof settlement>>([]);
     const [adjustments,setAdjustments]=useState<Record<string,bigint>>({});
@@ -45,18 +47,18 @@ export function CmSettlement({ client,period,origins,descriptions,year,rates,cli
         {pending>0 && <p role="alert">{pending} comprobante(s) sin actividad fiscal o artículo. Completá la clasificación antes de calcular.</p>}
         {unresolved>0 && <p role="alert">{unresolved} deducción(es) sin jurisdicción válida o tipo reconocido. Revisá Retenciones y percepciones.</p>}
         {!codes.length && <p>Configurá las jurisdicciones en la ficha.</p>}
-        <form className="stack" style={{overflowX:"auto"}} onChange={()=>{setRows([]);setAdjustments({});setMessage("");}} onSubmit={e=>{
+        <form className="stack" style={{overflowX:"auto"}} onChange={()=>{setRows([]);save([]);setAdjustments({});setMessage("");}} onSubmit={e=>{
             e.preventDefault();
             if (blocked) return;
             const data = new FormData(e.currentTarget);
             try {
                 if(data.get("office")==="multi")studio(data,codes).forEach((v,i)=>data.set("cost"+codes[i],String(v/BigInt(100))+"."+String(v%BigInt(100)).padStart(2,"0")));
                 const next=Object.fromEntries(codes.flatMap(c=>["prior","payment","debit"].map(k=>[k+c,units(String(data.get(k+c)??"").trim(),2)])));
-                setRows(settlement(codes,groups,credits,key=>{
+                const calculated = settlement(codes,groups,credits,key=>{
                 if(key.startsWith("rate")) { const r=rates[key.slice(4)];return r==="EXEMPT"?"0":r; }
                 return String(data.get(key)??"");
-            })); setAdjustments(next); }
-            catch(err) { setRows([]);setMessage(err instanceof Error ? err.message : "Revisá los importes."); }
+            }); setRows(calculated); save(calculated.map(({code,payable,favor})=>({code,payable,favor}))); setAdjustments(next); }
+            catch(err) { setRows([]);save([]);setMessage(err instanceof Error ? err.message : "Revisá los importes."); }
         }}>
             {has10 && <>
                 <p>Art. 10 · Verificá el lugar efectivo de prestación de cada grupo (80 %). El 20 % restante se distribuye según los gastos de las oficinas. Si el origen sugerido difiere de la prestación, corregilo antes de calcular.</p>

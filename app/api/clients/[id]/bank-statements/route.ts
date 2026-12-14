@@ -1,3 +1,4 @@
+import { sheetExtension } from "@/lib/bank-statements/sheet";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, resolveActiveOrganization, requireClientAccess, parseJsonBody, withApiAuthz } from "@/lib/auth/authz";
@@ -33,9 +34,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (declared > 6 * 1024 * 1024) throw new ValidationError("El archivo supera el tamaño admitido (4 MB).", "file");
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
-    const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate"].includes(k));
+    const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate", "opening"].includes(k));
     if (extra) throw new ValidationError("campo no admitido", extra);
-    if (typeof body.file !== "string" || body.file.length > Math.ceil((MAX_STATEMENT_BYTES * 4) / 3) + 4) throw new ValidationError("Adjuntá el PDF del extracto (hasta 4 MB).", "file");
+    if (typeof body.file !== "string" || body.file.length > Math.ceil((MAX_STATEMENT_BYTES * 4) / 3) + 4) throw new ValidationError("Adjuntá el PDF o Excel del extracto (hasta 4 MB).", "file");
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.file)) throw new ValidationError("El archivo no llegó completo. Volvé a elegirlo.", "file");
     const mode = body.mode;
     if (mode !== "preview" && mode !== "confirm") throw new ValidationError("modo inválido", "mode");
@@ -49,7 +50,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const bytes = Uint8Array.from(Buffer.from(body.file, "base64"));
     const scope = { organizationId, clientId: id, profileId };
 
-    const card = await readCardStatement(bytes);
+    const ext = sheetExtension(bytes);
+    const opening = typeof body.opening === "string" ? body.opening.trim() : undefined;
+    const card = ext ? null : await readCardStatement(bytes);
     if (card) {
         if (mode === "preview") {
             const p = await previewCardStatement(prisma, scope, card);
@@ -82,7 +85,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
 
     if (mode === "preview") {
-        const p = await previewStatement(prisma, scope, bytes);
+        const p = await previewStatement(prisma, scope, bytes, opening);
         return NextResponse.json({
             format: p.parsed.format,
             institution: p.parsed.institution,
@@ -104,7 +107,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             alreadyLoaded: p.alreadyLoaded,
         });
     }
-    const read = await readStatement(bytes);
+    const read = await readStatement(bytes, opening);
     const result = await prisma.$transaction((tx) => confirmStatement(tx, scope, read, { newAccount }), { timeout: 25_000, maxWait: 5_000 });
     if (!result.replayed && read.parsed.dateTo) {
         const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
@@ -115,7 +118,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const period = days <= 40 ? `${year}-${month}` : `${from} A ${year}-${month}`;
         await backupAfterImport(prisma, {
             organizationId, clientId: id, periodId: null, year: Number(year), bank: fa?.label ?? read.parsed.institution,
-            category: "BANCOS", source: "bank-statement", description: `EXTRACTO ${period}`, originalName: "extracto.pdf", bytes, profileId,
+            category: "BANCOS", source: "bank-statement", description: `EXTRACTO ${period}`, originalName: "extracto." + (ext ?? "pdf"), bytes, profileId,
         });
     }
     return NextResponse.json(result);

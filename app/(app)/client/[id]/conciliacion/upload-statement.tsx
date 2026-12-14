@@ -45,6 +45,7 @@ async function toBase64(file: File): Promise<string> {
 /** Carga de un extracto: vista previa (no escribe) → confirmar. */
 export function UploadStatement(props: { clientId: string; accounts: Opt[]; defaults: { BANK: string; WALLET: string; CARD: string } }) {
     const router = useRouter();
+    const [opening, setOpening] = useState("");
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [label, setLabel] = useState("");
@@ -62,6 +63,7 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
         setMsg(null);
         try {
             const body: Record<string, unknown> = { file: await toBase64(file), mode };
+            if (opening) body.opening = opening;
             if (mode === "confirm" && preview && !preview.account) body.newAccount = { label, chartAccountCode: chartCode };
             if (mode === "confirm" && preview?.kind === "CARD" && rate.trim() !== "") body.exchangeRate = rate.trim();
             const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -99,7 +101,10 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
         <section className="card">
             <h2 style={{ marginTop: 0 }}>Cargar extracto o resumen de tarjeta</h2>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
-                <input type="file" accept="application/pdf,.pdf" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                <input type="file" accept="application/pdf,.pdf,.xls,.xlsx" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF o Excel" onChange={(e) => { setOpening(""); setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                {file && /\.xls$/i.test(file.name) && <label>Saldo inicial verificado de Santa Cruz (sin miles)
+                    <input disabled={busy} value={opening} placeholder="Ej. 1250,50" onChange={e => { setOpening(e.target.value); setPreview(null); setMsg(null); }} />
+                </label>}
                 <button type="button" className="btn btn-secondary" disabled={busy || !file} onClick={() => send("preview")}>{busy && !preview ? "Leyendo…" : "Ver vista previa"}</button>
             </div>
 
