@@ -324,7 +324,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         iibbActivities,
         invoices,
         taxRecords: period.taxRecords,
-        client: { defaultIibbRate: period.client.defaultIibbRate, iibbJurisdiction: localIibbJurisdiction(period.client) },
+        client: { fiscalOnly: true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(period.client) },
         iibbPosition: iibbPositionWithPrevious(period.iibbPosition, auto),
         iibbPreviousBalanceAuto: period.iibbPosition ? null : auto,
         vatSettings: period.vatSettings,

@@ -12,6 +12,20 @@ export function professional(base: bigint, place: string, office: string, codes:
     return codes.map(c => c === place ? service : c === office ? base - service : zero);
 }
 
+export function offices(base:bigint, place:string, codes:string[], costs:bigint[]) {
+    if (!codes.includes(place)) throw Error("Confirmá el lugar de prestación.");
+    const total = costs.reduce((a,b)=>a+b,zero);
+    if (!total || costs.length!==codes.length || costs.some(c=>c<zero)) throw Error("Ingresá los gastos del estudio por jurisdicción.");
+    const service = (base*BigInt(4)+BigInt(2))/BigInt(5);
+    const pool = base-service;
+    const shares = costs.map(c=>c*pool/total);
+    const remaining = Number(pool-shares.reduce((a,b)=>a+b,zero));
+    const order = costs.map((c,i)=>({i,r:c*pool%total})).sort((a,b)=>a.r===b.r?0:a.r>b.r?-1:1);
+    for(const {i} of order.slice(0,remaining)) shares[i]+=BigInt(1);
+    shares[codes.indexOf(place)]+=service;
+    return shares;
+}
+
 export function settlement(codes: string[], groups: Group[], credits: Credit[], read: (name:string)=>string) {
     const input = (name:string,d=2) => units(read(name).trim(),d);
     if (!groups.length || !codes.length) throw Error("Faltan ventas o jurisdicciones.");
@@ -22,7 +36,8 @@ export function settlement(codes: string[], groups: Group[], credits: Credit[], 
         const split = g.article === 2
             ? distribute(amount, codes.map(c=>input("cu"+c,4)), codes.map(()=>zero)).map(r=>r.amount)
             : g.article === 10
-            ? professional(amount,read("place"+i),read("office"),codes)
+            ? read("office")==="multi" ? offices(amount,read("place"+i),codes,codes.map(c=>input("cost"+c)))
+                : professional(amount,read("place"+i),read("office"),codes)
             : codes.map(c=>input("manual"+i+"-"+c));
         if (split.reduce((a,b)=>a+b,zero) !== amount) throw Error("La distribución manual debe coincidir con la base del artículo " + g.article);
         const previous = bases.get(g.activity);
@@ -33,9 +48,9 @@ export function settlement(codes: string[], groups: Group[], credits: Credit[], 
         let tax = zero;
         const detail = Array.from(bases, ([activity, values])=>{
             const base = values[j];
-            const rate = base === zero ? zero : input("rate"+activity+"-"+code,4);
-            if (rate > 1000000) throw Error("Alícuota mayor al 100 %.");
-            const amount = (base*rate + BigInt(500000))/BigInt(1000000);
+            const rate = base === zero ? zero : input("rate"+activity+"-"+code,6);
+            if (rate > 100000000) throw Error("Alícuota mayor al 100 %.");
+            const amount = (base*rate + BigInt(50000000))/BigInt(100000000);
             tax += amount;
             return {activity,base,amount};
         });

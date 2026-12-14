@@ -32,7 +32,7 @@ export interface PositionPanel {
     ivaPayable: string;
     ivaTechnicalInFavor: string;
     /** IIBB: positivo a favor de la DGR. */
-    iibbPayable: string;
+    iibbPayable: string | null;
 }
 
 export interface BackupPanel {
@@ -70,7 +70,7 @@ export async function loadPosition(db: Db, scope: { organizationId: string; peri
             periodLabel: scope.periodLabel,
             ivaPayable: r.iva.payable.toFixed(2),
             ivaTechnicalInFavor: r.iva.technicalBalanceInFavor.toFixed(2),
-            iibbPayable: r.iibb.payable.toFixed(2),
+            iibbPayable: r.iibb.pending ? null : r.iibb.payable.toFixed(2),
         };
     });
 }

@@ -204,13 +204,14 @@ model OrgSetting {
 }
 
 model Client {
+  billingAccess BillingAccess[]
   cmPoints ClientCmPoint[]
   id              String   @id @default(cuid())
   name            String
   cuit            String
   condition       String
   address         String?
-  defaultIibbRate Decimal  @default(3.000000) @db.Decimal(9, 6)
+  defaultIibbRate Decimal  @default(0.000000) @db.Decimal(9, 6)
   /// Datos iniciales de IVA Simple predeterminados (lib/arca-sync/initial-data.ts).
   arcaInitialData Json?
   createdAt       DateTime @default(now())
@@ -2356,6 +2357,7 @@ model CmSalesRule {
 }
 
 model ClientCmPoint {
+  article Int?
   id String @id @default(cuid())
   organizationId String
   clientId String
@@ -2366,4 +2368,28 @@ model ClientCmPoint {
   createdAt DateTime @default(now())
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
   @@index([clientId, organizationId, createdAt])
+}
+
+/// Usuario externo sin membresía del estudio. Un único emisor por identidad.
+model BillingAccess {
+  userId String @id @db.Uuid
+  organizationId String
+  clientId String
+  active Boolean @default(false)
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  drafts BillingDraft[]
+  @@unique([userId, clientId, organizationId])
+}
+
+model BillingDraft {
+  id String @id @default(cuid())
+  userId String @db.Uuid
+  clientId String
+  organizationId String
+  recipient String
+  concept String
+  amount Decimal @db.Decimal(18,2)
+  createdAt DateTime @default(now())
+  access BillingAccess @relation(fields: [userId, clientId, organizationId], references: [userId, clientId, organizationId], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, createdAt])
 }
