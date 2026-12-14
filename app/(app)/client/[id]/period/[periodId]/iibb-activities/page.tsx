@@ -229,7 +229,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                     <tfoot><tr><th>Total</th><td>{sales.length}</td><td>{formatMoney([...totals.values()].reduce((n, g) => n.plus(g.amount), new Prisma.Decimal(0)).toFixed(2))}</td></tr></tfoot>
                 </table>
             </section>}
-            {cm && <CmSettlement key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
+            {cm && <CmSettlement year={Number(guard.data.label.split("/")[1])} key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
                 rates={guard.data.rates} clientId={id} expanded={!!sp?.liquidar} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
             {cm && <CmDraft rates={guard.data.rates} key={JSON.stringify([...eligible]) + excluded + periodId} codes={client.jurisdictions.map(j => j.jurisdictionCode).sort()}
                 bases={[...eligible].map(([a,b]) => [a,b.toFixed(2)])} excluded={excluded} />}
