@@ -40,7 +40,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
             prisma.bankMovement.count({ where: { ...where, status: { in: STATUS_OF[filter] } } }),
             prisma.bankMovement.findMany({
                 where: { ...where, status: { in: STATUS_OF[filter] } },
-                select: { id: true, date: true, originDate: true, description: true, amount: true, usdAmount: true, installmentNo: true, installmentOf: true, itemKind: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
+                select: { receipt:{select:{reference:true}}, id: true, date: true, originDate: true, description: true, amount: true, usdAmount: true, installmentNo: true, installmentOf: true, itemKind: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
                 orderBy: [{ date: "asc" }, { seq: "asc" }],
                 skip: (page - 1) * PAGE,
                 take: PAGE,
@@ -98,13 +98,14 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
                                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{formatMoney((isCard ? mv.amount.neg() : mv.amount).toString())}</td>
                                     {isCard && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{mv.usdAmount ? mv.usdAmount.neg().toFixed(2).replace(".", ",") : "—"}</td>}
                                     <td style={{ minWidth: 320 }}>
+                                        {mv.receipt&&<p>Pago contabilizado · {mv.receipt.reference}</p>}
                                         <MovementAssign
                                             clientId={id}
                                             movementId={mv.id}
                                             status={mv.status as "PENDING" | "SUGGESTED" | "CONFIRMED"}
                                             current={current}
                                             source={mv.matchSource ? SOURCE[mv.matchSource as keyof typeof SOURCE] ?? mv.matchSource : null}
-                                            canEdit={canEdit}
+                                            canEdit={canEdit&&!mv.receipt}
                                             counterparties={counterparties.map((c) => ({ id: c.id, label: `${c.name} · ${c.docNumber}` }))}
                                             accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))}
                                         />

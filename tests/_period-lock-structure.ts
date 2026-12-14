@@ -103,7 +103,7 @@ export interface Violation {
 }
 
 /** Modelos del contenido del período: toda operación de escritura cuenta. */
-const CONTENT_MODELS = new Set(["cmSalesRule", "invoice", "invoiceVatLine", "taxRecord", "periodVatSettings", "periodVatCreditAdjustment", "periodIibbPosition", "periodIibbCostAdjustment", "invoiceIibbCostSplit", "payrollF931"]);
+const CONTENT_MODELS = new Set(["cmWorkpaper", "cmSalesRule", "invoice", "invoiceVatLine", "taxRecord", "periodVatSettings", "periodVatCreditAdjustment", "periodIibbPosition", "periodIibbCostAdjustment", "invoiceIibbCostSplit", "payrollF931"]);
 const WRITE_OPS = new Set([
   "create",
   "createMany",
@@ -723,6 +723,11 @@ function checkLockHelper(ctx: Ctx, raws: RawQuery[]): void {
 /** `export const METHOD = withApiAuthz(...)` -> nodo del handler. */
 function findHandlers(sf: ts.SourceFile): Map<string, ts.Node> {
   const out = new Map<string, ts.Node>();
+  function visit(node:ts.Node){
+    if(ts.isFunctionDeclaration(node) && node.name && node.body?.statements[0]?.getText(sf).match(/^["']use server["'];?$/)) out.set(node.name.text,node);
+    ts.forEachChild(node,visit);
+  }
+  visit(sf);
   for (const st of sf.statements) {
     if (!ts.isVariableStatement(st) || !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
     for (const d of st.declarationList.declarations) {

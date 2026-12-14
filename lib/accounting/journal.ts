@@ -283,15 +283,20 @@ export function annexICredit(contributionsBase: Decimalish, percent: Decimalish)
  *  Debe  Cargas sociales (gasto)        / Haber Cargas sociales a pagar   — contribuciones patronales
  *  Debe  IVA crédito fiscal             / Haber Cargas sociales (gasto)   — crédito Anexo I
  */
-export function buildF931Entry(f: { employerContributions: Decimalish; credit: Decimalish; month: number; year: number }): DraftEntry {
+export function buildF931Entry(f: { details?: { code: string; label: string; employee: boolean; amount: Decimalish }[]; employerContributions: Decimalish; credit: Decimalish; month: number; year: number }): DraftEntry {
     const entry: DraftEntry = {
         kind: "PAYROLL_F931",
         date: lastDayOfMonth(f.year, f.month),
         description: `F.931 ${pp(f.month, f.year)}`,
         lines: compact([
-            line({ role: "SOCIAL_SECURITY_EXPENSE" }, "D", f.employerContributions, "Contribuciones patronales del F.931"),
+            ...(f.details ? f.details.flatMap(item => [
+                line({ role: item.employee ? "SALARIES_PAYABLE" : "SOCIAL_SECURITY_EXPENSE" }, "D", item.amount, item.code + " · " + item.label),
+                line({ role: "SOCIAL_SECURITY_PAYABLE" }, "H", item.amount, item.code + " · " + item.label + " a pagar"),
+            ]) : [
+                line({ role: "SOCIAL_SECURITY_EXPENSE" }, "D", f.employerContributions, "Contribuciones patronales del F.931"),
+            ]),
             line({ role: "VAT_CREDIT" }, "D", f.credit, "Crédito fiscal Anexo I Ley 27.541"),
-            line({ role: "SOCIAL_SECURITY_PAYABLE" }, "H", f.employerContributions, "Contribuciones a pagar"),
+            f.details ? null : line({ role: "SOCIAL_SECURITY_PAYABLE" }, "H", f.employerContributions, "Contribuciones a pagar"),
             line({ role: "SOCIAL_SECURITY_EXPENSE" }, "H", f.credit, "Disminución del gasto por crédito Anexo I"),
         ]),
     };

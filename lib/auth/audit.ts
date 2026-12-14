@@ -102,6 +102,7 @@ export const AUDIT_ACTIONS = [
   "client.gross_income_year",
   "client.iibb_annual_review",
   "invoice.iibb_activity",
+  "period.cm_saved",
   "invoice.cm_rule",
   "client.cm_point",
   "period.iibb_cost_adjustment",
@@ -258,6 +259,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "client.iibb_annual_review": ["fiscalYear", "count"],
   // Corrección manual de actividad de IIBB: cantidad de comprobantes y período.
   "invoice.iibb_activity": ["count", "periodId", "code"],
+  "period.cm_saved": ["periodId"],
   "invoice.cm_rule": ["periodId", "target", "jurisdiction", "article"],
   "client.cm_point": ["pointOfSale", "jurisdiction", "since", "until", "article"],
   // Ajustes del costo de prestadores (base por diferencia): cantidad; nunca importes ni notas.

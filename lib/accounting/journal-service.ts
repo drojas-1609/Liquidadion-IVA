@@ -76,6 +76,8 @@ export async function saveJournalEntry(tx: Tx, scope: JournalScope, draft: Draft
     if (existing && existing.organizationId === scope.organizationId) {
         const prev = await tx.journalEntry.findUnique({ where: { id: existing.id }, select: { date: true } });
         if (prev) await assertDateOpen(tx, scope, prev.date);
+        if(await tx.paymentReceipt.count({where:{organizationId:scope.organizationId,clientId:scope.clientId,obligationId:existing.id}}))
+            throw new JournalAccountError("El asiento ya tiene pagos vinculados. Revisá los comprobantes antes de reemplazarlo.","periodId");
         await tx.journalLine.deleteMany({ where: { entryId: existing.id } });
         await tx.journalEntry.update({ where: { id: existing.id }, data: header });
         await tx.journalLine.createMany({ data: lines.map((l) => ({ ...l, entryId: existing.id })) });
@@ -183,6 +185,10 @@ export async function updateJournalEntry(tx: Tx, scope: JournalScope, entryId: s
     if (!entry) throw new NotFoundError();
     if (EECC_ENTRY_KINDS.includes(entry.kind as JournalKind) || entry.ledger !== "HISTORIC") {
         throw new ConflictError(`el asiento N.º ${entry.number} (${JOURNAL_KIND_LABEL[entry.kind as JournalKind] ?? entry.kind}) sale de su papel de trabajo: corregilo ahí y volvé a registrarlo`);
+    }
+    // Mismo criterio que el reemplazo automático: un asiento con comprobantes de pago vinculados no se modifica.
+    if (await tx.paymentReceipt.count({ where: { organizationId: scope.organizationId, clientId: scope.clientId, OR: [{ entryId: entry.id }, { obligationId: entry.id }] } })) {
+        throw new ConflictError(`el asiento N.º ${entry.number} tiene un comprobante de pago vinculado: revisá los comprobantes antes de modificarlo`);
     }
     const p = parseManualEntry(raw);
     await checkCounterparties(tx, scope, p.lines);

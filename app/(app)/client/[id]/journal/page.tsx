@@ -1,3 +1,5 @@
+import {obligations} from "@/lib/accounting/receipts";
+import {ReceiptPanel} from "../receipt-panel";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -41,7 +43,8 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
             prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { id: true, code: true, name: true }, orderBy: { code: "asc" } }),
             prisma.clientCounterparty.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true, docNumber: true }, orderBy: { name: "asc" }, take: 5000 }),
         ]);
-        return { client, fiscalYears, allAccounts, counterparties, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const debts = await obligations(prisma, { organizationId, clientId: id }, ["VAT_POSITION", "IIBB_POSITION"]);
+        return { debts, client, fiscalYears, allAccounts, counterparties, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, fiscalYears, allAccounts, counterparties, canEdit } = guard.data;
@@ -69,6 +72,7 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                     <ManualEntryEditor clientId={id} accounts={accountOptions} fichas={fichaOptions} />
                 </section>
             )}
+            <ReceiptPanel clientId={id} debts={guard.data.debts} periods={periods} accounts={payAccounts} canEdit={canEdit} />
             <section className="card" aria-labelledby="export-title">
                 <h2 id="export-title" style={{ fontSize: "1.1rem", marginTop: 0 }}>Exportar libro diario</h2>
                 <p className="text-sm muted">Para volcar en los libros societarios: orden cronológico, libro histórico, con transporte por hoja en el PDF. La versión resumida agrupa Proveedores y Deudores por ventas en su cuenta principal (sin detalle por ficha) y usa menos hojas.</p>
