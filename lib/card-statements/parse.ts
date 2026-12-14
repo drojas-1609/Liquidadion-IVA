@@ -15,8 +15,8 @@ type Dec = Prisma.Decimal;
 const D = (v: string | number) => new Prisma.Decimal(v);
 const ZERO = D(0);
 
-export type CardFormat = "CARD_SANTANDER" | "CARD_GALICIA" | "CARD_BNA_MC" | "CARD_BNA_VISA";
-export const CARD_FORMATS: readonly CardFormat[] = ["CARD_SANTANDER", "CARD_GALICIA", "CARD_BNA_MC", "CARD_BNA_VISA"];
+export type CardFormat = "CARD_BH_VISA" | "CARD_SANTANDER" | "CARD_GALICIA" | "CARD_BNA_MC" | "CARD_BNA_VISA";
+export const CARD_FORMATS: readonly CardFormat[] = ["CARD_BH_VISA", "CARD_SANTANDER", "CARD_GALICIA", "CARD_BNA_MC", "CARD_BNA_VISA"];
 /** PURCHASE consumo en un pago · INSTALLMENT cuota k/N · TAX impuestos, intereses y cargos · CREDIT devolución o bonificación. */
 export type CardItemKind = "PURCHASE" | "INSTALLMENT" | "TAX" | "CREDIT";
 
@@ -119,6 +119,24 @@ interface Spec {
 const onlyDigits = (v: string | undefined | null) => (v ? v.replace(/\D/g, "") || null : null);
 
 const SPECS: Spec[] = [
+    {
+        format: "CARD_BH_VISA", institution: "Banco Hipotecario",
+        detect: h => /VISA SIGNATURE/.test(h) && /SIGNATURE\s+BH/.test(h),
+        brand: () => "Visa",
+        accountRef: h => onlyDigits(/N DE CUENTA:\s*(\d+)/.exec(h)?.[1]),
+        dates: (rows, h) => {
+            const i = rows.findIndex(r => /VENCIMIENTO.*SALDO/.test(r.text));
+            return {
+                close: parseCardDate(/CIERRE ACTUAL:\s*(\d\d \w{3} \d\d)/.exec(h)?.[1] ?? ""),
+                due: i < 0 ? null : parseCardDate(rows[i + 1]?.cells[0]?.text ?? ""),
+            };
+        },
+        minAmountX: 380, usdMinX: 470, dateMaxX: 95,
+        desc: { lo: 155, hi: 380 }, cuota: { lo: 300, hi: 350 }, coupon: { lo: 100, hi: 150 },
+        inheritDate: false, continuation: false, itemsStart: /DETALLE DE TRANSACCION/,
+        previous: /^SALDO ANTERIOR/, payment: /^SU PAGO/, total: /^SALDO ACTUAL/,
+        ignore: /Total Consumos|PAGO MINIMO/i,
+    },
     {
         format: "CARD_SANTANDER", institution: "Banco Santander",
         detect: (h) => /30-50000845-4/.test(h) && /Resumen (Visa|American Express|Mastercard)/i.test(h),

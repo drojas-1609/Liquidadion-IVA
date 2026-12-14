@@ -153,3 +153,20 @@ describe("Banco Nación Visa", () => {
         ]);
     });
 });
+
+it("Visa Signature Hipotecario controla pesos y dólares por separado", () => {
+    const p = parseCardStatement([
+        row(1, [[378,"VISA SIGNATURE"]]), row(1, [[482,"SIGNATURE"],[514,"BH"]]),
+        row(1, [[378,"N DE CUENTA:"],[450,"111111"]]), row(1, [[322,"CIERRE ACTUAL: 05 Nov 26"]]),
+        row(1, [[323,"VENCIMIENTO"],[382,"SALDO $"]]), row(1, [[345,"13 Nov 26"]]),
+        row(1, [[181,"DETALLE DE TRANSACCION"]]), row(1, [[168,"SALDO ANTERIOR"],[417,"10,00"]]),
+        row(1, [[71,"01.11.26"],[168,"SU PAGO"],[417,"10,00-"]]),
+        row(1, [[71,"02.11.26"],[168,"COMERCIO"],[417,"100,00"]]),
+        row(1, [[71,"03.11.26"],[168,"SERVICIO"],[510,"15,00"]]),
+        row(1, [[305,"SALDO ACTUAL"],[417,"100,00"],[510,"15,00"]]),
+    ]);
+    expect(p.errors).toEqual([]);
+    expect(p.items).toHaveLength(2);
+    expect(p.dueDate).toBe("2026-11-13");
+    expect(p.total.usd.toString()).toBe("15");
+});

@@ -15,7 +15,7 @@ import type { PdfRow } from "./pdf-rows";
 const D = (v: string | number) => new Prisma.Decimal(v);
 const ZERO = D(0);
 
-export type StatementFormat = "BNA" | "GALICIA" | "SANTANDER" | "MERCADOPAGO";
+export type StatementFormat = "SANTA_CRUZ" | "HIPOTECARIO" | "BNA" | "GALICIA" | "SANTANDER" | "MERCADOPAGO";
 export type FinancialKind = "BANK" | "WALLET";
 
 export interface ParsedMovement {
