@@ -40,6 +40,13 @@ function decode(v: unknown): Uint8Array {
 //    informada reemplaza a la tomada del comprobante; lib/invoice-perceptions,
 //    en tramos: `pending` si quedó trabajo) + AuditLog taxrecord.iibb_import
 //    (formato, conteos y huella; sin importes, CUIT ni CBU).
+function checkSifereFile(preview:IibbImportPreview,name:unknown,period:{client:{cuit:string};month:number;year:number}){
+    if(preview.format!=="SIFERE_SIRCREB")return;
+    const parts=typeof name==="string"?/^(\d{11})_(\d{4})_(\d{1,2})_\d+-sircreb_recaudaciones(?: \(\d+\))?\.txt$/i.exec(name):null;
+    if(!parts||parts[1]!==period.client.cuit.replace(/[- ]/g,"")||Number(parts[2])!==period.year||Number(parts[3])!==period.month)
+        throw new ValidationError("Usá el TXT original de SIFERE con CUIT y período coincidentes en el nombre.","file");
+}
+
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
@@ -55,18 +62,20 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (access.organizationId !== organizationId) throw new NotFoundError();
 
     if (!confirm) {
-        const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { month: true, year: true } });
+        const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { client:{select:{cuit:true}}, month: true, year: true } });
         if (!period) throw new NotFoundError();
         const preview = buildIibbImportPreview(file, period, await registeredIibbDeductions(prisma, { organizationId, clientId: access.period.clientId }), id);
+        checkSifereFile(preview,body.fileName,period);
         return NextResponse.json(serialize(preview), { status: 200 });
     }
 
     const result = await prisma.$transaction(async (tx) => {
         await lockPeriodForWrite(tx, id, organizationId);
-        const period = await tx.period.findFirst({ where: { id, organizationId }, select: { month: true, year: true, clientId: true } });
+        const period = await tx.period.findFirst({ where: { id, organizationId }, select: { client:{select:{cuit:true}}, month: true, year: true, clientId: true } });
         if (!period) throw new NotFoundError();
         await lockClientTaxIdentity(tx, organizationId, period.clientId);
         const preview = buildIibbImportPreview(file, period, await registeredIibbDeductions(tx, { organizationId, clientId: period.clientId }), id);
+        checkSifereFile(preview,body.fileName,period);
         if (preview.token !== body.token) throw new ConflictError("La vista previa ya no coincide con el período o con el archivo: generala de nuevo.");
         if (preview.fileErrors.length > 0 || !preview.format) throw new ValidationError(preview.fileErrors[0] ?? "formato no reconocido", "file");
         const format = preview.format;
@@ -115,7 +124,7 @@ function serialize(p: IibbImportPreview) {
         excludedTotal: p.excludedTotal,
         token: p.token,
         rows: p.rows.map((r) => ({
-            line: r.line, status: r.status, messages: r.messages, type: r.type, date: r.date,
+            jurisdictionCode:r.jurisdictionCode, line: r.line, status: r.status, messages: r.messages, type: r.type, date: r.date,
             agentCuit: r.agentCuit, agentName: r.agentName,
             voucher: [r.voucherKind, r.voucherLetter, r.pointOfSale, r.voucherNumber].filter(Boolean).join(" ") || null,
             certificateNumber: r.certificateNumber,

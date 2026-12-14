@@ -88,7 +88,7 @@ export function buildIibbImportPreview(
         .digest("hex");
     const meta = parsed.format ? IIBB_IMPORT_FORMATS[parsed.format] : null;
     return {
-        format: parsed.format, formatLabel: meta?.label ?? null, jurisdictionCode: meta?.jurisdictionCode ?? null,
+        format: parsed.format, formatLabel: meta?.label ?? null, jurisdictionCode: parsed.format==="SIFERE_SIRCREB" ? [...new Set(parsed.rows.map(r=>r.jurisdictionCode))].join(", ") : meta?.jurisdictionCode ?? null,
         rows: parsed.rows, fileErrors: parsed.fileErrors, counts,
         importableTotal: sum((r) => r.status === "OK").toFixed(2),
         excludedTotal: sum((r) => r.status !== "OK").toFixed(2),
