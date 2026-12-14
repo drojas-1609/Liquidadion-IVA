@@ -1,3 +1,4 @@
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { parseClientCredential, saveClientCredential } from "@/lib/arca-sync/client-credential";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -140,7 +141,7 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if (iibb !== undefined) {
                 const stored = current.iibbPrincipalActivityCode ?? null;
                 const requested = iibb.principalCode !== undefined ? iibb.principalCode : stored;
-                const next = requested && iibb.activities.some((a) => a.code === requested) ? requested : null;
+                const next = requested && fiscalActivities(iibb.activities, iibb.registration, iibb.jurisdictions.map(j=>j.code)).some((a) => a.code === requested) ? requested : null;
                 if (next !== stored) {
                     changed.push("iibbPrincipalActivityCode");
                     data.iibbPrincipalActivityCode = next;

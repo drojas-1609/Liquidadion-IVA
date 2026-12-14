@@ -1,3 +1,6 @@
+import { CmSettlement } from "./cm-settlement";
+import type { Group } from "@/lib/iibb/cm-settlement";
+import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import { CmDraft } from "./cm-draft";
 import { pointsAt } from "@/lib/iibb/cm-point";
 import { Prisma } from "@prisma/client";
@@ -47,11 +50,12 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: {
                 name: true, iibbRegistration: true, iibbPrincipalActivityCode: true,
                 jurisdictions: { select: { jurisdictionCode: true, isHeadquarters: true } },
-                activities: { select: { code: true, description: true }, orderBy: { code: "asc" } },
+                activities: { select: { ...fiscalFields, description: true }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true } },
             },
         });
         if (!client) throw new NotFoundError();
+        client.activities = profileActivities(client);
         const pm = await prisma.period.findFirst({ where: { id: periodId, organizationId }, select: { month: true, year: true, closedAt: true } });
         if (!pm) throw new NotFoundError();
         const where = { organizationId, periodId, category: "SALES", ...(pv != null ? { pointOfSale: pv } : {}) };
@@ -85,7 +89,12 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: { id: true, iibbActivityCode: true, pointOfSale: true, counterpartyDocType: true, counterpartyDocNumber: true,
                 entityCuit: true, voucherCode: true, grossIncomeTaxBaseAmount: true, netAmount: true },
         }) : [];
-        return { points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
+        const deductions = cm ? await prisma.taxRecord.findMany({
+            where: { organizationId, periodId, OR: [{ type: { contains: "IIBB" } }, { type: { in: ["SIRCREB","SIRTAC"] } }] },
+            select: { jurisdictionCode:true, type:true, amount:true },
+        }) : [];
+        const credits = deductions.map(t=>({ code:t.jurisdictionCode ?? "", kind:t.type, amount:t.amount.times(100).toFixed(0) }));
+        return { credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit, label } = guard.data;
@@ -115,6 +124,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
     const jur = localIibbJurisdiction(client);
     const cfg: IibbActivityConfig = {
         jurisdictionCode: jur ?? "",
+        strictFiscalCodes: true,
         principalCode: client.iibbPrincipalActivityCode,
         posMap: Object.fromEntries(client.posActivities.map((p) => [p.pointOfSale, p.activityCode])),
         activities: client.activities.map((a) => ({ code: a.code, description: a.description, rate: null, exempt: false })),
@@ -144,10 +154,18 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
     }
     const totals = new Map<string, { count: number; amount: Prisma.Decimal }>();
     const eligible = new Map<string, Prisma.Decimal>();
+    const consolidated = new Map<string,Group>();
+    let pending = 0;
     let excluded = 0;
     for (const sale of guard.data.sales) {
         const { resolved, signed } = classify(sale);
         const activity = resolveActivity({ pointOfSale: sale.pointOfSale, manualCode: sale.iibbActivityCode }, cfg).code;
+        if (activity && resolved.article) {
+            const place = resolved.article === 10 ? resolved.jurisdiction ?? "" : "";
+            const groupKey = JSON.stringify([activity,resolved.article,place]);
+            const cents = BigInt(signed.times(100).toFixed(0)) + BigInt(consolidated.get(groupKey)?.amount ?? "0");
+            consolidated.set(groupKey,{activity, article:resolved.article, place, amount:cents.toString()});
+        } else pending++;
         if (activity && resolved.article === 2) eligible.set(activity, (eligible.get(activity) ?? new Prisma.Decimal(0)).plus(signed));
         else excluded++;
         const key = resolved.jurisdiction ? jurisdictionLabel(resolved.jurisdiction) : "Sin jurisdicción";
@@ -199,10 +217,13 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                     <tfoot><tr><th>Total</th><td>{sales.length}</td><td>{formatMoney([...totals.values()].reduce((n, g) => n.plus(g.amount), new Prisma.Decimal(0)).toFixed(2))}</td></tr></tfoot>
                 </table>
             </section>}
+            {cm && <CmSettlement key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions])}
+                codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
             {cm && <CmDraft key={JSON.stringify([...eligible]) + excluded + periodId} codes={client.jurisdictions.map(j => j.jurisdictionCode).sort()}
                 bases={[...eligible].map(([a,b]) => [a,b.toFixed(2)])} excluded={excluded} />}
-            {!cm && !jur && <p role="alert">El cliente no es local de una sola jurisdicción: esta asignación todavía no cambia la liquidación (Convenio Multilateral llega con la fase de coeficientes).</p>}
-            {client.activities.length === 0 && <p role="alert">El cliente no tiene actividades cargadas en su ficha.</p>}
+            {!cm && !jur && <p role="alert">El cliente no es local de una sola jurisdicción: esta asignación todavía no cambia la liquidación.</p>}
+            {client.activities.length > 0 && <p>Clasificación IIBB · {client.activities[0].nomenclator} · {client.activities.map(a=>a.code).join(" · ")}</p>}
+            {client.activities.length === 0 && <p role="alert">Faltan actividades NAES o del nomenclador provincial aplicable en la ficha.</p>}
             <section className="card" aria-labelledby="pos-title">
                 <h2 id="pos-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Resumen por punto de venta</h2>
                 {summary.size === 0 ? <p>El período no tiene ventas.</p> : (
@@ -252,7 +273,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                             {pendingCount > 0 && <p role="alert">Hay {pendingCount} compra(s) de prestadores con reparto manual sin repartir: no restan hasta que las repartas.</p>}
                             <CostSplits
                                 periodId={periodId}
-                                activities={client.activities.map((a) => ({ code: a.code, label: `${a.code} · ${a.description}` }))}
+                                activities={client.activities.map((a) => ({ code: a.code, label: `${a.nomenclator} ${a.code} · ${a.description}` }))}
                                 invoices={splitViews}
                                 canEdit={canEdit && client.activities.length > 0}
                             />
@@ -261,7 +282,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                     <h3 style={{ fontSize: "1rem", fontWeight: 600 }}>Ajustes manuales del período</h3>
                     <CostAdjustments
                         periodId={periodId}
-                        activities={client.activities.map((a) => ({ code: a.code, label: `${a.code} · ${a.description}` }))}
+                        activities={client.activities.map((a) => ({ code: a.code, label: `${a.nomenclator} ${a.code} · ${a.description}` }))}
                         initial={adjustments.map((a) => ({ activityCode: a.activityCode, amount: a.amount.toFixed(2).replace(".", ","), note: a.note }))}
                         canEdit={canEdit && client.activities.length > 0}
                     />
@@ -281,7 +302,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                             <div className="muted">{row.resolved.source}</div>{editor("inv:" + row.id)}</td>
                         <td>{regime(row.resolved.article)}</td><td>{row.resolved.article ?? "—"}</td>
                     </tr>)}</tbody>
-                </table> : <ActivityAssignmentTable periodId={periodId} rows={rows} activities={client.activities.map((a) => ({ code: a.code, label: `${a.code} · ${a.description}` }))} canEdit={canEdit && client.activities.length > 0} />}
+                </table> : <ActivityAssignmentTable periodId={periodId} rows={rows} activities={client.activities.map((a) => ({ code: a.code, label: `${a.nomenclator} ${a.code} · ${a.description}` }))} canEdit={canEdit && client.activities.length > 0} />}
                 {pages > 1 && (
                     <nav aria-label="Páginas" style={{ display: "flex", gap: "0.75rem", marginTop: "var(--spacing-sm)" }}>
                         {pageNum > 1 && <Link href={href(pageNum - 1)}>← Anterior</Link>}

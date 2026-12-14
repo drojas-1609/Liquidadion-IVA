@@ -1,3 +1,4 @@
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { parseRate } from "./validation/decimal";
@@ -202,7 +203,7 @@ async function syncCurrentRateYear(
 ): Promise<void> {
     const { clientId, organizationId, profile } = args;
     const fiscalYear = args.fiscalYear ?? currentFiscalYear();
-    const desired: RateYearValue[] = profile.activities.flatMap((a) =>
+    const desired: RateYearValue[] = fiscalActivities(profile.activities, profile.registration, profile.jurisdictions.map(j=>j.code)).flatMap((a) =>
         a.rates.map((r) => {
             let rate: Prisma.Decimal | null = null;
             if (r.rate !== null) {

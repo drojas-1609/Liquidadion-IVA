@@ -1,3 +1,4 @@
+import { fiscalRows, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { todayInArgentina } from "../activity-catalog/date";
@@ -23,7 +24,7 @@ export async function loadAnnualReview(db: Db, args: { organizationId: string; c
     if (!client) return null;
     const activities = await db.clientActivity.findMany({
         where: { clientId, organizationId },
-        select: { code: true, description: true, nomenclator: true, origin: true, catalogId: true, rates: { select: { id: true, jurisdictionCode: true, rate: true, treatment: true, rateOrigin: true, ruleRef: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } },
+        select: { code: true, description: true, nomenclator: true, nomenclatorJurisdiction: true, client: { select: fiscalProfile }, origin: true, catalogId: true, rates: { select: { id: true, jurisdictionCode: true, rate: true, treatment: true, rateOrigin: true, ruleRef: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } },
         orderBy: [{ code: "asc" }],
     });
     const yearRows = await db.clientIibbRateYear.findMany({
@@ -38,7 +39,7 @@ export async function loadAnnualReview(db: Db, args: { organizationId: string; c
             .filter((r) => r.fiscalYear === year)
             .map((p): [string, ReviewPrior & { confirmedAt: string }] => [`${p.jurisdictionCode}|${p.activityCode}`, { rate: str(p.rate), treatment: p.treatment, minimum: str(p.minimumAmount), additional: addOf(p), confirmedAt: p.confirmedAt.toISOString().slice(0, 10) }]),
     );
-    const rates = activities.flatMap((a) =>
+    const rates = fiscalRows(activities).flatMap((a) =>
         a.rates.map((r) => ({
             rateId: r.id,
             jurisdictionCode: r.jurisdictionCode,
