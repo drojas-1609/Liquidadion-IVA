@@ -77,6 +77,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
     // cuando falta el coeficiente de prorrateo global.
     const statusActions = (
         <PeriodStatusActions
+            taxesHref={`/client/${id}/period/${periodId}/taxes`}
             periodId={period.id}
             periodLabel={formatPeriodLabel(period)}
             closed={closed}

@@ -1,46 +1,61 @@
 "use client";
 import {studio} from "@/lib/iibb/cm-annual";
 import Link from "next/link";
-import { useState } from "react";
-import { display } from "@/lib/iibb/cm-draft";
+import { useState, useRef, useEffect } from "react";
+import { CmReport } from "./cm-report";
+import { display, units } from "@/lib/iibb/cm-draft";
 import { settlement, kinds, type Group, type Credit } from "@/lib/iibb/cm-settlement";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 
-export function CmSettlement({ year,rates,clientId,expanded,codes, groups, credits, pending }: {
-    year:number; rates:Record<string,string>; clientId:string; expanded:boolean; codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
+export function CmSettlement({ client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending }: {
+    client:string; period:string; origins:Record<string,string>; descriptions:Record<string,string>; year:number; rates:Record<string,string>; clientId:string;  codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
     const [message,setMessage] = useState("");
     const [rows,setRows] = useState<ReturnType<typeof settlement>>([]);
+    const [adjustments,setAdjustments]=useState<Record<string,bigint>>({});
+    const result=useRef<HTMLDivElement>(null);
+    useEffect(()=>{
+        if(rows.length||message){result.current?.focus();result.current?.scrollIntoView({block:"start"});}
+    },[rows,message]);
     const activities = [...new Set(groups.map(g=>g.activity))];
     const unresolved = credits.filter(t=>!codes.includes(t.code)||!kinds.includes(t.kind)).length;
     const has10 = groups.some(g=>g.article===10);
     const has2 = groups.some(g=>g.article===2);
     const [multi,setMulti] = useState(false);
+    const [office,setOffice]=useState("");
     const missing = activities.flatMap(a=>codes.filter(c=>rates[a+"-"+c]==null).map(c=>a+" · "+jurisdictionLabel(c)));
     const blocked = missing.length || pending || unresolved || !groups.length || !codes.length;
     const field = (name:string,label:string,value="") => <input name={name} aria-label={label} size={9} inputMode="decimal" defaultValue={value}/>;
-    const select = (name:string,label:string,initial="") => <select name={name} onChange={e=>{if(name==="office")setMulti(e.target.value==="multi")}} aria-label={label} required defaultValue={initial}>
+    const select = (name:string,label:string,initial="") => <select name={name} onChange={e=>{if(name==="office"){setOffice(e.target.value);setMulti(e.target.value==="multi")}}} aria-label={label} required defaultValue={initial}>
         <option value="">Confirmar jurisdicción</option>
         {name==="office" && <option value="multi">Oficinas en varias jurisdicciones</option>}
         {codes.map(c=><option key={c} value={c}>{jurisdictionLabel(c)}</option>)}
     </select>;
-    return <details open={expanded || missing.length>0} className="card">
-        <summary>CM03 · liquidación por jurisdicción y artículo 10</summary>
-        <p>Papel de trabajo sin guardar ni presentar. Revisá exenciones, mínimos, adicionales y ajustes. Ingresá importes sin separador de miles.</p>
+    return <>
+        <div ref={result} tabIndex={-1} aria-live="polite" style={{scrollMarginTop:80}}>
+            {message&&<p role="alert">{message}</p>}
+            {!!rows.length&&<p role="status">CM03 calculado · Los saldos se muestran por jurisdicción.</p>}
+        {!rows.length && <p role="status"><strong>Liquidación pendiente de cálculo.</strong> {has10&&!office?"Elegí la ubicación del estudio. Si tenés varias oficinas, completá los gastos por jurisdicción. ":""}Revisá los datos y pulsá Recalcular IIBB.</p>}
+        </div>
+        <CmReport {...{codes,activities,descriptions,rates,origins,credits,rows,adjustments,period,client}}/>
+        <section id="datos-cm03" className="card stack" style={{scrollMarginTop:80}}>
+        <h2>Datos de la DDJJ de IIBB · CM03</h2>
+        <p>Papel de trabajo sin guardar ni presentar. Al salir se pierden los ajustes ingresados. Revisá exenciones, mínimos, adicionales y ajustes. Ingresá importes sin separador de miles.</p>
         {missing.length>0 && <p role="alert">Configurá las alícuotas pendientes o la exención antes de liquidar. {missing.join(" / ")} · <Link href={`/client/${clientId}/edit`}>Datos del cliente</Link></p>}
         {pending>0 && <p role="alert">{pending} comprobante(s) sin actividad fiscal o artículo. Completá la clasificación antes de calcular.</p>}
         {unresolved>0 && <p role="alert">{unresolved} deducción(es) sin jurisdicción válida o tipo reconocido. Revisá Retenciones y percepciones.</p>}
         {!codes.length && <p>Configurá las jurisdicciones en la ficha.</p>}
-        <form className="stack" style={{overflowX:"auto"}} onChange={()=>{setRows([]);setMessage("");}} onSubmit={e=>{
+        <form className="stack" style={{overflowX:"auto"}} onChange={()=>{setRows([]);setAdjustments({});setMessage("");}} onSubmit={e=>{
             e.preventDefault();
             if (blocked) return;
             const data = new FormData(e.currentTarget);
             try {
                 if(data.get("office")==="multi")studio(data,codes).forEach((v,i)=>data.set("cost"+codes[i],String(v/BigInt(100))+"."+String(v%BigInt(100)).padStart(2,"0")));
+                const next=Object.fromEntries(codes.flatMap(c=>["prior","payment","debit"].map(k=>[k+c,units(String(data.get(k+c)??"").trim(),2)])));
                 setRows(settlement(codes,groups,credits,key=>{
                 if(key.startsWith("rate")) { const r=rates[key.slice(4)];return r==="EXEMPT"?"0":r; }
                 return String(data.get(key)??"");
-            })); }
+            })); setAdjustments(next); }
             catch(err) { setRows([]);setMessage(err instanceof Error ? err.message : "Revisá los importes."); }
         }}>
             {has10 && <>
@@ -72,10 +87,7 @@ export function CmSettlement({ year,rates,clientId,expanded,codes, groups, credi
             <tbody>{codes.map(c=><tr key={c}><td>{c}</td>{kinds.map(k=><td key={k}>{display(credits.filter(t=>t.code===c&&t.kind===k).reduce((s,t)=>s+BigInt(t.amount),BigInt(0)))}</td>)}
                 <td>{field("prior"+c,"Saldo anterior "+c,"0")}</td><td>{field("payment"+c,"Pagos "+c,"0")}</td><td>{field("debit"+c,"Débitos "+c,"0")}</td></tr>)}</tbody></table>
             <button disabled={Boolean(blocked)} className="btn btn-primary">Recalcular IIBB</button>
-            {message&&<p role="alert">{message}</p>}
-            {rows.length>0&&<table className="table"><thead><tr><th>CM</th><th>Actividad · base · impuesto</th><th>Impuesto</th><th>Deducciones registradas</th><th>A pagar</th><th>A favor</th></tr></thead>
-            <tbody>{rows.map(r=><tr key={r.code}><td>{r.code}</td><td>{r.detail.map(a=><div key={a.activity}>{a.activity} · {display(a.base)} · {display(a.amount)}</div>)}</td>
-                <td>{display(r.tax)}</td><td>{display(r.deductions)}</td><td>{display(r.payable)}</td><td>{display(r.favor)}</td></tr>)}</tbody></table>}
         </form>
-    </details>;
+    </section>
+    </>;
 }

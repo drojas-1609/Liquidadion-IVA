@@ -14,7 +14,7 @@ import { finishInvoicePerceptions } from "@/lib/invoice-perceptions-client";
 
 type Status = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
 interface Row {
-    line: number; status: Status; messages: string[]; type: string; date: string | null;
+    jurisdictionCode:string; line: number; status: Status; messages: string[]; type: string; date: string | null;
     agentCuit: string | null; agentName: string | null; voucher: string | null; certificateNumber: string | null;
     cbuLast4: string | null; baseAmount: string | null; amount: string | null;
 }
@@ -51,7 +51,7 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
             const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/iibb-import`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ file: await toBase64(file), confirm, ...(confirm ? { token: preview?.token } : {}) }),
+                body: JSON.stringify({ fileName:file.name, file: await toBase64(file), confirm, ...(confirm ? { token: preview?.token } : {}) }),
             });
             const json = (await res.json().catch(() => null)) as (Preview & { imported?: number; reconciled?: { changes: number; pending: boolean }; error?: { message?: string } }) | null;
             if (!res.ok) {
@@ -80,11 +80,11 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
     const table = (rows: Row[], label: string) => (
         <div className="table-wrap" style={{ marginBottom: "var(--spacing-md)" }}>
             <table className="table" aria-label={label}>
-                <thead><tr><th>Línea</th><th>Estado</th><th>Tipo</th><th>Fecha</th><th>Agente</th><th>Comprobante / constancia</th><th className="num">Base</th><th className="num">Importe</th><th>Detalle</th></tr></thead>
+                <thead><tr><th>Línea</th><th>Jur.</th><th>Estado</th><th>Tipo</th><th>Fecha</th><th>Agente</th><th>Comprobante / constancia</th><th className="num">Base</th><th className="num">Importe</th><th>Detalle</th></tr></thead>
                 <tbody>
                     {rows.map((r) => (
                         <tr key={r.line}>
-                            <td>{r.line}</td><td>{STATUS_LABEL[r.status]}</td><td>{TYPE_LABEL[r.type] ?? r.type}</td><td>{r.date ?? "—"}</td>
+                            <td>{r.line}</td><td>{r.jurisdictionCode}</td><td>{STATUS_LABEL[r.status]}</td><td>{TYPE_LABEL[r.type] ?? r.type}</td><td>{r.date ?? "—"}</td>
                             <td>{r.agentName ?? r.agentCuit ?? "—"}</td>
                             <td>{r.voucher ?? r.certificateNumber ?? (r.cbuLast4 ? `CBU …${r.cbuLast4}` : "—")}</td>
                             <td className="num">{r.baseAmount ?? "—"}</td>
@@ -101,7 +101,7 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
         <section className="card" aria-labelledby="iibb-import" style={{ marginBottom: "var(--spacing-lg)" }}>
             <h2 id="iibb-import" style={{ fontSize: "1.125rem", fontWeight: 600, marginBottom: "var(--spacing-sm)" }}>Importar deducciones de IIBB informadas por el fisco</h2>
             <p style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
-                Archivos tal como se descargan: e-SICOL o Rentas Ciudad (AGIP, CABA) y la descarga de Santa Cruz (retenciones y bancarias).
+                Archivos tal como se descargan: e-SICOL o Rentas Ciudad (AGIP, CABA), Santa Cruz y el TXT de recaudaciones SIRCREB de SIFERE (CAP y CCP). Verificá el CUIT del archivo y el período antes de confirmar.
                 El formato y la jurisdicción se reconocen solos. Si subís el mismo dato en los dos formatos de AGIP, no se duplica.
                 Lo que el fisco no informa se controla contra los comprobantes físicos y se carga a mano.
             </p>

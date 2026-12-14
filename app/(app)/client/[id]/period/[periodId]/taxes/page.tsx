@@ -1,3 +1,4 @@
+import { Sifere } from "./sifere";
 import { reviewIibb } from "@/lib/iibb-review";
 import Link from "next/link";
 import { TaxRecordsImport } from "./_components/tax-records-import";
@@ -82,6 +83,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             {canCreate && <TaxRecordsImport periodId={periodId} />}
             {canCreate && <IibbDeductionsImport periodId={periodId} />}
 
+            <Sifere key={periodId+taxes.map(t=>t.updatedAt.toISOString()).join(",")} records={taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB"].includes(t.type)).map(t=>({code:t.jurisdictionCode,type:t.type,amount:t.amount.times(100).toFixed(0),reported:!!t.importSource}))}/>
             {review.length>0 && <section className="card">
                 <h2>Conciliación de IIBB · facturas, tickets y certificados</h2>
                 <p>{pending.length} registros para revisar de {review.length}. Verificá primero que hayas importado el detalle del organismo y sincronizado las compras.</p>
