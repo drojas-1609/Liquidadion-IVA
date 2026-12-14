@@ -394,7 +394,8 @@ enum PeriodStatus {
 }
 
 model Period {
-  id             String @id @default(cuid())
+  cmRules        CmSalesRule[]
+  id             String        @id @default(cuid())
   month          Int
   year           Int
   clientId       String
@@ -2376,4 +2377,16 @@ model EeccComparative {
   @@unique([fiscalYearId, organizationId])
   @@index([clientId, organizationId])
   @@index([organizationId])
+}
+
+/// Regla del período para un punto de venta o una venta individual.
+model CmSalesRule {
+  periodId       String
+  organizationId String
+  target         String
+  jurisdiction   String?
+  article        Int?
+  period         Period  @relation(fields: [periodId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@id([periodId, organizationId, target])
 }
