@@ -54,7 +54,7 @@ export default async function PayrollPage({ params }: { params: Promise<{ id: st
                 <div>
                     <p className="eyebrow"><Link href={`/client/${id}/dashboard`}>← Volver al cliente</Link></p>
                     <h1>Sueldos · {client.name}</h1>
-                    <p className="subtitle">F.931 (crédito fiscal Anexo I Ley 27.541 en la DDJJ de IVA del mismo período) y boletas sindicales, con sus asientos en el <Link href={`/client/${id}/journal`}>libro diario</Link>. Zona actual: <strong>{zone ? `${zone.code} · ${zone.name} (${zone.percent.replace(".", ",")} %)` : "sin definir"}</strong>.</p>
+                    <p className="subtitle">F.931 (crédito fiscal Anexo I Ley 27.541 sobre Remuneración 10) y boletas sindicales, con sus asientos en el <Link href={`/client/${id}/journal`}>libro diario</Link>. Zona actual: <strong>{zone ? `${zone.code} · ${zone.name} (${zone.percent.replace(".", ",")} %)` : "sin definir"}</strong>.</p>
                 </div>
             </header>
             {!hasChart && <p role="alert">El cliente no tiene plan de cuentas: el F.931 calcula el crédito de IVA pero no genera asiento, y las boletas sindicales no se pueden registrar. Creá el plan en <Link href={`/client/${id}/accounts`}>Plan de cuentas</Link>.</p>}
@@ -62,7 +62,7 @@ export default async function PayrollPage({ params }: { params: Promise<{ id: st
             <section className="card" aria-labelledby="hist-title">
                 <h2 id="hist-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Historial</h2>
                 <table className="table" style={{ width: "100%" }}>
-                    <thead><tr><th>Período</th><th style={{ textAlign: "right" }}>Base contribuciones</th><th style={{ textAlign: "right" }}>Contribuciones</th><th style={{ textAlign: "right" }}>Crédito IVA</th><th>Boletas sindicales</th></tr></thead>
+                    <thead><tr><th>Período</th><th style={{ textAlign: "right" }}>Base contribuciones</th><th style={{ textAlign: "right" }}>Cargas patronales</th><th style={{ textAlign: "right" }}>Crédito IVA</th><th>Boletas sindicales</th></tr></thead>
                     <tbody>
                         {client.periods.filter((p) => p.f931 || p.unionSlips.length).map((p) => (
                             <tr key={p.id}>
