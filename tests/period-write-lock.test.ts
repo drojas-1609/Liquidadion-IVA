@@ -310,6 +310,7 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/iibb-position/route.ts": ["PUT"],
   // F.931 (Sueldos): crédito Anexo I en el ajuste de crédito fiscal del período.
   "app/api/periods/[id]/payroll-f931/route.ts": ["PUT"],
+  "app/api/periods/[id]/cm-sales/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-activities/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-cost-adjustments/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-cost-splits/route.ts": ["PUT"],
@@ -365,9 +366,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 30 handlers en 28 archivos (28 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(28);
-    expect(Object.values(WRITERS).flat()).toHaveLength(30);
+  it("el inventario es exacto: 31 handlers en 29 archivos (29 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(29);
+    expect(Object.values(WRITERS).flat()).toHaveLength(31);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
