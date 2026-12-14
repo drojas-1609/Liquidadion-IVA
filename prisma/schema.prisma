@@ -204,6 +204,7 @@ model OrgSetting {
 }
 
 model Client {
+  paymentReceipts PaymentReceipt[]
   billingAccess BillingAccess[]
   cmPoints ClientCmPoint[]
   id              String   @id @default(cuid())
@@ -395,6 +396,7 @@ enum PeriodStatus {
 }
 
 model Period {
+  cmDraft CmWorkpaper?
   cmRules CmSalesRule[]
   id             String @id @default(cuid())
   month          Int
@@ -1189,6 +1191,8 @@ model ChartAccount {
 /// período y se puede registrar con el período cerrado. Numeración correlativa
 /// por cliente.
 model JournalEntry {
+  receipt PaymentReceipt? @relation("ReceiptEntry")
+  settlements PaymentReceipt[] @relation("ReceiptDebt")
   id             String   @id @default(cuid())
   organizationId String
   clientId       String
@@ -1310,6 +1314,7 @@ model DriveFolder {
 /// contenido hasta subirlo a Drive; al subirlo se borra el contenido. Un mismo
 /// archivo (sha256) en la misma categoría del cliente se respalda una sola vez.
 model DocumentBackup {
+  receipt PaymentReceipt?
   id             String    @id @default(cuid())
   organizationId String
   clientId       String
@@ -1790,6 +1795,7 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
+  receipt PaymentReceipt?
   id                 String    @id @default(cuid())
   organizationId     String
   clientId           String
@@ -2392,4 +2398,35 @@ model BillingDraft {
   createdAt DateTime @default(now())
   access BillingAccess @relation(fields: [userId, clientId, organizationId], references: [userId, clientId, organizationId], onDelete: Restrict, onUpdate: Restrict)
   @@index([userId, createdAt])
+}
+
+/// Un comprobante cancela total o parcialmente un devengamiento.
+model PaymentReceipt {
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  entryId        String @id
+  obligationId   String
+  backupId       String @unique
+  movementId     String? @unique
+  clientId       String
+  organizationId String
+  reference      String @db.VarChar(60)
+  amount         Decimal @db.Decimal(15, 2)
+  date           DateTime @db.Date
+  accountId      String
+  entry          JournalEntry @relation("ReceiptEntry", fields: [entryId], references: [id], onDelete: Restrict)
+  obligation     JournalEntry @relation("ReceiptDebt", fields: [obligationId], references: [id], onDelete: Restrict)
+  backup         DocumentBackup @relation(fields: [backupId], references: [id], onDelete: Restrict)
+  movement       BankMovement? @relation(fields: [movementId], references: [id], onDelete: Restrict)
+
+  @@unique([clientId, reference])
+  @@index([organizationId, clientId, obligationId])
+  @@index([obligationId])
+}
+
+model CmWorkpaper {
+  periodId String
+  organizationId String
+  data Json
+  period Period @relation(fields:[periodId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  @@id([periodId,organizationId])
 }

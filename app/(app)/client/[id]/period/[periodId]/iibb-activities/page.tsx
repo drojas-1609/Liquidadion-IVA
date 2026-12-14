@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { lockPeriodForWrite } from "@/lib/period-lock";
+import { recordAudit } from "@/lib/auth/audit";
+import { calculateCM, type Workpaper } from "@/lib/iibb/cm-workpaper";
 import { History } from "./history";
 import { CmSettlement } from "./cm-settlement";
 import type { Group } from "@/lib/iibb/cm-settlement";
@@ -57,7 +62,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         });
         if (!client) throw new NotFoundError();
         client.activities = profileActivities(client);
-        const pm = await prisma.period.findFirst({ where: { id: periodId, organizationId }, select: { month: true, year: true, closedAt: true } });
+        const pm = await prisma.period.findFirst({ where: { id: periodId, organizationId }, select: { month: true, year: true, closedAt: true, cmDraft:true } });
         if (!pm) throw new NotFoundError();
         const where = { organizationId, periodId, category: "SALES", ...(pv != null ? { pointOfSale: pv } : {}) };
         const [total, byPos, invoices] = await Promise.all([
@@ -106,7 +111,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: { jurisdictionCode:true, type:true, amount:true },
         }) : [];
         const credits = deductions.map(t=>({ code:t.jurisdictionCode ?? "", kind:t.type, amount:t.amount.times(100).toFixed(0) }));
-        return { rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
+        return { saved:pm.cmDraft?.data as Workpaper|null, rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit, label } = guard.data;
@@ -205,6 +210,38 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
 
     if(cm && sp?.liquidar==="1"){
         const periodUrl=`/client/${id}/period/${periodId}`;
+        const {saved,rates,credits}=guard.data;
+        const source={
+            codes:client.jurisdictions.map(j=>j.jurisdictionCode).sort(),
+            groups:[...consolidated.values()].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),
+            credits:[...credits].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),
+            rates:Object.fromEntries(Object.entries(rates).sort()),pending
+        };
+        const signature=createHash("sha256").update(JSON.stringify(source)).digest("hex");
+        const version=saved?.savedAt;
+        async function saveAction(fields:Record<string,string>,expected?:string){
+            "use server";
+            if(process.env.ARCA_LOCAL_HOMO==="1") throw Error("Solo lectura");
+            const {profileId}=await requireAuthenticatedProfile();
+            const {organizationId}=await requirePeriodAccess(profileId,periodId,ROLES_UPDATE,{expectClientId:id});
+            if(source.pending) throw Error("Hay ventas pendientes");
+            const {rows}=calculateCM(source,fields);
+            const balances=rows.map(({code,payable,favor})=>({code,payable:String(payable),favor:String(favor)}));
+            const savedAt=new Date().toISOString();
+            const ok=await prisma.$transaction(async tx=>{
+                await lockPeriodForWrite(tx,periodId,organizationId);
+                const where={id:periodId,organizationId,clientId:id};
+                const current=await tx.period.findFirst({where,select:{cmDraft:true}});
+                if(!current || (current.cmDraft?.data as Workpaper|null)?.savedAt!==expected)return false;
+                const data={signature,fields,balances,savedAt};
+                await tx.cmWorkpaper.upsert({where:{periodId_organizationId:{periodId,organizationId}},create:{periodId,organizationId,data},update:{data}});
+                await recordAudit(tx,{organizationId,actorProfileId:profileId,action:"period.cm_saved",targetType:"Period",targetId:periodId,metadata:{periodId}});
+                return true;
+            }, { maxWait: 5000, timeout: 10000 });
+            if(!ok)return null;
+            revalidatePath(periodUrl);
+            return savedAt;
+        }
         return <div className="container stack-lg">
             <header className="page-header"><div>
                 <Link href={periodUrl}>← Volver al período</Link>
@@ -215,11 +252,12 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={href(1,null,true)}>Ventas por actividad</Link>
                 <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
             </nav>
-            {cm && <CmSettlement year={Number(guard.data.label.split("/")[1])} key={JSON.stringify([periodId,[...consolidated],guard.data.credits,pending,client.jurisdictions,guard.data.rates])}
+            {cm && <CmSettlement year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
+                saveAction={saveAction} canEdit={canEdit} version={version} saved={saved} signature={signature}
                 client={client.name} period={label}
                 descriptions={Object.fromEntries(client.activities.map(a=>[a.code,a.description]))}
                 origins={Object.fromEntries(client.jurisdictions.map(({jurisdictionCode:c})=>[c,totals.get(jurisdictionLabel(c))?.amount.times(100).toFixed(0)??"0"]))}
-                rates={guard.data.rates} clientId={id} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={[...consolidated.values()]} credits={guard.data.credits} pending={pending} />}
+                rates={guard.data.rates} clientId={id} codes={client.jurisdictions.map(j=>j.jurisdictionCode).sort()} groups={source.groups} credits={guard.data.credits} pending={pending} />}
             <History key={periodId} cuit={client.cuit} period={label}/>
             <Link href={periodUrl+"/liquidation"}>Ver la liquidación de IVA del período →</Link>
         </div>;

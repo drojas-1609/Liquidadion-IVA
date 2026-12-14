@@ -1,3 +1,5 @@
+import {obligations} from "@/lib/accounting/receipts";
+import {ReceiptPanel} from "../receipt-panel";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -36,7 +38,8 @@ export default async function PayrollPage({ params }: { params: Promise<{ id: st
         });
         if (!client) throw new NotFoundError();
         const hasChart = (await prisma.chartAccount.count({ where: { organizationId, clientId: id } })) > 0;
-        return { client, hasChart, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const debts=await obligations(prisma,{organizationId,clientId:id},["PAYROLL_F931","UNION_SLIP"]);
+        return { debts, client, hasChart, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, hasChart, canEdit } = guard.data;
@@ -59,6 +62,7 @@ export default async function PayrollPage({ params }: { params: Promise<{ id: st
             </header>
             {!hasChart && <p role="alert">El cliente no tiene plan de cuentas: el F.931 calcula el crédito de IVA pero no genera asiento, y las boletas sindicales no se pueden registrar. Creá el plan en <Link href={`/client/${id}/accounts`}>Plan de cuentas</Link>.</p>}
             {canEdit && <PayrollForms clientId={id} zoneCode={client.payrollZoneCode} zones={zones} periods={periods} payAccounts={payAccounts} hasChart={hasChart} />}
+            <ReceiptPanel clientId={id} debts={guard.data.debts} periods={periods} accounts={payAccounts} canEdit={canEdit} />
             <section className="card" aria-labelledby="hist-title">
                 <h2 id="hist-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Historial</h2>
                 <table className="table" style={{ width: "100%" }}>
