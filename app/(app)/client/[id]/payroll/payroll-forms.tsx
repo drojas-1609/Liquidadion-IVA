@@ -32,7 +32,6 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
     const [f931Msg, setF931Msg] = useState<Msg>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [pdf, setPdf] = useState("");
-    const [paid, setPaid] = useState(false);
     const [confirmed, setConfirmed] = useState(false);
     const selected = periods.find(p=>p.id===f931.periodId);
     const defPay = payAccounts.find((a) => a.role === "BANK") ?? payAccounts[0];
@@ -53,7 +52,7 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
     }); };
 
     const pickF931Period = (pid: string) => {
-        setPreview(null); setPaid(false); setConfirmed(false); setPdf(""); setF931Msg(null);
+        setPreview(null); setConfirmed(false); setPdf(""); setF931Msg(null);
         const p = periods.find((x) => x.id === pid);
         setF931({ periodId: pid, contributionsBase: p?.f931 ? toInput(p.f931.contributionsBase) : "", employerContributions: p?.f931 ? toInput(p.f931.employerContributions) : "", reference: p?.f931?.reference ?? "" });
     };
@@ -74,12 +73,12 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
         setF931Msg(null);
         const { periodId, ...body } = f931;
         const { ok, json } = await send(`/api/periods/${encodeURIComponent(periodId)}/payroll-f931`, "PUT", preview ? {
-            pdf, paid, version: preview.version, confirm: confirmed, zone: preview.zone, replace: preview.replace,
-        } : {...body, paid});
+            pdf, version: preview.version, confirm: confirmed, zone: preview.zone, replace: preview.replace,
+        } : body);
         if (!ok) { setF931Msg({ tone: "alert", text: err(json, "No se pudo grabar el F.931.") }); return; }
         setConfirmed(false);
         if (preview) pickF931Period(periodId);
-        setF931Msg({ tone: "status", text: `F.931 grabado. ${paid ? "Crédito IVA " + money(json.credit) : "Sin computar IVA."} ${json.entryNumber ? "Asiento N.º " + json.entryNumber : "Sin asiento generado."}` });
+        setF931Msg({ tone: "status", text: `F.931 grabado. Crédito IVA ${money(json.credit)}. ${json.entryNumber ? "Asiento N.º " + json.entryNumber : "Sin asiento generado."}` });
         router.refresh();
     }); };
 
@@ -129,20 +128,19 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
                             <tr><th>Total a ingresar</th><th style={{textAlign:"right"}}>{money(preview.total)}</th></tr>
                         </tbody></table>
                         <p>Cargas del empleador con seguros · {money(preview.employer)}. Los aportes del personal se debitan de Sueldos a pagar. Verificá que no estén ya contabilizados.</p>
-                        <p>Remuneración 10 · {money(preview.base10)}{preview.deduction!=="0.00" && <> · Detracción art. 23 en contribuciones {money(preview.deduction)}. Se descontaron hasta $ 10.000 de la base.</>}</p>
-                        <p>Base propuesta {money(preview.base)} × {toInput(preview.rate)} % (zona {preview.zone})</p>
+                        <p>Remuneración 10 · {money(preview.base10)}{preview.deduction!=="0.00" && <> · Detracción art. 23 en contribuciones {money(preview.deduction)}. Importe informativo, sin descuento adicional sobre Rem. 10.</>}</p>
+                        <p>Base de IVA {money(preview.base)} × {toInput(preview.rate)} % (zona {preview.zone})</p>
                         <strong>Crédito IVA estimado · {money(preview.estimate)}</strong>
                         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} /> Revisé los saldos y la imputación.{preview.replace && " Confirmo reemplazar el F.931 y su asiento del período."}</label>
                         <button type="button" className="btn btn-secondary" onClick={()=>pickF931Period(f931.periodId)}>Descartar vista previa</button>
                     </> : selected?.f931?.reference.startsWith("PDF F.931") ? <p>{selected.f931.reference}. Para modificarlo, volvé a adjuntar el PDF.</p> : <>
-                    <label>Base imponible de contribuciones patronales<input className="input" inputMode="decimal" value={f931.contributionsBase} onChange={(e) => setF931({ ...f931, contributionsBase: e.target.value })} placeholder="0,00" required /></label>
+                    <label>Remuneración 10 del F.931<input className="input" inputMode="decimal" value={f931.contributionsBase} onChange={(e) => setF931({ ...f931, contributionsBase: e.target.value })} placeholder="0,00" required /></label>
                     <label>Total de contribuciones patronales a pagar<input className="input" inputMode="decimal" value={f931.employerContributions} onChange={(e) => setF931({ ...f931, employerContributions: e.target.value })} placeholder="0,00" required /></label>
                     <label>Referencia (opcional)<input className="input" value={f931.reference} onChange={(e) => setF931({ ...f931, reference: e.target.value })} maxLength={120} placeholder="p. ej. F.931 10/2026 · VEP 123" /></label>
                     </>}
-                    <label><input type="checkbox" checked={paid} onChange={e=>setPaid(e.target.checked)} /> Verifiqué el pago total de las contribuciones, la base, la zona y la procedencia del crédito de IVA en este período.</label>
                     <button type="submit" className="btn btn-primary" style={{ justifySelf: "start" }} disabled={!selected?.open || (preview ? !confirmed : selected?.f931?.reference.startsWith("PDF F.931"))}>{preview ? "Confirmar y grabar F.931" : "Grabar F.931"}</button>
                 </fieldset>
-                <p className="hint">Sin confirmar el pago se registra la deuda sin computar IVA. Para computarlo después en este período abierto, volvé a cargar el formulario. El F.931 no registra el pago bancario.</p>
+                <p className="hint">El estudio computa el crédito en el período del F.931 sin verificar el pago. El art. 21 de la Ley 27.541 exige contribuciones efectivamente abonadas. Revisá el pago antes de presentar IVA. El asiento no registra un pago bancario.</p>
                 {f931Msg && <p role={f931Msg.tone}>{f931Msg.text}</p>}
             </form>
             <form className="card" onSubmit={saveSlip}>

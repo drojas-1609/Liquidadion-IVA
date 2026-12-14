@@ -15,13 +15,17 @@ VIII - MONTOS QUE SE INGRESAN
 028 - Seguro 30,00 270 - Vales 0,00 935 - UATRE 0,00 Forma de Pago: Efectivo`;
 
 describe("F.931 PDF", () => {
-    it("identifica rectificativa, importe a ingresar y base ajustada", () => {
+    it("identifica rectificativa, importe a ingresar y Rem. 10 íntegra", () => {
         const f = parseF931(form);
         expect([f.period, f.revision, f.cuit]).toEqual(["08/2026","1","20000000001"]);
-        expect(f.base.toString()).toBe("90000");
+        expect(f.base.toString()).toBe("100000");
         expect(f.employer.toString()).toBe("16780");
         expect(f.total.toString()).toBe("16930");
         expect(parseF931(form.replace("1.800,00","0,00")).base.toString()).toBe("100000");
+    });
+    it("coincide con el LID sin descontar nuevamente el art. 23", () => {
+        const f = parseF931(form.replace("100.000,00","2.239.494,48"));
+        expect(annexICredit(f.base, "7.30").toFixed(2)).toBe("163483.10");
     });
     it.each(["0","7.30"])("cuadra sin duplicar aportes con tasa %s", rate=>{
         const f = parseF931(form);

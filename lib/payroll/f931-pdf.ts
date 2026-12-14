@@ -1,4 +1,4 @@
-import { D, sum, ZERO } from "../decimal";
+import { D, sum } from "../decimal";
 import { ValidationError } from "../auth/errors";
 import { pdfRows } from "../bank-statements/pdf-rows";
 
@@ -47,9 +47,9 @@ export function parseF931(text: string) {
     const employer = sum(lines.filter(l=>!l.employee).map(l=>l.amount));
     const total = sum(lines.map(l=>l.amount));
     if (total.isZero()) fail("No hay saldos a ingresar en este formulario.");
-    const adjusted = deduction.gt(0) ? base10.minus(10000) : base10;
+    // Rem. 10 completa. La detracción del art. 23 se informa por separado.
     return { cuit, period: header[2], revision: header[1], base10, deduction,
-        base: adjusted.lt(0) ? ZERO : adjusted, employer, total, lines };
+        base: base10, employer, total, lines };
 }
 
 export async function readF931(pdf: unknown) {

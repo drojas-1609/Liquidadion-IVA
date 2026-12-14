@@ -1,5 +1,4 @@
 import { readF931 } from "@/lib/payroll/f931-pdf";
-import { ZERO } from "@/lib/decimal";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, resolveActiveOrganization, requireOrganizationRole, requirePeriodAccess, parseJsonBody, withApiAuthz } from "@/lib/auth/authz";
@@ -16,7 +15,7 @@ type Ctx = { params: Promise<{ id: string }> };
 // PUT /api/periods/[id]/payroll-f931 — graba el F.931 del período:
 //  · crédito Anexo I Ley 27.541 = base imponible de contribuciones × puntos de
 //    la zona del cliente, cargado en el ajuste de crédito fiscal del período
-//    (sólo con pago y cómputo confirmados);
+//    (criterio del estudio, sin presumir pago);
 //  · asiento «F.931 MM/AAAA» si el cliente tiene plan de cuentas.
 // lockPeriodForWrite: con el período cerrado responde 409.
 export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
@@ -32,7 +31,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const pdf = body?.pdf !== undefined ? await readF931(body.pdf) : null;
     const parsed = buildF931Input(pdf ? {
         contributionsBase: pdf.base.toFixed(2), employerContributions: pdf.employer.toFixed(2),
-        reference: `PDF F.931 ${pdf.period} R${pdf.revision} · ${body.paid === true ? "Pago verificado" : "Sin cómputo IVA"}`,
+        reference: `PDF F.931 ${pdf.period} R${pdf.revision} · Rem. 10 · Pago no verificado`,
     } : body);
     if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
     const result = await prisma.$transaction(async (tx) => {
@@ -56,15 +55,15 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             };
             if (body.version !== (existing?.updatedAt.toISOString() ?? null) || body.zone !== zone.code || body.confirm !== true || (existing && body.replace !== true))
                 throw new ValidationError("Volvé a revisar el resumen y la zona antes de confirmar.", "pdf");
-            if (body.paid === true && (estimate.gt(pdf.lines.find(l=>l.code==="351")!.amount) || !pdf.employer.gt(0)))
+            if (estimate.gt(pdf.lines.find(l=>l.code==="351")!.amount))
                 throw new ValidationError("Revisá la base y las contribuciones antes de computar IVA.", "pdf");
         } else if (existing?.reference?.startsWith("PDF F.931")) {
             throw new ValidationError("Volvé a adjuntar el PDF para conservar el desglose del asiento.", "pdf");
         }
-        const credit = body?.paid === true ? estimate : ZERO;
+        const credit = estimate;
         if (credit.isZero() && (existing?.creditAmount.gt(0) || await tx.periodVatCreditAdjustment.findFirst({
             where: { periodId: id, organizationId, regime: "LEY_27541_ANEXO_I", computableAmount: { gt: 0 } }, select: { periodId: true },
-        }))) throw new ValidationError("Ya existe crédito de IVA. Revisalo antes de reemplazarlo.", "paid");
+        }))) throw new ValidationError("Ya existe crédito de IVA. Revisalo antes de reemplazarlo.", "contributionsBase");
         const ref = (reference ?? `F.931 ${p}`) + ` · zona ${zone.code} (${zone.percent.replace(".", ",")} %)`;
         const data = { zoneCode: zone.code, annexIPercent: zone.percent, contributionsBase, employerContributions, creditAmount: credit, reference: reference, updatedById: profileId };
         await tx.payrollF931.upsert({ where: { periodId: id }, create: { ...data, organizationId, clientId, periodId: id, createdById: profileId }, update: data });
