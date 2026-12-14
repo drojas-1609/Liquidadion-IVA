@@ -251,6 +251,7 @@ model Client {
   investmentRuns            EeccInvestmentRun[]
   eeccComparatives          EeccComparative[]
   eeccEntryClasses          EeccEntryClass[]
+  fiscalYearReopenings      FiscalYearReopening[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
   accountRules              ClientAccountRule[]
@@ -1239,20 +1240,24 @@ model FiscalYear {
   status          String   @default("OPEN") @db.VarChar(10)
   /// Tolerancia del RECPAM (residual vs. partidas monetarias), en pesos. Superarla bloquea la emisión salvo justificación.
   recpamTolerance Decimal  @default(1) @db.Decimal(15, 2)
+  /// Contador del estudio que firma el informe de este ejercicio (recibe el aviso de reapertura).
+  auditorId       String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   createdById     String?  @db.Uuid
 
-  client          Client               @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  entries         JournalEntry[]
-  axiRun          EeccAxiRun?
-  fixedAssetRun   EeccFixedAssetRun?
-  inventoryRun    EeccInventoryRun?
-  inventoryItems  EeccInventoryItem[]
-  investmentRun   EeccInvestmentRun?
-  investmentItems EeccInvestmentItem[]
-  eeccComparative EeccComparative?
+  client           Client                @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entries          JournalEntry[]
+  axiRun           EeccAxiRun?
+  fixedAssetRun    EeccFixedAssetRun?
+  inventoryRun     EeccInventoryRun?
+  inventoryItems   EeccInventoryItem[]
+  investmentRun    EeccInvestmentRun?
+  investmentItems  EeccInvestmentItem[]
+  eeccComparative  EeccComparative?
   eeccEntryClasses EeccEntryClass[]
+  auditor          StudioAuditor?        @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+  reopenings       FiscalYearReopening[]
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -2072,13 +2077,42 @@ model StudioAuditor {
   /// Matrícula tal como se imprime (p. ej. «C.P.C.E.S.C. – Mat. T° IX F° 827»).
   registration   String   @db.VarChar(150)
   cuit           String   @db.VarChar(13)
+  /// Correo del contador: recibe el aviso cuando se reabre un ejercicio que firma.
+  email          String?  @db.VarChar(254)
   active         Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fiscalYears  FiscalYear[]
+  reopenings   FiscalYearReopening[]
 
   @@unique([organizationId, cuit])
+  @@unique([id, organizationId])
+}
+
+/// Reapertura de un ejercicio cerrado, con el aviso al contador firmante.
+model FiscalYearReopening {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  fiscalYearId   String
+  /// Motivo que escribió quien reabrió (va en el aviso; no en la traza de auditoría).
+  reason         String    @db.VarChar(1000)
+  reopenedById   String    @db.Uuid
+  reopenedAt     DateTime  @default(now())
+  auditorId      String
+  /// PENDING, SENT, NOT_CONFIGURED, BLOCKED_RECIPIENT o FAILED.
+  noticeStatus   String    @default("PENDING") @db.VarChar(20)
+  noticeAttempts Int       @default(0)
+  noticeSentAt   DateTime?
+
+  client     Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  auditor    StudioAuditor @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([fiscalYearId])
+  @@index([organizationId])
 }
 
 /// Índice FACPCE mensual para la reexpresión en moneda de cierre (Res. JG 539/18,
