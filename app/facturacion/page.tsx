@@ -1,3 +1,4 @@
+import {Preview} from "./preview";
 import { guardPage } from "@/lib/auth/authz";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
@@ -53,7 +54,7 @@ export default async function Portal({searchParams}:{searchParams:Promise<{estad
                 </form>
             </section>
             <section className="card stack"><h2>Últimos borradores</h2>
-                {access.drafts.map(d=><p key={d.id}>{d.recipient} · {d.concept} · $ {formatMoney(d.amount.toFixed(2))}</p>)}
+                {access.drafts.map(d=><div key={d.id}>{d.recipient} · {d.concept} · $ {formatMoney(d.amount.toFixed(2))}<Preview amount={d.amount.toFixed(2)}/></div>)}
                 {!access.drafts.length&&<p>Todavía no hay borradores.</p>}
             </section>
         </>}

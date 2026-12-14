@@ -1,3 +1,5 @@
+import { Sifere } from "./sifere";
+import { reviewIibb } from "@/lib/iibb-review";
 import Link from "next/link";
 import { TaxRecordsImport } from "./_components/tax-records-import";
 import { InvoicePerceptionsSync } from "./_components/invoice-perceptions-sync";
@@ -38,7 +40,11 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             where: { periodId, organizationId },
             orderBy: { date: "desc" },
         });
-        return { taxes, role, closed: isPeriodClosed(period.status) };
+        const purchases = await prisma.invoice.findMany({
+            where:{organizationId,periodId,category:"PURCHASES",OR:[{iibbPerceptionAmount:{not:null}},{otherTaxesAmount:{gt:0}},{linkedTaxRecords:{some:{type:"PERCEPCION IIBB"}}}]},
+            select:{id:true,pointOfSale:true,number:true,counterpartyDocNumber:true,voucherCode:true,voucherDate:true,date:true,iibbPerceptionAmount:true,otherTaxesAmount:true}
+        });
+        return { purchases, taxes, role, closed: isPeriodClosed(period.status) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { taxes, role, closed } = guard.data;
@@ -49,6 +55,8 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
     const canEdit = ROLES_UPDATE.includes(role) && !closed;
     const canDelete = ROLES_DELETE.includes(role) && !closed;
     const showActions = canEdit || canDelete;
+    const review=reviewIibb(guard.data.purchases,taxes);
+    const pending=review.filter(r=>r.issues.length);
     const iibbSummary = summarizeIibbDeductions(taxes);
     const CONCEPT_LABEL: Record<string, string> = { "RETENCION IIBB": "Retenciones", "PERCEPCION IIBB": "Percepciones", SIRCREB: "SIRCREB", SIRTAC: "SIRTAC" };
     const money = (d: IibbSummaryCell["total"]) => `$${formatMoney(d.toFixed(2))}`;
@@ -74,6 +82,23 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             {canEdit && <InvoicePerceptionsSync periodId={periodId} />}
             {canCreate && <TaxRecordsImport periodId={periodId} />}
             {canCreate && <IibbDeductionsImport periodId={periodId} />}
+
+            <Sifere key={periodId+taxes.map(t=>t.updatedAt.toISOString()).join(",")} records={taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB"].includes(t.type)).map(t=>({code:t.jurisdictionCode,type:t.type,amount:t.amount.times(100).toFixed(0),reported:!!t.importSource}))}/>
+            {review.length>0 && <section className="card">
+                <h2>Conciliación de IIBB · facturas, tickets y certificados</h2>
+                <p>{pending.length} registros para revisar de {review.length}. Verificá primero que hayas importado el detalle del organismo y sincronizado las compras.</p>
+                <p>Sin cruce confirmado puede haber una deducción ya registrada. Revisá el respaldo y la jurisdicción antes de volver a cargarla. Los otros tributos requieren desglose. Este control no modifica la liquidación.</p>
+                {[pending,review.filter(r=>!r.issues.length)].map((group,k)=>group.length>0 && <details key={k} open={k===0}>
+                    <summary>{k?"Vinculadas con igual importe":"Pendientes de control"} ({group.length})</summary>
+                    <div style={{overflowX:"auto"}}><table><thead><tr>
+                        {["Fecha","Jur.","Concepto","Agente","Comprobante o certificado","Origen","IIBB compra","Registrado","Control"].map(h=><th key={h}>{h}</th>)}
+                    </tr></thead><tbody>{group.map((r,i)=><tr key={i}>
+                        <td>{r.date?formatUtcDate(r.date):"—"}</td><td>{r.code??"—"}</td><td>{r.type}</td><td>{r.agent??"—"}</td>
+                        <td>{r.ref||r.note||"—"}</td><td>{r.source}</td><td>{r.physical?money(r.physical):"—"}</td>
+                        <td>{r.amount?money(r.amount):"—"}</td><td>{r.issues.join(" · ")||"Coincide"}</td>
+                    </tr>)}</tbody></table></div>
+                </details>)}
+            </section>}
 
             {iibbSummary.length > 0 && (
                 <section className="card" aria-labelledby="iibb-summary" style={{ marginBottom: "var(--spacing-lg)" }}>

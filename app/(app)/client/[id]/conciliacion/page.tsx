@@ -68,7 +68,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                 <h1>Pagos y conciliación</h1>
                 <p><Link href={`/client/${id}/conciliacion/reporte`}>Reporte de conciliación (extractos vs. saldo contable)</Link></p>
                 <p className="muted">
-                    {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago) y los resúmenes de tarjetas de crédito (Santander, Galicia y Banco Nación).
+                    {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago), los Excel de Hipotecario (CA, XLSX) y Santa Cruz (XLS) y los resúmenes de tarjetas de crédito (Santander, Galicia, Banco Nación y Visa Signature del Hipotecario).
                     La app controla que los saldos cierren, imputa cada movimiento a la ficha o a la cuenta que corresponde y arma el asiento del mes.
                     Lo que no reconoce queda para revisar; con «Recordar» la próxima vez se imputa solo.
                 </p>

@@ -1,3 +1,4 @@
+import { Position } from "./position";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
@@ -31,7 +32,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         // comprobante (con 18.002 la carga completa respondía 500 en la Preview).
         const found = await prisma.period.findFirst({
             where: { id: periodId, organizationId },
-            select: { id: true, month: true, year: true, status: true, updatedAt: true, vatSettings: { select: { turivaIncluded: true, creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true } } },
+            select: { client: { select: { iibbRegistration: true } }, id: true, month: true, year: true, status: true, updatedAt: true, vatSettings: { select: { turivaIncluded: true, creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true } } },
         });
         if (!found) throw new NotFoundError();
         const liquidation = await loadPeriodLiquidationInput(prisma, { organizationId, periodId: found.id });
@@ -77,6 +78,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
     // cuando falta el coeficiente de prorrateo global.
     const statusActions = (
         <PeriodStatusActions
+            taxesHref={`/client/${id}/period/${periodId}/taxes`}
             periodId={period.id}
             periodLabel={formatPeriodLabel(period)}
             closed={closed}
@@ -171,7 +173,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
 
             {closedNotice}
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "var(--spacing-lg)", marginBottom: "var(--spacing-xl)" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(300px, 40%)), 1fr))", gap: "var(--spacing-lg)", marginBottom: "var(--spacing-xl)" }}>
                 {/* Sales Card */}
                 <div className="card">
                     <h3 style={{ fontSize: "1.25rem", marginBottom: "var(--spacing-md)", color: "var(--success)" }}>Ventas</h3>
@@ -212,13 +214,18 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
                     <Link href={`/client/${id}/period/${periodId}/liquidation`} className="btn btn-primary" style={{ width: "100%" }}>
                         Ver liquidación de IVA
                     </Link>
-                    <Link href={`/client/${id}/period/${periodId}/iibb-liquidation`} className="btn btn-secondary" style={{ width: "100%", marginTop: "var(--spacing-sm)" }}>
-                        Ver liquidación de IIBB
-                    </Link>
                     <Link href={`/client/${id}/period/${periodId}/presentation`} className="btn btn-secondary" style={{ width: "100%", marginTop: "var(--spacing-sm)" }}>
                         Presentación ARCA (archivos y controles)
                     </Link>
                 </div>
+                <Position href={`/client/${id}/period/${periodId}/iibb-liquidation`}
+                    cm={period.client?.iibbRegistration === "CONVENIO_MULTILATERAL"}
+                    pending={!!r.iibb?.pending}
+                    local={liquidation.client?.iibbJurisdiction && r.iibb ? {
+                        code: liquidation.client.iibbJurisdiction,
+                        payable: BigInt(r.iibb.balanceDgr.times(100).toFixed(0)),
+                        favor: BigInt(r.iibb.balanceTaxpayer.times(100).toFixed(0)),
+                    } : null} />
             </div>
 
             <div className="card">

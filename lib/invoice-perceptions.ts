@@ -316,7 +316,7 @@ function iibbEligible(inv: Pick<PerceptionInvoice, "voucherCode">): boolean {
 }
 
 /** Importe con signo del registro de IIBB tomado del comprobante (negativo en notas de crédito). */
-function signedIibb(inv: Pick<PerceptionInvoice, "voucherCode">, amount: Prisma.Decimal): Prisma.Decimal {
+export function signedIibb(inv: Pick<PerceptionInvoice, "voucherCode">, amount: Prisma.Decimal): Prisma.Decimal {
     return isCreditNote(inv) ? amount.negated() : amount;
 }
 
