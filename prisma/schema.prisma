@@ -204,6 +204,7 @@ model OrgSetting {
 }
 
 model Client {
+  deroReviews DeroReview[]
   paymentReceipts PaymentReceipt[]
   billingAccess BillingAccess[]
   cmPoints ClientCmPoint[]
@@ -2465,4 +2466,21 @@ model InvoicePayment {
   entry JournalEntry? @relation(fields:[entryId],references:[id],onDelete:Restrict)
   @@unique([clientId,reference])
   @@index([invoiceId,organizationId])
+}
+
+model DeroReview {
+  id String @id @default(cuid())
+  organizationId String
+  clientId String
+  client Client @relation(fields:[clientId, organizationId],references:[id,organizationId],onDelete:Cascade)
+  fingerprint String @unique
+  date String
+  label String
+  amount String
+  targetId String?
+  approvedBy String? @db.Uuid
+  approvedAt DateTime?
+  invoiceId String?
+  createdAt DateTime @default(now())
+  @@index([organizationId,clientId,invoiceId])
 }
