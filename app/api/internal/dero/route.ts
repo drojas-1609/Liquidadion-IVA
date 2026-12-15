@@ -1,6 +1,8 @@
 import {NextResponse} from "next/server";
 import prisma from "@/lib/prisma";
 import {deroBody} from "@/lib/dero-auth";
+import {classifyDetail} from "@/lib/dero-detail";
+import {fiscalFields,fiscalProfile} from "@/lib/iibb/fiscal-activities";
 import {createHash} from "node:crypto";
 import {destination,newPeriod} from "@/lib/dero-period";
 import {resolveManualInvoice} from "@/lib/manual-invoice";
@@ -91,8 +93,13 @@ export const POST = withApiAuthz(async(request:Request)=>{
         if(await tx.invoiceImportDeletion.findFirst({where:{...identity,category:"SALES",number:input.number}}))
             throw new ConflictError("Eliminado anteriormente.");
         await assertNoSalesRangeOverlapUnderLock(tx,{...identity,from:input.number,to:input.number});
+        const profile=f.detalle?await tx.client.findFirst({where:{id:clientId,organizationId},select:{
+            ...fiscalProfile,activities:{select:{...fiscalFields,description:true}},posActivities:{select:{pointOfSale:true,activityCode:true}}
+        }}):null;
+        const detail=profile?classifyDetail(f.detalle,profile,input.pointOfSale):null;
+        const note="Dero Gestión · CAE "+f.cae+(detail?" · "+(detail.code?"IIBB "+detail.code:"Revisar actividad")+" · "+detail.detail:"");
         const row=await tx.invoice.create({data:{...manualInvoiceColumns({input,resolved,periodId,organizationId,clientId}),
-            source:"IMPORT",workNote:"Dero Gestión · CAE "+f.cae,createdById:actorProfileId,updatedById:actorProfileId,
+            source:"IMPORT",workNote:note,iibbActivityCode:detail?.code??null,createdById:actorProfileId,updatedById:actorProfileId,
             vatLines:{create:manualInvoiceVatLines(m)}}});
         if(review){
             const updated=await tx.deroReview.updateMany({where:{...scope,id:review.id,invoiceId:null,targetId:review.targetId,approvedAt:review.approvedAt},data:{invoiceId:row.id}});
