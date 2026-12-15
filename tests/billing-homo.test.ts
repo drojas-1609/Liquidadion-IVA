@@ -1,5 +1,5 @@
 import {it,expect,vi,afterEach} from "vitest";
-import {ensayoProducto} from "../lib/billing-homo";
+import {ensayoComprobante} from "../lib/billing-homo";
 const input={cuit:"20-12345678-6",recipientCuit:"30-99999999-5",issuerCondition:"Responsable Inscripto",recipientCondition:"1",point:"5",date:"2026-11-12",rate:"210",amount:"1210.00"};
 const ticket={token:"test",sign:"test",expiresAt:Date.now()+600000};
 afterEach(()=>{vi.unstubAllGlobals()});
@@ -13,6 +13,15 @@ function mock(block="N",result="A"){
  return new Response(`<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><${m}Response xmlns="http://ar.gov.afip.dif.FEV1/"><${m}Result>${body}</${m}Result></${m}Response></Body></Envelope>`);
  });vi.stubGlobal("fetch",api);return api;
 }
-it("solo homologación, importes decimales y numeración",async()=>{const api=mock();expect(await ensayoProducto(input,ticket)).toMatchObject({validezFiscal:false,n:5});expect(api.mock.calls[2][1].body).toContain("<ImpNeto>1000.00</ImpNeto>")});
-it("no solicita CAE con punto bloqueado",async()=>{const api=mock("S");await expect(ensayoProducto(input,ticket)).rejects.toThrow("Punto");expect(api).toHaveBeenCalledTimes(1)});
-it("rechazo sin reintento",async()=>{const api=mock("N","R");await expect(ensayoProducto(input,ticket)).rejects.toThrow("CAE");expect(api).toHaveBeenCalledTimes(3)});
+it("solo homologación, importes decimales y numeración",async()=>{const api=mock();expect(await ensayoComprobante(input,ticket)).toMatchObject({validezFiscal:false,n:5});expect(api.mock.calls[2][1].body).toContain("<ImpNeto>1000.00</ImpNeto>")});
+it("no solicita CAE con punto bloqueado",async()=>{const api=mock("S");await expect(ensayoComprobante(input,ticket)).rejects.toThrow("Punto");expect(api).toHaveBeenCalledTimes(1)});
+it("rechazo sin reintento",async()=>{const api=mock("N","R");await expect(ensayoComprobante(input,ticket)).rejects.toThrow("CAE");expect(api).toHaveBeenCalledTimes(3)});
+const servicio={desde:"2026-11-01",hasta:"2026-11-10",vencimiento:"2026-11-25"};
+it("honorarios con fechas de servicio y de pago",async()=>{
+ const api=mock();await ensayoComprobante(input,ticket,servicio);
+ expect(api.mock.calls[2][1].body).toContain("<Concepto>2</Concepto>");
+ expect(api.mock.calls[2][1].body).toContain("<FchServDesde>20261101</FchServDesde><FchServHasta>20261110</FchServHasta><FchVtoPago>20261125</FchVtoPago>");
+});
+it("no contacta a ARCA con período invertido",async()=>{
+ const api=mock();await expect(ensayoComprobante(input,ticket,{...servicio,hasta:"2026-10-30"})).rejects.toThrow("Período");expect(api).not.toHaveBeenCalled();
+});
