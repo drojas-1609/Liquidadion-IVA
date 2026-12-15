@@ -105,9 +105,19 @@ export async function buildSyncPreview(task: { source: SyncSource; clientId: str
     return (await compute(task, files, invoke, corrections)).summary;
 }
 
-/** Identificador estable de la operación: un reintento de la misma confirmación no duplica. */
-export function operationIdFor(taskId: string, index: number, sha256: string, legend: boolean, revision = "") {
-    const hex = createHash("sha256").update(taskId).update(String(index)).update(sha256).update(legend ? "legend" : "").update(revision).digest("hex");
+/**
+ * Identificador de la operación del importador para una vista previa confirmada.
+ * Incluye el token de esa vista previa, que el importador calcula sin azar a
+ * partir de los archivos, la configuración, las correcciones y el estado de cada
+ * fila:
+ *  - reenviar la MISMA confirmación lleva el mismo token y, por lo tanto, el
+ *    mismo identificador: el importador la reconoce como reintento y no duplica;
+ *  - una vista previa NUEVA (por ejemplo, tras incorporar filas o cambiar algo
+ *    fuera del archivo) tiene otro token aunque las correcciones sean idénticas:
+ *    es otra operación y sus filas se incorporan.
+ */
+export function operationIdFor(taskId: string, index: number, sha256: string, legend: boolean, previewToken: string) {
+    const hex = createHash("sha256").update(taskId).update(String(index)).update(sha256).update(legend ? "legend" : "").update(previewToken).digest("hex");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -129,8 +139,8 @@ export async function confirmSyncPreview(
     let imported = 0;
     for (const item of current.confirmable(legend)) {
         if (!(item.ok > 0)) continue;
-        // Cada corrección es otra operación: confirmar de nuevo tras corregir no se toma como reintento.
-        const operationId = operationIdFor(task.id, item.index, item.file.sha256, item.legend, seen.corrections ? JSON.stringify(seen.corrections) : "");
+        // Cada vista previa es otra operación; reenviar la misma es un reintento idempotente.
+        const operationId = operationIdFor(task.id, item.index, item.file.sha256, item.legend, item.token);
         const response = isInvoices(task.source)
             ? await invoke("INVOICE_CONFIRM", { ...invoiceBody(task, item.file, item.legend, seen.corrections), token: item.token, operationId })
             : await invoke("TAX", { ...taxBody(task, item.file), token: item.token, confirm: true });
