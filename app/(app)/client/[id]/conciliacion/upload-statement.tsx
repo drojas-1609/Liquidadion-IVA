@@ -1,5 +1,7 @@
 "use client";
 
+import { SettlementControl } from "./settlement-control";
+import type { MPControl } from "@/lib/bank-statements/mp-settlement";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoney } from "@/lib/format";
@@ -45,6 +47,7 @@ async function toBase64(file: File): Promise<string> {
 /** Carga de un extracto: vista previa (no escribe) → confirmar. */
 export function UploadStatement(props: { clientId: string; accounts: Opt[]; defaults: { BANK: string; WALLET: string; CARD: string } }) {
     const router = useRouter();
+    const [mp,setMp]=useState<MPControl|null>(null);
     const [opening, setOpening] = useState("");
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
@@ -58,6 +61,7 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
 
     async function send(mode: "preview" | "confirm") {
         if (!file || inFlight.current) return;
+        if(mode==="preview")setMp(null);
         inFlight.current = true;
         setBusy(true);
         setMsg(null);
@@ -72,6 +76,8 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
                 setMsg({ kind: "error", text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo procesar el extracto. Probá de nuevo." });
                 return;
             }
+            if(j.mp){setPreview(null);setMp(j.mp);return;}
+            if(j.mpBackup){setMsg({kind:"ok",text:j.mpBackup});return;}
             if (mode === "preview") {
                 const p = j as Preview;
                 setPreview(p);
@@ -100,14 +106,16 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
     return (
         <section className="card">
             <h2 style={{ marginTop: 0 }}>Cargar extracto o resumen de tarjeta</h2>
+            <p className="muted">Mercado Pago · Cargá el PDF del mes y luego el Excel de liquidaciones (settlement-report) para controlar IIBB.</p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
-                <input type="file" accept="application/pdf,.pdf,.xls,.xlsx" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF o Excel" onChange={(e) => { setOpening(""); setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                <input type="file" accept="application/pdf,.pdf,.xls,.xlsx" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF o Excel" onChange={(e) => { setMp(null); setOpening(""); setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
                 {file && /\.xls$/i.test(file.name) && <label>Saldo inicial verificado de Santa Cruz (sin miles)
                     <input disabled={busy} value={opening} placeholder="Ej. 1250,50" onChange={e => { setOpening(e.target.value); setPreview(null); setMsg(null); }} />
                 </label>}
                 <button type="button" className="btn btn-secondary" disabled={busy || !file} onClick={() => send("preview")}>{busy && !preview ? "Leyendo…" : "Ver vista previa"}</button>
             </div>
 
+            {mp&&<SettlementControl clientId={props.clientId} report={mp} busy={busy} backup={()=>send("confirm")} />}
             {preview && (
                 <div style={{ marginTop: "var(--spacing-md)" }}>
                     <p>

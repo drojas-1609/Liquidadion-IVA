@@ -31,7 +31,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
             prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { id: true, code: true, name: true, role: true }, orderBy: { code: "asc" } }),
             prisma.financialAccount.findMany({
                 where: { organizationId, clientId: id },
-                select: { id: true, label: true, kind: true, format: true, accountRef: true, chartAccountCode: true, active: true, statements: { select: { dateFrom: true, dateTo: true, closing: true, movementCount: true, newMovementCount: true }, orderBy: { dateTo: "desc" }, take: 6 } },
+                select: { id: true, label: true, kind: true, format: true, currency:true, accountType:true, bankKey:true, accountRef: true, chartAccountCode: true, active: true, statements: { select: { dateFrom: true, dateTo: true, closing: true, movementCount: true, newMovementCount: true }, orderBy: { dateTo: "desc" }, take: 6 } },
                 orderBy: { label: "asc" },
             }),
             prisma.bankMovement.groupBy({ by: ["financialAccountId", "date", "status"], where: { organizationId, clientId: id }, _count: { _all: true }, _sum: { amount: true } }),
@@ -88,7 +88,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                     <section key={fa.id} className="card" style={{ marginTop: "var(--spacing-lg)" }}>
                         <h2 style={{ marginTop: 0 }}>{fa.label}</h2>
                         <p className="muted text-sm">
-                            {fa.kind === "WALLET" ? "Billetera" : fa.kind === "CARD" ? "Tarjeta de crédito" : "Banco"} · terminada en {fa.accountRef.slice(-4)} · cuenta del plan {fa.chartAccountCode} {names.get(fa.chartAccountCode) ?? "(no está en el plan o no es imputable)"}
+                            {fa.kind === "WALLET" ? "Billetera" : fa.kind === "CARD" ? "Tarjeta de crédito" : "Banco"} · {fa.accountType} {fa.currency} · terminada en {(fa.bankKey??fa.accountRef).slice(-4)} · cuenta del plan {fa.chartAccountCode} {names.get(fa.chartAccountCode) ?? "(no está en el plan o no es imputable)"}
                             {fa.statements[0] && (fa.kind === "CARD"
                                 ? <> · último resumen con cierre {fmtDate(fa.statements[0].dateTo)}, total a pagar {formatMoney(fa.statements[0].closing.toString())}</>
                                 : <> · último extracto {fmtDate(fa.statements[0].dateFrom)} al {fmtDate(fa.statements[0].dateTo)}, saldo {formatMoney(fa.statements[0].closing.toString())}</>)}

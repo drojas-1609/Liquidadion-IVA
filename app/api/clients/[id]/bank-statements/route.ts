@@ -1,3 +1,7 @@
+import {readSettlement,compareMP} from "@/lib/bank-statements/mp-settlement";
+import {requirePeriodAccess} from "@/lib/auth/authz";
+import {ROLES_READ} from "@/lib/auth/roles";
+import {queueBackup,processPendingBackups} from "@/lib/drive/backup-service";
 import { sheetExtension } from "@/lib/bank-statements/sheet";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
@@ -51,6 +55,36 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const scope = { organizationId, clientId: id, profileId };
 
     const ext = sheetExtension(bytes);
+    const report=ext==="xlsx"?readSettlement(bytes):null;
+    if(report){
+        const [year,month]=report.ym.split("-").map(Number);
+        const date={gte:new Date(Date.UTC(year,month-1,1)),lt:new Date(Date.UTC(year,month,1))};
+        const accounts=await prisma.financialAccount.findMany({
+            where:{organizationId,clientId:id,format:"MERCADOPAGO",kind:"WALLET"},
+            select:{id:true,label:true,accountRef:true}
+        });
+        const movements=await prisma.bankMovement.findMany({
+            where:{organizationId,clientId:id,financialAccountId:{in:accounts.map(a=>a.id)},date},
+            select:{financialAccountId:true,reference:true,amount:true}
+        });
+        const keys=new Set(report.rows.map(r=>r.ref+"|"+r.net));
+        const ids=new Set(movements.filter(m=>keys.has(m.reference+"|"+m.amount.toFixed(2))).map(m=>m.financialAccountId));
+        const account=accounts.find(a=>ids.has(a.id));
+        if(!account || ids.size!==1)throw new ValidationError(ids.size?"Se detectaron operaciones de varias cuentas. Revisá el reporte.":"Cargá primero el PDF de Mercado Pago del mismo mes. No se encontraron operaciones coincidentes para este cliente.");
+        const period=await prisma.period.findFirst({where:{organizationId,clientId:id,year,month},select:{id:true}});
+        if(period)await requirePeriodAccess(profileId,period.id,ROLES_READ,{expectClientId:id});
+        const records=period?await prisma.taxRecord.findMany({
+            where:{organizationId,periodId:period.id,cbu:account.accountRef,type:"SIRCREB",importSource:{in:["SIFERE_CONSULTAS","SIFERE_SIRCREB","SANTA_CRUZ_BANCARIAS"]}},
+            select:{amount:true,jurisdictionCode:true}
+        }):[];
+        const check=compareMP(report,movements.filter(m=>m.financialAccountId===account.id),records);
+        if(mode==="preview")return NextResponse.json({mp:{...check,account:account.label,periodId:period?.id??null}});
+        if(check.matched!==report.rows.length)throw new ValidationError("Hay filas sin conciliar con el extracto.");
+        const result=await queueBackup(prisma,{...scope,periodId:period?.id??null,year,bank:account.label,category:"BANCOS",
+            source:"mp-settlement",description:"Detalle Mercado Pago "+report.ym,originalName:"settlement-report.xlsx",bytes});
+        if(result.queued)await processPendingBackups(prisma,organizationId,{clientId:id,limit:3,deadlineMs:Date.now()+5000}).catch(()=>null);
+        return NextResponse.json({mpBackup:result.queued?"Reporte encolado para respaldo en Drive.":"El reporte ya estaba registrado para respaldo."});
+    }
     const opening = typeof body.opening === "string" ? body.opening.trim() : undefined;
     const card = ext ? null : await readCardStatement(bytes);
     if (card) {
