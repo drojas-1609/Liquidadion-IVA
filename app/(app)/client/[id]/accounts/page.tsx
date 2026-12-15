@@ -1,3 +1,4 @@
+import { FinancialLinks } from "./financial-links";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -33,7 +34,12 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
             : [];
         const movesBy = new Map(moves.map((m) => [m.accountId, m._count._all]));
         const accounts = client.chartAccounts.map((a) => ({ ...a, movements: movesBy.get(a.id) ?? 0 }));
-        return { client, accounts, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const links=await prisma.financialAccount.findMany({
+            where:{organizationId,clientId:id,kind:{in:["BANK","WALLET"]}},
+            select:{id:true,format:true,label:true,accountRef:true,chartAccountCode:true,bankKey:true,currency:true,accountType:true,updatedAt:true,_count:{select:{statements:true}}},
+            orderBy:{label:"asc"}
+        });
+        return { links:links.map(({updatedAt,_count,...l})=>({...l,version:updatedAt.toISOString(),hasStatements:!!_count.statements})), client, accounts, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, accounts, canEdit } = guard.data;
@@ -64,6 +70,8 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                 suggested={suggested}
                 initial={{ mipymeCategory: client.mipymeCategory ?? "", mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: until ?? "" }}
             />
+            {!!accounts.length&&<FinancialLinks clientId={id} links={guard.data.links} canEdit={canEdit}
+                options={accounts.filter(a=>a.active&&a.imputable&&a.code.startsWith("1.01.")).map(a=>({code:a.code,name:a.name}))}/>}
             {canEdit && <ChartImport clientId={id} hasAccounts={client.chartAccounts.length > 0} />}
             {client.chartAccounts.length > 0 && <ChartEditor clientId={id} canEdit={canEdit} accounts={accounts} />}
         </div>

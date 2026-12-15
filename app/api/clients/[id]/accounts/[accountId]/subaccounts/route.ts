@@ -56,6 +56,8 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                     movedLines = (await tx.journalLine.updateMany({ where: { accountId: parent.id, organizationId }, data: { accountId: row.id } })).count;
                     await tx.payrollUnionSlip.updateMany({ where: { paymentAccountId: parent.id, organizationId }, data: { paymentAccountId: row.id } });
                 }
+                await tx.financialAccount.updateMany({where:{organizationId,clientId:id,chartAccountCode:parent.code},data:{chartAccountCode:code}});
+                await tx.paymentReceipt.updateMany({where:{organizationId,clientId:id,accountId:parent.id},data:{accountId:row.id}});
                 // La madre pasa a agrupar; su uso automático (si tenía) sigue en la primera subcuenta.
                 await tx.chartAccount.update({ where: { id: parent.id }, data: { imputable: false, role: null, updatedById: profileId } });
                 if (parent.role) await tx.chartAccount.update({ where: { id: row.id }, data: { role: parent.role } });
