@@ -105,7 +105,7 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_PERIOD: "ARCA no confirmó el período pedido. No se descargó ningún archivo.",
     IMPORT_REJECTED: "El importador rechazó el archivo descargado: no coincide con el formato de importación.",
     ARCA_IMPORT: "No se pudo preparar la vista previa. Volvé a intentar.",
-    ARCA_DRAFT_OTHER_PERIOD: "IVA Simple tiene abierto un borrador sin presentar de un período anterior. Presentalo o descartalo en ARCA y volvé a intentar.",
+    ARCA_DRAFT_OTHER_PERIOD: "IVA Simple informa un borrador de otro período. Se conservó el borrador y se detuvo la descarga. Revisalo en Portal IVA o usá la importación manual del Libro IVA Digital del mes.",
     ARCA_INITIAL_DATA_REQUIRED: "IVA Simple pidió los datos iniciales del período y no hay una elección guardada. Confirmalos arriba y volvé a intentar.",
 };
 
