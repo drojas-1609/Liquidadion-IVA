@@ -77,3 +77,23 @@ it("prueba BCRA sin caché ni datos del cliente",async()=>{
         expect(fetch.mock.calls[0][0]).not.toContain("cliente");
     }finally{vi.unstubAllGlobals();}
 });
+it("aplica un anticipo en dos facturas y evita sobreaplicar",async()=>{
+    const {db,auto,tx}=fixture();
+    const [doc]=await tx.invoice.findMany();
+    tx.invoice.findMany=async()=>[doc,{...doc,id:"b",voucherDate:new Date("2026-01-02")}];
+    const data={mode:"allocate",movementId:"m",sales:true,part_a:"25",part_b:"60,25"};
+    await expect(applyPayment(db,scope,{...data,part_b:"66"})).rejects.toThrow();
+    auto.mockResolvedValue({count:2});
+    expect(await applyPayment(db,scope,data)).toEqual({count:2});
+    expect(auto.mock.calls[0][0].data[1].date.toISOString()).toContain("2026-01-02");
+});
+it("descuenta compensaciones previas del saldo de la NC",async()=>{
+    const {db,auto,tx,lines}=fixture();
+    const [doc]=await tx.invoice.findMany();
+    tx.invoice.findMany=async()=>[doc,{...doc,id:"nc",voucherCode:3,credits:[{amount:D(75)}]}];
+    const data={mode:"allocate",creditId:"nc",sales:true,part_a:"25"};
+    await expect(applyPayment(db,scope,{...data,part_a:"26"})).rejects.toThrow();
+    await applyPayment(db,scope,data);
+    expect(auto.mock.calls[0][0].data[0].source).toBe("CREDIT");
+    expect(lines).not.toHaveBeenCalled();
+});

@@ -13,6 +13,7 @@ export function Action({clientId,children,sales,invoiceId}:{clientId:string;chil
         const form=e.currentTarget;
         const mode=((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null)?.value;
         if(!mode)return;
+        if(mode==="allocate"&&!confirm("¿Confirmar esta distribución? El remanente seguirá disponible."))return;
         if(mode==="releaseBank"&&!confirm("¿Desvincular de la factura? El movimiento y su asiento se conservan. Revisá su imputación antes de volver a cruzar."))return;
         const values=Object.fromEntries(new FormData(form));
         if((mode==="cashInvoice"||mode==="applyBank")&&!confirm(mode==="cashInvoice"?"¿Registrar el recibo y generar el asiento de Caja?":"¿Aplicar el movimiento completo a esta factura?"))return;

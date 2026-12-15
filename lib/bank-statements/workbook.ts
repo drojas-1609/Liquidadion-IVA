@@ -40,28 +40,29 @@ export async function workbook(db:PrismaClient,scope:BankScope,filter:{from?:str
     const rows=await db.bankMovement.findMany({where:{organizationId,clientId,
         ...(st?{financialAccountId:st.financialAccountId,...(st.financialAccount.kind==="CARD"?{statementId:st.id}:{date:{gte:start,lte:end}})}:
         {financialAccountId:account||undefined,date:{gte:start,lte:end}})},
-        include:{financialAccount:true,counterparty:{select:{name:true,docNumber:true}},invoicePayment:{select:{source:true,invoice:{select:{pointOfSale:true,number:true,voucherCode:true}}}}},
+        include:{financialAccount:true,counterparty:{select:{name:true,docNumber:true}},invoicePayment:{select:{amount:true,source:true,invoice:{select:{pointOfSale:true,number:true,voucherCode:true}}}}},
         orderBy:[{financialAccountId:"asc"},{date:"asc"},{seq:"asc"}],take:30001});
     if(rows.length>30000)throw new ValidationError("Hay más de 30.000 filas. Acotá el rango.");
     if(!rows.length&&!st)throw new ValidationError("No hay movimientos en el rango.");
-    const header=["Fecha","Mes","Cuenta","CBU / CVU o referencia","Moneda","Concepto","Referencia","Entrada ARS","Salida ARS","Neto ARS","Saldo informado ARS","Importe USD","TC aplicado","Clasificación","Impuesto posible","Ficha","Documento","Contrapartida","Estado","Factura aplicada","Extracto de origen"];
+    const header=["Fecha","Mes","Cuenta","CBU / CVU o referencia","Moneda","Concepto","Referencia","Entrada ARS","Salida ARS","Neto ARS","Saldo informado ARS","Importe USD","TC aplicado","Clasificación","Impuesto posible","Ficha","Documento","Contrapartida","Estado","Facturas aplicadas","Aplicado ARS","Remanente ARS","Extracto de origen"];
     const tables:Record<string,Cell[][]>={Resumen:[["Mes","Cuenta","Cuenta contable","Clasificación","Cantidad","Entradas ARS","Salidas ARS","Neto ARS","Neto USD"]],Movimientos:[header],Impuestos:[header],Cobranzas:[header],Pagos:[header],Revisar:[header],
         "Control fiscal":[["Mes","Cuenta","CBU o CVU","SIRCREB y recaudación IIBB neta","Fisco informado","Diferencia","Observación"]]};
     const totals=new Map<string,{fields:string[],n:number,plus:typeof ZERO,minus:typeof ZERO,usd:typeof ZERO}>();
     const checks=new Map<string,{month:string,label:string,cbu:string,amount:typeof ZERO}>();
     for(const m of rows){
         const a=m.financialAccount,date=iso(m.date),month=date.slice(0,7),cbu=a.bankKey||a.accountRef;
-        const tax=taxLabel(m.description),p=fiscal?m.invoicePayment:null;
+        const tax=taxLabel(m.description),p=fiscal&&m.invoicePayment?.length?m.invoicePayment:null;
+        const applied=p?.reduce((v,r)=>v.plus(r.amount),ZERO)??ZERO;
         const group=a.kind==="CARD"?"Tarjeta":m.target==="OWN_TRANSFER"?"Transferencia propia":p?(m.amount.gt(0)?"Cobranzas":"Pagos"):tax?"Impuestos":m.status!=="CONFIRMED"||m.target==="COUNTERPARTY"?"Revisar":"Otros";
         const fields=[month,a.label,a.chartAccountCode,group],key=[month,a.id,group].join("|");
         const t=totals.get(key)??{fields,n:0,plus:ZERO,minus:ZERO,usd:ZERO};
         t.n++;if(m.amount.gt(0))t.plus=t.plus.plus(m.amount);else t.minus=t.minus.minus(m.amount);
         t.usd=t.usd.plus(m.usdAmount??ZERO);totals.set(key,t);
-        const line=[date,month,a.label,cbu,a.currency??"ARS",m.description,m.reference,Math.max(0,+m.amount),Math.max(0,-m.amount),+m.amount,a.kind==="CARD"?null:+m.balance,m.usdAmount?.toNumber()??null,m.description.match(/ · TC ([\d.]+)$/)?.[1]??"",group,tax,m.counterparty?.name??"",m.counterparty?.docNumber??"",m.accountCode,m.status,p?[p.invoice.voucherCode,p.invoice.pointOfSale,p.invoice.number].join("-"):"",m.statementId];
+        const line=[date,month,a.label,cbu,a.currency??"ARS",m.description,m.reference,Math.max(0,+m.amount),Math.max(0,-m.amount),+m.amount,a.kind==="CARD"?null:+m.balance,m.usdAmount?.toNumber()??null,m.description.match(/ · TC ([\d.]+)$/)?.[1]??"",group,tax,m.counterparty?.name??"",m.counterparty?.docNumber??"",m.accountCode,m.status,p?p.map(r=>[r.invoice.voucherCode,r.invoice.pointOfSale,r.invoice.number].join("-")+" ($"+r.amount.toFixed(2)+")").join(" / "):"",+applied,p?+m.amount.abs().minus(applied):null,m.statementId];
         tables.Movimientos.push(line);
         if(tax)tables.Impuestos.push(line);
         if(p&&(group==="Cobranzas"||group==="Pagos"))tables[group].push(line);
-        if(m.status!=="CONFIRMED"||group==="Revisar")tables.Revisar.push(line);
+        if(m.status!=="CONFIRMED"||group==="Revisar"||p&&applied.lt(m.amount.abs()))tables.Revisar.push(line);
         if(a.kind!=="CARD"&&a.currency!=="USD"){
             const k=month+"|"+a.id,check=checks.get(k)??{month,label:a.label,cbu,amount:ZERO};
             if(tax==="SIRCREB")check.amount=check.amount.minus(m.amount);
