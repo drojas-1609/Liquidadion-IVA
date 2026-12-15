@@ -71,8 +71,11 @@ it("prueba BCRA sin caché ni datos del cliente",async()=>{
     const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({status:200,results:[{fecha:"2025-12-31",detalle:[{codigoMoneda:"USD",tipoCotizacion:1400}]}]})});
     vi.stubGlobal("fetch",fetch);
     try{
-        const data=await usdLookup({} as PrismaClient,"org","cliente",{mode:"bcraTest",month:"2025-12",text:"",rate:""});
-        expect(data).toMatchObject({rate:"1400.0000"});
+        const data=await usdLookup({} as PrismaClient,"org","cliente",{mode:"bcraTest",date:"2026-01-01",text:"",rate:""});
+        expect(data).toMatchObject({date:"2025-12-31",rate:"1400.0000"});
+        expect(fetch.mock.calls[0][0]).toContain("fechadesde=2025-12-25&fechahasta=2026-01-01");
+        for(const date of ["2025-02-29","2099-02-01",""])await expect(usdLookup({} as PrismaClient,"org","cliente",{mode:"bcraTest",date,text:"",rate:""})).rejects.toThrow(/fecha/);
+        expect(fetch).toHaveBeenCalledTimes(1);
         expect(fetch.mock.calls[0][1].cache).toBe("no-store");
         expect(fetch.mock.calls[0][0]).not.toContain("cliente");
     }finally{vi.unstubAllGlobals();}
