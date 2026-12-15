@@ -10,6 +10,7 @@ export function UsdImport({clientId,accountId}:{clientId:string;accountId:string
     const [preview,show]=useState<Preview|null>(null);
     const [busy,setBusy]=useState(false);
     const [message,notify]=useState("");
+    const original=useRef("");
     const previousMonth=useRef("");
     const formRef=useRef<HTMLFormElement>(null);
     const fileRef=useRef<HTMLInputElement>(null);
@@ -42,7 +43,7 @@ export function UsdImport({clientId,accountId}:{clientId:string;accountId:string
             if(pdf){
                 for(const name of ["opening","usdOpening","usdClosing","text"])field(name).value=json[name];
                 field("rate").value="";
-                setWarning(json.warning);setNotice("");
+                original.current=payload.pdf;setWarning(json.warning);setNotice("");
             }else{
                 field("text").value=json.text;field("rate").value=json.rate;
                 setNotice("BCRA · Revisá los valores sugeridos. "+json.notes.join(" · "));
@@ -59,12 +60,12 @@ export function UsdImport({clientId,accountId}:{clientId:string;accountId:string
             setBusy(true);notify("");
             try{
                 const res=await fetch("/api/clients/"+clientId+"/bank-statements",{method:"POST",headers:{"Content-Type":"application/json"},
-                    body:JSON.stringify({...input,financialAccountId:accountId,mode:preview?"usdConfirm":"usdPreview",token:preview?.token})});
+                    body:JSON.stringify({...input,financialAccountId:accountId,mode:preview?"usdConfirm":"usdPreview",pdf:preview?original.current:undefined,token:preview?.token})});
                 const json=await res.json();
                 if(!res.ok)notify(json.error?.message??"No se pudo procesar el mes.");
                 else if(json.saved||json.already){
-                    show(null);form.reset();previousMonth.current="";setNotice("");setWarning("");router.refresh();
-                    notify(json.already?"El mes ya estaba cargado.":"Mes registrado. Revisá las imputaciones antes de generar el asiento.");
+                    original.current="";show(null);form.reset();previousMonth.current="";setNotice("");setWarning("");router.refresh();
+                    notify(json.already?"El mes ya estaba cargado.":"Mes registrado. Revisá las imputaciones antes de generar el asiento."+(json.warning??""));
                 }else show(json);
             }catch{notify("Revisá la conexión y el historial antes de reintentar.");}
             finally{setBusy(false);}
@@ -80,7 +81,7 @@ export function UsdImport({clientId,accountId}:{clientId:string;accountId:string
                             e.currentTarget.value=previousMonth.current;return;
                         }
                         if(previousMonth.current)fields.forEach(f=>f.value="");
-                        previousMonth.current=e.currentTarget.value;
+                        original.current="";previousMonth.current=e.currentTarget.value;
                         setWarning("");setNotice("");
                     }}/></label>
                     <label>Inicial USD<input name="usdOpening" required inputMode="decimal"/></label>

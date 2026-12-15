@@ -96,6 +96,11 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                 { label: "Plan de cuentas", href: `${c}/accounts` },
                 { label: "Reglas de cuentas", href: `${c}/accounts/reglas` },
                 { label: "Ejercicios contables", href: `${c}/accounts/ejercicios` },
+                { label: "Extractos bancarios", href: `${c}/extractos` },
+                ...(opts.hasIva ? [
+                { label: "Cobranzas", href: `${c}/cobranzas` },
+                { label: "Pagos", href: `${c}/pagos` },
+                ] : []),
                 { label: "Pagos y conciliación", href: `${c}/conciliacion` },
                 { label: "Estados contables", href: `${c}/eecc`, hint: `Datos de la sociedad y preparación. Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
             ],

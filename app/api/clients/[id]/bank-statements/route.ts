@@ -38,14 +38,56 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (declared > 6 * 1024 * 1024) throw new ValidationError("El archivo supera el tamaño admitido (4 MB).", "file");
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
+    const actor={organizationId,clientId:id,profileId};
+    const fiscal=access.modules.includes("IVA");
+    if(body.mode==="releaseBank"||body.mode==="matchInvoices"||body.mode==="applyBank"||body.mode==="cashInvoice"){
+        await requireClientAccess(profileId,id,ROLES_UPDATE,{module:"IVA"});
+        const {applyPayment}=await import("@/lib/bank-statements/collections");
+        return NextResponse.json(await applyPayment(prisma,actor,body));
+    }
+    if(body.mode==="workbook"){
+        const {workbook}=await import("@/lib/bank-statements/workbook");
+        const save=body.save===true;
+        const {bytes,queued}=await workbook(prisma,actor,{from:String(body.from),to:String(body.to),account:String(body.account??"")},save,fiscal);
+        if(save){
+            await processPendingBackups(prisma,organizationId,{clientId:id,limit:3,deadlineMs:5000}).catch(()=>null);
+            return NextResponse.json({queued});
+        }
+        return new NextResponse(bytes,{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","Cache-Control":"no-store"}});
+    }
+    async function paper(statementId:string){
+        try{
+            const {workbook}=await import("@/lib/bank-statements/workbook");
+            await workbook(prisma,actor,{statementId},true,fiscal);
+            return "";
+        }catch{return " No se pudo respaldar el Excel. Generá el consolidado en Extractos bancarios.";}
+    }
+    if(body.mode==="bcraTest"){
+        const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
+        return NextResponse.json(await usdLookup(prisma,organizationId,id,{mode:"bcraTest",month:"2025-12",text:"",rate:""}));
+    }
     if(body.mode==="usdPdf"||body.mode==="usdRates"){
         const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
         return NextResponse.json(await usdLookup(prisma,organizationId,id,body));
     }
     if(body.mode==="usdPreview"||body.mode==="usdConfirm"){
         const {usdStatement}=await import("@/lib/bank-statements/usd-service");
+        const pdf=body.mode==="usdConfirm"&&typeof body.pdf==="string"?body.pdf:"";
+        if(pdf){
+            const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
+            const original=await usdLookup(prisma,organizationId,id,{...body,mode:"usdPdf"});
+            const strip=(s:string)=>s.split("\n").map(l=>l.split("\t").filter((_,n)=>n!==3).join("\t")).join("\n");
+            if(!("usdOpening" in original)||strip(original.text)!==strip(String(body.text))||original.usdOpening!==body.usdOpening||original.usdClosing!==body.usdClosing)
+                throw new ValidationError("Los datos cambiaron. Volvé a leer el PDF antes de confirmar.");
+        }
         const result=await prisma.$transaction(tx=>usdStatement(tx,{organizationId,clientId:id,profileId},body),
             {isolationLevel:"Serializable",timeout:20000});
+        if(result.statementId){
+            const warning=await paper(result.statementId);
+            if(pdf)await backupAfterImport(prisma,{...actor,periodId:null,year:Number(String(body.month).slice(0,4)),bank:result.bank,category:"BANCOS",source:"usd-statement",description:"EXTRACTO USD "+body.month,originalName:"extracto.pdf",bytes:Buffer.from(pdf,"base64")});
+            else await processPendingBackups(prisma,organizationId,{clientId:id,deadlineMs:4000}).catch(()=>null);
+            return NextResponse.json({...result,warning});
+        }
         return NextResponse.json(result);
     }
     const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate", "opening"].includes(k));
@@ -92,7 +134,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if(check.matched!==report.rows.length)throw new ValidationError("Hay filas sin conciliar con el extracto.");
         const result=await queueBackup(prisma,{...scope,periodId:period?.id??null,year,bank:account.label,category:"BANCOS",
             source:"mp-settlement",description:"Detalle Mercado Pago "+report.ym,originalName:"settlement-report.xlsx",bytes});
-        if(result.queued)await processPendingBackups(prisma,organizationId,{clientId:id,limit:3,deadlineMs:Date.now()+5000}).catch(()=>null);
+        if(result.queued)await processPendingBackups(prisma,organizationId,{clientId:id,limit:3,deadlineMs:5000}).catch(()=>null);
         return NextResponse.json({mpBackup:result.queued?"Reporte encolado para respaldo en Drive.":"El reporte ya estaba registrado para respaldo."});
     }
     const opening = typeof body.opening === "string" ? body.opening.trim() : undefined;
@@ -117,6 +159,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             });
         }
         const result = await prisma.$transaction((tx) => confirmCardStatement(tx, scope, card, { newAccount, exchangeRate: body.exchangeRate as string | undefined }), { timeout: 25_000, maxWait: 5_000 });
+        const warning=result.replayed?"":await paper(result.statementId);
         if (!result.replayed && card.parsed.closeDate) {
             const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
             const [year, month] = card.parsed.closeDate.split("-");
@@ -125,7 +168,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 category: "BANCOS", source: "card-statement", description: `RESUMEN TARJETA ${year}-${month}`, originalName: "resumen-tarjeta.pdf", bytes, profileId,
             });
         }
-        return NextResponse.json(result);
+        return NextResponse.json({...result,warning});
     }
 
     if (mode === "preview") {
@@ -153,8 +196,15 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
     const read = await readStatement(bytes, opening);
     const result = await prisma.$transaction((tx) => confirmStatement(tx, scope, read, { newAccount }), { timeout: 25_000, maxWait: 5_000 });
+    let warning="";
     if (!result.replayed && read.parsed.dateTo) {
         const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
+        if(fiscal){
+            const {reconcile}=await import("@/lib/bank-statements/collections");
+            const n=await reconcile(prisma,actor,{statementId:result.statementId});
+            warning=n===null?" Revisá los cruces en Cobranzas y Pagos.":" Aplicaciones automáticas del cliente: "+n+".";
+        }
+        warning+=await paper(result.statementId);
         const [year, month] = read.parsed.dateTo.split("-");
         // Extracto mensual (hasta 40 días, p. ej. 30/09 al 30/10): el mes del cierre. Trimestral: el rango.
         const days = (Date.parse(read.parsed.dateTo) - Date.parse(read.parsed.dateFrom ?? read.parsed.dateTo)) / 86_400_000;
@@ -165,5 +215,5 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             category: "BANCOS", source: "bank-statement", description: `EXTRACTO ${period}`, originalName: "extracto." + (ext ?? "pdf"), bytes, profileId,
         });
     }
-    return NextResponse.json(result);
+    return NextResponse.json({...result,warning});
 });

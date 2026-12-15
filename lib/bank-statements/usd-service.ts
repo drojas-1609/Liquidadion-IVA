@@ -39,5 +39,5 @@ export async function usdStatement(tx:Prisma.TransactionClient,scope:BankScope,i
     }
     await recordAudit(tx,{organizationId,actorProfileId:profileId,action:"bank.statement_import",targetType:"Client",targetId:clientId,
         metadata:{format:"USD_MONTH",dateFrom,dateTo,movements:rows.length,inserted:rows.length}});
-    return {saved:true};
+    return {saved:true,statementId:st.id,bank:fa.label};
 }

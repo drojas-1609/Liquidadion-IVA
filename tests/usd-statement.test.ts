@@ -41,7 +41,7 @@ it("confirma la vista revisada una sola vez y no acepta cambios de cotización",
     expect(statement).not.toHaveBeenCalled();
     const confirm={...input,mode:"usdConfirm",token:preview.token};
     await expect(usdStatement(tx,scope,{...confirm,rate:"1650"})).rejects.toThrow(/vista previa/);
-    expect(await usdStatement(tx,scope,confirm)).toEqual({saved:true});
+    expect(await usdStatement(tx,scope,confirm)).toEqual({saved:true,statementId:"s",bank:"Test"});
     expect(moves.mock.calls[0][0].data[0].usdAmount.toString()).toBe("50");
     lookup.mockResolvedValueOnce({sha256:preview.token});
     expect(await usdStatement(tx,scope,confirm)).toEqual({already:true});
