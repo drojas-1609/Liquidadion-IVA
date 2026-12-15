@@ -1,3 +1,6 @@
+import {Decision,Lots} from "./decision";
+import { Sifere } from "./sifere";
+import { reviewIibb } from "@/lib/iibb-review";
 import Link from "next/link";
 import { TaxRecordsImport } from "./_components/tax-records-import";
 import { InvoicePerceptionsSync } from "./_components/invoice-perceptions-sync";
@@ -38,7 +41,13 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             where: { periodId, organizationId },
             orderBy: { date: "desc" },
         });
-        return { taxes, role, closed: isPeriodClosed(period.status) };
+        const purchases = await prisma.invoice.findMany({
+            where:{organizationId,periodId,category:"PURCHASES",OR:[{iibbPerceptionAmount:{not:null}},{otherTaxesAmount:{gt:0}},{linkedTaxRecords:{some:{type:"PERCEPCION IIBB"}}}]},
+            select:{id:true,pointOfSale:true,number:true,counterpartyDocNumber:true,voucherCode:true,voucherDate:true,date:true,iibbPerceptionAmount:true,otherTaxesAmount:true}
+        });
+        const client=await prisma.client.findFirst({where:{organizationId,id},select:{iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}});
+        const dest=client?.iibbRegistration==="CONVENIO_MULTILATERAL"?"SIFERE":client?.iibbRegistration==="LOCAL"&&client.jurisdictions.length===1&&client.jurisdictions[0].jurisdictionCode==="901"?"ESICOL":null;
+        return { dest,purchases, taxes, role, closed: isPeriodClosed(period.status) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { taxes, role, closed } = guard.data;
@@ -49,7 +58,9 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
     const canEdit = ROLES_UPDATE.includes(role) && !closed;
     const canDelete = ROLES_DELETE.includes(role) && !closed;
     const showActions = canEdit || canDelete;
-    const iibbSummary = summarizeIibbDeductions(taxes);
+    const review=reviewIibb(guard.data.purchases,taxes);
+    const pending=review.filter(r=>r.issues.length);
+    const iibbSummary = summarizeIibbDeductions(taxes.filter(t=>!["PENDING","REJECTED"].includes(t.review)));
     const CONCEPT_LABEL: Record<string, string> = { "RETENCION IIBB": "Retenciones", "PERCEPCION IIBB": "Percepciones", SIRCREB: "SIRCREB", SIRTAC: "SIRTAC" };
     const money = (d: IibbSummaryCell["total"]) => `$${formatMoney(d.toFixed(2))}`;
     const cellTitle = (c: IibbSummaryCell) => `Informado por el fisco ${money(c.byOrigin.reported)} · tomado de compras ${money(c.byOrigin.purchases)} · carga manual ${money(c.byOrigin.manual)}`;
@@ -74,6 +85,32 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             {canEdit && <InvoicePerceptionsSync periodId={periodId} />}
             {canCreate && <TaxRecordsImport periodId={periodId} />}
             {canCreate && <IibbDeductionsImport periodId={periodId} />}
+
+            <details className="card"><summary>Control documental · {taxes.filter(t=>t.review==="PENDING").length} pendientes</summary>
+                <p>Pendientes y excluidas quedan fuera del cálculo. Los registros históricos conservan el tratamiento anterior hasta su revisión. Si cambia el importe, revisá el respaldo nuevamente.</p>
+                {taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(t.type)).sort((a,b)=>Number(b.review==="PENDING")-Number(a.review==="PENDING")).map(t=><details key={t.id}>
+                    <summary>{t.date.toISOString().slice(0,10)} · {t.jurisdictionCode} {t.type} · {t.agentCuit} · {t.voucherNumber??t.certificateNumber} · {money(t.amount)} · {{PENDING:"Pendiente",REPORTED:"Informada",APPROVED:"Aprobada",REJECTED:"Excluida",LEGACY:"Histórica"}[t.review]}</summary>
+                    <p>{t.importSource??(t.fromInvoice?"Compra":"Manual")} · {t.description} · {t.evidence} {t.reviewedAt?.toISOString().slice(0,10)}</p>
+                    {canEdit&&<Decision missing={t.type.endsWith(" IVA")?[]:(["agentCuit",...(t.type==="SIRCREB"?["bankExtra","cbu"]:["baseAmount",...(t.type==="RETENCION IIBB"?["certificateNumber"]:[]),...(!t.invoiceId?["pointOfSale","voucherKind","voucherLetter","voucherNumber"]:[])])] as const).filter(k=>!t[k as keyof typeof t])} period={periodId} record={t.id} version={t.updatedAt.toISOString()}/>}
+                </details>)}
+            </details>
+            {guard.data.dest&&<Lots period={periodId} dest={guard.data.dest}/>}
+            <Sifere key={periodId+taxes.map(t=>t.updatedAt.toISOString()).join(",")} records={taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB"].includes(t.type)).map(t=>({code:t.jurisdictionCode,type:t.type,amount:t.amount.times(100).toFixed(0),reported:!!t.importSource}))}/>
+            {review.length>0 && <section className="card">
+                <h2>Conciliación de IIBB · facturas, tickets y certificados</h2>
+                <p>{pending.length} registros para revisar de {review.length}. Verificá primero que hayas importado el detalle del organismo y sincronizado las compras.</p>
+                <p>Sin cruce confirmado puede haber una deducción ya registrada. Revisá el respaldo y la jurisdicción antes de volver a cargarla. Los otros tributos requieren desglose. Este control no modifica la liquidación.</p>
+                {[pending,review.filter(r=>!r.issues.length)].map((group,k)=>group.length>0 && <details key={k} open={k===0}>
+                    <summary>{k?"Vinculadas con igual importe":"Pendientes de control"} ({group.length})</summary>
+                    <div style={{overflowX:"auto"}}><table><thead><tr>
+                        {["Fecha","Jur.","Concepto","Agente","Comprobante o certificado","Origen","IIBB compra","Registrado","Control"].map(h=><th key={h}>{h}</th>)}
+                    </tr></thead><tbody>{group.map((r,i)=><tr key={i}>
+                        <td>{r.date?formatUtcDate(r.date):"—"}</td><td>{r.code??"—"}</td><td>{r.type}</td><td>{r.agent??"—"}</td>
+                        <td>{r.ref||r.note||"—"}</td><td>{r.source}</td><td>{r.physical?money(r.physical):"—"}</td>
+                        <td>{r.amount?money(r.amount):"—"}</td><td>{r.issues.join(" · ")||"Coincide"}</td>
+                    </tr>)}</tbody></table></div>
+                </details>)}
+            </section>}
 
             {iibbSummary.length > 0 && (
                 <section className="card" aria-labelledby="iibb-summary" style={{ marginBottom: "var(--spacing-lg)" }}>

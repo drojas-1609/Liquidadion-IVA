@@ -1,3 +1,4 @@
+import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -60,7 +61,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const supplierCuit = input.category === "PURCHASES" ? supplierAccountCuit(input.docType, input.docNumber) : null;
     if ((input.purchaseAccount !== undefined || input.iibb !== undefined) && supplierCuit === null) throw new ValidationError("el CUIT del proveedor no es válido", "docNumber");
     if (input.iibb && input.iibb.activityCode !== "") {
-        const acts = await prisma.clientActivity.findMany({ where: { clientId, organizationId }, select: { code: true } });
+        const acts = fiscalRows(await prisma.clientActivity.findMany({ where: { clientId, organizationId }, select: { ...fiscalFields, client: { select: fiscalProfile } } }));
         if (!acts.some((a) => a.code === input.iibb!.activityCode)) throw new ValidationError("la actividad debe ser una actividad de IIBB del cliente", "iibb");
     }
     if (input.contraAccountCode !== null) {

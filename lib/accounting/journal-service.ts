@@ -49,6 +49,8 @@ export async function saveJournalEntry(tx: Tx, scope: JournalScope, draft: Draft
         ? await tx.journalEntry.findUnique({ where: { clientId_sourceKey: { clientId: scope.clientId, sourceKey: opts.sourceKey } }, select: { id: true, number: true, organizationId: true } })
         : null;
     if (existing && existing.organizationId === scope.organizationId) {
+        if(await tx.paymentReceipt.count({where:{organizationId:scope.organizationId,clientId:scope.clientId,obligationId:existing.id}}))
+            throw new JournalAccountError("El asiento ya tiene pagos vinculados. Revisá los comprobantes antes de reemplazarlo.","periodId");
         await tx.journalLine.deleteMany({ where: { entryId: existing.id } });
         await tx.journalEntry.update({ where: { id: existing.id }, data: header });
         await tx.journalLine.createMany({ data: lines.map((l) => ({ ...l, entryId: existing.id })) });
@@ -70,6 +72,7 @@ export async function buildPeriodEntry(tx: Tx, scope: { organizationId: string; 
     if (!input) return null;
     const liq = computeLiquidation(input);
     if (kind === "VAT_POSITION") return buildVatEntry(liq.iva, period.month, period.year);
+    if (liq.iibb.pending) return null;
     // SIRTAC por separado, con el mismo filtro de jurisdicción que la liquidación.
     const jur = input.client.iibbJurisdiction ?? null;
     const sirtac = sum(input.taxRecords.filter((t) => t.type === "SIRTAC" && (jur === null || t.jurisdictionCode == null || t.jurisdictionCode === jur)).map((t) => t.amount));

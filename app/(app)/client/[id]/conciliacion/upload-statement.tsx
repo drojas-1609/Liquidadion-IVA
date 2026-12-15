@@ -1,5 +1,7 @@
 "use client";
 
+import { SettlementControl } from "./settlement-control";
+import type { MPControl } from "@/lib/bank-statements/mp-settlement";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoney } from "@/lib/format";
@@ -45,6 +47,8 @@ async function toBase64(file: File): Promise<string> {
 /** Carga de un extracto: vista previa (no escribe) → confirmar. */
 export function UploadStatement(props: { clientId: string; accounts: Opt[]; defaults: { BANK: string; WALLET: string; CARD: string } }) {
     const router = useRouter();
+    const [mp,setMp]=useState<MPControl|null>(null);
+    const [opening, setOpening] = useState("");
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [label, setLabel] = useState("");
@@ -57,11 +61,13 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
 
     async function send(mode: "preview" | "confirm") {
         if (!file || inFlight.current) return;
+        if(mode==="preview")setMp(null);
         inFlight.current = true;
         setBusy(true);
         setMsg(null);
         try {
             const body: Record<string, unknown> = { file: await toBase64(file), mode };
+            if (opening) body.opening = opening;
             if (mode === "confirm" && preview && !preview.account) body.newAccount = { label, chartAccountCode: chartCode };
             if (mode === "confirm" && preview?.kind === "CARD" && rate.trim() !== "") body.exchangeRate = rate.trim();
             const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -70,6 +76,8 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
                 setMsg({ kind: "error", text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo procesar el extracto. Probá de nuevo." });
                 return;
             }
+            if(j.mp){setPreview(null);setMp(j.mp);return;}
+            if(j.mpBackup){setMsg({kind:"ok",text:j.mpBackup});return;}
             if (mode === "preview") {
                 const p = j as Preview;
                 setPreview(p);
@@ -79,7 +87,7 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
             } else {
                 const what = preview?.kind === "CARD" ? "Resumen" : "Extracto";
                 const stale = Array.isArray(j.staleMonths) && j.staleMonths.length > 0 ? ` Hay cuotas de este resumen en asientos ya generados: regenerá el asiento de ${j.staleMonths.map((ym: string) => ym.split("-").reverse().join("/")).join(", ")}.` : "";
-                setMsg({ kind: "ok", text: j.replayed ? `Ese ${what.toLowerCase()} ya estaba cargado.` : `${what} cargado: ${j.inserted} movimientos nuevos${j.skipped ? `, ${j.skipped} ya estaban` : ""}.${stale}` });
+                setMsg({ kind: "ok", text: j.replayed ? `Ese ${what.toLowerCase()} ya estaba cargado.` : `${what} cargado: ${j.inserted} movimientos nuevos${j.skipped ? `, ${j.skipped} ya estaban` : ""}.${stale}`+(j.warning??"") });
                 setPreview(null);
                 setFile(null);
                 router.refresh();
@@ -98,11 +106,16 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
     return (
         <section className="card">
             <h2 style={{ marginTop: 0 }}>Cargar extracto o resumen de tarjeta</h2>
+            <p className="muted">Mercado Pago · Cargá el PDF del mes y luego el Excel de liquidaciones (settlement-report) para controlar IIBB.</p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
-                <input type="file" accept="application/pdf,.pdf" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                <input type="file" accept="application/pdf,.pdf,.xls,.xlsx" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF o Excel" onChange={(e) => { setMp(null); setOpening(""); setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                {file && /\.xls$/i.test(file.name) && <label>Saldo inicial verificado de Santa Cruz (sin miles)
+                    <input disabled={busy} value={opening} placeholder="Ej. 1250,50" onChange={e => { setOpening(e.target.value); setPreview(null); setMsg(null); }} />
+                </label>}
                 <button type="button" className="btn btn-secondary" disabled={busy || !file} onClick={() => send("preview")}>{busy && !preview ? "Leyendo…" : "Ver vista previa"}</button>
             </div>
 
+            {mp&&<SettlementControl clientId={props.clientId} report={mp} busy={busy} backup={()=>send("confirm")} />}
             {preview && (
                 <div style={{ marginTop: "var(--spacing-md)" }}>
                     <p>

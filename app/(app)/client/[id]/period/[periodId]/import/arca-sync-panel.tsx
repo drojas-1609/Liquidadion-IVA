@@ -95,6 +95,9 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_TIMEOUT_LOGIN: "Se agotó el tiempo al iniciar sesión en ARCA.",
     ARCA_TIMEOUT_SERVICE: "Se agotó el tiempo al abrir el servicio de ARCA.",
     ARCA_TIMEOUT_REPRESENTATION: "Se agotó el tiempo al seleccionar el CUIT representado.",
+    ARCA_TIMEOUT_LEDGER: "Portal IVA demoró al abrir el período. Revisá el borrador y los datos iniciales en ARCA.",
+    ARCA_TIMEOUT_BOOK: "Portal IVA demoró al abrir el libro. Verificá que esté disponible para ese período.",
+    ARCA_TIMEOUT_IMPORT: "ARCA demoró durante la importación. Revisá el historial de importaciones del libro antes de reintentar para evitar duplicados.",
     ARCA_TIMEOUT_QUERY: "Se agotó el tiempo al consultar el período en ARCA.",
     ARCA_TIMEOUT_EXPORT: "Se agotó el tiempo al descargar el archivo de ARCA.",
     ARCA_FORMAT: "El archivo que entregó ARCA está vacío o supera el tamaño admitido.",
@@ -102,7 +105,7 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_PERIOD: "ARCA no confirmó el período pedido. No se descargó ningún archivo.",
     IMPORT_REJECTED: "El importador rechazó el archivo descargado: no coincide con el formato de importación.",
     ARCA_IMPORT: "No se pudo preparar la vista previa. Volvé a intentar.",
-    ARCA_DRAFT_OTHER_PERIOD: "IVA Simple tiene abierto un borrador sin presentar de un período anterior. Presentalo o descartalo en ARCA y volvé a intentar.",
+    ARCA_DRAFT_OTHER_PERIOD: "No se pudo verificar el borrador de otro período o faltan datos iniciales para continuar. Revisá el borrador en Portal IVA o usá la importación manual del Libro IVA Digital del mes.",
     ARCA_INITIAL_DATA_REQUIRED: "IVA Simple pidió los datos iniciales del período y no hay una elección guardada. Confirmalos arriba y volvé a intentar.",
 };
 
@@ -286,7 +289,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                 </label>
                             ))}
                         </div>
-                        <small>El calendario importa el período abierto del mes en curso, en hora argentina.</small>
+                        <small>El calendario importa el mes anterior si está abierto (hora argentina). Si IVA Simple bloquea el ingreso por un borrador de otro mes, se descarta ese borrador y se pierde su carga. Se conserva el del mes solicitado.</small>
                         <div><button type="submit" className="btn btn-secondary" disabled={!status || busy}>Guardar calendario</button></div>
                     </form>
                 </details>

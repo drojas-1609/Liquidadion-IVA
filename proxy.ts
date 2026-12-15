@@ -1,3 +1,4 @@
+import {driveCronPath,driveAuthorized} from "@/lib/drive/cron-auth";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { localHomoRequestAllowed } from "@/lib/arca-padron/preview-gate";
@@ -6,7 +7,6 @@ import { isSupabaseConfigError } from "@/lib/supabase/env";
 import { isPublicPath } from "@/lib/auth/proxy-matcher";
 import { sanitizeNext } from "@/lib/auth/origin";
 import { ARCA_WORKER_PATH, syncAuthorized } from "@/lib/arca-sync/auth";
-import { DRIVE_BACKUP_CRON_PATH, driveBackupCronAuthorized } from "@/lib/drive/cron-auth";
 import { FACPCE_INDEX_CRON_PATH, facpceCronAuthorized } from "@/lib/eecc/facpce-cron-auth";
 import { applySecurityHeaders } from "@/lib/security-headers";
 
@@ -57,11 +57,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       ? NextResponse.next()
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
   }
-  // Tarea programada de respaldo a Drive: no tiene sesión de usuario; pasa sólo con su token.
-  if (pathname === DRIVE_BACKUP_CRON_PATH) {
-    return driveBackupCronAuthorized(request.headers.get("authorization"))
-      ? NextResponse.next()
-      : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
+
+  if(pathname===driveCronPath){
+    return driveAuthorized(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
   }
 
   // Tarea diaria de índices FACPCE: sin sesión, sólo con su token.

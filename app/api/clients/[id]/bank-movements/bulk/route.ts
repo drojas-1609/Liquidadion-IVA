@@ -41,5 +41,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             remember: b.remember === true,
         }), { timeout: 20_000, maxWait: 5_000 });
     } else throw new ValidationError("acción inválida", "action");
+    if(access.modules.includes("IVA")){
+        const {reconcile}=await import("@/lib/bank-statements/collections");
+        await reconcile(prisma,{organizationId,clientId:id,profileId},{account:base.financialAccountId,month:base.ym});
+    }
     return NextResponse.json(r);
 });

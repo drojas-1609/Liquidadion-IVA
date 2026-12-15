@@ -186,10 +186,10 @@ describe("POST/PATCH /api/clients — procedencia y alícuota heredada", () => {
         expect(rate).toMatchObject({ treatment: "RATE", rateOrigin: "CONFIRMED_SUGGESTION", ruleRef: "fixture-rules-901#r1" });
         expect(rate!.rate.toString()).toBe("3.5");
     });
-    it("alta sin defaultIibbRate: valor inicial del contrato vigente (3); nunca vacío ni 0", async () => {
+    it("alta sin defaultIibbRate: sin tasa automática", async () => {
         const res = await post(base);
         expect(res.status).toBe(201);
-        expect((await res.json()).defaultIibbRate).toBe("3");
+        expect((await res.json()).defaultIibbRate).toBe("0");
     });
     it("alta con copia de catálogo alterada o catálogo pendiente: 422 en la fila", async () => {
         for (const act of [catalogActivity({ description: "Otra" }), catalogActivity({ catalogId: "fixture-naes-pending", code: "999999" })]) {

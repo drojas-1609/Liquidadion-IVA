@@ -1,5 +1,6 @@
 "use client";
 
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -79,11 +80,7 @@ import type { ConstanciaProposal } from "@/lib/arca-constancia/apply";
  * - Alícuotas informativas por actividad y jurisdicción: tasa, exención o sin
  *   informar; tasa manual del estudio o sugerencia de norma confirmada. No se
  *   usan en el cálculo.
- * - "Alícuota del cálculo actual (%)" (defaultIibbRate): editable en la ficha y
- *   enviada SÓLO si cambió (el alta sin cambios usa el valor predeterminado del
- *   contrato, 3; la edición sin cambios conserva el guardado). Se rotula como
- *   predeterminada pendiente de confirmación (alta) o «Sin constancia de
- *   revisión» (edición): no se registra si el estudio la revisó.
+ * - IIBB utiliza únicamente la configuración por actividad y jurisdicción.
  * - Errores: resumen con enlaces, mensaje junto a cada campo, aria-invalid y
  *   aria-describedby, foco en el primero. Claves estables por fila.
  *
@@ -515,7 +512,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
     // ── Envío ───────────────────────────────────────────────────────────────
     function buildIibbDraft() {
         // Principal: sólo si la actividad sigue en la ficha (si se quitó, queda sin definir).
-        const principal = principalCode && activities.some((a) => a.code === principalCode) ? principalCode : null;
+        const principal = principalCode && fiscalActivities(activities, reg, [...selectedCodes]).some((a) => a.code === principalCode) ? principalCode : null;
         return { registration: reg, jurisdictions, activities: activities.map((a) => activityPayload(a, selectedCodes)), principalCode: principal };
     }
 
@@ -588,13 +585,11 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
         // Alícuota del cálculo actual: se envía SÓLO si el usuario la cambió. Sin cambios, el alta
         // usa el valor predeterminado del contrato (3) y la edición conserva el valor guardado.
         const { name, cuit, condition, address, phone, contactEmail } = fields;
-        const legacyRate = fields.defaultIibbRate.trim();
-        const legacyChanged = legacyRate !== initial.defaultIibbRate;
         const accounting = mode === "create"
             ? { accounting: { chartModel: chartModel || null, mipymeCategory: mipymeCategory || null, mipymeManufacturing: mipymeCategory === "MEDIANA_T1" && mipymeManufacturing, mipymeValidUntil: mipymeCategory ? mipymeValidUntil || null : null } }
             : {};
         const payload = { name, cuit, condition, address, phone, contactEmail, iibb, ...accounting,
-            ...(configureArca && canManageArca ? { arcaCredential: { loginCuit: loginCuit.trim() || cuit, password: fiscalPassword } } : {}), ...(legacyChanged ? { defaultIibbRate: legacyRate } : {}) };
+            ...(configureArca && canManageArca ? { arcaCredential: { loginCuit: loginCuit.trim() || cuit, password: fiscalPassword } } : {}) };
         setLoading(true);
         try {
             const result =
@@ -932,7 +927,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                                 <div key={a.uid} className="card" role="group" aria-label={`Actividad ${idx + 1}`} style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-sm)" }}>
                                     <div style={{ display: "flex", gap: "var(--spacing-xs)", alignItems: "center", flexWrap: "wrap" }}>
                                         <strong>Actividad {idx + 1}</strong>
-                                        {a.code.trim() !== "" && (
+                                        {a.code.trim() !== "" && fiscalActivities(activities, reg, [...selectedCodes]).includes(a) && (
                                             <label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "var(--spacing-sm)" }}>
                                                 <input
                                                     type="checkbox"
@@ -1060,7 +1055,9 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                                         </>
                                     )}
 
-                                    {selectedCodes.length > 0 ? (
+                                    {!fiscalActivities(activities, reg, selectedCodes).includes(a) ? (
+                                        <p style={HINT}>Esta actividad se conserva en la ficha y queda fuera de la clasificación y las alícuotas de IIBB.</p>
+                                    ) : selectedCodes.length > 0 ? (
                                         <div style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)" }}>
                                             {selectedCodes.map((code) => {
                                                 const r = a.rates[code] ?? EMPTY_RATE;
@@ -1197,33 +1194,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                         </div>
                     </div>
 
-                    {/* Alícuota del cálculo actual: única alícuota que usan hoy el cálculo y las exportaciones */}
-                    <section className="card" aria-labelledby={id("legacy-title")} style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)" }}>
-                        <h3 id={id("legacy-title")} style={{ fontSize: "1rem", fontWeight: 600 }}>Cálculo actual</h3>
-                        <label htmlFor={a11y("defaultIibbRate").id} style={{ fontWeight: 500 }}>
-                            Alícuota del cálculo actual (%)
-                        </label>
-                        <input
-                            {...a11y("defaultIibbRate", id("legacy-status"))}
-                            name="defaultIibbRate"
-                            type="text"
-                            inputMode="decimal"
-                            className="input"
-                            style={fieldStyle("defaultIibbRate", errorMap, { maxWidth: "160px" })}
-                            value={fields.defaultIibbRate}
-                            onChange={set("defaultIibbRate")}
-                        />
-                        <span id={id("legacy-status")} style={{ ...HINT, marginTop: 0 }}>
-                            {mode === "create"
-                                ? fields.defaultIibbRate.trim() === initial.defaultIibbRate
-                                    ? `${initial.defaultIibbRate} %: valor predeterminado, pendiente de confirmación.`
-                                    : "Valor indicado en el alta."
-                                : "Sin constancia de revisión: el sistema no registra si el estudio revisó este valor."}{" "}
-                            El cálculo y las exportaciones todavía usan este único valor. No se obtiene automáticamente de las actividades ni de las alícuotas por jurisdicción de
-                            esta ficha, y no representa una liquidación por jurisdicción.
-                        </span>
-                        <FieldError baseId={baseId} fieldKey="defaultIibbRate" errors={errorMap} />
-                    </section>
+                    <p className="muted">IIBB se liquida por actividad y jurisdicción. Indicá una alícuota o exención en la ficha antes de liquidar.</p>
                 </div>
 
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--spacing-sm)", marginTop: "var(--spacing-md)" }}>

@@ -204,12 +204,15 @@ model OrgSetting {
 }
 
 model Client {
+  paymentReceipts PaymentReceipt[]
+  billingAccess BillingAccess[]
+  cmPoints ClientCmPoint[]
   id              String   @id @default(cuid())
   name            String
   cuit            String
   condition       String
   address         String?
-  defaultIibbRate Decimal  @default(3.000000) @db.Decimal(9, 6)
+  defaultIibbRate Decimal  @default(0.000000) @db.Decimal(9, 6)
   /// Datos iniciales de IVA Simple predeterminados (lib/arca-sync/initial-data.ts).
   arcaInitialData Json?
   createdAt       DateTime @default(now())
@@ -247,6 +250,8 @@ model Client {
   fixedAssets               FixedAsset[]
   inventoryItems            EeccInventoryItem[]
   inventoryRuns             EeccInventoryRun[]
+  investmentItems           EeccInvestmentItem[]
+  investmentRuns            EeccInvestmentRun[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
   accountRules              ClientAccountRule[]
@@ -391,6 +396,8 @@ enum PeriodStatus {
 }
 
 model Period {
+  cmDraft CmWorkpaper?
+  cmRules CmSalesRule[]
   id             String @id @default(cuid())
   month          Int
   year           Int
@@ -489,6 +496,8 @@ enum InvoiceSource {
 /// `voucherVariant` y `lidSection` (protegidos por
 /// tests/schema/invoice-counterparty-variant-migration.test.ts).
 model Invoice {
+  payments InvoicePayment[] @relation("Applied")
+  credits InvoicePayment[] @relation("Credits")
   id             String    @id @default(cuid())
   // ── Columnas heredadas (ver arriba) ──────────────────────────────────────
   date           DateTime?
@@ -925,6 +934,10 @@ model PeriodIibbPosition {
 }
 
 model TaxRecord {
+  review String @default("LEGACY") @db.VarChar(12)
+  evidence String? @db.VarChar(240)
+  reviewer String? @db.Uuid
+  reviewedAt DateTime?
   id             String   @id @default(cuid())
   date           DateTime
   type           String
@@ -1160,14 +1173,16 @@ model ChartAccount {
   createdById         String?  @db.Uuid
   updatedById         String?  @db.Uuid
 
-  client                 Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  client                 Client               @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   journalLines           JournalLine[]
-  fixedAssetsAsset       FixedAsset[]        @relation("FixedAssetAsset")
-  fixedAssetsAccumulated FixedAsset[]        @relation("FixedAssetAccumulated")
-  fixedAssetsExpense     FixedAsset[]        @relation("FixedAssetExpense")
-  fixedAssetsDisposal    FixedAsset[]        @relation("FixedAssetDisposal")
-  inventoryItems         EeccInventoryItem[] @relation("InventoryItemAccount")
-  inventoryRunsCmv       EeccInventoryRun[]  @relation("InventoryRunCmv")
+  fixedAssetsAsset       FixedAsset[]         @relation("FixedAssetAsset")
+  fixedAssetsAccumulated FixedAsset[]         @relation("FixedAssetAccumulated")
+  fixedAssetsExpense     FixedAsset[]         @relation("FixedAssetExpense")
+  fixedAssetsDisposal    FixedAsset[]         @relation("FixedAssetDisposal")
+  inventoryItems         EeccInventoryItem[]  @relation("InventoryItemAccount")
+  inventoryRunsCmv       EeccInventoryRun[]   @relation("InventoryRunCmv")
+  investmentItems        EeccInvestmentItem[] @relation("InvestmentItemAccount")
+  investmentRunsResult   EeccInvestmentRun[]  @relation("InvestmentRunResult")
 
   @@unique([clientId, code])
   @@unique([clientId, role])
@@ -1182,6 +1197,9 @@ model ChartAccount {
 /// período y se puede registrar con el período cerrado. Numeración correlativa
 /// por cliente.
 model JournalEntry {
+  invoicePayment InvoicePayment?
+  receipt PaymentReceipt? @relation("ReceiptEntry")
+  settlements PaymentReceipt[] @relation("ReceiptDebt")
   id             String   @id @default(cuid())
   organizationId String
   clientId       String
@@ -1206,6 +1224,7 @@ model JournalEntry {
   axiRun        EeccAxiRun?
   fixedAssetRun EeccFixedAssetRun?
   inventoryRun  EeccInventoryRun?
+  investmentRun EeccInvestmentRun?
 
   @@unique([clientId, number])
   @@unique([clientId, sourceKey])
@@ -1235,12 +1254,14 @@ model FiscalYear {
   updatedAt       DateTime @updatedAt
   createdById     String?  @db.Uuid
 
-  client         Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
-  entries        JournalEntry[]
-  axiRun         EeccAxiRun?
-  fixedAssetRun  EeccFixedAssetRun?
-  inventoryRun   EeccInventoryRun?
-  inventoryItems EeccInventoryItem[]
+  client          Client               @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  entries         JournalEntry[]
+  axiRun          EeccAxiRun?
+  fixedAssetRun   EeccFixedAssetRun?
+  inventoryRun    EeccInventoryRun?
+  inventoryItems  EeccInventoryItem[]
+  investmentRun   EeccInvestmentRun?
+  investmentItems EeccInvestmentItem[]
 
   @@unique([clientId, startDate])
   @@unique([id, organizationId])
@@ -1300,6 +1321,7 @@ model DriveFolder {
 /// contenido hasta subirlo a Drive; al subirlo se borra el contenido. Un mismo
 /// archivo (sha256) en la misma categoría del cliente se respalda una sola vez.
 model DocumentBackup {
+  receipt PaymentReceipt?
   id             String    @id @default(cuid())
   organizationId String
   clientId       String
@@ -1716,12 +1738,16 @@ model ClientAccountRule {
 /// Cuenta bancaria o billetera del cliente (módulo Pagos y conciliación). Cada una
 /// apunta a su cuenta del plan (código), así varios bancos no comparten el rol BANK.
 model FinancialAccount {
+  bankKey String? @db.VarChar(22)
+  accountType String? @db.VarChar(10)
+  currency String? @db.VarChar(3)
+  @@unique([clientId, bankKey])
   id               String   @id @default(cuid())
   organizationId   String
   clientId         String
   /// BANK | WALLET | CARD
   kind             String   @db.VarChar(10)
-  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA
+  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA | CARD_BH_VISA | HIPOTECARIO | SANTA_CRUZ
   format           String   @db.VarChar(20)
   label            String   @db.VarChar(80)
   /// CBU/CVU o número de cuenta (sólo dígitos) para reconocer el extracto.
@@ -1780,6 +1806,8 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
+  invoicePayment InvoicePayment[]
+  receipt PaymentReceipt?
   id                 String    @id @default(cuid())
   organizationId     String
   clientId           String
@@ -2268,4 +2296,173 @@ model EeccInventoryRun {
   @@unique([fiscalYearId, organizationId])
   @@index([clientId, organizationId])
   @@index([organizationId])
+}
+
+/// Inversión del cliente al cierre del ejercicio (planilla con la cotización de cierre).
+model EeccInvestmentItem {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  fiscalYearId   String
+  /// Cuenta de inversiones a la que pertenece el renglón.
+  accountId      String
+  position       Int
+  /// FCI · TERM_DEPOSIT · SECURITY · OTHER.
+  kind           String    @db.VarChar(12)
+  description    String    @db.VarChar(200)
+  currency       String    @default("ARS") @db.VarChar(3)
+  /// Cuotapartes, valor nominal o capital (1 si la planilla trae sólo la valuación).
+  quantity       Decimal   @db.Decimal(20, 6)
+  /// Cotización al cierre en la moneda de la inversión.
+  unitPrice      Decimal   @db.Decimal(20, 6)
+  /// Tipo de cambio al cierre (null en pesos).
+  exchangeRate   Decimal?  @db.Decimal(20, 6)
+  maturityDate   DateTime? @db.Date
+
+  client     Client       @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear   @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  account    ChartAccount @relation("InvestmentItemAccount", fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// Inversiones del ejercicio: planilla importada, papel de trabajo y asiento de
+/// valuación al cierre contra resultados financieros y por tenencia.
+model EeccInvestmentRun {
+  id              String    @id @default(cuid())
+  organizationId  String
+  clientId        String
+  fiscalYearId    String    @unique
+  sourceName      String    @db.VarChar(200)
+  sourceSha256    String    @db.VarChar(64)
+  importedAt      DateTime  @default(now())
+  importedById    String    @db.Uuid
+  resultAccountId String?
+  /// PROPOSED → POSTED (asiento registrado).
+  status          String    @default("PROPOSED") @db.VarChar(10)
+  /// Último cálculo guardado (null hasta calcular).
+  fingerprint     String?   @db.VarChar(64)
+  blocked         Boolean   @default(false)
+  paper           Json?
+  computedAt      DateTime?
+  computedById    String?   @db.Uuid
+  entryId         String?   @unique
+  postedAt        DateTime?
+  postedById      String?   @db.Uuid
+  updatedAt       DateTime  @updatedAt
+
+  client        Client        @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear    FiscalYear    @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  resultAccount ChartAccount? @relation("InvestmentRunResult", fields: [resultAccountId], references: [id], onDelete: Restrict)
+  entry         JournalEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// Regla del período para un punto de venta o una venta individual.
+model CmSalesRule {
+  periodId String
+  organizationId String
+  target String
+  jurisdiction String?
+  article Int?
+  period Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  @@id([periodId, organizationId, target])
+}
+
+model ClientCmPoint {
+  article Int?
+  id String @id @default(cuid())
+  organizationId String
+  clientId String
+  pointOfSale Int
+  jurisdiction String?
+  since Int
+  until Int?
+  createdAt DateTime @default(now())
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  @@index([clientId, organizationId, createdAt])
+}
+
+/// Usuario externo sin membresía del estudio. Un único emisor por identidad.
+model BillingAccess {
+  userId String @id @db.Uuid
+  organizationId String
+  clientId String
+  active Boolean @default(false)
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  drafts BillingDraft[]
+  @@unique([userId, clientId, organizationId])
+}
+
+model BillingDraft {
+  id String @id @default(cuid())
+  userId String @db.Uuid
+  clientId String
+  organizationId String
+  recipient String
+  concept String
+  amount Decimal @db.Decimal(18,2)
+  createdAt DateTime @default(now())
+  access BillingAccess @relation(fields: [userId, clientId, organizationId], references: [userId, clientId, organizationId], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, createdAt])
+}
+
+/// Un comprobante cancela total o parcialmente un devengamiento.
+model PaymentReceipt {
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  entryId        String @id
+  obligationId   String
+  backupId       String @unique
+  movementId     String? @unique
+  clientId       String
+  organizationId String
+  reference      String @db.VarChar(60)
+  amount         Decimal @db.Decimal(15, 2)
+  date           DateTime @db.Date
+  accountId      String
+  entry          JournalEntry @relation("ReceiptEntry", fields: [entryId], references: [id], onDelete: Restrict)
+  obligation     JournalEntry @relation("ReceiptDebt", fields: [obligationId], references: [id], onDelete: Restrict)
+  backup         DocumentBackup @relation(fields: [backupId], references: [id], onDelete: Restrict)
+  movement       BankMovement? @relation(fields: [movementId], references: [id], onDelete: Restrict)
+
+  @@unique([clientId, reference])
+  @@index([organizationId, clientId, obligationId])
+  @@index([obligationId])
+}
+
+model CmWorkpaper {
+  periodId String
+  organizationId String
+  data Json
+  period Period @relation(fields:[periodId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  @@id([periodId,organizationId])
+}
+
+model InvoicePayment {
+  id String @id @default(cuid())
+  organizationId String
+  clientId String
+  invoiceId String
+  movementId String?
+  creditId String?
+  credit Invoice? @relation("Credits",fields:[creditId],references:[id],onDelete:Restrict)
+  @@index([creditId])
+  @@index([movementId])
+  entryId String? @unique
+  date DateTime @db.Date
+  amount Decimal @db.Decimal(18,2)
+  source String @db.VarChar(10)
+  reference String @db.VarChar(80)
+  createdById String @db.Uuid
+  createdAt DateTime @default(now())
+  invoice Invoice @relation("Applied",fields:[invoiceId,organizationId],references:[id,organizationId],onDelete:Restrict)
+  movement BankMovement? @relation(fields:[movementId],references:[id],onDelete:Restrict)
+  entry JournalEntry? @relation(fields:[entryId],references:[id],onDelete:Restrict)
+  @@unique([clientId,reference])
+  @@index([invoiceId,organizationId])
 }

@@ -114,11 +114,15 @@ describe("layout — páginas públicas de auth sin barra lateral", () => {
 });
 
 describe("layout — páginas autenticadas con barra lateral", () => {
-  it("hay páginas protegidas y TODAS están bajo el shell (app)", () => {
+  it("el portal es privado y está aislado de la navegación del estudio", () => {
     expect(protectedPages.map(routeOf)).toEqual(
       expect.arrayContaining(["/", "/clients", "/clients/new", "/settings"]),
     );
-    for (const p of protectedPages) expect(layoutChain(p), routeOf(p)).toContain(SHELL_LAYOUT);
+    expect(protectedPages.map(routeOf)).toContain("/facturacion");
+    for (const p of protectedPages) {
+      if (routeOf(p)==="/facturacion") expect(layoutChain(p)).not.toContain(SHELL_LAYOUT);
+      else expect(layoutChain(p), routeOf(p)).toContain(SHELL_LAYOUT);
+    }
   });
 
   it("ninguna página pública queda dentro del shell (app)", () => {

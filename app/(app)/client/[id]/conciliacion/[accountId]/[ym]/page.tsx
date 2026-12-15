@@ -32,7 +32,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
-        const fa = await prisma.financialAccount.findFirst({ where: { id: accountId, organizationId, clientId: id }, select: { id: true, label: true, kind: true } });
+        const fa = await prisma.financialAccount.findFirst({ where: { id: accountId, organizationId, clientId: id }, select: { id: true, label: true, kind: true, currency:true } });
         if (!fa) return null;
         const where = { financialAccountId: fa.id, date: { gte: from, lt: to } };
         const [counts, total, movements, counterparties, accounts] = await Promise.all([
@@ -40,7 +40,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
             prisma.bankMovement.count({ where: { ...where, status: { in: STATUS_OF[filter] } } }),
             prisma.bankMovement.findMany({
                 where: { ...where, status: { in: STATUS_OF[filter] } },
-                select: { id: true, date: true, originDate: true, description: true, amount: true, usdAmount: true, installmentNo: true, installmentOf: true, itemKind: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
+                select: { receipt:{select:{reference:true}}, id: true, date: true, originDate: true, description: true, amount: true, usdAmount: true, installmentNo: true, installmentOf: true, itemKind: true, status: true, target: true, accountCode: true, matchSource: true, counterparty: { select: { id: true, name: true } } },
                 orderBy: [{ date: "asc" }, { seq: "asc" }],
                 skip: (page - 1) * PAGE,
                 take: PAGE,
@@ -84,7 +84,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
             )}
             {movements.length === 0 ? <p className="muted">No hay movimientos con ese filtro.</p> : (
                 <table className="table">
-                    <thead><tr><th>Fecha</th><th>Descripción</th>{isCard && <th>Cuota</th>}<th style={{ textAlign: "right" }}>Importe</th>{isCard && <th style={{ textAlign: "right" }}>U$S</th>}<th>Imputación</th></tr></thead>
+                    <thead><tr><th>Fecha</th><th>Descripción</th>{isCard && <th>Cuota</th>}<th style={{ textAlign: "right" }}>Importe ARS</th>{(isCard||fa.currency==="USD") && <th style={{ textAlign: "right" }}>U$S</th>}<th>Imputación</th></tr></thead>
                     <tbody>
                         {movements.map((mv) => {
                             const current = mv.target === "OWN_TRANSFER" ? "Transferencia entre cuentas propias"
@@ -96,15 +96,16 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
                                     <td className="text-sm">{mv.description}{isCard && mv.itemKind === "TAX" && <span className="muted"> · impuesto o cargo</span>}{isCard && mv.itemKind === "CREDIT" && <span className="muted"> · devolución</span>}</td>
                                     {isCard && <td className="nowrap text-sm">{mv.installmentNo && mv.installmentOf ? `${mv.installmentNo} de ${mv.installmentOf}` : "—"}</td>}
                                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{formatMoney((isCard ? mv.amount.neg() : mv.amount).toString())}</td>
-                                    {isCard && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{mv.usdAmount ? mv.usdAmount.neg().toFixed(2).replace(".", ",") : "—"}</td>}
+                                    {(isCard||fa.currency==="USD") && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{mv.usdAmount ? (isCard?mv.usdAmount.neg():mv.usdAmount).toFixed(2).replace(".", ",") : "—"}</td>}
                                     <td style={{ minWidth: 320 }}>
+                                        {mv.receipt&&<p>Pago contabilizado · {mv.receipt.reference}</p>}
                                         <MovementAssign
                                             clientId={id}
                                             movementId={mv.id}
                                             status={mv.status as "PENDING" | "SUGGESTED" | "CONFIRMED"}
                                             current={current}
                                             source={mv.matchSource ? SOURCE[mv.matchSource as keyof typeof SOURCE] ?? mv.matchSource : null}
-                                            canEdit={canEdit}
+                                            canEdit={canEdit&&!mv.receipt}
                                             counterparties={counterparties.map((c) => ({ id: c.id, label: `${c.name} · ${c.docNumber}` }))}
                                             accounts={accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` }))}
                                         />

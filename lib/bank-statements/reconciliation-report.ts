@@ -37,7 +37,7 @@ export function monthEnd(ym: string): Date {
 export async function reconciliationReport(db: Db, scope: { organizationId: string; clientId: string }, ym: string): Promise<ReconRow[]> {
     const end = monthEnd(ym);
     const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
-    const fas = await db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, label: true, kind: true, chartAccountCode: true }, orderBy: { label: "asc" } });
+    const fas = await db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, label: true, kind: true, currency:true, chartAccountCode: true }, orderBy: { label: "asc" } });
     if (fas.length === 0) return [];
     const codes = [...new Set(fas.map((f) => f.chartAccountCode))];
     const [plan, opening, entries, statusCounts] = await Promise.all([
@@ -56,7 +56,10 @@ export async function reconciliationReport(db: Db, scope: { organizationId: stri
         const accounts: ReconRow["accounts"] = [];
         for (const f of group) {
             let bal: Dec | null = null;
-            if (f.kind === "CARD") {
+            if(f.currency==="USD"){
+                const st=await db.bankStatement.findFirst({where:{financialAccountId:f.id,format:"USD_MONTH",dateTo:end},select:{closing:true}});
+                if(st)bal=st.closing;
+            }else if (f.kind === "CARD") {
                 const st = await db.bankStatement.findFirst({ where: { financialAccountId: f.id, dateTo: { lte: end } }, orderBy: { dateTo: "desc" }, select: { closing: true, usdClosing: true, exchangeRate: true } });
                 if (st) bal = roundMoney(st.closing.plus((st.usdClosing ?? ZERO).times(st.exchangeRate ?? 0)));
             } else {

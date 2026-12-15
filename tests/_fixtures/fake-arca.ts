@@ -39,6 +39,7 @@ export interface FakeArcaOptions {
         otherDraft?: string;
         /** Si el borrador del período ya existe, no se piden los datos iniciales. */
         draftExists?: boolean;
+        iconsOnly?: boolean;
         /** Comprobantes que «Importar desde ARCA» encuentra, por libro. */
         found?: { ventas?: number; compras?: number };
         /** Contenido de la exportación CSV por libro. */
@@ -242,8 +243,8 @@ export function fakeArca(options: FakeArcaOptions) {
             };
         </script>`);
     const menuPage = () => livaChrome(`
-        <h3>Libro Ventas</h3><a href="verVentas.do?t=31"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>
-        <h3>Libro Compras</h3><a href="verCompras.do?t=21"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>`);
+        ${options.portal?.iconsOnly?"":"<h3>Libro Ventas</h3>"}<a href="verVentas.do?t=31"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>
+        ${options.portal?.iconsOnly?"":"<h3>Libro Compras</h3>"}<a href="verCompras.do?t=21"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>`);
     const bookPage = (book: "ventas" | "compras") => {
         const total = imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
         const month = requested.slice(4), year = requested.slice(0, 4);

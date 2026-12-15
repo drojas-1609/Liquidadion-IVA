@@ -56,6 +56,8 @@ export const AUDIT_ACTIONS = [
   "account_rule.save",
   "account_rule.delete",
   // Pagos y conciliación (cuentas bancarias, extractos, imputación, asiento mensual)
+  "bank.invoice_payment",
+  "bank.workbook",
   "bank.account_save",
   "bank.statement_import",
   "bank.movement_assign",
@@ -90,6 +92,8 @@ export const AUDIT_ACTIONS = [
   // Descarga del paquete de presentación de IVA (borrador o versión cerrada).
   "vat.package.export",
   "iibb.f5680.export",
+  "iibb.lot.export",
+  "tax.review",
   "invoice.tributes_sync",
   "chart.account_create",
   "chart.account_update",
@@ -99,6 +103,9 @@ export const AUDIT_ACTIONS = [
   "client.gross_income_year",
   "client.iibb_annual_review",
   "invoice.iibb_activity",
+  "period.cm_saved",
+  "invoice.cm_rule",
+  "client.cm_point",
   "period.iibb_cost_adjustment",
   "invoice.iibb_cost_split",
   "chart.model_apply",
@@ -142,6 +149,11 @@ export const AUDIT_ACTIONS = [
   "eecc.inventory_compute",
   "eecc.inventory_post",
   "eecc.inventory_unpost",
+  "eecc.investment_import",
+  "eecc.investment_clear",
+  "eecc.investment_compute",
+  "eecc.investment_post",
+  "eecc.investment_unpost",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -226,6 +238,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // Modo (DRAFT/FINAL), versión y huella del ZIP entregado. Sin importes.
   "vat.package.export": ["periodId", "clientId", "month", "year", "mode", "version", "packageSha256"],
   "iibb.f5680.export": ["periodId", "kind", "count", "fileSha256"],
+  "iibb.lot.export": ["periodId","kind","count","fileSha256"],
+  "tax.review": ["periodId","kind"],
   "invoice.tributes_sync": ["periodId", "applied", "pending", "excludedSuppliers", "filesSha256"],
   "chart.account_create": ["code", "role"],
   "chart.account_update": ["code", "changedFields"],
@@ -241,6 +255,9 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "client.iibb_annual_review": ["fiscalYear", "count"],
   // Corrección manual de actividad de IIBB: cantidad de comprobantes y período.
   "invoice.iibb_activity": ["count", "periodId", "code"],
+  "period.cm_saved": ["periodId"],
+  "invoice.cm_rule": ["periodId", "target", "jurisdiction", "article"],
+  "client.cm_point": ["pointOfSale", "jurisdiction", "since", "until", "article"],
   // Ajustes del costo de prestadores (base por diferencia): cantidad; nunca importes ni notas.
   "period.iibb_cost_adjustment": ["count"],
   // Reparto manual del costo de una compra entre actividades: cantidad de partes; nunca importes.
@@ -311,6 +328,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],
   // Sin CBU/CVU, importes, descripciones ni nombres: sólo formato, fechas y conteos.
+  "bank.invoice_payment": ["count", "kind"],
+  "bank.workbook": ["count", "kind"],
   "bank.account_save": ["format", "kind", "chartAccountCode", "created"],
   "bank.statement_import": ["format", "dateFrom", "dateTo", "movements", "inserted"],
   "bank.movement_assign": ["target", "accountCode", "remember", "rematched"],
@@ -357,6 +376,11 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.inventory_compute": ["blocked"],
   "eecc.inventory_post": ["number", "replaced"],
   "eecc.inventory_unpost": [],
+  "eecc.investment_import": ["items"],
+  "eecc.investment_clear": [],
+  "eecc.investment_compute": ["blocked"],
+  "eecc.investment_post": ["number", "replaced"],
+  "eecc.investment_unpost": [],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

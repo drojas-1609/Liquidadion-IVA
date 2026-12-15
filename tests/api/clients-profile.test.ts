@@ -116,7 +116,7 @@ describe("POST /api/clients — contactos", () => {
         const res = await post(valid);
         expect(res.status).toBe(201);
         const dto = await res.json();
-        expect(dto).toMatchObject({ phone: PHONE, contactEmail: EMAIL, iibbRegistration: null, defaultIibbRate: "3" });
+        expect(dto).toMatchObject({ phone: PHONE, contactEmail: EMAIL, iibbRegistration: null, defaultIibbRate: "0" });
         expect(rec.created.client).toMatchObject({ phone: PHONE, contactEmail: EMAIL, iibbRegistration: null });
         expect(rec.audits[0].metadata).toEqual({ condition: "Responsable Inscripto", iibbRegistration: null });
         expect(JSON.stringify(rec.audits)).not.toMatch(/5555|estudio\.test/);
@@ -171,11 +171,10 @@ describe("POST /api/clients — perfil IIBB informativo", () => {
             activities: ["620100", "702092"],
             rates: [["901", "0"], ["902", null], ["921", "4.25"]],
         });
-        // F2: las alícuotas informadas quedan también como las del año en curso (la «sin informar» no).
+        // Solo NAES se traslada al año de CM. ARCA conserva su dato en la ficha.
         const year = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric" }).format(new Date()));
         expect(world.clientIibbRateYears!.filter((r) => r.clientId === created.id).map((r) => [r.fiscalYear, r.jurisdictionCode, r.activityCode, r.rate?.toString() ?? null]).sort()).toEqual([
             [year, "901", "620100", "0"],
-            [year, "921", "702092", "4.25"],
         ]);
         // La alícuota heredada NO se toca ni se reparte.
         expect(created.defaultIibbRate.toString()).toBe("2.5");

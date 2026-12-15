@@ -5,7 +5,7 @@
  * Un período CERRADO admite consulta y exportación; el servidor rechaza toda
  * modificación o eliminación del período y de su contenido (lib/period-lock).
  * El cierre guarda una versión de la liquidación de IVA (PeriodLiquidationVersion);
- * el IIBB se sigue calculando con la alícuota vigente del cliente.
+ * el IIBB se revisa según la configuración fiscal por actividad y jurisdicción.
  */
 
 export type PeriodStatusValue = "OPEN" | "CLOSED";
@@ -39,7 +39,7 @@ export const PERIOD_CLOSE_SCOPE_NOTICE =
  * siendo informativo y se calcula con la alícuota vigente del cliente.
  */
 export const PERIOD_CLOSE_IIBB_NOTICE =
-    "El cierre guarda una versión de la liquidación de IVA y, si no hay bloqueos de exportación, su paquete de presentación. El IIBB no se congela: se sigue calculando con la alícuota vigente del cliente.";
+    "El cierre guarda una versión de la liquidación de IVA y, si no hay bloqueos de exportación, su paquete de presentación. El IIBB no se congela: se revisa según la configuración fiscal por actividad y jurisdicción.";
 
 /**
  * Nuevo `Period.updatedAt` de una transición de estado: el instante actual,

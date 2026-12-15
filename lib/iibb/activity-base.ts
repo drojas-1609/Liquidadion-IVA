@@ -36,6 +36,7 @@ export interface IibbActivityRate {
 }
 
 export interface IibbActivityConfig {
+    strictFiscalCodes?: boolean;
     jurisdictionCode: string;
     principalCode: string | null;
     /** Punto de venta → código de actividad. */
@@ -97,8 +98,10 @@ export interface IibbActivityResult {
 export function resolveActivity(slice: Pick<IibbSaleSlice, "pointOfSale" | "manualCode">, cfg: IibbActivityConfig): { code: string | null; source: ActivitySource } {
     const known = (c: string | null | undefined): c is string => !!c && cfg.activities.some((a) => a.code === c);
     if (known(slice.manualCode)) return { code: slice.manualCode, source: "MANUAL" };
+    if (cfg.strictFiscalCodes && slice.manualCode) return { code: null, source: "NONE" };
     const pos = slice.pointOfSale != null ? cfg.posMap[slice.pointOfSale] : undefined;
     if (known(pos)) return { code: pos, source: "POS" };
+    if (cfg.strictFiscalCodes && pos) return { code: null, source: "NONE" };
     if (known(cfg.principalCode)) return { code: cfg.principalCode, source: "PRINCIPAL" };
     return { code: null, source: "NONE" };
 }

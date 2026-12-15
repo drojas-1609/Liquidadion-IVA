@@ -18,10 +18,10 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
         expect([...code.matchAll(/\bDROP\b[^;]*;/gi)].map((m) => m[0])).toEqual([`DROP CONSTRAINT "JournalEntry_kind_check";`]);
         for (const m of code.matchAll(/ALTER TABLE "(\w+)"/g)) expect(["FiscalYear", "EeccAxiRun", "JournalEntry"]).toContain(m[1]);
     });
-    it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (DEPRECIATION llega en la 54 e INVENTORY en la 55)", () => {
+    it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (DEPRECIATION llega en la 54, INVENTORY en la 55 e INVESTMENT en la 56)", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
         expect(m).not.toBeNull();
-        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "DEPRECIATION" && k !== "INVENTORY"));
+        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "CASH_INVOICE" && k !== "DEPRECIATION" && k !== "INVENTORY" && k !== "INVESTMENT"));
     });
     it("la tabla tiene RLS, sin políticas, con sus controles y FK en cascada al ejercicio", () => {
         expect(code).toContain(`CREATE TABLE "EeccAxiRun"`);

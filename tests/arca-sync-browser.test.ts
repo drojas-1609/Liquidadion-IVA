@@ -98,11 +98,11 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         const RI = { condition: "Responsable Inscripto" } as const;
         const none = { nonTaxedOrExempt: false, creditComputation: null, definitiveImports: false, serviceImports: false, turiva: false, usedGoods: false };
 
-        it("descarta el borrador del período posterior, completa los datos iniciales, importa desde ARCA y exporta el CSV", async () => {
-            const fake = arca({ portal: { otherDraft: "11/2026", found: { compras: 109 }, books: { compras: csv } } });
+        it("completa los datos iniciales, importa desde ARCA y exporta el CSV", async () => {
+            const fake = arca({ portal: { found: { compras: 109 }, books: { compras: csv } } });
             const result = await run("PURCHASES", fake, { ...RI, initialData: none });
             expect(result).toEqual({ files: [{ file: Buffer.from(csv).toString("base64"), format: "PORTAL_CSV" }], empty: false });
-            expect(fake.log.discardedDrafts).toEqual(["11/2026"]);
+            expect(fake.log.discardedDrafts).toEqual([]);
             expect(fake.log.initialData).toEqual([{ con: true, ops: [false, false, false, false, false], none: true, forma: null }]);
             expect(fake.log.portalImports).toEqual([{ book: "compras", keep: "Conservar el comprobante previamente incluído", from: "01/10/2026", to: "31/10/2026" }]);
             expect(fake.log.portalExports).toEqual(["compras"]);
@@ -123,17 +123,38 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(fake.log.portalExports).toEqual(["compras"]);
         });
 
+        it("abre el libro con accesos por ícono y una sola solicitud de importación", async () => {
+            const fake = arca({ portal: { iconsOnly:true, draftExists:true, found:{ ventas:1 }, books:{ ventas:csv } } });
+            await run("SALES",fake,RI);
+            expect(fake.log.portalImports).toHaveLength(1);
+            expect(fake.log.portalExports).toEqual(["ventas"]);
+        });
+
         it("sin comprobantes en ARCA informa vacío sin exportar", async () => {
             const fake = arca({ portal: { draftExists: true, found: { compras: 0 } } });
             expect(await run("PURCHASES", fake, RI)).toEqual({ files: [], empty: true });
             expect(fake.log.portalExports).toEqual([]);
         });
 
-        it("no descarta el borrador de un período anterior", async () => {
-            const fake = arca({ portal: { otherDraft: "09/2026", found: { compras: 2 }, books: { compras: csv } } });
-            expect(await failure(run("PURCHASES", fake, { ...RI, initialData: none }))).toBe("ARCA_DRAFT_OTHER_PERIOD");
+        it.each(["09/2026","11/2026"])("descarta sólo el borrador de otro período %s", async (otherDraft) => {
+            const fake = arca({ portal: { otherDraft, found: { compras: 2 }, books: { compras: csv } } });
+            await run("PURCHASES", fake, { ...RI, initialData: none });
+            expect(fake.log.discardedDrafts).toEqual([otherDraft]);
+            expect(fake.log.portalImports).toHaveLength(1);
+            expect(fake.log.portalImports[0].from).toBe("01/10/2026");
+        });
+
+        it("conserva el borrador del mismo mes", async()=>{
+            const fake=arca({portal:{otherDraft:"10/2026",draftExists:true,found:{ventas:1},books:{ventas:csv}}});
+            await run("SALES",fake,RI);
             expect(fake.log.discardedDrafts).toEqual([]);
-            expect(fake.log.portalImports).toEqual([]);
+            expect(fake.log.portalImports).toHaveLength(1);
+        });
+
+        it("preserva un borrador sin período identificable", async()=>{
+            const fake=arca({portal:{otherDraft:"??/2026"}});
+            expect(await failure(run("SALES",fake,{...RI,initialData:none}))).toBe("ARCA_DRAFT_OTHER_PERIOD");
+            expect(fake.log.discardedDrafts).toEqual([]);
         });
 
         it("sin datos iniciales guardados se detiene sin completar nada", async () => {

@@ -1,4 +1,8 @@
 import "server-only";
+import { fxDifference } from "./usd";
+import { resolveCandidate } from "../account-rules-defaults";
+import { sum } from "../decimal";
+import { sheetExtension, parseBankSheet } from "./sheet";
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { recordAudit } from "../auth/audit";
@@ -24,8 +28,9 @@ export const MAX_MOVEMENTS = 10_000;
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** Lee y valida el PDF. Errores de formato → ValidationError (400). */
-export async function readStatement(bytes: Uint8Array): Promise<{ sha: string; parsed: ParsedStatement }> {
+export async function readStatement(bytes: Uint8Array, opening?: string): Promise<{ sha: string; parsed: ParsedStatement }> {
     if (bytes.length === 0 || bytes.length > MAX_STATEMENT_BYTES) throw new ValidationError("El archivo debe pesar menos de 4 MB.", "file");
+    if (sheetExtension(bytes)) return { sha: sha256(bytes), parsed: parseBankSheet(bytes, opening) };
     let rows;
     try {
         rows = await pdfRows(bytes);
@@ -56,7 +61,7 @@ export function fingerprints(financialAccountId: string, movs: ParsedStatement["
 export async function loadMatchContext(db: Db, scope: BankScope, financialAccountId: string): Promise<MatchContext> {
     const [client, others, rules, counterparties, accounts] = await Promise.all([
         db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } }),
-        db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { not: financialAccountId } }, select: { accountRef: true } }),
+        db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { not: financialAccountId } }, select: { accountRef: true, bankKey:true } }),
         db.movementRule.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, direction: true, pattern: true, target: true, counterpartyId: true, accountCode: true } }),
         db.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, docNumber: true, name: true, category: true, contraAccountCode: true } }),
         db.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, imputable: true, active: true }, select: { code: true, name: true, role: true } }),
@@ -64,7 +69,7 @@ export async function loadMatchContext(db: Db, scope: BankScope, financialAccoun
     if (!client) throw new NotFoundError();
     return {
         financialAccountId,
-        ownAccountRefs: others.map((o) => o.accountRef),
+        ownAccountRefs: others.flatMap(o=>o.bankKey?[o.bankKey,o.accountRef]:[o.accountRef]),
         clientCuit: client.cuit.replace(/\D/g, ""),
         rules: rules.map((r) => ({ ...r, direction: r.direction as "IN" | "OUT" | "ANY", target: r.target as MovementTarget })),
         counterparties,
@@ -75,6 +80,19 @@ export async function loadMatchContext(db: Db, scope: BankScope, financialAccoun
 /** Cuenta financiera que corresponde al extracto (mismo formato y CBU/CVU/número). */
 export async function findAccountFor(db: Db, scope: BankScope, parsed: Pick<ParsedStatement, "format" | "accountRef"> | { format: string; accountRef: string | null }) {
     if (!parsed.accountRef) return null;
+    if(!parsed.format.startsWith("CARD_")){
+        const ref=parsed.accountRef;
+        const account=await db.financialAccount.findFirst({
+            where:{organizationId:scope.organizationId,clientId:scope.clientId,
+                OR:[{format:parsed.format,accountRef:ref},...(ref.length===22?[{bankKey:ref}]:[])]},
+            select:{id:true,label:true,chartAccountCode:true,active:true,currency:true,format:true}
+        });
+        if(account?.currency==="USD")throw new ValidationError("Esta cuenta es en dólares. El importador de extractos en pesos no admite conversiones.");
+        if(account&&account.format!==parsed.format)throw new ValidationError("Revisá la entidad asociada al CBU o CVU en Plan de cuentas.");
+        if(!account)return null;
+        const {id,label,chartAccountCode,active}=account;
+        return {id,label,chartAccountCode,active};
+    }
     return db.financialAccount.findFirst({
         where: { organizationId: scope.organizationId, clientId: scope.clientId, format: parsed.format, accountRef: parsed.accountRef },
         select: { id: true, label: true, chartAccountCode: true, active: true },
@@ -82,8 +100,8 @@ export async function findAccountFor(db: Db, scope: BankScope, parsed: Pick<Pars
 }
 
 /** Vista previa: no escribe. */
-export async function previewStatement(db: Db, scope: BankScope, bytes: Uint8Array) {
-    const { sha, parsed } = await readStatement(bytes);
+export async function previewStatement(db: Db, scope: BankScope, bytes: Uint8Array, opening?: string) {
+    const { sha, parsed } = await readStatement(bytes, opening);
     const client = await db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } });
     if (!client) throw new NotFoundError();
     const account = await findAccountFor(db, scope, parsed);
@@ -124,6 +142,8 @@ export async function confirmStatement(tx: Tx, scope: BankScope, parsedRead: { s
         if (label === "") throw new ValidationError("Escribí un nombre para la cuenta.", "newAccount.label");
         const chart = await tx.chartAccount.findFirst({ where: { organizationId: scope.organizationId, clientId: scope.clientId, code: input.newAccount.chartAccountCode, imputable: true, active: true }, select: { code: true } });
         if (!chart) throw new ValidationError("La cuenta del plan no existe o no es imputable.", "newAccount.chartAccountCode");
+        if(await tx.financialAccount.count({where:{organizationId:scope.organizationId,clientId:scope.clientId,chartAccountCode:chart.code,currency:"USD"}}))
+            throw new ValidationError("La cuenta contable está vinculada a dólares. Elegí una cuenta en pesos.","newAccount.chartAccountCode");
         const created = await tx.financialAccount.create({
             data: { organizationId: scope.organizationId, clientId: scope.clientId, kind: parsed.kind, format: parsed.format, label, accountRef: parsed.accountRef, chartAccountCode: chart.code, createdById: scope.profileId },
             select: { id: true, label: true, chartAccountCode: true, active: true },
@@ -170,7 +190,7 @@ export interface AssignInput {
 
 /** Imputación manual de un movimiento (y, con «Recordar», regla + reimputación). */
 export async function assignMovement(tx: Tx, scope: BankScope, movementId: string, input: AssignInput) {
-    const mov = await tx.bankMovement.findFirst({ where: { id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
+    const mov = await tx.bankMovement.findFirst({ where: { invoicePayment:{none:{}}, receipt:null, id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
     if (!mov) throw new NotFoundError();
     const ctx = await loadMatchContext(tx, scope, mov.financialAccountId);
     let counterpartyId: string | null = null;
@@ -246,12 +266,23 @@ export async function ensureRoleAccount(tx: Tx, scope: BankScope, role: Extract<
 
 /** Genera (o regenera) el asiento del mes de una cuenta financiera. */
 export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAccountId: string, year: number, month: number) {
-    const fa = await tx.financialAccount.findFirst({ where: { id: financialAccountId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, label: true, chartAccountCode: true } });
+    const fa = await tx.financialAccount.findFirst({ where: { id: financialAccountId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, label: true, chartAccountCode: true, currency:true } });
     if (!fa) throw new NotFoundError();
     const from = new Date(Date.UTC(year, month - 1, 1));
     const to = new Date(Date.UTC(year, month, 1));
-    const movs = await tx.bankMovement.findMany({ where: { financialAccountId: fa.id, date: { gte: from, lt: to } }, select: { amount: true, status: true, target: true, accountCode: true, counterpartyId: true } });
-    if (movs.length === 0) throw new ValidationError("No hay movimientos cargados para ese mes.", "month");
+    const movs = await tx.bankMovement.findMany({ where: { receipt:null, financialAccountId: fa.id, date: { gte: from, lt: to } }, select: { date:true, amount: true, status: true, target: true, accountCode: true, counterpartyId: true } });
+    const usd=fa.currency==="USD"?await tx.bankStatement.findFirst({
+        where:{organizationId:scope.organizationId,clientId:scope.clientId,financialAccountId:fa.id,dateFrom:from,format:"USD_MONTH"},
+        select:{opening:true,closing:true,inflows:true,outflows:true,movementCount:true}
+    }):null;
+    if(fa.currency==="USD"&&(!usd||usd.movementCount!==movs.length||!sum(movs.map(m=>m.amount)).eq(usd.inflows.plus(usd.outflows))))
+        throw new ValidationError("Revisá el detalle y el total del mes en dólares.");
+    if (!movs.length&&!usd) throw new ValidationError("No hay movimientos sin contabilizar para ese mes.", "month");
+    const payments=await tx.paymentReceipt.findMany({where:{organizationId:scope.organizationId,clientId:scope.clientId,movementId:null,
+        date:{gte:from,lt:to},entry:{lines:{some:{credit:{gt:0},account:{code:fa.chartAccountCode}}}}},
+        select:{date:true,amount:true}});
+    if(payments.some(p=>movs.some(m=>+m.date===+p.date && m.amount.eq(p.amount.negated()))))
+        throw new ValidationError("Hay un pago con comprobante que coincide en fecha, cuenta e importe. Vinculá el débito desde Sueldos o Libro diario antes de generar el asiento.");
 
     const [transitId, suspenseId] = [await ensureRoleAccount(tx, scope, "INTERNAL_TRANSFER"), await ensureRoleAccount(tx, scope, "SUSPENSE")];
     const plan = await tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, code: true, name: true, role: true, active: true, imputable: true } });
@@ -267,6 +298,16 @@ export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAcco
     const idcb = idcbComputablePercent({ mipymeCategory: client.mipymeCategory as MipymeCategory | null, mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: client.mipymeValidUntil ? client.mipymeValidUntil.toISOString().slice(0, 10) : null }, lastDay);
     const names = new Map((await tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { in: [...new Set(movs.map((m) => m.counterpartyId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
 
+    const count=movs.length;
+    if(usd){
+        const difference=fxDifference(usd.opening,usd.closing,usd.inflows.plus(usd.outflows));
+        if(!difference.isZero()){
+            const name="Diferencias de cambio "+(difference.gt(0)?"positivas":"negativas");
+            const account=resolveCandidate([name],plan.filter(a=>a.active&&a.imputable));
+            if(!account||account.id===bank.id)throw new ValidationError("Falta la cuenta imputable de "+name+".");
+            movs.push({amount:difference,date:new Date(lastDay),accountCode:account.code,status:"CONFIRMED",target:"ACCOUNT",counterpartyId:null});
+        }
+    }
     const draft = buildStatementEntry({
         year, month, label: fa.label, idcbPercent: idcb.percent,
         accounts: { financialAccountId: bank.id, transitAccountId: transitId, suspenseAccountId: suspenseId, idcbExpenseAccountId: idcbExpense, idcbComputableAccountId: idcbComputable },
@@ -285,6 +326,6 @@ export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAcco
         throw e;
     }
     const pending = movs.filter((m) => m.status === "PENDING").length;
-    await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "bank.entry_generate", targetType: "Client", targetId: scope.clientId, metadata: { year, month, number: saved.number, replaced: saved.replaced, movements: movs.length, pending, idcbPercent: idcb.percent } });
-    return { ...saved, movements: movs.length, pending };
+    await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "bank.entry_generate", targetType: "Client", targetId: scope.clientId, metadata: { year, month, number: saved.number, replaced: saved.replaced, movements: count, pending, idcbPercent: idcb.percent } });
+    return { ...saved, movements: count, pending };
 }

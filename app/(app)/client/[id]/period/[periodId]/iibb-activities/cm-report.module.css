@@ -1,0 +1,25 @@
+.report{min-width:0;max-width:100%;font-variant-numeric:tabular-nums}
+.toolbar,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem}
+.toolbar h2{margin:0 auto 0 0;font-size:1.15rem}
+.legend{justify-content:space-between;margin:.8rem 0;color:var(--text-muted);font-size:.83rem}
+.legend button,.grid button{border:0;background:none;font:inherit;color:inherit;padding:.25rem;cursor:pointer}
+.legend button{color:var(--foreground);text-decoration:underline;text-underline-offset:3px}
+.scroll{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-md)}
+.grid{width:100%;border-spacing:0;font-size:.82rem;color:var(--foreground)}
+.grid>*>tr>:is(th,td){padding:.75rem .55rem;text-align:right;white-space:nowrap;border-bottom:1px solid var(--border);background:var(--surface)}
+.grid>thead>tr>th{background:var(--surface-2);font-size:.75rem}
+.grid>thead>tr:first-child>th{text-align:center;color:var(--text-muted);border-left:1px solid var(--border)}
+.grid>thead>tr:first-child>th:first-child,.grid>tbody>tr>th:first-child,.grid>tfoot>tr>th:first-child{text-align:left;position:sticky;left:0;z-index:1}
+.grid>tbody>tr>td:nth-child(6),.grid>tbody>tr>td:nth-child(8){border-left:1px solid var(--border)}
+.grid>tfoot>tr>*{font-weight:700;border-bottom:none!important;background:var(--surface-2)!important}
+.grid button:hover,.grid button[aria-expanded=true]{color:var(--primary)}
+.grid .pay{color:var(--error);font-weight:700}
+.grid .favor{color:var(--success);font-weight:700}
+.muted{color:var(--text-muted)}
+.grid>tbody>tr>td.detail{white-space:normal;text-align:left;padding:1rem;background:var(--surface-2)}
+.split{display:grid;grid-template-columns:1.8fr 1fr;align-items:start;gap:1.5rem}
+.split dl{margin:0}
+.split dl div{display:flex;justify-content:space-between;gap:1rem;padding:.3rem 0}
+.split dd{white-space:nowrap;margin:0}
+.split dl div:last-child{border-top:1px solid var(--border);font-weight:700}
+@media(max-width:800px){.split{grid-template-columns:1fr}.grid button{white-space:normal;max-width:9rem;text-align:left}}

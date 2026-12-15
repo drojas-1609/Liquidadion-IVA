@@ -154,10 +154,10 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
                                 )}
                                 <div>
                                     <dt>Ingresos Brutos</dt>
-                                    <dd className={Number(position.data.iibbPayable) > 0 ? "is-pay" : "is-favor"}>
+                                    {position.data.iibbPayable === null ? <dd>Consultar IIBB</dd> : <dd className={Number(position.data.iibbPayable) > 0 ? "is-pay" : "is-favor"}>
                                         $ {formatMoney(Math.abs(Number(position.data.iibbPayable)).toFixed(2))}
                                         <small>{Number(position.data.iibbPayable) > 0 ? "a pagar" : "a favor"}</small>
-                                    </dd>
+                                    </dd>}
                                 </div>
                             </dl>
                         ) : null}

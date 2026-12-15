@@ -1,3 +1,4 @@
+import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { supplierAccountCuit } from "./supplier-purchase-account";
@@ -58,7 +59,7 @@ export async function loadCounterpartyProfile(
             db.clientIibbProvider.findFirst({ where: { organizationId, clientId, cuit }, select: { activityCode: true, mode: true } }),
         ])
         : [null, null];
-    const activities = await db.clientActivity.findMany({ where: { organizationId, clientId }, select: { code: true, description: true }, orderBy: { code: "asc" } });
+    const activities = fiscalRows(await db.clientActivity.findMany({ where: { organizationId, clientId }, select: { ...fiscalFields, client: { select: fiscalProfile }, description: true }, orderBy: { code: "asc" } }));
     const accounts = await db.chartAccount.findMany({ where: { organizationId, clientId, imputable: true, active: true }, select: { code: true, name: true }, orderBy: { code: "asc" } });
 
     const w = rec?.withholdings;

@@ -5,7 +5,7 @@ import { credentialKey, openCredential } from "./credential-crypto";
 import { syncCredentials } from "./auth";
 import { CREDIT_COMPUTATION_LABELS, NO_OPERATIONS_LABEL, OPERATION_FIELDS, OPERATION_LABELS, usesPortalIva, type ArcaInitialData } from "./initial-data";
 
-export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "EXPORT";
+export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT";
 
 /**
  * Códigos que distinguen dónde falló la descarga:
@@ -16,7 +16,7 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  *  - ARCA_DOWNLOAD: la exportación no entregó contenido;
  *  - ARCA_FORMAT: el archivo descargado es inutilizable (vacío o excedido);
  *  - ARCA_DRAFT_OTHER_PERIOD: IVA Simple tiene abierto el borrador de un período
- *    ANTERIOR al pedido (sólo se descarta, por regla del estudio, el de uno posterior);
+ *    distinto y no se pudo verificar el descarte;
  *  - ARCA_INITIAL_DATA_REQUIRED: IVA Simple pide los datos iniciales del período
  *    y no hay una elección guardada para el cliente o el período.
  * Si el importador rechaza el contenido, la tarea queda con IMPORT_REJECTED.
@@ -298,50 +298,45 @@ async function linkedExport(page: Page, target: URL) {
 }
 
 const LIVA_ORIGIN = "https://liva.afip.gob.ar";
-const periodNumber = (month: number, year: number) => year * 100 + month;
-
-/**
- * Entra al Libro IVA del período desde el Portal IVA. En IVA Simple:
- *  - un borrador sin presentar de OTRO período bloquea la entrada. Si es de un
- *    período posterior (lo abren sistemas que importan el mes en curso), se
- *    descarta y se vuelve a entrar; si es anterior, se detiene;
- *  - un borrador nuevo pide los «Datos iniciales»: se completan con la elección
- *    guardada o se detiene. Nada de esto presenta la declaración.
- */
-async function openLedger(page: Page, task: ArcaDownloadTask) {
+async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
-    for (let attempt = 0; attempt < 2; attempt++) {
-        await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
-        await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
-        await traceStep("portal-validate-period", () => page.getByRole("button", { name: /validar\.periodo|^continuar$/i }).click());
-        await traceStep("portal-open-ledger", () => page.getByRole("button", { name: /btn\.home\.liva|^libro iva digital$/i }).click());
-        await traceStep("portal-wait-ledger", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN));
-        await page.waitForLoadState("domcontentloaded");
-        // Una de las tres pantallas conocidas: bloqueo por otro borrador, datos iniciales o menú de libros.
-        await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i).first().waitFor());
-        await verifySession(page);
-        const text = await page.locator("body").innerText();
-        const blocking = /borrador sin presentar,? correspondiente a otro per[ií]odo \((\d{2})\/(\d{4})\)/i.exec(text);
-        if (blocking) {
-            const other = periodNumber(Number(blocking[1]), Number(blocking[2]));
-            if (other <= periodNumber(task.month, task.year) || attempt > 0) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-other-draft");
-            await discardLaterDraft(page);
-            continue;
-        }
-        const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
-            || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
-        if (initial) await fillInitialData(page, task.initialData);
+    await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
+    await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
+    await traceStep("portal-validate-period", () => page.getByRole("button", { name: /validar\.periodo|^continuar$/i }).click());
+    await traceStep("portal-open-ledger", () => page.getByRole("button", { name: /btn\.home\.liva|^libro iva digital$/i }).click());
+    await traceStep("portal-wait-ledger", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN));
+    await page.waitForLoadState("domcontentloaded");
+    // Una de las tres pantallas conocidas: bloqueo por otro borrador, datos iniciales o menú de libros.
+    await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i)
+        .or(page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]')).filter({visible:true}).first().waitFor());
+    await verifySession(page);
+    const text = await page.locator("body").innerText();
+    if (/borrador sin presentar[\s\S]{0,100}otro per[ií]odo/i.test(text)) {
+        const draft=/otro per[ií]odo\s*[:(]?\s*((?:0[1-9]|1[0-2])\/20\d{2})\b/i.exec(text)?.[1];
+        const taxpayer=text.match(/\b\d{2}-?\d{8}-?\d\b/g)??[];
+        if (!draft || draft===period || retried || !task.initialData ||
+            !taxpayer.length || taxpayer.some(c=>c.replace(/-/g,"")!==task.cuit) ||
+            new URL(page.url()).origin!==LIVA_ORIGIN)
+            fail("ARCA_DRAFT_OTHER_PERIOD","ledger-unverified-draft");
+        await discardOtherDraft(page,draft);
+        await openLedger(page,task,true);
         return;
     }
-    fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-other-draft");
+    const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
+        || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
+    if (initial) await fillInitialData(page, task.initialData);
 }
 
-async function discardLaterDraft(page: Page) {
-    await traceStep("ledger-discard-draft", () => page.getByRole("button", { name: "Descartar el borrador de Libro IVA", exact: true }).click());
+async function discardOtherDraft(page: Page, draft:string) {
+    await traceStep("ledger-discard-draft", () => page.locator('button,a,[role="button"]').filter({hasText:/^\s*(?:descartar|eliminar) (?:el )?borrador(?: de libro iva)?\s*$/i})
+        .or(page.getByRole("button",{name:/^(?:descartar|eliminar) (?:el )?borrador(?: de libro iva)?$/i})).filter({visible:true}).click());
     const dialog = page.getByRole("dialog").filter({ hasText: /desea descartar el borrador/i });
+    const periods=(await dialog.innerText()).match(/\b\d{2}\/\d{4}\b/g)??[];
+    if(new URL(page.url()).origin!==LIVA_ORIGIN || !periods.length || periods.some(p=>p!==draft))
+        fail("ARCA_DRAFT_OTHER_PERIOD","ledger-confirm-period");
     await traceStep("ledger-confirm-discard", () => dialog.getByRole("button", { name: /^descartar borrador$/i }).click());
     await traceStep("ledger-wait-discarded", () => page.waitForURL((url) => url.pathname.endsWith("/borradorEliminado.jsp")));
-    console.warn("[arca-sync] later draft discarded");
+    console.warn("[arca-sync] other draft discarded");
     await traceStep("ledger-back-portal", () => page.getByRole("button", { name: /^continuar$/i }).click());
     await traceStep("ledger-wait-portal", () => page.waitForURL((url) => url.origin === "https://siapweb.cloud.afip.gob.ar"));
 }
@@ -396,25 +391,36 @@ async function importFromArca(page: Page, task: ArcaDownloadTask) {
         const refresh = history.getByRole("button", { name: /^actualizar$/i });
         if (await refresh.count()) await refresh.first().click();
     }
-    throw new ArcaBrowserError("ARCA_TIMEOUT_QUERY");
+    throw new ArcaBrowserError("ARCA_TIMEOUT_IMPORT");
 }
 
 async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string): Promise<ArcaDownloadResult> {
     const page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
-    await openLedger(page, task);
+    // Reintentar sólo la espera de lectura. Nunca repetir acciones del borrador.
+    await atStage("LEDGER", () => openLedger(page, task));
     // Los accesos a los libros no tienen nombre accesible en IVA Simple: se usan sus direcciones.
     const book = task.source === "SALES"
         ? page.locator('a[href*="verVentas.do"]').or(page.getByRole("link", { name: /Libro Ventas Registr/ }))
         : page.locator('a[href*="verCompras.do"]').or(page.getByRole("link", { name: /Libro Compras Registr/ }));
-    await traceStep("ledger-open-book", () => book.first().click());
+    await atStage("BOOK", async () => {
+        const link=book.filter({visible:true}).first();
+        try {
+            await link.waitFor();
+        } catch(error) {
+            if (!(error instanceof Error) || error.name!=="TimeoutError") throw error;
+            await verifySession(page);
+            await traceStep("ledger-wait-book",()=>link.waitFor());
+        }
+        await traceStep("ledger-open-book", () => link.click());
+    });
     await page.waitForLoadState("domcontentloaded");
     await verifySession(page);
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "portal-ledger-period");
     // «Importar desde ARCA…» vive oculto en el desplegable «Importar» hasta abrirlo.
     if (await page.getByRole("button", { name: "Importar", exact: true }).count()) {
-        const found = await atStage("QUERY", () => importFromArca(page, task));
+        const found = await atStage("IMPORT", () => importFromArca(page, task));
         await page.reload({ waitUntil: "domcontentloaded" });
         await verifySession(page);
         if (found === 0 && /mostrando 0 registros de un total de 0/i.test(await page.locator("body").innerText())) return { files: [], empty: true };
@@ -658,7 +664,7 @@ export async function downloadArca(task: ArcaDownloadTask, options: ArcaDownload
         // Reautenticación limitada a un intento por fuente, siempre en contexto nuevo.
         for (let attempt = 0; attempt < 2; attempt++) {
             const context = await browser.newContext({ acceptDownloads: true, locale: "es-AR" });
-            context.setDefaultTimeout(options.prepareContext ? 4000 : 20000);
+            context.setDefaultTimeout(options.prepareContext ? 4000 : usesPortalIva(task.condition) && (task.source==="SALES" || task.source==="PURCHASES") ? 35000 : 20000);
             await options.prepareContext?.(context);
             try {
                 const portal = await atStage("LOGIN", () => login(context, credential));

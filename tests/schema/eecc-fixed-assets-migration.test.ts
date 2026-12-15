@@ -17,10 +17,10 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
         for (const m of code.matchAll(/ALTER TABLE "(\w+)"/g)) expect(["FixedAsset", "EeccFixedAssetRun", "JournalEntry"]).toContain(m[1]);
         expect([...code.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1])).toEqual(["FixedAsset", "EeccFixedAssetRun"]);
     });
-    it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (INVENTORY llega en la 55)", () => {
+    it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (INVENTORY llega en la 55 e INVESTMENT en la 56)", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
         expect(m).not.toBeNull();
-        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "INVENTORY"));
+        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "CASH_INVOICE" && k !== "INVENTORY" && k !== "INVESTMENT"));
     });
     it("RLS sin políticas, controles de valores y FK: cascada al cliente y al ejercicio, el plan de cuentas no se borra si hay bienes", () => {
         for (const t of ["FixedAsset", "EeccFixedAssetRun"]) expect(code).toContain(`ALTER TABLE "${t}" ENABLE ROW LEVEL SECURITY;`);
