@@ -385,7 +385,7 @@ async function importFromArca(page: Page, task: ArcaDownloadTask) {
     await traceStep("ledger-import-start", () => dialog.getByRole("button", { name: "Importar", exact: true }).click());
     const history = page.getByRole("dialog").filter({ hasText: /historial de importaciones/i });
     await traceStep("ledger-import-history", () => history.waitFor());
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 80; attempt++) {
         const text = await history.innerText();
         if (/comprobantes electr[oó]nicos encontrados:\s*\d+/i.test(text) && /procesada/i.test(text)) {
             const found = Number(/encontrados:\s*(\d+)/i.exec(text)![1]);
@@ -400,19 +400,13 @@ async function importFromArca(page: Page, task: ArcaDownloadTask) {
     throw new ArcaBrowserError("ARCA_TIMEOUT_IMPORT");
 }
 
-async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string): Promise<ArcaDownloadResult> {
+async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string, ledgerTimeout: number): Promise<ArcaDownloadResult> {
     const page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
-    try {
-        await atStage("LEDGER", () => openLedger(page, task));
-    } catch (error) {
-        if (!(error instanceof ArcaBrowserError) || error.code !== "ARCA_TIMEOUT_LEDGER") throw error;
-        await verifySession(page);
-        await verifySession(portal);
-        // No repetir acciones en IVA Simple. La consulta alternativa valida nuevamente CUIT y fechas.
-        console.warn("[arca-sync] timeout step=ledger fallback=mis-comprobantes");
-        return voucherFiles(context, portal, task, loginCuit);
-    }
+    // Esperar en Portal IVA sin cambiar de fuente ni repetir acciones sobre el borrador.
+    page.setDefaultTimeout(ledgerTimeout);
+    await atStage("LEDGER", () => openLedger(page, task));
+    page.setDefaultTimeout(Math.min(ledgerTimeout, 35000));
     // Los accesos a los libros no tienen nombre accesible en IVA Simple: se usan sus direcciones.
     const book = task.source === "SALES"
         ? page.locator('a[href*="verVentas.do"]').or(page.getByRole("link", { name: /Libro Ventas Registr/ }))
@@ -685,7 +679,7 @@ export async function downloadArca(task: ArcaDownloadTask, options: ArcaDownload
                 return await atStage("QUERY", () => task.source === "SALES" || task.source === "PURCHASES"
                     // Regla del estudio: Monotributo consulta Mis Comprobantes; el resto,
                     // el Portal IVA (también las sociedades representadas, vía IVA Simple).
-                    ? (usesPortalIva(task.condition) ? invoiceFiles(context, portal, task, credential.cuit) : voucherFiles(context, portal, task, credential.cuit))
+                    ? (usesPortalIva(task.condition) ? invoiceFiles(context, portal, task, credential.cuit, options.prepareContext ? 4000 : 240_000) : voucherFiles(context, portal, task, credential.cuit))
                     : taxFiles(context, portal, task, credential.cuit));
             } catch (error) {
                 let cause = error;
