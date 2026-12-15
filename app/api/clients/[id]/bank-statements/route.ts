@@ -38,6 +38,12 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (declared > 6 * 1024 * 1024) throw new ValidationError("El archivo supera el tamaño admitido (4 MB).", "file");
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
+    if(body.mode==="usdPreview"||body.mode==="usdConfirm"){
+        const {usdStatement}=await import("@/lib/bank-statements/usd-service");
+        const result=await prisma.$transaction(tx=>usdStatement(tx,{organizationId,clientId:id,profileId},body),
+            {isolationLevel:"Serializable",timeout:20000});
+        return NextResponse.json(result);
+    }
     const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate", "opening"].includes(k));
     if (extra) throw new ValidationError("campo no admitido", extra);
     if (typeof body.file !== "string" || body.file.length > Math.ceil((MAX_STATEMENT_BYTES * 4) / 3) + 4) throw new ValidationError("Adjuntá el PDF o Excel del extracto (hasta 4 MB).", "file");

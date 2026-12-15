@@ -76,6 +76,8 @@ export async function receiptAction(actor:JournalScope,b:Record<string,unknown>)
         const amount=D(value);
         const account=await tx.chartAccount.findFirst({where:{...scope,id:payment?.accountId??String(b.accountId),active:true,imputable:true,code:{startsWith:"1.01."}},select:{id:true,code:true}});
         if(!account)throw new ValidationError("Seleccioná la cuenta de pago.");
+        if(await tx.financialAccount.count({where:{...scope,chartAccountCode:account.code,currency:"USD"}}))
+            throw new ValidationError("El comprobante de pago en pesos requiere una cuenta en pesos.");
         const candidates=await tx.bankMovement.findMany({where:{...scope,date,amount:amount.negated(),receipt:null,
             financialAccount:{chartAccountCode:account.code,kind:{not:"CARD"}}},
             select:{id:true,description:true,financialAccountId:true,financialAccount:{select:{label:true}}}});
