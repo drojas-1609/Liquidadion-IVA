@@ -1,3 +1,4 @@
+import {newPeriod,destination} from "../dero-period";
 import { scheduledPeriod } from "./calendar";
 import { storedInitialData, usesPortalIva } from "./initial-data";
 import prisma from "../prisma";
@@ -114,9 +115,23 @@ export async function enqueueScheduledSyncs(now: Date) {
         } } } },
     });
     for (const schedule of schedules) {
-        const period = schedule.client.periods[0];
-        if (!period || !isScheduledDay(date, schedule.extraDays) || !hasClientCredential(schedule.client)) continue;
+        let period = schedule.client.periods[0];
+        if (!isScheduledDay(date, schedule.extraDays) || !hasClientCredential(schedule.client)) continue;
         if (await canImport(schedule.actorProfileId, schedule.organizationId, schedule.clientId, ROLES_CONFIG)) {
+            if(!period){
+                const {organizationId,clientId,actorProfileId}=schedule;
+                const ym=scheduledPeriod(date);
+                const last=await prisma.period.findFirst({where:{organizationId,clientId},orderBy:[{year:"desc"},{month:"desc"}]});
+                if(destination(ym,null,last)!=="create")continue;
+                try {
+                    const id=await prisma.$transaction(tx=>newPeriod(tx,{clientId,organizationId,actorProfileId},ym),{maxWait:5000,timeout:10000});
+                    period={id};
+                } catch(error) {
+                    if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==="P2002")continue;
+                    if(error instanceof Error&&error.message.startsWith("Cambió el último período"))continue;
+                    throw error;
+                }
+            }
             await enqueueSync(period.id, schedule.organizationId, schedule.actorProfileId, date.key);
         }
     }
