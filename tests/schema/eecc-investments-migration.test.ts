@@ -20,7 +20,7 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
     it("la restricción de tipos de asiento coincide con JOURNAL_KINDS de esta migración (MANUAL llega en la 59)", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
         expect(m).not.toBeNull();
-        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "MANUAL"));
+        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "CASH_INVOICE" && k !== "MANUAL"));
     });
     it("RLS sin políticas, controles de valores y FK: cascada al cliente y al ejercicio, la cuenta con inversiones no se borra", () => {
         for (const t of ["EeccInvestmentItem", "EeccInvestmentRun"]) expect(code).toContain(`ALTER TABLE "${t}" ENABLE ROW LEVEL SECURITY;`);

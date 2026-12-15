@@ -15,7 +15,7 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
     });
     it("los tipos de asiento coinciden con JOURNAL_KINDS (con MANUAL) y los estados con la especificación", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
-        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual([...JOURNAL_KINDS]);
+        expect(m![1].split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual(JOURNAL_KINDS.filter((k) => k !== "CASH_INVOICE")); // CASH_INVOICE llega con main (invoice_payments)
         expect(code).toContain(`"FiscalYear_status_check" CHECK ("status" IN ('OPEN', 'CLOSING', 'CLOSED', 'ISSUED'))`);
     });
 });
