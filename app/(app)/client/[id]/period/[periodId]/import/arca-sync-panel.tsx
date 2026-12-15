@@ -302,6 +302,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                         const confirmed = preview?.confirmed;
                         const shown: SyncVariant | null = !preview ? null
                             : (task.status === "PREVIEW" ? offersLegend && legend : (confirmed?.consumerFinalLegend ?? preview.consumerFinalApplied)) && preview.consumerFinal ? preview.consumerFinal : preview;
+                        const reviewOnly=shown?.counts.OK===0 && shown.reasons.some(r=>r.status==="REVIEW"&&r.message.startsWith("Mes de emisión anterior inexistente.")) && (task.source==="SALES"||task.source==="PURCHASES");
                         const correctsPending = task.correctable && (task.source === "SALES" || task.source === "PURCHASES") && task.pending > 0;
                         return (
                             <section key={task.source} aria-label={LABELS[task.source]} className="card source-card">
@@ -349,8 +350,8 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                 )}
                                 {task.status === "PREVIEW" && shown && (
                                     <div className="toolbar source-actions">
-                                        <button type="button" className="btn btn-primary" disabled={busy || shown.counts.OK === 0} onClick={() => void decide(task.source, "confirm")}>
-                                            Confirmar e incorporar {shown.counts.OK} filas
+                                        <button type="button" className="btn btn-primary" disabled={busy || (shown.counts.OK === 0 && !reviewOnly)} onClick={() => void decide(task.source, "confirm")}>
+                                            {reviewOnly?"Guardar filas para revisar":"Confirmar e incorporar "+shown.counts.OK+" filas"}
                                         </button>
                                         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void decide(task.source, "discard")}>Descartar</button>
                                         {shown.counts.OK === 0 && <small>No hay filas aptas para incorporar.</small>}
