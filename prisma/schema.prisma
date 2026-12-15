@@ -1731,6 +1731,10 @@ model ClientAccountRule {
 /// Cuenta bancaria o billetera del cliente (módulo Pagos y conciliación). Cada una
 /// apunta a su cuenta del plan (código), así varios bancos no comparten el rol BANK.
 model FinancialAccount {
+  bankKey String? @db.VarChar(22)
+  accountType String? @db.VarChar(10)
+  currency String? @db.VarChar(3)
+  @@unique([clientId, bankKey])
   id               String   @id @default(cuid())
   organizationId   String
   clientId         String
