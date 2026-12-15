@@ -58,7 +58,7 @@ export function fingerprints(financialAccountId: string, movs: ParsedStatement["
 export async function loadMatchContext(db: Db, scope: BankScope, financialAccountId: string): Promise<MatchContext> {
     const [client, others, rules, counterparties, accounts] = await Promise.all([
         db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } }),
-        db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { not: financialAccountId } }, select: { accountRef: true } }),
+        db.financialAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { not: financialAccountId } }, select: { accountRef: true, bankKey:true } }),
         db.movementRule.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, direction: true, pattern: true, target: true, counterpartyId: true, accountCode: true } }),
         db.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, docNumber: true, name: true, category: true, contraAccountCode: true } }),
         db.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, imputable: true, active: true }, select: { code: true, name: true, role: true } }),
@@ -66,7 +66,7 @@ export async function loadMatchContext(db: Db, scope: BankScope, financialAccoun
     if (!client) throw new NotFoundError();
     return {
         financialAccountId,
-        ownAccountRefs: others.map((o) => o.accountRef),
+        ownAccountRefs: others.flatMap(o=>o.bankKey?[o.bankKey,o.accountRef]:[o.accountRef]),
         clientCuit: client.cuit.replace(/\D/g, ""),
         rules: rules.map((r) => ({ ...r, direction: r.direction as "IN" | "OUT" | "ANY", target: r.target as MovementTarget })),
         counterparties,
@@ -77,6 +77,19 @@ export async function loadMatchContext(db: Db, scope: BankScope, financialAccoun
 /** Cuenta financiera que corresponde al extracto (mismo formato y CBU/CVU/número). */
 export async function findAccountFor(db: Db, scope: BankScope, parsed: Pick<ParsedStatement, "format" | "accountRef"> | { format: string; accountRef: string | null }) {
     if (!parsed.accountRef) return null;
+    if(!parsed.format.startsWith("CARD_")){
+        const ref=parsed.accountRef;
+        const account=await db.financialAccount.findFirst({
+            where:{organizationId:scope.organizationId,clientId:scope.clientId,
+                OR:[{format:parsed.format,accountRef:ref},...(ref.length===22?[{bankKey:ref}]:[])]},
+            select:{id:true,label:true,chartAccountCode:true,active:true,currency:true,format:true}
+        });
+        if(account?.currency==="USD")throw new ValidationError("Esta cuenta es en dólares. El importador de extractos en pesos no admite conversiones.");
+        if(account&&account.format!==parsed.format)throw new ValidationError("Revisá la entidad asociada al CBU o CVU en Plan de cuentas.");
+        if(!account)return null;
+        const {id,label,chartAccountCode,active}=account;
+        return {id,label,chartAccountCode,active};
+    }
     return db.financialAccount.findFirst({
         where: { organizationId: scope.organizationId, clientId: scope.clientId, format: parsed.format, accountRef: parsed.accountRef },
         select: { id: true, label: true, chartAccountCode: true, active: true },
@@ -126,6 +139,8 @@ export async function confirmStatement(tx: Tx, scope: BankScope, parsedRead: { s
         if (label === "") throw new ValidationError("Escribí un nombre para la cuenta.", "newAccount.label");
         const chart = await tx.chartAccount.findFirst({ where: { organizationId: scope.organizationId, clientId: scope.clientId, code: input.newAccount.chartAccountCode, imputable: true, active: true }, select: { code: true } });
         if (!chart) throw new ValidationError("La cuenta del plan no existe o no es imputable.", "newAccount.chartAccountCode");
+        if(await tx.financialAccount.count({where:{organizationId:scope.organizationId,clientId:scope.clientId,chartAccountCode:chart.code,currency:"USD"}}))
+            throw new ValidationError("La cuenta contable está vinculada a dólares. Elegí una cuenta en pesos.","newAccount.chartAccountCode");
         const created = await tx.financialAccount.create({
             data: { organizationId: scope.organizationId, clientId: scope.clientId, kind: parsed.kind, format: parsed.format, label, accountRef: parsed.accountRef, chartAccountCode: chart.code, createdById: scope.profileId },
             select: { id: true, label: true, chartAccountCode: true, active: true },
