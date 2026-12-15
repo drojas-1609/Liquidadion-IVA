@@ -98,6 +98,14 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         const RI = { condition: "Responsable Inscripto" } as const;
         const none = { nonTaxedOrExempt: false, creditComputation: null, definitiveImports: false, serviceImports: false, turiva: false, usedGoods: false };
 
+        it.each(["SALES", "PURCHASES"] as const)("si se demora el libro jamás consulta Mis Comprobantes para %s", async (source) => {
+            const fake = arca({ portal: { stuck: true } });
+            expect(await failure(run(source, fake, { ...RI, initialData: none }))).toBe("ARCA_TIMEOUT_LEDGER");
+            expect(fake.log.voucherQueries).toEqual([]);
+            expect(fake.log.discardedDrafts).toEqual([]);
+            expect(fake.log.portalImports).toEqual([]);
+        });
+
         it("completa los datos iniciales, importa desde ARCA y exporta el CSV", async () => {
             const fake = arca({ portal: { found: { compras: 109 }, books: { compras: csv } } });
             const result = await run("PURCHASES", fake, { ...RI, initialData: none });
@@ -154,6 +162,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         it("preserva un borrador sin período identificable", async()=>{
             const fake=arca({portal:{otherDraft:"??/2026"}});
             expect(await failure(run("SALES",fake,{...RI,initialData:none}))).toBe("ARCA_DRAFT_OTHER_PERIOD");
+            expect(fake.log.voucherQueries).toEqual([]);
             expect(fake.log.discardedDrafts).toEqual([]);
         });
 

@@ -95,7 +95,7 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_TIMEOUT_LOGIN: "Se agotó el tiempo al iniciar sesión en ARCA.",
     ARCA_TIMEOUT_SERVICE: "Se agotó el tiempo al abrir el servicio de ARCA.",
     ARCA_TIMEOUT_REPRESENTATION: "Se agotó el tiempo al seleccionar el CUIT representado.",
-    ARCA_TIMEOUT_LEDGER: "Portal IVA demoró al abrir el período. Revisá el borrador y los datos iniciales en ARCA.",
+    ARCA_TIMEOUT_LEDGER: "Portal IVA agotó el tiempo de espera al abrir el período. No se consultó Mis Comprobantes. Reintentá más tarde.",
     ARCA_TIMEOUT_BOOK: "Portal IVA demoró al abrir el libro. Verificá que esté disponible para ese período.",
     ARCA_TIMEOUT_IMPORT: "ARCA demoró durante la importación. Revisá el historial de importaciones del libro antes de reintentar para evitar duplicados.",
     ARCA_TIMEOUT_QUERY: "Se agotó el tiempo al consultar el período en ARCA.",

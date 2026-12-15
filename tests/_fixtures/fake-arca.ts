@@ -35,6 +35,7 @@ export interface FakeArcaOptions {
     legacySessionExpired?: boolean;
     /** Portal IVA / IVA Simple. */
     portal?: {
+        stuck?: boolean;
         /** Borrador sin presentar de otro período ("MM/AAAA") que bloquea la entrada. */
         otherDraft?: string;
         /** Si el borrador del período ya existe, no se piden los datos iniciales. */
@@ -298,6 +299,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 requested = url.searchParams.get("p") ?? requested;
                 const asked = `${requested.slice(4)}/${requested.slice(0, 4)}`;
                 if (otherDraft && otherDraft !== asked) return page(blockedPage(otherDraft));
+                if (options.portal?.stuck) return page(html("<p>Cargando...</p>"));
                 if (draftOpened) return page(menuPage());
                 // ARCA lleva a los datos iniciales cuando el borrador es nuevo.
                 return page(html(`<script>location.replace("verDatosInicialesPresentacion.do")</script>`));
