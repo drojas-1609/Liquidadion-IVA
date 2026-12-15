@@ -1,3 +1,4 @@
+import {routeMonths} from "@/lib/libro-iva-import/months";
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { ensureImportCounterparties, refreshArcaActivities, type RefreshResult } from "@/lib/counterparty-sync";
 import { arcaActivityLookup, canLookupArcaPadron } from "@/lib/arca-padron/activity-lookup";
@@ -90,7 +91,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             // La misma operación confirmada en paralelo (doble envío tras un corte).
             const same = await findImportOperation(tx, scope, operationId);
             if (same.meta) return same.meta;
-            if (plan.result.turiva > 0) await assertTurivaIncludedUnderLock(tx, scope.periodId, organizationId);
+            const destinations = await routeMonths(tx,scope,profileId,plan.rows,data.invoices);
+            for(const id of destinations)if(data.invoices.some(i=>i.periodId===id&&i.lidSection==="TURIVA"))
+                await assertTurivaIncludedUnderLock(tx,id,organizationId);
             // Otra carga del mismo comprobante entre la vista previa y este bloqueo.
             const loaded = await importedVoucherKeys(tx, scope, files.category);
             if (plan.rows.some((r) => loaded.has(r.key))) throw new ConflictError(STALE_PREVIEW_MESSAGE);
@@ -120,7 +123,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             // Filas que no entraron: quedan guardadas como pendientes del período (módulo Comprobantes, A2).
             await savePendingAfterImport(tx, scope, files.category, plan.rows.map((r, i) => ({ key: r.key, invoiceId: data.invoices[i].id as string })), plan.pending, loaded, profileId);
             // Percepciones de las compras importadas -> Retenciones/Percepciones (lib/invoice-perceptions).
-            if (files.category === "PURCHASES") await reconcileInvoicePerceptions(tx, { organizationId, periodId: scope.periodId, clientId: scope.clientId, profileId });
+            if (files.category === "PURCHASES") for(const periodId of destinations) await reconcileInvoicePerceptions(tx, { organizationId, periodId, clientId: scope.clientId, profileId });
             timing.mark("write");
             await recordAudit(tx, {
                 organizationId,

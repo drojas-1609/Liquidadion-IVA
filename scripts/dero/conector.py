@@ -17,6 +17,27 @@ def datos(f):
     for k in ('neto','iva','total'):d[k]=format(Decimal(str(f[k])),'.2f')
     return dict(d,emisor=emisores[0],rate={'3':'0','4':'10.5','5':'21','6':'27'}[rates[0]])
 
+def agregar_detalle(path,f,d):
+    # No enviar presupuestos, referencias de pago, XML ni datos de contacto.
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+            pago=db.execute("select tarea from facturas_pagos where factura_id=?",(f['id'],)).fetchone()
+            if pago:
+                labels=[pago[0]]
+            else:
+                lines=db.execute("""select l.tarea,l.neto,l.iva from lineas l join facturas f
+                   on f.liquidacion_id=l.liquidacion_id where f.id=? and l.facturar=1 order by l.id limit 21""",(f['id'],)).fetchall()
+                if not lines or len(lines)>20:return d
+                for index,field in [(1,'neto'),(2,'iva')]:
+                    if sum(Decimal(str(row[index])) for row in lines).quantize(Decimal('0.01'))!=Decimal(d[field]):return d
+                labels=[row[0] for row in lines]
+            labels=[' '.join((v or '').split()) for v in labels]
+            if not all(0<len(x)<=180 for x in labels) or len(' · '.join(labels))>390:return d
+            enriched=dict(d,detalle=labels)
+            return enriched if len(json.dumps(enriched).encode())<=8192 else d
+    except (sqlite3.Error,ArithmeticError,TypeError,ValueError,AttributeError):
+        return d
+
 def enviar(d,key):
     body=json.dumps(d,separators=(',',':')).encode()
     ts=str(int(time.time()))
@@ -37,7 +58,7 @@ def ciclo(path,state,key):
         if state.execute('select 1 from estado where id=? and (ok=1 or proximo>?)',(f['id'],time.time())).fetchone():continue
         ok=False
         try:
-            ok=enviar(datos(f),key)
+            ok=enviar(agregar_detalle(path,f,datos(f)),key)
             code='OK' if ok else 'REVISAR'
         except (KeyError,ValueError,TypeError):code='REVISAR'
         except urllib.error.HTTPError as e:code='HTTP '+str(e.code)
