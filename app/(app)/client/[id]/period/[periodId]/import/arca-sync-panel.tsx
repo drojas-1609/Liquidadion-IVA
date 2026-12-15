@@ -320,6 +320,9 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                     <span className={`badge ${TASK_BADGE[task.status] ?? ""}`}>{SHORT_STATUS[task.status] ?? task.status}</span>
                                 </div>
                                 {task.errorCode && <p className="callout callout-error">{ERROR_LABELS[task.errorCode]}</p>}
+                                {task.status === "PREVIEW" && preview?.files?.[0]?.format === "MIS_COMPROBANTES" && (
+                                    <p className="callout callout-info">Fuente: Mis Comprobantes. Revisá el detalle de impuestos y percepciones antes de confirmar. Puede diferir del Libro IVA Digital.</p>
+                                )}
                                 {offersLegend && preview?.consumerFinal && (
                                     <label className="check callout">
                                         <input type="checkbox" checked={legend} disabled={busy} onChange={(event) => setLegend(event.target.checked)} />
