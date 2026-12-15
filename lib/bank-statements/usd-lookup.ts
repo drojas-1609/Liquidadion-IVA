@@ -6,6 +6,7 @@ import {readUsdRows,extractMonth,monthEndUsd,completeRates} from "./usd-source";
 
 export async function usdLookup(db:PrismaClient,organizationId:string,clientId:string,body:Record<string,unknown>){
     const month=String(body.month),end=monthEndUsd(month);
+    if(body.mode!=="bcraTest"){
     const account=await db.financialAccount.findFirst({where:{id:String(body.financialAccountId),organizationId,clientId,currency:"USD",active:true,kind:{in:["BANK","WALLET"]}},
         select:{format:true,accountRef:true,accountType:true,client:{select:{cuit:true}}}});
     if(!account)throw new ValidationError("Seleccioná una cuenta en dólares.");
@@ -23,6 +24,7 @@ export async function usdLookup(db:PrismaClient,organizationId:string,clientId:s
         const warning=src.short?"Hipotecario · cuenta terminada en "+src.short+". Verificá el titular.":"Tenencias de Mercado Pago · comitente terminada en "+src.broker?.slice(-4)+". El PDF no acredita una CVU. Confirmá que corresponde a la cuenta contable seleccionada.";
         return {...extractMonth(src,month),opening:prior?.closing.toFixed(2)??"",warning};
     }
+    }
     if(typeof body.text!=="string"||body.text.length>500000||typeof body.rate!=="string")throw new ValidationError("Revisá el detalle.");
     const start=new Date(Date.parse(month+"-01")-7*86400000).toISOString().slice(0,10);
     const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
@@ -31,7 +33,7 @@ export async function usdLookup(db:PrismaClient,organizationId:string,clientId:s
     const quotes=new Map<string,number>();
     try{
         const res=await fetch("https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Cotizaciones/USD?fechadesde="+start+"&fechahasta="+until,
-            {signal:AbortSignal.timeout(9000),redirect:"error",next:{revalidate:3600}});
+            {signal:AbortSignal.timeout(9000),redirect:"error",...(body.mode==="bcraTest"?{cache:"no-store" as const}:{next:{revalidate:3600}})});
         if(!res.ok)throw Error();
         const data=await res.json();
         if(data.status!==200||!Array.isArray(data.results))throw Error();

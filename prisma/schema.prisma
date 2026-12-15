@@ -496,6 +496,7 @@ enum InvoiceSource {
 /// `voucherVariant` y `lidSection` (protegidos por
 /// tests/schema/invoice-counterparty-variant-migration.test.ts).
 model Invoice {
+  payments InvoicePayment[]
   id             String    @id @default(cuid())
   // ── Columnas heredadas (ver arriba) ──────────────────────────────────────
   date           DateTime?
@@ -1191,6 +1192,7 @@ model ChartAccount {
 /// período y se puede registrar con el período cerrado. Numeración correlativa
 /// por cliente.
 model JournalEntry {
+  invoicePayment InvoicePayment?
   receipt PaymentReceipt? @relation("ReceiptEntry")
   settlements PaymentReceipt[] @relation("ReceiptDebt")
   id             String   @id @default(cuid())
@@ -1799,6 +1801,7 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
+  invoicePayment InvoicePayment?
   receipt PaymentReceipt?
   id                 String    @id @default(cuid())
   organizationId     String
@@ -2433,4 +2436,24 @@ model CmWorkpaper {
   data Json
   period Period @relation(fields:[periodId,organizationId],references:[id,organizationId],onDelete:Cascade)
   @@id([periodId,organizationId])
+}
+
+model InvoicePayment {
+  id String @id @default(cuid())
+  organizationId String
+  clientId String
+  invoiceId String
+  movementId String? @unique
+  entryId String? @unique
+  date DateTime @db.Date
+  amount Decimal @db.Decimal(18,2)
+  source String @db.VarChar(10)
+  reference String @db.VarChar(80)
+  createdById String @db.Uuid
+  createdAt DateTime @default(now())
+  invoice Invoice @relation(fields:[invoiceId,organizationId],references:[id,organizationId],onDelete:Restrict)
+  movement BankMovement? @relation(fields:[movementId],references:[id],onDelete:Restrict)
+  entry JournalEntry? @relation(fields:[entryId],references:[id],onDelete:Restrict)
+  @@unique([clientId,reference])
+  @@index([invoiceId,organizationId])
 }
