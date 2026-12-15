@@ -1,3 +1,4 @@
+import {driveCronPath,driveAuthorized} from "@/lib/drive/cron-auth";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { localHomoRequestAllowed } from "@/lib/arca-padron/preview-gate";
@@ -55,6 +56,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return syncAuthorized(request.headers.get("authorization"))
       ? NextResponse.next()
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
+  }
+
+  if(pathname===driveCronPath){
+    return driveAuthorized(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
   }
 
   // Tarea diaria de índices FACPCE: sin sesión, sólo con su token.

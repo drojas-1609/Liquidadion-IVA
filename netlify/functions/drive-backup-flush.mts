@@ -6,7 +6,7 @@ export const config = { schedule: "*/30 * * * *" };
 export default async function driveBackupFlush() {
     const origin = syncOrigin();
     const token = process.env.DRIVE_BACKUP_CRON_TOKEN;
-    if (!origin || !token) return new Response(null, { status: 204 });
+    if (!origin || !token || token.length<32) throw new Error("DRIVE_CRON_CONFIG");
     const response = await fetch(new URL("/api/internal/drive-backup", origin), {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
