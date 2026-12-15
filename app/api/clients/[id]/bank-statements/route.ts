@@ -38,6 +38,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (declared > 6 * 1024 * 1024) throw new ValidationError("El archivo supera el tamaño admitido (4 MB).", "file");
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
+    if(body.mode==="usdPdf"||body.mode==="usdRates"){
+        const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
+        return NextResponse.json(await usdLookup(prisma,organizationId,id,body));
+    }
     if(body.mode==="usdPreview"||body.mode==="usdConfirm"){
         const {usdStatement}=await import("@/lib/bank-statements/usd-service");
         const result=await prisma.$transaction(tx=>usdStatement(tx,{organizationId,clientId:id,profileId},body),
