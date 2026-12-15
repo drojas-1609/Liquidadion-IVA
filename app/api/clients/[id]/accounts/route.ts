@@ -38,7 +38,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                     (account.accountRef.length===22?account.accountRef!==data.bankKey:account.accountRef!==data.accountRef)||
                     (account.bankKey&&account.bankKey!==data.bankKey))
                     throw new ValidationError("La entidad y la identificación deben coincidir con los extractos existentes.");
-                if(data.currency!=="ARS")throw new ValidationError("Esta cuenta tiene extractos en pesos. Registrá la cuenta en dólares por separado.");
+                if(data.currency!==(account.currency??"ARS"))throw new ValidationError("No se puede cambiar la moneda de una cuenta con extractos.");
                 if(account.chartAccountCode!==data.chartAccountCode&&await tx.journalEntry.count({where:{...scope,sourceKey:{startsWith:"BANK:"+key+":"}}}))
                     throw new ValidationError("Hay asientos bancarios generados. Revisalos antes de cambiar la imputación.");
                 data.accountRef=account.accountRef;

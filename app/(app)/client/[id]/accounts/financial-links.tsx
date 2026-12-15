@@ -56,7 +56,7 @@ export function FinancialLinks({clientId,links,options,canEdit}:{
                     <option value="">Elegí el tipo</option><option value="CA">Caja de ahorro</option><option value="CC">Cuenta corriente</option>
                 </select></label>}
                 <label>Moneda<select required name="currency" defaultValue={current.currency??(current.hasStatements?"ARS":"")}>
-                    <option value="">Elegí la moneda</option><option value="ARS">Pesos (ARS)</option><option value="USD" disabled={current.hasStatements}>Dólares (USD)</option>
+                    <option value="">Elegí la moneda</option><option value="ARS" disabled={current.hasStatements&&current.currency==="USD"}>Pesos (ARS)</option><option value="USD" disabled={current.hasStatements&&current.currency!=="USD"}>Dólares (USD)</option>
                 </select></label>
                 <label>{isWallet?"CVU":"CBU"} · 22 dígitos<input name="bankKey" inputMode="numeric" required
                     readOnly={current.hasStatements&&!!(current.bankKey||current.accountRef.length===22)}
@@ -67,7 +67,7 @@ export function FinancialLinks({clientId,links,options,canEdit}:{
                     <option value="">Elegí una cuenta imputable</option>
                     {options.map(a=><option key={a.code} value={a.code}>{a.code} · {a.name}</option>)}
                 </select></label>
-                <p>La vinculación en USD identifica la cuenta. La importación bancaria en pesos no convierte saldos en dólares.</p>
+                <p>Para cuentas USD usá la carga mensual en dólares de Pagos y conciliación.</p>
                 <button className="btn btn-primary">Guardar vínculo</button>
                 <button type="button" className="btn btn-secondary" onClick={()=>edit(null)}>Cancelar</button>
             </fieldset>
