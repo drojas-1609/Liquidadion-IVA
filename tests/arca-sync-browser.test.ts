@@ -123,6 +123,13 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(fake.log.portalExports).toEqual(["compras"]);
         });
 
+        it("abre el libro con accesos por ícono y una sola solicitud de importación", async () => {
+            const fake = arca({ portal: { iconsOnly:true, draftExists:true, found:{ ventas:1 }, books:{ ventas:csv } } });
+            await run("SALES",fake,RI);
+            expect(fake.log.portalImports).toHaveLength(1);
+            expect(fake.log.portalExports).toEqual(["ventas"]);
+        });
+
         it("sin comprobantes en ARCA informa vacío sin exportar", async () => {
             const fake = arca({ portal: { draftExists: true, found: { compras: 0 } } });
             expect(await run("PURCHASES", fake, RI)).toEqual({ files: [], empty: true });
