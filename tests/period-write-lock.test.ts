@@ -298,6 +298,7 @@ const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[
  * se agrega SÓLO tras aplicar lockPeriodForWrite y revisar el orden de locks.
  */
 const WRITERS: Record<string, readonly string[]> = {
+  "app/api/internal/dero/route.ts": ["POST"],
   "app/api/invoices/route.ts": ["POST"],
   "app/api/invoices/[id]/route.ts": ["PATCH", "DELETE"],
   "app/api/taxes/route.ts": ["POST"],
@@ -367,9 +368,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 33 handlers en 30 archivos (31 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(30);
-    expect(Object.values(WRITERS).flat()).toHaveLength(33);
+  it("el inventario es exacto: 34 handlers en 31 archivos (32 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(31);
+    expect(Object.values(WRITERS).flat()).toHaveLength(34);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
