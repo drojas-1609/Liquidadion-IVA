@@ -41,6 +41,7 @@ export type RowStatus = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
 const RANK: Record<RowStatus, number> = { OK: 0, DUPLICATE: 1, REVIEW: 2, ERROR: 3 };
 
 export interface ImportRow {
+    destination?: import("./months").Month;
     line: number;
     aliquotLines: number[];
     status: RowStatus;
@@ -147,6 +148,8 @@ export interface VoucherTypeTotals {
 }
 
 export interface PreviewContext {
+    monthFor?: ReturnType<typeof import("./months").calendar>;
+    confirmedOriginalDate?: string;
     category: LidCategory;
     period: { month: number; year: number };
     settings: PeriodVatSettingsLike;
@@ -394,7 +397,16 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
 
     // Fecha frente al período (misma regla que la carga manual).
     const date = new Date(`${dateIso}T00:00:00.000Z`);
-    const dateCheck = checkVoucherDate(category, date, ctx.period);
+    const dest=ctx.monthFor?.(dateIso);
+    if(dest){
+        row.destination=dest;
+        if(dest.status==="closed")d.raise("REVIEW","Mes de emisión cerrado. No se incorpora.");
+        if(dest.status==="review")d.raise("REVIEW","Mes de emisión anterior inexistente. Confirmá el destino en pendientes.");
+        if(dest.status==="create"||dest.status==="use"&&(dest.month!==ctx.period.month||dest.year!==ctx.period.year))
+            row.notes.push((dest.status==="create"?"Se abrirá el período ":"Se imputará al período ")+dateIso.slice(0,7));
+        ctx={...ctx,period:dest,settings:dest.settings};
+    }
+    const dateCheck = ctx.confirmedOriginalDate===dateIso ? {ok:true as const,warnings:[]} : checkVoucherDate(category, date, ctx.period);
     if (!dateCheck.ok) d.raise("ERROR", dateCheck.error);
     else row.warnings = dateCheck.warnings;
 
