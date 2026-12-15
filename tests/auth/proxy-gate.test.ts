@@ -205,3 +205,15 @@ describe("PROXY_MATCHER y PUBLIC_PREFIXES coinciden con isPublicPath", () => {
     for (const p of PUBLIC_PREFIXES) expect(isPublicPath(p)).toBe(true);
   });
 });
+
+it("Drive sólo acepta POST con token propio y sin sesión interactiva",async()=>{
+ const key="d".repeat(40);
+ vi.stubEnv("DRIVE_BACKUP_CRON_TOKEN",key);
+ try{
+   for(const [method,token,status] of [["POST",key,200],["POST","",401],["GET",key,401],["POST","a".repeat(40),401]] as const){
+     const req=new NextRequest("https://example.org/api/internal/drive-backup",{method,headers:{authorization:"Bearer "+token}});
+     expect((await proxy(req)).status).toBe(status);
+   }
+   expect(mockSession.calls).toBe(0);
+ }finally{vi.unstubAllEnvs()}
+});
