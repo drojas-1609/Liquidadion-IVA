@@ -16,7 +16,7 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  *  - ARCA_DOWNLOAD: la exportación no entregó contenido;
  *  - ARCA_FORMAT: el archivo descargado es inutilizable (vacío o excedido);
  *  - ARCA_DRAFT_OTHER_PERIOD: IVA Simple tiene abierto el borrador de un período
- *    distinto del solicitado. Se conserva y se detiene la descarga;
+ *    distinto y no se pudo verificar el descarte;
  *  - ARCA_INITIAL_DATA_REQUIRED: IVA Simple pide los datos iniciales del período
  *    y no hay una elección guardada para el cliente o el período.
  * Si el importador rechaza el contenido, la tarea queda con IMPORT_REJECTED.
@@ -298,8 +298,7 @@ async function linkedExport(page: Page, target: URL) {
 }
 
 const LIVA_ORIGIN = "https://liva.afip.gob.ar";
-// Un borrador ajeno al período requiere revisión manual, incluso si es posterior.
-async function openLedger(page: Page, task: ArcaDownloadTask) {
+async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
     await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
@@ -312,10 +311,34 @@ async function openLedger(page: Page, task: ArcaDownloadTask) {
         .or(page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]')).filter({visible:true}).first().waitFor());
     await verifySession(page);
     const text = await page.locator("body").innerText();
-    if (/borrador sin presentar[\s\S]{0,100}otro per[ií]odo/i.test(text)) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-other-draft");
+    if (/borrador sin presentar[\s\S]{0,100}otro per[ií]odo/i.test(text)) {
+        const draft=/otro per[ií]odo\s*[:(]?\s*((?:0[1-9]|1[0-2])\/20\d{2})\b/i.exec(text)?.[1];
+        const taxpayer=text.match(/\b\d{2}-?\d{8}-?\d\b/g)??[];
+        if (!draft || draft===period || retried || !task.initialData ||
+            !taxpayer.length || taxpayer.some(c=>c.replace(/-/g,"")!==task.cuit) ||
+            new URL(page.url()).origin!==LIVA_ORIGIN)
+            fail("ARCA_DRAFT_OTHER_PERIOD","ledger-unverified-draft");
+        await discardOtherDraft(page,draft);
+        await openLedger(page,task,true);
+        return;
+    }
     const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
         || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
     if (initial) await fillInitialData(page, task.initialData);
+}
+
+async function discardOtherDraft(page: Page, draft:string) {
+    await traceStep("ledger-discard-draft", () => page.locator('button,a,[role="button"]').filter({hasText:/^\s*(?:descartar|eliminar) (?:el )?borrador(?: de libro iva)?\s*$/i})
+        .or(page.getByRole("button",{name:/^(?:descartar|eliminar) (?:el )?borrador(?: de libro iva)?$/i})).filter({visible:true}).click());
+    const dialog = page.getByRole("dialog").filter({ hasText: /desea descartar el borrador/i });
+    const periods=(await dialog.innerText()).match(/\b\d{2}\/\d{4}\b/g)??[];
+    if(new URL(page.url()).origin!==LIVA_ORIGIN || !periods.length || periods.some(p=>p!==draft))
+        fail("ARCA_DRAFT_OTHER_PERIOD","ledger-confirm-period");
+    await traceStep("ledger-confirm-discard", () => dialog.getByRole("button", { name: /^descartar borrador$/i }).click());
+    await traceStep("ledger-wait-discarded", () => page.waitForURL((url) => url.pathname.endsWith("/borradorEliminado.jsp")));
+    console.warn("[arca-sync] other draft discarded");
+    await traceStep("ledger-back-portal", () => page.getByRole("button", { name: /^continuar$/i }).click());
+    await traceStep("ledger-wait-portal", () => page.waitForURL((url) => url.origin === "https://siapweb.cloud.afip.gob.ar"));
 }
 
 async function fillInitialData(page: Page, data: ArcaDownloadTask["initialData"]) {
