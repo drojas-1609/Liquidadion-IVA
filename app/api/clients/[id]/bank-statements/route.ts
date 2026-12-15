@@ -64,7 +64,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
     if(body.mode==="bcraTest"){
         const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
-        return NextResponse.json(await usdLookup(prisma,organizationId,id,{mode:"bcraTest",month:"2025-12",text:"",rate:""}));
+        return NextResponse.json(await usdLookup(prisma,organizationId,id,{mode:"bcraTest",date:body.date,text:"",rate:""}));
     }
     if(body.mode==="usdPdf"||body.mode==="usdRates"){
         const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
