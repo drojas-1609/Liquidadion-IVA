@@ -21,6 +21,11 @@ async function saveDraft(data: FormData) {
     const saved = await prisma.$transaction(async tx=>{
         const access=await tx.billingAccess.findFirst({where:{userId,active:true},select:{clientId:true,organizationId:true}});
         if (!access || await tx.membership.findFirst({where:{profileId:userId},select:{id:true}})) return false;
+        const id=String(data.get("draftId")??"");
+        if(id){
+            const result=await tx.billingDraft.updateMany({where:{id,userId,...access},data:input});
+            return result.count===1;
+        }
         await tx.billingDraft.create({data:{...input,...access,userId}});
         return true;
     });
@@ -31,12 +36,13 @@ export default async function Portal({searchParams}:{searchParams:Promise<{estad
     const guard=await guardPage(async()=>{
     const userId=await externalIdentity();
     return userId ? await prisma.billingAccess.findFirst({where:{userId,active:true},select:{
-        client:{select:{name:true,cuit:true}},
+        client:{select:{name:true,cuit:true,condition:true}},
         drafts:{orderBy:{createdAt:"desc"},take:30,select:{id:true,recipient:true,concept:true,amount:true}},
     }}) : null;
     });
     const access=guard.ok ? guard.data : null;
     const {estado}=await searchParams;
+    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
     return <main className="container stack-lg" style={{maxWidth:860,padding:"2rem 1rem"}}>
         <header className="page-header"><h1>Facturación</h1><form action="/logout" method="post"><button className="btn btn-secondary">Cerrar sesión</button></form></header>
         {!access ? <section className="card"><h2>Acceso exclusivo para clientes habilitados</h2><p>Esta cuenta no está vinculada a un emisor del portal.</p></section> :
@@ -54,7 +60,15 @@ export default async function Portal({searchParams}:{searchParams:Promise<{estad
                 </form>
             </section>
             <section className="card stack"><h2>Últimos borradores</h2>
-                {access.drafts.map(d=><div key={d.id}>{d.recipient} · {d.concept} · $ {formatMoney(d.amount.toFixed(2))}<Preview amount={d.amount.toFixed(2)}/></div>)}
+                {access.drafts.map(d=><div key={d.id}>{d.recipient} · {d.concept} · $ {formatMoney(d.amount.toFixed(2))}
+                    <details><summary>Editar borrador</summary><form className="stack" action={saveDraft}>
+                      <input type="hidden" name="draftId" value={d.id}/>
+                      <label>Destinatario<input name="recipient" required maxLength={120} defaultValue={d.recipient}/></label>
+                      <label>Concepto<textarea name="concept" required maxLength={400} defaultValue={d.concept}/></label>
+                      <label>Total en pesos<input name="amount" required inputMode="decimal" defaultValue={d.amount.toFixed(2)}/></label>
+                      <button className="btn btn-secondary">Guardar cambios</button>
+                    </form></details>
+                    <Preview amount={d.amount.toFixed(2)} cuit={access.client.cuit} condition={access.client.condition} recipient={d.recipient} concept={d.concept} today={today}/></div>)}
                 {!access.drafts.length&&<p>Todavía no hay borradores.</p>}
             </section>
         </>}
