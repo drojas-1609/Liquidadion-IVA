@@ -15,6 +15,18 @@ export const POST = withApiAuthz(async (request: Request) => {
         return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     const conns = await prisma.driveConnection.findMany({ select: { organizationId: true } });
+    const {weeklySlot,weeklyBackup}=await import("@/lib/drive/weekly");
+    const slot=weeklySlot(new Date());
+    if(slot && conns.length){
+        try {
+            if(await weeklyBackup(prisma,slot)==="uploaded"){
+                console.info("[respaldo-drive] copia semanal verificada",slot);
+                return NextResponse.json({weekly:slot},{headers:{"Cache-Control":"no-store"}});
+            }
+        } catch {
+            console.error("[respaldo-drive] copia semanal fallida",slot);
+        }
+    }
     const deadline = Date.now() + 20000;
     let uploaded = 0, failed = 0;
     for (const c of conns) {
