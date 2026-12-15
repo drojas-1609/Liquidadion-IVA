@@ -25,3 +25,7 @@ export function scheduleDate(now: Date) {
 export function isScheduledDay(date: ReturnType<typeof scheduleDate>, extraDays: readonly number[]) {
     return [25, ...extraDays].some((day) => Math.min(day, date.lastDay) === date.day);
 }
+
+export function scheduledPeriod({year,month}:ReturnType<typeof scheduleDate>) {
+    return month===1 ? {year:year-1,month:12} : {year,month:month-1};
+}

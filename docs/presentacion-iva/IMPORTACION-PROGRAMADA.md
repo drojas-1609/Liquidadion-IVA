@@ -1,6 +1,6 @@
 # Importación programada de ARCA
 
-En Importar, el Propietario o Administración puede activar el día 25 y elegir hasta dos días adicionales por cliente. El calendario usa hora argentina y selecciona el período abierto del mes en curso. Los días que superan la duración del mes coinciden con su último día. «Importar ahora» trabaja con el período abierto que se está viendo.
+En Importar, el Propietario o Administración puede activar el día 25 y elegir hasta dos días adicionales por cliente. El calendario usa hora argentina y selecciona el período abierto del mes anterior. Los días que superan la duración del mes coinciden con su último día. «Importar ahora» trabaja con el período abierto que se está viendo.
 
 Cada corrida registra ventas, compras, retenciones y percepciones por separado. Si ARCA avisa que venció la sesión, el conector vuelve a ingresar una vez y repite la fuente pendiente. Un reintento manual retoma las fuentes fallidas. Los comprobantes ya cargados conservan sus clasificaciones y los períodos cerrados se protegen con los mismos controles que en la importación manual.
 
@@ -47,7 +47,7 @@ La fuente depende de la condición del cliente (regla del estudio, 15/11/2026): 
 
 En IVA Simple el conector trabaja sobre el **borrador** del período y nunca presenta la declaración:
 
-- Si ARCA tiene abierto un borrador sin presentar de **otro** período, lo descarta sólo si ese período es **posterior** al consultado (lo abren sistemas que importan el mes en curso). Si es anterior, se detiene con «borrador de un período anterior» y no toca nada.
+- Se conserva el borrador del período solicitado. Si otro período bloquea el acceso, se descarta una sola vez tras verificar CUIT, período del aviso y confirmación, con datos iniciales disponibles. Se pierde la carga del otro borrador.
 - Un borrador nuevo pide los **datos iniciales**. El conector registra «Con movimientos» y marca las operaciones elegidas para el período (o, en una corrida del calendario sin elección, las predeterminadas del cliente). Sin elección guardada se detiene con «faltan los datos iniciales».
 - En cada libro usa «Importar → Importar desde ARCA…» con el mes como filtro y la opción «Conservar el comprobante previamente incluido», espera que el historial indique «Procesada» y exporta el CSV. Si ARCA no encuentra comprobantes, la consulta termina vacía.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isScheduledDay, parseExtraDays, scheduleDate } from "@/lib/arca-sync/calendar";
+import { isScheduledDay, parseExtraDays, scheduleDate, scheduledPeriod } from "@/lib/arca-sync/calendar";
 
 describe("calendario de importación ARCA", () => {
     it("acepta dos fechas adicionales distintas del 25", () => {
@@ -19,4 +19,11 @@ describe("calendario de importación ARCA", () => {
         expect(february.key).toBe("2028-02-29");
         expect(isScheduledDay(february, [30, 31])).toBe(true);
     });
+});
+
+it.each(["01","20","25"])("en diciembre el día %s consulta noviembre",day=>{
+    expect(scheduledPeriod(scheduleDate(new Date("2026-12-"+day+"T03:00:00Z")))).toEqual({year:2026,month:11});
+});
+it("cambia de año según el horario argentino",()=>{
+    expect(scheduledPeriod(scheduleDate(new Date("2027-01-01T03:00:00Z")))).toEqual({year:2026,month:12});
 });
