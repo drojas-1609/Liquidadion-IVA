@@ -6,7 +6,8 @@ export PATH="/opt/homebrew/opt/libpq/bin:/opt/homebrew/opt/postgresql@17/bin:/op
 for dep in node pg_dump pg_restore psql python3; do
   command -v "$dep" >/dev/null || { echo "Falta instalar $dep. Se necesita Node 22 o superior y clientes PostgreSQL compatibles."; exit 1; }
 done
-python3 - <<'PY'
+node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)" || { echo "Se necesita Node 22 o superior."; exit 1; }
+python3 /dev/fd/3 3<<'PY'
 import getpass, os, pathlib, subprocess, datetime, tempfile, re, sys
 root=pathlib.Path.home()/'.dero'
 if root.is_symlink():sys.exit('Revisá la carpeta local.')
