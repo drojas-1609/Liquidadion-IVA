@@ -190,7 +190,7 @@ export interface AssignInput {
 
 /** Imputación manual de un movimiento (y, con «Recordar», regla + reimputación). */
 export async function assignMovement(tx: Tx, scope: BankScope, movementId: string, input: AssignInput) {
-    const mov = await tx.bankMovement.findFirst({ where: { invoicePayment:null, receipt:null, id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
+    const mov = await tx.bankMovement.findFirst({ where: { invoicePayment:{none:{}}, receipt:null, id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
     if (!mov) throw new NotFoundError();
     const ctx = await loadMatchContext(tx, scope, mov.financialAccountId);
     let counterpartyId: string | null = null;

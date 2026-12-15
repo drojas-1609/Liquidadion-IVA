@@ -181,7 +181,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         where: { id: scope.periodId, organizationId: scope.organizationId },
         select: {
             clientId: true, month: true, year: true,
-            taxRecords: { select: { type: true, amount: true, nature: true, jurisdictionCode: true } },
+            taxRecords: { where:{review:{notIn:["PENDING","REJECTED"]}}, select: { type: true, amount: true, nature: true, jurisdictionCode: true } },
             client: {
                 select: {
                     defaultIibbRate: true,
