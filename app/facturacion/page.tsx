@@ -49,6 +49,17 @@ export default async function Portal({searchParams}:{searchParams:Promise<{estad
         <>
             <section className="card stack">
                 <h2>{access.client.name} · CUIT {access.client.cuit}</h2>
+                <details>
+                    <summary>Cómo habilitar la facturación electrónica con ARCA</summary>
+                    <p>La habilitación está pendiente. Esperá la confirmación del estudio antes de delegar.</p>
+                    <ol>
+                      <li>Ingresá a ARCA con tu clave fiscal y seleccioná al emisor {access.client.name} ({access.client.cuit}). Nunca compartas tu clave fiscal.</li>
+                      <li>En Administrador de Relaciones, elegí Nueva relación y buscá Facturación electrónica en Web Services. Verificá el CUIT y nombre del representante confirmado por el estudio antes de delegar. Guardá la constancia.</li>
+                      <li>En Administración de puntos de venta y domicilios, habilitá un punto exclusivo para Web Services según tu condición de IVA y elegí el domicilio correspondiente.</li>
+                      <li>Informá al estudio el número de punto de venta y el domicilio para que acepte la delegación y compruebe el acceso del emisor.</li>
+                    </ol>
+                    <p>Guardar un borrador no solicita CAE.</p>
+                </details>
                 <p>Solo borradores en pesos. La emisión electrónica está deshabilitada. Los borradores no tienen validez fiscal ni se registran como ventas.</p>
                 {estado==="invalido"&&<p role="alert">Revisá el destinatario, el concepto y el importe positivo con hasta dos decimales.</p>}
                 {estado==="guardado"&&<p role="status">Borrador guardado.</p>}
