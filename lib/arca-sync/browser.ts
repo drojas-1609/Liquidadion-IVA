@@ -318,13 +318,19 @@ async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
             !taxpayer.length || taxpayer.some(c=>c.replace(/-/g,"")!==task.cuit) ||
             new URL(page.url()).origin!==LIVA_ORIGIN)
             fail("ARCA_DRAFT_OTHER_PERIOD","ledger-unverified-draft");
-        await discardOtherDraft(page,draft);
+        try {
+            await traceStep("ledger-draft-operation", () => discardOtherDraft(page,draft));
+        } catch (error) {
+            if (error instanceof Error && error.name === "TimeoutError")
+                fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-unconfirmed");
+            throw error;
+        }
         await openLedger(page,task,true);
         return;
     }
     const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
         || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
-    if (initial) await fillInitialData(page, task.initialData);
+    if (initial) await traceStep("ledger-initial-data", () => fillInitialData(page, task.initialData));
 }
 
 async function discardOtherDraft(page: Page, draft:string) {
@@ -397,8 +403,16 @@ async function importFromArca(page: Page, task: ArcaDownloadTask) {
 async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string): Promise<ArcaDownloadResult> {
     const page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
-    // Reintentar sólo la espera de lectura. Nunca repetir acciones del borrador.
-    await atStage("LEDGER", () => openLedger(page, task));
+    try {
+        await atStage("LEDGER", () => openLedger(page, task));
+    } catch (error) {
+        if (!(error instanceof ArcaBrowserError) || error.code !== "ARCA_TIMEOUT_LEDGER") throw error;
+        await verifySession(page);
+        await verifySession(portal);
+        // No repetir acciones en IVA Simple. La consulta alternativa valida nuevamente CUIT y fechas.
+        console.warn("[arca-sync] timeout step=ledger fallback=mis-comprobantes");
+        return voucherFiles(context, portal, task, loginCuit);
+    }
     // Los accesos a los libros no tienen nombre accesible en IVA Simple: se usan sus direcciones.
     const book = task.source === "SALES"
         ? page.locator('a[href*="verVentas.do"]').or(page.getByRole("link", { name: /Libro Ventas Registr/ }))
