@@ -98,12 +98,10 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         const RI = { condition: "Responsable Inscripto" } as const;
         const none = { nonTaxedOrExempt: false, creditComputation: null, definitiveImports: false, serviceImports: false, turiva: false, usedGoods: false };
 
-        it.each(["SALES", "PURCHASES"] as const)("si se demora el libro usa Mis Comprobantes para %s", async (source) => {
-            const kind = source === "SALES" ? "emitidos" : "recibidos";
-            const fake = arca({ portal: { stuck: true }, vouchers: { [kind]: new Uint8Array([80,75,3,4,1,2,3,4]) } });
-            const result = await run(source, fake, { ...RI, initialData: none });
-            expect(result.files[0].format).toBe("MIS_COMPROBANTES");
-            expect(fake.log.voucherQueries).toEqual([{ kind, range: "01/10/2026 - 31/10/2026", cuit: COMPANY }]);
+        it.each(["SALES", "PURCHASES"] as const)("si se demora el libro jamás consulta Mis Comprobantes para %s", async (source) => {
+            const fake = arca({ portal: { stuck: true } });
+            expect(await failure(run(source, fake, { ...RI, initialData: none }))).toBe("ARCA_TIMEOUT_LEDGER");
+            expect(fake.log.voucherQueries).toEqual([]);
             expect(fake.log.discardedDrafts).toEqual([]);
             expect(fake.log.portalImports).toEqual([]);
         });
