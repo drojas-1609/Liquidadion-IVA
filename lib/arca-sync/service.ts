@@ -1,3 +1,4 @@
+import { scheduledPeriod } from "./calendar";
 import { storedInitialData, usesPortalIva } from "./initial-data";
 import prisma from "../prisma";
 import { credentialKey } from "./credential-crypto";
@@ -109,7 +110,7 @@ export async function enqueueScheduledSyncs(now: Date) {
     const date = scheduleDate(now);
     const schedules = await prisma.arcaSyncSchedule.findMany({
         where: { enabled: true }, include: { client: { select: { id: true, cuit: true, arcaCredentials: { select: { targetCuit: true } }, periods: {
-            where: { month: date.month, year: date.year, status: "OPEN" }, select: { id: true }, take: 1,
+            where: { ...scheduledPeriod(date), status: "OPEN" }, select: { id: true }, take: 1,
         } } } },
     });
     for (const schedule of schedules) {
