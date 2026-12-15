@@ -16,7 +16,7 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  *  - ARCA_DOWNLOAD: la exportación no entregó contenido;
  *  - ARCA_FORMAT: el archivo descargado es inutilizable (vacío o excedido);
  *  - ARCA_DRAFT_OTHER_PERIOD: IVA Simple tiene abierto el borrador de un período
- *    ANTERIOR al pedido (sólo se descarta, por regla del estudio, el de uno posterior);
+ *    distinto del solicitado. Se conserva y se detiene la descarga;
  *  - ARCA_INITIAL_DATA_REQUIRED: IVA Simple pide los datos iniciales del período
  *    y no hay una elección guardada para el cliente o el período.
  * Si el importador rechaza el contenido, la tarea queda con IMPORT_REJECTED.
@@ -298,53 +298,24 @@ async function linkedExport(page: Page, target: URL) {
 }
 
 const LIVA_ORIGIN = "https://liva.afip.gob.ar";
-const periodNumber = (month: number, year: number) => year * 100 + month;
-
-/**
- * Entra al Libro IVA del período desde el Portal IVA. En IVA Simple:
- *  - un borrador sin presentar de OTRO período bloquea la entrada. Si es de un
- *    período posterior (lo abren sistemas que importan el mes en curso), se
- *    descarta y se vuelve a entrar; si es anterior, se detiene;
- *  - un borrador nuevo pide los «Datos iniciales»: se completan con la elección
- *    guardada o se detiene. Nada de esto presenta la declaración.
- */
+// Un borrador ajeno al período requiere revisión manual, incluso si es posterior.
 async function openLedger(page: Page, task: ArcaDownloadTask) {
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
-    for (let attempt = 0; attempt < 2; attempt++) {
-        await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
-        await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
-        await traceStep("portal-validate-period", () => page.getByRole("button", { name: /validar\.periodo|^continuar$/i }).click());
-        await traceStep("portal-open-ledger", () => page.getByRole("button", { name: /btn\.home\.liva|^libro iva digital$/i }).click());
-        await traceStep("portal-wait-ledger", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN));
-        await page.waitForLoadState("domcontentloaded");
-        // Una de las tres pantallas conocidas: bloqueo por otro borrador, datos iniciales o menú de libros.
-        await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i)
-            .or(page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]')).filter({visible:true}).first().waitFor());
-        await verifySession(page);
-        const text = await page.locator("body").innerText();
-        const blocking = /borrador sin presentar,? correspondiente a otro per[ií]odo \((\d{2})\/(\d{4})\)/i.exec(text);
-        if (blocking) {
-            const other = periodNumber(Number(blocking[1]), Number(blocking[2]));
-            if (other <= periodNumber(task.month, task.year) || attempt > 0) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-other-draft");
-            await discardLaterDraft(page);
-            continue;
-        }
-        const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
-            || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
-        if (initial) await fillInitialData(page, task.initialData);
-        return;
-    }
-    fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-other-draft");
-}
-
-async function discardLaterDraft(page: Page) {
-    await traceStep("ledger-discard-draft", () => page.getByRole("button", { name: "Descartar el borrador de Libro IVA", exact: true }).click());
-    const dialog = page.getByRole("dialog").filter({ hasText: /desea descartar el borrador/i });
-    await traceStep("ledger-confirm-discard", () => dialog.getByRole("button", { name: /^descartar borrador$/i }).click());
-    await traceStep("ledger-wait-discarded", () => page.waitForURL((url) => url.pathname.endsWith("/borradorEliminado.jsp")));
-    console.warn("[arca-sync] later draft discarded");
-    await traceStep("ledger-back-portal", () => page.getByRole("button", { name: /^continuar$/i }).click());
-    await traceStep("ledger-wait-portal", () => page.waitForURL((url) => url.origin === "https://siapweb.cloud.afip.gob.ar"));
+    await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
+    await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
+    await traceStep("portal-validate-period", () => page.getByRole("button", { name: /validar\.periodo|^continuar$/i }).click());
+    await traceStep("portal-open-ledger", () => page.getByRole("button", { name: /btn\.home\.liva|^libro iva digital$/i }).click());
+    await traceStep("portal-wait-ledger", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN));
+    await page.waitForLoadState("domcontentloaded");
+    // Una de las tres pantallas conocidas: bloqueo por otro borrador, datos iniciales o menú de libros.
+    await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i)
+        .or(page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]')).filter({visible:true}).first().waitFor());
+    await verifySession(page);
+    const text = await page.locator("body").innerText();
+    if (/borrador sin presentar[\s\S]{0,100}otro per[ií]odo/i.test(text)) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-other-draft");
+    const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
+        || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
+    if (initial) await fillInitialData(page, task.initialData);
 }
 
 async function fillInitialData(page: Page, data: ArcaDownloadTask["initialData"]) {
