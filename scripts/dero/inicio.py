@@ -2,7 +2,7 @@
 import hashlib, os, pathlib, plistlib, subprocess, sys
 
 LABEL = 'ar.com.derocompany.ventas'
-SHA = '13cfc659bcf35ac5f2d0d3de2d106978c037bfb2d3eda4ceb9f1650723d04429'
+SHA = 'c247dc1335180bd58ca6824cbcd9cedf2d664ad8c63e1e7aef6b4b890afaa5a6'
 
 def config(script, root):
     return dict(Label=LABEL, ProgramArguments=[sys.executable, '-I', '-u', str(script)],
