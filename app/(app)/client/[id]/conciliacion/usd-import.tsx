@@ -43,7 +43,9 @@ export function UsdImport({clientId,accountId}:{clientId:string;accountId:string
             if(pdf){
                 for(const name of ["opening","usdOpening","usdClosing","text"])field(name).value=json[name];
                 field("rate").value="";
-                original.current=payload.pdf;setWarning(json.warning);setNotice("");
+                original.current=payload.pdf;setWarning(json.warning);setNotice("Consultando al BCRA…");
+                await lookup(false);
+                setNotice(current=>current==="Consultando al BCRA…"?"PDF leído. Revisá las cotizaciones pendientes.":current);
             }else{
                 field("text").value=json.text;field("rate").value=json.rate;
                 setNotice("BCRA · Revisá los valores sugeridos. "+json.notes.join(" · "));

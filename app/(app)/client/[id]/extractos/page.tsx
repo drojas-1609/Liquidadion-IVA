@@ -24,6 +24,7 @@ export default async function Page({params}:{params:Promise<{id:string}>}){
     });
     if(!guard.ok)return <AccessNotice notice={guard.notice}/>;
     const {plan,accounts,history,name,edit}=guard.data;
+    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
     const month=(history[0]?.dateTo??new Date()).toISOString().slice(0,7);
     return <main className="container stack">
         <h1>Extractos bancarios</h1>
@@ -35,7 +36,7 @@ export default async function Page({params}:{params:Promise<{id:string}>}){
                 <label>Hasta<input type="month" name="to" required defaultValue={month}/></label>
                 <button className="btn btn-primary" value="workbook">Descargar Excel</button>
                 <button className="btn btn-secondary" value="backup">Respaldar en Drive</button></Action>
-            <Action clientId={id}><button className="btn btn-secondary" value="bcraTest">Verificar conexión BCRA · USD 12/2025</button></Action>
+            <Action clientId={id}><label>Fecha de cotización USD<input name="date" type="date" min="2000-01-01" max={today} defaultValue={today} required/></label><button className="btn btn-secondary" value="bcraTest">Consultar BCRA</button></Action>
         </section>}
         {edit&&plan.length>0&&<UploadStatement clientId={id} accounts={plan.map(a=>({code:a.code,label:a.code+" · "+a.name}))} defaults={{BANK:plan.find(a=>a.role==="BANK")?.code??"",WALLET:plan.find(a=>a.role==="WALLET")?.code??"",CARD:plan.find(a=>a.name==="Tarjeta de crédito a pagar")?.code??""}}/>}
         {edit&&!plan.length&&<Link href={"/client/"+id+"/accounts"}>Configurá el plan de cuentas antes de importar</Link>}

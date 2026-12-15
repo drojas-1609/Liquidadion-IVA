@@ -51,7 +51,7 @@ export const GET = withApiAuthz(
         // 2 · consultar el period y sus datos (ya autorizado)
         const full = await prisma.period.findFirst({
             where: { id: periodId, organizationId },
-            include: { invoices: { include: { vatLines: true } }, taxRecords: true, client: { include: { jurisdictions: { select: { jurisdictionCode: true } } } }, vatSettings: true, vatCreditAdjustments: true, iibbPosition: true },
+            include: { invoices: { include: { vatLines: true } }, taxRecords: {where:{review:{notIn:["PENDING","REJECTED"]}}}, client: { include: { jurisdictions: { select: { jurisdictionCode: true } } } }, vatSettings: true, vatCreditAdjustments: true, iibbPosition: true },
         });
         if (!full) throw new NotFoundError();
 

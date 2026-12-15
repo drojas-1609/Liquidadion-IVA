@@ -40,7 +40,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("cuerpo inválido", "file");
     const actor={organizationId,clientId:id,profileId};
     const fiscal=access.modules.includes("IVA");
-    if(body.mode==="releaseBank"||body.mode==="matchInvoices"||body.mode==="applyBank"||body.mode==="cashInvoice"){
+    if(body.mode==="allocate"||body.mode==="releaseBank"||body.mode==="matchInvoices"||body.mode==="applyBank"||body.mode==="cashInvoice"){
         await requireClientAccess(profileId,id,ROLES_UPDATE,{module:"IVA"});
         const {applyPayment}=await import("@/lib/bank-statements/collections");
         return NextResponse.json(await applyPayment(prisma,actor,body));
@@ -64,7 +64,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
     if(body.mode==="bcraTest"){
         const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");
-        return NextResponse.json(await usdLookup(prisma,organizationId,id,{mode:"bcraTest",month:"2025-12",text:"",rate:""}));
+        return NextResponse.json(await usdLookup(prisma,organizationId,id,{mode:"bcraTest",date:body.date,text:"",rate:""}));
     }
     if(body.mode==="usdPdf"||body.mode==="usdRates"){
         const {usdLookup}=await import("@/lib/bank-statements/usd-lookup");

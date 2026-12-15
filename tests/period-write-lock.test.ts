@@ -325,7 +325,7 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/purchase-account/route.ts": ["PATCH"],
   // Importación de retenciones o percepciones de IVA (descargas de ARCA) bajo lockPeriodForWrite.
   "app/api/periods/[id]/tax-import/route.ts": ["POST"],
-  "app/api/periods/[id]/iibb-import/route.ts": ["POST"],
+  "app/api/periods/[id]/iibb-import/route.ts": ["POST", "PATCH"],
   // Corrección detallada de comprobantes importados bajo lockPeriodForWrite + lockInvoiceForUpdate.
   "app/api/invoices/[id]/detail/route.ts": ["PATCH"],
   // Ficha de proveedor o cliente: corrige comprobantes de períodos abiertos bajo lockPeriodForWrite de cada uno (orden por id).
@@ -367,9 +367,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 32 handlers en 30 archivos (30 writers del contenido + 2 transiciones de estado)", () => {
+  it("el inventario es exacto: 33 handlers en 30 archivos (31 writers del contenido + 2 transiciones de estado)", () => {
     expect(Object.keys(WRITERS)).toHaveLength(30);
-    expect(Object.values(WRITERS).flat()).toHaveLength(32);
+    expect(Object.values(WRITERS).flat()).toHaveLength(33);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
@@ -932,7 +932,7 @@ describe("cobertura estructural — helpers de bloqueo", () => {
 
   it("lockTaxRecordForUpdate sólo se usa en archivos del inventario (fuera de su definición)", () => {
     const users = productionFiles.filter((f) => f !== "lib/tax-record-lock.ts" && /lockTaxRecordForUpdate\(/.test(code(read(f))));
-    expect(users).toEqual(["app/api/taxes/[id]/route.ts"]);
+    expect(users).toEqual(["app/api/periods/[id]/iibb-import/route.ts", "app/api/taxes/[id]/route.ts"]);
     for (const f of users) expect(Object.keys(WRITERS), f).toContain(f);
   });
 

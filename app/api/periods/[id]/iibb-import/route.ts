@@ -1,3 +1,5 @@
+import {validCuit} from "@/lib/tax-import/common";
+import {lockTaxRecordForUpdate} from "@/lib/tax-record-lock";
 import { matchesConsulta } from "@/lib/iibb-import/formats";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
@@ -14,7 +16,7 @@ import {
     withApiAuthz,
 } from "@/lib/auth/authz";
 import { recordAudit } from "@/lib/auth/audit";
-import { ROLES_CREATE } from "@/lib/auth/roles";
+import { ROLES_CREATE, ROLES_UPDATE } from "@/lib/auth/roles";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { backupAfterImport } from "@/lib/drive/backup-service";
 
@@ -141,3 +143,39 @@ function serialize(p: IibbImportPreview) {
         })),
     };
 }
+
+export const PATCH = withApiAuthz(async(request:Request,ctx:Ctx)=>{
+    const {id}=await ctx.params;
+    const {profileId}=await requireAuthenticatedProfile();
+    const {organizationId}=await resolveActiveOrganization(profileId);
+    await requireOrganizationRole(profileId,organizationId,ROLES_UPDATE);
+    const access=await requirePeriodAccess(profileId,id,ROLES_UPDATE);
+    if(access.organizationId!==organizationId)throw new NotFoundError();
+    const b=await parseJsonBody(request) as Record<string,unknown>;
+    if(!b||typeof b.record!=="string"||typeof b.evidence!=="string"||b.evidence.trim().length<4||b.evidence.length>240||
+       (b.review!=="APPROVED"&&b.review!=="REJECTED"&&b.review!=="PENDING"))throw new ValidationError("Indicá la decisión y la referencia del respaldo.");
+    const review=b.review,evidence=b.evidence.trim(),record=b.record;
+    await prisma.$transaction(async (tx) => {
+        await lockPeriodForWrite(tx, id, organizationId);
+        const locked = await lockTaxRecordForUpdate(tx, record, organizationId);
+        if(!locked||locked.periodId!==id)throw new NotFoundError();
+        const where={id:record,organizationId,periodId:id};
+        const row=await tx.taxRecord.findFirst({where});
+        if(!row)throw new NotFoundError();
+        if(row.updatedAt.toISOString()!==b.version)throw new ConflictError("El registro cambió. Actualizá la pantalla.");
+        if(!["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(row.type))throw new ValidationError("Concepto no admitido.");
+        if(review==="APPROVED"&&!row.type.endsWith(" IVA")&&!row.jurisdictionCode)throw new ValidationError("Completá primero la jurisdicción.");
+        const rules={agentCuit:/^\d{11}$/,pointOfSale:/^\d{1,5}$/,voucherNumber:/^\d{1,20}$/,certificateNumber:/^\d{1,16}$/,voucherKind:/^[FRCD]$/,voucherLetter:/^[ABCEMT]$/,baseAmount:/^\d{1,16}(\.\d{1,2})?$/,cbu:/^\d{22}$/,bankExtra:/^(CAP|CCP|[A-Z0-9]{6})$/};
+        const fields:Record<string,string>={};
+        for(const key of Object.keys(rules) as (keyof typeof rules)[]){
+            const value=String(b[key]??"").trim().toUpperCase().replace(",",".");
+            if(!value)continue;
+            if(row.type.endsWith(" IVA")||row[key]!=null||!rules[key].test(value)||key==="agentCuit"&&!validCuit(value))throw new ValidationError("Revisá los datos adicionales del lote.",key);
+            fields[key]=value;
+        }
+        if(Object.keys(fields).length)await tx.taxRecord.update({where,data:{...fields,updatedById:profileId}});
+        await tx.taxRecord.update({where,data:{review,evidence,reviewedAt:new Date(),reviewer:profileId,updatedById:profileId}});
+        await recordAudit(tx,{organizationId,actorProfileId:profileId,action:"tax.review",targetType:"TaxRecord",targetId:record,metadata:{periodId:id,kind:review}});
+    }, { maxWait: 5000, timeout: 10000 });
+    return NextResponse.json({ok:true});
+});

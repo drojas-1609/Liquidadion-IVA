@@ -71,9 +71,32 @@ it("prueba BCRA sin caché ni datos del cliente",async()=>{
     const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({status:200,results:[{fecha:"2025-12-31",detalle:[{codigoMoneda:"USD",tipoCotizacion:1400}]}]})});
     vi.stubGlobal("fetch",fetch);
     try{
-        const data=await usdLookup({} as PrismaClient,"org","cliente",{mode:"bcraTest",month:"2025-12",text:"",rate:""});
-        expect(data).toMatchObject({rate:"1400.0000"});
+        const data=await usdLookup({} as PrismaClient,"org","cliente",{mode:"bcraTest",date:"2026-01-01",text:"",rate:""});
+        expect(data).toMatchObject({date:"2025-12-31",rate:"1400.0000"});
+        expect(fetch.mock.calls[0][0]).toContain("fechadesde=2025-12-25&fechahasta=2026-01-01");
+        for(const date of ["2025-02-29","2099-02-01",""])await expect(usdLookup({} as PrismaClient,"org","cliente",{mode:"bcraTest",date,text:"",rate:""})).rejects.toThrow(/fecha/);
+        expect(fetch).toHaveBeenCalledTimes(1);
         expect(fetch.mock.calls[0][1].cache).toBe("no-store");
         expect(fetch.mock.calls[0][0]).not.toContain("cliente");
     }finally{vi.unstubAllGlobals();}
+});
+it("aplica un anticipo en dos facturas y evita sobreaplicar",async()=>{
+    const {db,auto,tx}=fixture();
+    const [doc]=await tx.invoice.findMany();
+    tx.invoice.findMany=async()=>[doc,{...doc,id:"b",voucherDate:new Date("2026-01-02")}];
+    const data={mode:"allocate",movementId:"m",sales:true,part_a:"25",part_b:"60,25"};
+    await expect(applyPayment(db,scope,{...data,part_b:"66"})).rejects.toThrow();
+    auto.mockResolvedValue({count:2});
+    expect(await applyPayment(db,scope,data)).toEqual({count:2});
+    expect(auto.mock.calls[0][0].data[1].date.toISOString()).toContain("2026-01-02");
+});
+it("descuenta compensaciones previas del saldo de la NC",async()=>{
+    const {db,auto,tx,lines}=fixture();
+    const [doc]=await tx.invoice.findMany();
+    tx.invoice.findMany=async()=>[doc,{...doc,id:"nc",voucherCode:3,credits:[{amount:D(75)}]}];
+    const data={mode:"allocate",creditId:"nc",sales:true,part_a:"25"};
+    await expect(applyPayment(db,scope,{...data,part_a:"26"})).rejects.toThrow();
+    await applyPayment(db,scope,data);
+    expect(auto.mock.calls[0][0].data[0].source).toBe("CREDIT");
+    expect(lines).not.toHaveBeenCalled();
 });

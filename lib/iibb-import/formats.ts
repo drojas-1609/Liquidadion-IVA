@@ -443,6 +443,8 @@ export function parseIibbDeductions(bytes: Uint8Array): IibbImportParse {
             const [,code,y,m,cbu,value]=pattern.exec(l)!;
             const row=santaCruzBancaria(y+m+cbu+value.replace(".",",").padStart(15,"0"),n,ordinalByCode(code));
             row.jurisdictionCode=code;
+            row.agentCuit=l.slice(consultas?3:5,consultas?16:18).replace(/-/g,"");
+            row.rawBankExtra=l.slice(consultas?45:47,consultas?48:50);
             return row;
         };
     }

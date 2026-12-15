@@ -497,7 +497,8 @@ enum InvoiceSource {
 /// `voucherVariant` y `lidSection` (protegidos por
 /// tests/schema/invoice-counterparty-variant-migration.test.ts).
 model Invoice {
-  payments       InvoicePayment[]
+  payments       InvoicePayment[] @relation("Applied")
+  credits        InvoicePayment[] @relation("Credits")
   id             String           @id @default(cuid())
   // ── Columnas heredadas (ver arriba) ──────────────────────────────────────
   date           DateTime?
@@ -934,10 +935,14 @@ model PeriodIibbPosition {
 }
 
 model TaxRecord {
-  id             String   @id @default(cuid())
+  review         String    @default("LEGACY") @db.VarChar(12)
+  evidence       String?   @db.VarChar(240)
+  reviewer       String?   @db.Uuid
+  reviewedAt     DateTime?
+  id             String    @id @default(cuid())
   date           DateTime
   type           String
-  amount         Decimal  @db.Decimal(18, 2)
+  amount         Decimal   @db.Decimal(18, 2)
   description    String?
   periodId       String
   organizationId String
@@ -1803,42 +1808,42 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
-  invoicePayment     InvoicePayment?
+  invoicePayment     InvoicePayment[]
   receipt            PaymentReceipt?
-  id                 String          @id @default(cuid())
+  id                 String           @id @default(cuid())
   organizationId     String
   clientId           String
   financialAccountId String
   statementId        String
-  date               DateTime        @db.Date
+  date               DateTime         @db.Date
   seq                Int
-  description        String          @db.VarChar(500)
-  reference          String?         @db.VarChar(40)
+  description        String           @db.VarChar(500)
+  reference          String?          @db.VarChar(40)
   /// Con signo: positivo = entrada, negativo = salida.
-  amount             Decimal         @db.Decimal(15, 2)
-  balance            Decimal         @db.Decimal(15, 2)
+  amount             Decimal          @db.Decimal(15, 2)
+  balance            Decimal          @db.Decimal(15, 2)
   /// sha256(cuenta|fecha|importe|saldo|referencia|n° de repetición): deduplica extractos superpuestos.
-  fingerprint        String          @db.Char(64)
+  fingerprint        String           @db.Char(64)
   /// PENDING | SUGGESTED | CONFIRMED
-  status             String          @default("PENDING") @db.VarChar(10)
+  status             String           @default("PENDING") @db.VarChar(10)
   /// COUNTERPARTY | ACCOUNT | OWN_TRANSFER
-  target             String?         @db.VarChar(15)
+  target             String?          @db.VarChar(15)
   counterpartyId     String?
   /// Cuenta del plan (código) cuando se imputa a cuenta, o la contrapartida usada.
-  accountCode        String?         @db.VarChar(20)
+  accountCode        String?          @db.VarChar(20)
   /// RULE | CUIT | NAME | DEFAULT | MANUAL | OWN
-  matchSource        String?         @db.VarChar(10)
+  matchSource        String?          @db.VarChar(10)
   ruleId             String?
   /// Tarjetas: importe en dólares (mismo signo que amount), fecha de origen del consumo,
   /// cuota k/N con la clave de su plan y tipo PURCHASE | INSTALLMENT | TAX | CREDIT.
-  usdAmount          Decimal?        @db.Decimal(15, 2)
-  originDate         DateTime?       @db.Date
+  usdAmount          Decimal?         @db.Decimal(15, 2)
+  originDate         DateTime?        @db.Date
   installmentNo      Int?
   installmentOf      Int?
-  installmentKey     String?         @db.VarChar(160)
-  itemKind           String?         @db.VarChar(12)
-  updatedAt          DateTime        @updatedAt
-  updatedById        String?         @db.Uuid
+  installmentKey     String?          @db.VarChar(160)
+  itemKind           String?          @db.VarChar(12)
+  updatedAt          DateTime         @updatedAt
+  updatedById        String?          @db.Uuid
 
   client           Client              @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   financialAccount FinancialAccount    @relation(fields: [financialAccountId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
@@ -2484,7 +2489,9 @@ model InvoicePayment {
   organizationId String
   clientId       String
   invoiceId      String
-  movementId     String?       @unique
+  movementId     String?
+  creditId       String?
+  credit         Invoice?      @relation("Credits", fields: [creditId], references: [id], onDelete: Restrict)
   entryId        String?       @unique
   date           DateTime      @db.Date
   amount         Decimal       @db.Decimal(18, 2)
@@ -2492,10 +2499,12 @@ model InvoicePayment {
   reference      String        @db.VarChar(80)
   createdById    String        @db.Uuid
   createdAt      DateTime      @default(now())
-  invoice        Invoice       @relation(fields: [invoiceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  invoice        Invoice       @relation("Applied", fields: [invoiceId, organizationId], references: [id, organizationId], onDelete: Restrict)
   movement       BankMovement? @relation(fields: [movementId], references: [id], onDelete: Restrict)
   entry          JournalEntry? @relation(fields: [entryId], references: [id], onDelete: Restrict)
 
   @@unique([clientId, reference])
+  @@index([creditId])
+  @@index([movementId])
   @@index([invoiceId, organizationId])
 }
