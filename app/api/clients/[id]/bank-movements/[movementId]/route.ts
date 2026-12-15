@@ -33,5 +33,9 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
         remember: b.remember === true,
     } as const;
     const r = await prisma.$transaction((tx) => assignMovement(tx, { organizationId, clientId: id, profileId }, movementId, input), { timeout: 20_000, maxWait: 5_000 });
+    if(access.modules.includes("IVA")){
+        const {reconcile}=await import("@/lib/bank-statements/collections");
+        await reconcile(prisma,{organizationId,clientId:id,profileId},{movementId});
+    }
     return NextResponse.json(r);
 });

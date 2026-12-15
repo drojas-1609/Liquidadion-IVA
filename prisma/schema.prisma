@@ -497,7 +497,8 @@ enum InvoiceSource {
 /// `voucherVariant` y `lidSection` (protegidos por
 /// tests/schema/invoice-counterparty-variant-migration.test.ts).
 model Invoice {
-  id             String    @id @default(cuid())
+  payments       InvoicePayment[]
+  id             String           @id @default(cuid())
   // ── Columnas heredadas (ver arriba) ──────────────────────────────────────
   date           DateTime?
   type           String?
@@ -505,10 +506,10 @@ model Invoice {
   number         Int
   entityName     String?
   entityCuit     String?
-  netAmount      Decimal   @db.Decimal(18, 2)
-  vatRate        Decimal?  @db.Decimal(9, 6) // porcentaje: 21, 10.5, 2.5
-  vatAmount      Decimal   @db.Decimal(18, 2)
-  totalAmount    Decimal   @db.Decimal(18, 2)
+  netAmount      Decimal          @db.Decimal(18, 2)
+  vatRate        Decimal?         @db.Decimal(9, 6) // porcentaje: 21, 10.5, 2.5
+  vatAmount      Decimal          @db.Decimal(18, 2)
+  totalAmount    Decimal          @db.Decimal(18, 2)
   category       String
   periodId       String
   organizationId String
@@ -1192,6 +1193,7 @@ model ChartAccount {
 /// período y se puede registrar con el período cerrado. Numeración correlativa
 /// por cliente.
 model JournalEntry {
+  invoicePayment InvoicePayment?
   receipt        PaymentReceipt?  @relation("ReceiptEntry")
   settlements    PaymentReceipt[] @relation("ReceiptDebt")
   id             String           @id @default(cuid())
@@ -1733,10 +1735,9 @@ model ClientAccountRule {
 /// Cuenta bancaria o billetera del cliente (módulo Pagos y conciliación). Cada una
 /// apunta a su cuenta del plan (código), así varios bancos no comparten el rol BANK.
 model FinancialAccount {
-  bankKey String? @db.VarChar(22)
-  accountType String? @db.VarChar(10)
-  currency String? @db.VarChar(3)
-  @@unique([clientId, bankKey])
+  bankKey          String?  @db.VarChar(22)
+  accountType      String?  @db.VarChar(10)
+  currency         String?  @db.VarChar(3)
   id               String   @id @default(cuid())
   organizationId   String
   clientId         String
@@ -1759,6 +1760,7 @@ model FinancialAccount {
   movements  BankMovement[]
   rules      MovementRule[]
 
+  @@unique([clientId, bankKey])
   @@unique([clientId, format, accountRef])
   @@unique([id, organizationId])
   @@index([organizationId])
@@ -1801,6 +1803,7 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
+  invoicePayment     InvoicePayment?
   receipt            PaymentReceipt?
   id                 String          @id @default(cuid())
   organizationId     String
@@ -2474,4 +2477,25 @@ model CmWorkpaper {
   period         Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@id([periodId, organizationId])
+}
+
+model InvoicePayment {
+  id             String        @id @default(cuid())
+  organizationId String
+  clientId       String
+  invoiceId      String
+  movementId     String?       @unique
+  entryId        String?       @unique
+  date           DateTime      @db.Date
+  amount         Decimal       @db.Decimal(18, 2)
+  source         String        @db.VarChar(10)
+  reference      String        @db.VarChar(80)
+  createdById    String        @db.Uuid
+  createdAt      DateTime      @default(now())
+  invoice        Invoice       @relation(fields: [invoiceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  movement       BankMovement? @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  entry          JournalEntry? @relation(fields: [entryId], references: [id], onDelete: Restrict)
+
+  @@unique([clientId, reference])
+  @@index([invoiceId, organizationId])
 }

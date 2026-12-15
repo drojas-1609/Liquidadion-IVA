@@ -87,7 +87,7 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
             } else {
                 const what = preview?.kind === "CARD" ? "Resumen" : "Extracto";
                 const stale = Array.isArray(j.staleMonths) && j.staleMonths.length > 0 ? ` Hay cuotas de este resumen en asientos ya generados: regenerá el asiento de ${j.staleMonths.map((ym: string) => ym.split("-").reverse().join("/")).join(", ")}.` : "";
-                setMsg({ kind: "ok", text: j.replayed ? `Ese ${what.toLowerCase()} ya estaba cargado.` : `${what} cargado: ${j.inserted} movimientos nuevos${j.skipped ? `, ${j.skipped} ya estaban` : ""}.${stale}` });
+                setMsg({ kind: "ok", text: j.replayed ? `Ese ${what.toLowerCase()} ya estaba cargado.` : `${what} cargado: ${j.inserted} movimientos nuevos${j.skipped ? `, ${j.skipped} ya estaban` : ""}.${stale}`+(j.warning??"") });
                 setPreview(null);
                 setFile(null);
                 router.refresh();

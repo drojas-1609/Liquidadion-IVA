@@ -1,4 +1,7 @@
 import "server-only";
+import { fxDifference } from "./usd";
+import { resolveCandidate } from "../account-rules-defaults";
+import { sum } from "../decimal";
 import { sheetExtension, parseBankSheet } from "./sheet";
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -187,7 +190,7 @@ export interface AssignInput {
 
 /** Imputación manual de un movimiento (y, con «Recordar», regla + reimputación). */
 export async function assignMovement(tx: Tx, scope: BankScope, movementId: string, input: AssignInput) {
-    const mov = await tx.bankMovement.findFirst({ where: { receipt:null, id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
+    const mov = await tx.bankMovement.findFirst({ where: { invoicePayment:null, receipt:null, id: movementId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, financialAccountId: true, description: true, amount: true } });
     if (!mov) throw new NotFoundError();
     const ctx = await loadMatchContext(tx, scope, mov.financialAccountId);
     let counterpartyId: string | null = null;
@@ -263,12 +266,18 @@ export async function ensureRoleAccount(tx: Tx, scope: BankScope, role: Extract<
 
 /** Genera (o regenera) el asiento del mes de una cuenta financiera. */
 export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAccountId: string, year: number, month: number) {
-    const fa = await tx.financialAccount.findFirst({ where: { id: financialAccountId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, label: true, chartAccountCode: true } });
+    const fa = await tx.financialAccount.findFirst({ where: { id: financialAccountId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, label: true, chartAccountCode: true, currency:true } });
     if (!fa) throw new NotFoundError();
     const from = new Date(Date.UTC(year, month - 1, 1));
     const to = new Date(Date.UTC(year, month, 1));
     const movs = await tx.bankMovement.findMany({ where: { receipt:null, financialAccountId: fa.id, date: { gte: from, lt: to } }, select: { date:true, amount: true, status: true, target: true, accountCode: true, counterpartyId: true } });
-    if (!movs.length) throw new ValidationError("No hay movimientos sin contabilizar para ese mes.", "month");
+    const usd=fa.currency==="USD"?await tx.bankStatement.findFirst({
+        where:{organizationId:scope.organizationId,clientId:scope.clientId,financialAccountId:fa.id,dateFrom:from,format:"USD_MONTH"},
+        select:{opening:true,closing:true,inflows:true,outflows:true,movementCount:true}
+    }):null;
+    if(fa.currency==="USD"&&(!usd||usd.movementCount!==movs.length||!sum(movs.map(m=>m.amount)).eq(usd.inflows.plus(usd.outflows))))
+        throw new ValidationError("Revisá el detalle y el total del mes en dólares.");
+    if (!movs.length&&!usd) throw new ValidationError("No hay movimientos sin contabilizar para ese mes.", "month");
     const payments=await tx.paymentReceipt.findMany({where:{organizationId:scope.organizationId,clientId:scope.clientId,movementId:null,
         date:{gte:from,lt:to},entry:{lines:{some:{credit:{gt:0},account:{code:fa.chartAccountCode}}}}},
         select:{date:true,amount:true}});
@@ -289,6 +298,16 @@ export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAcco
     const idcb = idcbComputablePercent({ mipymeCategory: client.mipymeCategory as MipymeCategory | null, mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: client.mipymeValidUntil ? client.mipymeValidUntil.toISOString().slice(0, 10) : null }, lastDay);
     const names = new Map((await tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, id: { in: [...new Set(movs.map((m) => m.counterpartyId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
 
+    const count=movs.length;
+    if(usd){
+        const difference=fxDifference(usd.opening,usd.closing,usd.inflows.plus(usd.outflows));
+        if(!difference.isZero()){
+            const name="Diferencias de cambio "+(difference.gt(0)?"positivas":"negativas");
+            const account=resolveCandidate([name],plan.filter(a=>a.active&&a.imputable));
+            if(!account||account.id===bank.id)throw new ValidationError("Falta la cuenta imputable de "+name+".");
+            movs.push({amount:difference,date:new Date(lastDay),accountCode:account.code,status:"CONFIRMED",target:"ACCOUNT",counterpartyId:null});
+        }
+    }
     const draft = buildStatementEntry({
         year, month, label: fa.label, idcbPercent: idcb.percent,
         accounts: { financialAccountId: bank.id, transitAccountId: transitId, suspenseAccountId: suspenseId, idcbExpenseAccountId: idcbExpense, idcbComputableAccountId: idcbComputable },
@@ -307,6 +326,6 @@ export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAcco
         throw e;
     }
     const pending = movs.filter((m) => m.status === "PENDING").length;
-    await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "bank.entry_generate", targetType: "Client", targetId: scope.clientId, metadata: { year, month, number: saved.number, replaced: saved.replaced, movements: movs.length, pending, idcbPercent: idcb.percent } });
-    return { ...saved, movements: movs.length, pending };
+    await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "bank.entry_generate", targetType: "Client", targetId: scope.clientId, metadata: { year, month, number: saved.number, replaced: saved.replaced, movements: count, pending, idcbPercent: idcb.percent } });
+    return { ...saved, movements: count, pending };
 }
