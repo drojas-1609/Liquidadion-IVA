@@ -63,6 +63,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
             vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, turivaIncluded: true, previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
             vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true }, orderBy: { regime: "asc" } },
             taxRecords: {
+                where:{review:{notIn:["PENDING","REJECTED"]}},
                 select: { id: true, date: true, type: true, amount: true, nature: true, taxCode: true, regimeCode: true, agentCuit: true, intermediaryCuit: true, voucherTypeCode: true, voucherNumber: true, certificateNumber: true, customsDocument: true, invoiceId: true, jurisdictionCode: true },
                 orderBy: { id: "asc" },
             },

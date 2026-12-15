@@ -496,7 +496,8 @@ enum InvoiceSource {
 /// `voucherVariant` y `lidSection` (protegidos por
 /// tests/schema/invoice-counterparty-variant-migration.test.ts).
 model Invoice {
-  payments InvoicePayment[]
+  payments InvoicePayment[] @relation("Applied")
+  credits InvoicePayment[] @relation("Credits")
   id             String    @id @default(cuid())
   // ── Columnas heredadas (ver arriba) ──────────────────────────────────────
   date           DateTime?
@@ -933,6 +934,10 @@ model PeriodIibbPosition {
 }
 
 model TaxRecord {
+  review String @default("LEGACY") @db.VarChar(12)
+  evidence String? @db.VarChar(240)
+  reviewer String? @db.Uuid
+  reviewedAt DateTime?
   id             String   @id @default(cuid())
   date           DateTime
   type           String
@@ -1801,7 +1806,7 @@ model BankStatement {
 
 /// Movimiento de un extracto y su imputación (ficha, cuenta o transferencia propia).
 model BankMovement {
-  invoicePayment InvoicePayment?
+  invoicePayment InvoicePayment[]
   receipt PaymentReceipt?
   id                 String    @id @default(cuid())
   organizationId     String
@@ -2443,7 +2448,11 @@ model InvoicePayment {
   organizationId String
   clientId String
   invoiceId String
-  movementId String? @unique
+  movementId String?
+  creditId String?
+  credit Invoice? @relation("Credits",fields:[creditId],references:[id],onDelete:Restrict)
+  @@index([creditId])
+  @@index([movementId])
   entryId String? @unique
   date DateTime @db.Date
   amount Decimal @db.Decimal(18,2)
@@ -2451,7 +2460,7 @@ model InvoicePayment {
   reference String @db.VarChar(80)
   createdById String @db.Uuid
   createdAt DateTime @default(now())
-  invoice Invoice @relation(fields:[invoiceId,organizationId],references:[id,organizationId],onDelete:Restrict)
+  invoice Invoice @relation("Applied",fields:[invoiceId,organizationId],references:[id,organizationId],onDelete:Restrict)
   movement BankMovement? @relation(fields:[movementId],references:[id],onDelete:Restrict)
   entry JournalEntry? @relation(fields:[entryId],references:[id],onDelete:Restrict)
   @@unique([clientId,reference])

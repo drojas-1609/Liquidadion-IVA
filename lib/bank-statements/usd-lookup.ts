@@ -5,7 +5,12 @@ import {pdfRows} from "./pdf-rows";
 import {readUsdRows,extractMonth,monthEndUsd,completeRates} from "./usd-source";
 
 export async function usdLookup(db:PrismaClient,organizationId:string,clientId:string,body:Record<string,unknown>){
-    const month=String(body.month),end=monthEndUsd(month);
+    const single=body.mode==="bcraTest";
+    const date=String(body.date);
+    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
+    if(single&&(!/^20\d{2}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today))
+        throw new ValidationError("Elegí una fecha válida hasta hoy.");
+    const month=single?date.slice(0,7):String(body.month),end=monthEndUsd(month);
     if(body.mode!=="bcraTest"){
     const account=await db.financialAccount.findFirst({where:{id:String(body.financialAccountId),organizationId,clientId,currency:"USD",active:true,kind:{in:["BANK","WALLET"]}},
         select:{format:true,accountRef:true,accountType:true,client:{select:{cuit:true}}}});
@@ -26,10 +31,9 @@ export async function usdLookup(db:PrismaClient,organizationId:string,clientId:s
     }
     }
     if(typeof body.text!=="string"||body.text.length>500000||typeof body.rate!=="string")throw new ValidationError("Revisá el detalle.");
-    const start=new Date(Date.parse(month+"-01")-7*86400000).toISOString().slice(0,10);
-    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
+    const start=new Date(Date.parse(single?date:month+"-01")-7*86400000).toISOString().slice(0,10);
     if(month>today.slice(0,7))throw new ValidationError("El mes todavía no comenzó.");
-    const until=end>today?today:end;
+    const until=single?date:end>today?today:end;
     const quotes=new Map<string,number>();
     try{
         const res=await fetch("https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Cotizaciones/USD?fechadesde="+start+"&fechahasta="+until,
@@ -39,9 +43,13 @@ export async function usdLookup(db:PrismaClient,organizationId:string,clientId:s
         if(data.status!==200||!Array.isArray(data.results))throw Error();
         for(const r of data.results){
             const v=r.detalle?.find((q:{codigoMoneda:string})=>q.codigoMoneda==="USD")?.tipoCotizacion;
-            if(r.fecha>=start&&r.fecha<=until&&typeof v==="number"&&Number.isFinite(v)&&v>0)quotes.set(r.fecha,v);
+            if(typeof r.fecha==="string"&&/^20\d{2}-\d{2}-\d{2}$/.test(r.fecha)&&Number.isFinite(Date.parse(r.fecha))&&new Date(r.fecha).toISOString().slice(0,10)===r.fecha&&r.fecha>=start&&r.fecha<=until&&typeof v==="number"&&Number.isFinite(v)&&v>0)quotes.set(r.fecha,v);
         }
         if(!quotes.size)throw Error();
     }catch{throw new ValidationError("No se obtuvieron cotizaciones del BCRA. Podés completar los valores manualmente o volver a intentar.");}
+    if(single){
+        const effective=[...quotes.keys()].sort().at(-1)!;
+        return {date:effective,rate:quotes.get(effective)!.toFixed(4)};
+    }
     return completeRates(month,body.text,body.rate,quotes,today);
 }

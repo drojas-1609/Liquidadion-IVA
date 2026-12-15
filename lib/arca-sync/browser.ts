@@ -5,7 +5,7 @@ import { credentialKey, openCredential } from "./credential-crypto";
 import { syncCredentials } from "./auth";
 import { CREDIT_COMPUTATION_LABELS, NO_OPERATIONS_LABEL, OPERATION_FIELDS, OPERATION_LABELS, usesPortalIva, type ArcaInitialData } from "./initial-data";
 
-export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "EXPORT";
+export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT";
 
 /**
  * Códigos que distinguen dónde falló la descarga:
@@ -318,7 +318,8 @@ async function openLedger(page: Page, task: ArcaDownloadTask) {
         await traceStep("portal-wait-ledger", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN));
         await page.waitForLoadState("domcontentloaded");
         // Una de las tres pantallas conocidas: bloqueo por otro borrador, datos iniciales o menú de libros.
-        await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i).first().waitFor());
+        await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i)
+            .or(page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]')).filter({visible:true}).first().waitFor());
         await verifySession(page);
         const text = await page.locator("body").innerText();
         const blocking = /borrador sin presentar,? correspondiente a otro per[ií]odo \((\d{2})\/(\d{4})\)/i.exec(text);
@@ -396,25 +397,36 @@ async function importFromArca(page: Page, task: ArcaDownloadTask) {
         const refresh = history.getByRole("button", { name: /^actualizar$/i });
         if (await refresh.count()) await refresh.first().click();
     }
-    throw new ArcaBrowserError("ARCA_TIMEOUT_QUERY");
+    throw new ArcaBrowserError("ARCA_TIMEOUT_IMPORT");
 }
 
 async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string): Promise<ArcaDownloadResult> {
     const page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
-    await openLedger(page, task);
+    // Reintentar sólo la espera de lectura. Nunca repetir acciones del borrador.
+    await atStage("LEDGER", () => openLedger(page, task));
     // Los accesos a los libros no tienen nombre accesible en IVA Simple: se usan sus direcciones.
     const book = task.source === "SALES"
         ? page.locator('a[href*="verVentas.do"]').or(page.getByRole("link", { name: /Libro Ventas Registr/ }))
         : page.locator('a[href*="verCompras.do"]').or(page.getByRole("link", { name: /Libro Compras Registr/ }));
-    await traceStep("ledger-open-book", () => book.first().click());
+    await atStage("BOOK", async () => {
+        const link=book.filter({visible:true}).first();
+        try {
+            await link.waitFor();
+        } catch(error) {
+            if (!(error instanceof Error) || error.name!=="TimeoutError") throw error;
+            await verifySession(page);
+            await traceStep("ledger-wait-book",()=>link.waitFor());
+        }
+        await traceStep("ledger-open-book", () => link.click());
+    });
     await page.waitForLoadState("domcontentloaded");
     await verifySession(page);
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "portal-ledger-period");
     // «Importar desde ARCA…» vive oculto en el desplegable «Importar» hasta abrirlo.
     if (await page.getByRole("button", { name: "Importar", exact: true }).count()) {
-        const found = await atStage("QUERY", () => importFromArca(page, task));
+        const found = await atStage("IMPORT", () => importFromArca(page, task));
         await page.reload({ waitUntil: "domcontentloaded" });
         await verifySession(page);
         if (found === 0 && /mostrando 0 registros de un total de 0/i.test(await page.locator("body").innerText())) return { files: [], empty: true };
@@ -658,7 +670,7 @@ export async function downloadArca(task: ArcaDownloadTask, options: ArcaDownload
         // Reautenticación limitada a un intento por fuente, siempre en contexto nuevo.
         for (let attempt = 0; attempt < 2; attempt++) {
             const context = await browser.newContext({ acceptDownloads: true, locale: "es-AR" });
-            context.setDefaultTimeout(options.prepareContext ? 4000 : 20000);
+            context.setDefaultTimeout(options.prepareContext ? 4000 : usesPortalIva(task.condition) && (task.source==="SALES" || task.source==="PURCHASES") ? 35000 : 20000);
             await options.prepareContext?.(context);
             try {
                 const portal = await atStage("LOGIN", () => login(context, credential));
