@@ -1,3 +1,4 @@
+import { lockClientForUpdate } from "@/lib/client-lock";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { buildPeriodInput } from "@/lib/api-input";
@@ -35,6 +36,7 @@ export const POST = withApiAuthz(async (request: Request) => {
     if (access.organizationId !== organizationId) throw new NotFoundError();
 
     const created = await prisma.$transaction(async (tx) => {
+        if (!await lockClientForUpdate(tx, parsed.data.clientId, organizationId)) throw new NotFoundError();
         const period = await tx.period.create({
             data: {
                 clientId: parsed.data.clientId,
