@@ -18,11 +18,18 @@ import {ConflictError,ValidationError} from "@/lib/auth/errors";
 export const POST = withApiAuthz(async(request:Request)=>{
     const raw=await deroBody(request);
     const clientId=process.env.DERO_CLIENT_ID,organizationId=process.env.DERO_ORG_ID,actorProfileId=process.env.DERO_OWNER_ID;
-    const denied=()=>NextResponse.json({result:"denied"},{status:403});
-    if(!raw||!clientId||!organizationId||!actorProfileId)return denied();
+    // Exclusivamente códigos fijos en el registro privado. Respuesta pública uniforme.
+    const denied=(reason:"SIGNED_BODY"|"CONFIG"|"ISSUER_FORMAT"|"ISSUER_MISMATCH"|"CLIENT_SCOPE"|"CLIENT_ISSUER"|"OWNER")=>{
+        console.warn("[dero] denied",reason);
+        return NextResponse.json({result:"denied"},{status:403,headers:{"Cache-Control":"no-store"}});
+    };
+    if(!raw)return denied("SIGNED_BODY");
+    const issuer=process.env.DERO_ISSUER_CUIT;
+    if(!clientId||!organizationId||!actorProfileId||!issuer||!/^\d{11}$/.test(issuer))return denied("CONFIG");
     let f;
     try{f=JSON.parse(raw)}catch{throw new ValidationError("Formato inválido.");}
-    if(!f||typeof f.emisor!=="string"||!/^\d{11}$/.test(f.emisor)||f.emisor!==process.env.DERO_ISSUER_CUIT)return denied();
+    if(!f||typeof f.emisor!=="string"||!/^\d{11}$/.test(f.emisor))return denied("ISSUER_FORMAT");
+    if(f.emisor!==issuer)return denied("ISSUER_MISMATCH");
     if(![1,3,6,8].includes(f.tipo)||!["0","10.5","21","27"].includes(f.rate)||
        typeof f.cae!=="string"||!/^\d{14}$/.test(f.cae)||!/^\d{4}-\d{2}-\d{2}$/.test(f.fecha)||
        ![f.neto,f.iva,f.total].every(x=>typeof x==="string"&&/^\d{1,16}\.\d{2}$/.test(x)))
@@ -33,7 +40,9 @@ export const POST = withApiAuthz(async(request:Request)=>{
     if(!buildPeriodInput({clientId,...date}).ok)throw new ValidationError("Período inválido.");
     const owner={organizationId,profileId:actorProfileId,role:"OWNER",status:"ACTIVE"} as const;
     const clientData=await prisma.client.findFirst({where:{id:clientId,organizationId},select:{cuit:true,condition:true}});
-    if(!clientData||clientData.cuit.replace(/\D/g,"")!==f.emisor||!await prisma.membership.findFirst({where:owner}))return denied();
+    if(!clientData)return denied("CLIENT_SCOPE");
+    if(clientData.cuit.replace(/\D/g,"")!==f.emisor)return denied("CLIENT_ISSUER");
+    if(!await prisma.membership.findFirst({where:owner}))return denied("OWNER");
     const period=await prisma.period.findFirst({where:{...scope,...date}});
     if(period&&period.status!=="OPEN")throw new ConflictError("Período cerrado.");
     let periodId=period?.id??"";
