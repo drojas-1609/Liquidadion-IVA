@@ -1,5 +1,6 @@
 "use client";
 
+import { progressLabel } from "@/lib/arca-sync/progress";
 import { useEffect, useRef, useState } from "react";
 import { formatMoney } from "@/lib/format";
 import type { SyncPreviewSummary, SyncVariant } from "@/lib/arca-sync/preview";
@@ -346,6 +347,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                     </div>
                                     <span className={`badge ${TASK_BADGE[task.status] ?? ""}`}>{SHORT_STATUS[task.status] ?? task.status}</span>
                                 </div>
+                                {task.status === "RUNNING" && progressLabel(task.issues) && <p role="status">{progressLabel(task.issues)}</p>}
                                 <small>Última actualización en Argentina · {localTime.format(new Date(task.updatedAt))}</small>
                                 {task.errorCode && <p className="callout callout-error">{ERROR_LABELS[task.errorCode]}</p>}
                                 {(task.status === "FAILED" || task.status === "AUTH_REQUIRED") && (
