@@ -100,7 +100,12 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
 
         it.each(["SALES", "PURCHASES"] as const)("si se demora el libro jamás consulta Mis Comprobantes para %s", async (source) => {
             const fake = arca({ portal: { stuck: true } });
-            expect(await failure(run(source, fake, { ...RI, initialData: none }))).toBe("ARCA_TIMEOUT_LEDGER");
+            const retries: number[] = [];
+            expect(await failure(downloadArca(task(source, { ...RI, initialData: none }), {
+                executablePath, prepareContext: fake.install,
+                onProgress: async (stage, retry) => { if (stage === "LEDGER") retries.push(retry); },
+            }))).toBe("ARCA_TIMEOUT_LEDGER");
+            expect(retries).toEqual([0, 1, 2, 3]);
             expect(fake.log.voucherQueries).toEqual([]);
             expect(fake.log.discardedDrafts).toEqual([]);
             expect(fake.log.portalImports).toEqual([]);

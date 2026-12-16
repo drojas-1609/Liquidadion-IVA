@@ -1,12 +1,12 @@
 # Dero Company Gestión · Guía de diseño y continuidad
 
-Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `b0889f4` (#139). El estado de producción se verifica por separado.
+Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `88e40b3` (#140). El estado de producción se verifica por separado.
 
 ## Retomar en cinco minutos
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Revisar la rama `feat/arca-reintento-fuente` de IMP-03 y validar reintentos y retorno al período. IMP-01 y 02 están publicados. Falta observar en uso real el aviso del borrador y la recuperación de la venta pendiente. No descartar borradores de prueba en producción.
+3. **Próxima tarea**. Revisar la rama `feat/arca-etapas-espera` de IMP-03 y validar reintentos y retorno al período. IMP-01 y 02 están publicados. Falta observar en uso real el aviso del borrador y la recuperación de la venta pendiente. No descartar borradores de prueba en producción.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -96,7 +96,7 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | DOC-01 | Relevado | Guía y reglas compartidas. Revisar al cambiar de rama |
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
-| IMP-03 | Primera etapa en rama | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
+| IMP-03 | Primera etapa publicada, segunda en rama | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
 | CM-01 | Propuesto | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
@@ -131,6 +131,8 @@ Caso de ventas de Portal IVA del 02/11/2026, tipo 006, PDV 00009, número 000000
 - En `tests/libro-iva-import-portal.test.ts` probar CUIL sintético válido, inválido, nombre informado, documento 99, compra, importes inconsistentes, repetición y período cerrado. Verificar vista previa, persistencia y libro exportado sin propagar etiquetas internas como datos fiscales.
 
 ## P1 · Motor de importación
+
+IMP-03, segunda etapa. Esperas de lectura en Portal IVA con hasta tres reintentos, sin reiterar envíos. El panel muestra la última etapa informada por fuente. Validar con una consulta real tras publicar.
 
 IMP-03, primera etapa. La cola persistente recupera el estado al volver. El botón general reintenta las fuentes fallidas y el individual solicita una sola por identificador y versión. El servidor comprueba permisos, período abierto, corrida actual y estado fallido o sesión vencida. Si cambió la versión, actualiza el estado sin crear otra corrida. La confirmación de las vistas previas sigue siendo manual.
 
@@ -200,3 +202,6 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | IMP-03 | Codex · feat/arca-reintento-fuente | En curso sobre la cola existente | Base igual a main en los archivos afectados | Reintento por fuente e historial |
 | 16/12/2026 | IMP-02 | Codex · main b0889f4 | Publicado en Netlify con IMP-01 | Sin modificar comprobantes reales | Usar Revalidar con CUIL en la fila pendiente |
 | 16/12/2026 | IMP-03 | Codex · feat/arca-reintento-fuente | Implementados progreso, historial y reintento selectivo con control de versión | Build local y cinco suites ARCA aprobadas. Se agregó además prueba de historial y se repitió la suite del servicio, 16/16 | Revisar vista previa y probar una fuente fallida junto a otra pendiente de confirmación. Sin migración |
+| 16/12/2026 | IMP-03 | Codex · feat/arca-etapas-espera | #140 fusionado y publicado en Netlify 88e40b3 | Despliegue 6b2281eea5270388989d161f | Instrumentar etapas y esperas de lectura |
+| 16/12/2026 | IMP-03 | Codex · feat/arca-etapas-espera | Instrumentadas etapas por fuente y esperas progresivas | Sin cambios de esquema | Probar con ARCA simulado |
+| 16/12/2026 | IMP-03 | Codex · feat/arca-etapas-espera | Ajustadas etapas de consulta y límite de espera del historial | 64/64 en seis suites, build y tipos OK, lint sin errores y tres avisos previos | Revisar preview y validar tras publicar con una consulta real autorizada |
