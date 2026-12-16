@@ -1,12 +1,12 @@
 # Dero Company Gestión · Guía de diseño y continuidad
 
-Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `cbbd282` (#142). El estado de producción se verifica por separado.
+Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `326fc50` (#143). El estado de producción se verifica por separado.
 
 ## Retomar en cinco minutos
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Prioridad del estudio Dero Gestión. Mac actualizada y una venta pendiente con 403. #142 publicado. Registro sin motivo legible. Comparar el emisor local con la ficha sin mostrar datos y verificar la cola con `python3 estado.py`. Contrastar una venta real ya autorizada con Ventas y luego validar ARCA real y continuar CM-01. IMP-01 y 02 están publicados. Falta observar en uso real el aviso del borrador y la recuperación de la venta pendiente. No descartar borradores de prueba en producción.
+3. **Próxima tarea**. Prioridad del estudio Dero Gestión. Mac actualizada y una venta pendiente con 403. Emisor local confirmado, SIGNED_BODY en Netlify. Revisar fix/dero-lectura, publicar con autorización y verificar la cola con `python3 estado.py`. Contrastar una venta real ya autorizada con Ventas y luego validar ARCA real y continuar CM-01. IMP-01 y 02 están publicados. Falta observar en uso real el aviso del borrador y la recuperación de la venta pendiente. No descartar borradores de prueba en producción.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -215,3 +215,7 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | CM-01 | Codex · fix/compras-jurisdiccion | Inicio. Claves repetidas en edición y validación IVA sin filtrar tipo | Revisado contra main cbbd282 | Corregir selección, regla y jurisdicción |
 | 16/12/2026 | CM-01 | Codex · fix/compras-jurisdiccion | Selector de actividad, claves únicas, denominación y jurisdicción en compra importada | La asignación local pasa a control documental, se conserva el cruce oficial de la jurisdicción elegida | Validar compilación y conciliación |
 | 16/12/2026 | CM-01 | Codex · fix/compras-jurisdiccion | Compilación, tipos, lint de cambios y 59 pruebas focalizadas OK | Sin migración. La regla guarda la cuenta por empresa y proveedor | Revisar preview, guardar primero cuenta y después corrección, aprobar respaldo y recalcular |
+| 16/12/2026 | CM-01 | Codex · main 326fc50 | #143 publicado en Netlify 6b229d61a84c2d2373b86fba | Sin editar compras reales | Control documental tras corregir |
+| 16/12/2026 | IMP-03 | Codex · fix/dero-lectura | Emisor local correcto. Netlify registró SIGNED_BODY en el servidor | La primera verificación pasó, la segunda falló | Evitar consumir el cuerpo en el proxy y verificar la firma en el servidor |
+| 16/12/2026 | IMP-03 | Codex · fix/dero-lectura | Proxy verifica formato y vigencia sin clonar el flujo. Servidor autentica bytes antes de usar datos. Códigos privados de diagnóstico | Sin migración ni cambios de Mac | Pruebas y vista previa |
+| 16/12/2026 | IMP-03 | Codex · fix/dero-lectura | Compilación, lint de cambios y 45 pruebas de Dero y proxy aprobadas | Fallo exacto del transporte aún sin confirmar | Tras despliegue verificar POST 200/201 y cotejar Ventas antes de recuperar históricos |
