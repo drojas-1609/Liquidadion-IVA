@@ -72,6 +72,7 @@ export interface PerceptionRecord {
     jurisdictionCode: string | null;
     date: Date;
     /** Deducción de IIBB informada por el fisco (lib/iibb-import); NULL en lo demás. */
+    description?: string | null;
     importSource?: string | null;
     /** Tipo de comprobante de e-SICOL (F, R, C, D) de la deducción informada. */
     voucherKind?: string | null;
@@ -101,7 +102,9 @@ const NUMBERLESS_TOLERANCE = new Prisma.Decimal("0.05");
  * compras del período; `records`, sus registros de tipo percepción de IVA o
  * IIBB; `headquarters`, la jurisdicción sede del cliente (o null).
  */
-export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: PerceptionRecord[], headquarters: string | null): PerceptionAction[] {
+export const MANUAL_IIBB = "Percepción de IIBB del comprobante · jurisdicción elegida";
+type Assignment = { invoiceId: string; code: string };
+export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: PerceptionRecord[], headquarters: string | null, assignment?: Assignment): PerceptionAction[] {
     const actions: PerceptionAction[] = [];
     const byId = new Map(invoices.map((i) => [i.id, i]));
     const taken = new Set<string>();
@@ -161,9 +164,11 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
             // del comprobante se borra y la informada se vincula. Sólo con una coincidencia única.
             const number = last8Digits(inv.number);
             const credit = isCreditNote(inv);
+            const selected = assignment?.invoiceId === inv.id ? assignment.code :
+                linked?.fromInvoice && linked.description === MANUAL_IIBB ? linked.jurisdictionCode : null;
             const reportedOfAgent = (!linked || linked.fromInvoice) && agentCuit !== null
                 ? records.filter((r) => r.invoiceId === null && !taken.has(r.id) && r.type === IIBB_PERCEPTION_TYPE && r.importSource
-                    && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
+                    && (!selected || r.jurisdictionCode === selected) && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
                 : [];
             let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number);
             if (candidates.length === 0) {
@@ -179,7 +184,7 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
             } else if (!linked) {
                 actions.push({
                     kind: "create", invoiceId: inv.id, type: IIBB_PERCEPTION_TYPE, amount, date,
-                    agentCuit, voucherTypeCode: f2051Type, voucherNumber: f2051VoucherNumber(inv.pointOfSale, inv.number), jurisdictionCode: headquarters,
+                    agentCuit, voucherTypeCode: f2051Type, voucherNumber: f2051VoucherNumber(inv.pointOfSale, inv.number), jurisdictionCode: selected ?? headquarters,
                 });
             } else if (linked.fromInvoice && (!linked.amount.equals(amount) || linked.date.getTime() !== date.getTime() || linked.jurisdictionCode === null && headquarters !== null)) {
                 actions.push({ kind: "update", recordId: linked.id, amount, date, jurisdictionCode: linked.jurisdictionCode ?? headquarters });
@@ -343,7 +348,7 @@ export const RECONCILE_DEADLINE_MS = 3500;
 export async function reconcileInvoicePerceptions(
     tx: Tx,
     scope: { organizationId: string; periodId: string; clientId: string; profileId: string | null },
-    opts: { maxWrites?: number; deadlineMs?: number; now?: () => number } = {},
+    opts: { assignment?: Assignment; maxWrites?: number; deadlineMs?: number; now?: () => number } = {},
 ): Promise<{ changes: number; pending: boolean }> {
     let budget = Math.max(1, opts.maxWrites ?? RECONCILE_MAX_WRITES);
     const now = opts.now ?? Date.now;
@@ -364,7 +369,7 @@ export async function reconcileInvoicePerceptions(
         }),
         tx.taxRecord.findMany({
             where: { organizationId: scope.organizationId, periodId: scope.periodId, type: { in: [IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE] } },
-            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, date: true, importSource: true, voucherKind: true },
+            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, voucherKind: true },
         }),
         tx.clientJurisdiction.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId },
@@ -408,11 +413,11 @@ export async function reconcileInvoicePerceptions(
     }
     // Las percepciones dependen de la separación completa: si faltan tramos, siguen después.
     if (splitsNow.length < splits.length || !canWrite()) {
-        return { changes: splitsNow.length, pending: splitsNow.length < splits.length || planInvoicePerceptions(purchases, decRecords, headquarters).length > 0 };
+        return { changes: splitsNow.length, pending: splitsNow.length < splits.length || planInvoicePerceptions(purchases, decRecords, headquarters, opts.assignment).length > 0 };
     }
 
     // 2) Percepciones del comprobante -> Retenciones/Percepciones.
-    const actions = planInvoicePerceptions(purchases, decRecords, headquarters);
+    const actions = planInvoicePerceptions(purchases, decRecords, headquarters, opts.assignment);
     const by = scope.profileId;
     const org = scope.organizationId;
     let applied = 0;

@@ -6,6 +6,9 @@ export function supplierAccountCuit(docType: number | null, docNumber: string | 
 }
 
 const ACCOUNT_BY_ACTIVITY: ReadonlyArray<[RegExp, string]> = [
+    [/combustible|lubricante/, "Combustibles y lubricantes"],
+    [/partes.*accesorios.*automotor|repuestos.*automotor/, "Repuestos de vehículos"],
+    [/expendio de comidas|restaurante/, "Comidas y refrigerios"],
     [/software|informatic|programacion/, "Software y servicios informáticos"],
     [/telecomunic|internet/, "Telecomunicaciones"],
     [/seguro/, "Seguros"],
@@ -23,7 +26,7 @@ export function suggestSupplierAccounts(activities: ArcaPersonDTO["activities"])
         return {
             code,
             description,
-            account: ACCOUNT_BY_ACTIVITY.find(([pattern]) => pattern.test(normalized))?.[1] ?? "Compras y servicios a clasificar",
+            account: code === "473000" ? "Combustibles y lubricantes" : ACCOUNT_BY_ACTIVITY.find(([pattern]) => pattern.test(normalized))?.[1] ?? "Compras y servicios a clasificar",
         };
     });
 }

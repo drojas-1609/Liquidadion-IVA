@@ -1,12 +1,12 @@
 # Dero Company Gestión · Guía de diseño y continuidad
 
-Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `9aac5fe` (#141). El estado de producción se verifica por separado.
+Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `cbbd282` (#142). El estado de producción se verifica por separado.
 
 ## Retomar en cinco minutos
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Prioridad del estudio Dero Gestión. Mac actualizada y una venta pendiente con 403. Tras publicar #142 revisar el código [dero] denied en Netlify en el próximo reintento, corregir la causa sin relajar permisos y verificar la cola con `python3 estado.py`. Contrastar una venta real ya autorizada con Ventas y luego validar ARCA real y continuar CM-01. IMP-01 y 02 están publicados. Falta observar en uso real el aviso del borrador y la recuperación de la venta pendiente. No descartar borradores de prueba en producción.
+3. **Próxima tarea**. Prioridad del estudio Dero Gestión. Mac actualizada y una venta pendiente con 403. #142 publicado. Registro sin motivo legible. Comparar el emisor local con la ficha sin mostrar datos y verificar la cola con `python3 estado.py`. Contrastar una venta real ya autorizada con Ventas y luego validar ARCA real y continuar CM-01. IMP-01 y 02 están publicados. Falta observar en uso real el aviso del borrador y la recuperación de la venta pendiente. No descartar borradores de prueba en producción.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -97,7 +97,7 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
 | IMP-03 | Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
-| CM-01 | Propuesto | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| CM-01 | En rama, edición de compras | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
 | CON-01 | Propuesto | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
@@ -210,3 +210,8 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | IMP-03 | Codex · feat/dero-estado | Dero-Verificar.zip incluye actualizador existente y estado.py de solo lectura. El historial se trata por separado | 4 pruebas Python y 20 de integración y lógica Dero aprobadas con datos de prueba | Falta actualizar Mac, consultar estado y cotejar venta sin emitir una de prueba |
 | 16/12/2026 | IMP-03 | Codex · feat/dero-estado | Mac actualizada, servicio activo, un pendiente HTTP 403 | Netlify muestra Edge y Server Handler. Supabase confirma pertenencia y titular activo para los identificadores previstos | Distinguir causas sin datos fiscales |
 | 16/12/2026 | IMP-03 | Codex · feat/dero-estado | #142 incluye diagnóstico privado de 403 con códigos fijos y respuesta pública uniforme | 27 pruebas Dero y 4 Python aprobadas, lint de cambios y build OK | Publicar con autorización y verificar el reintento automático |
+| 16/12/2026 | IMP-03 | Codex · main cbbd282 | #142 fusionado y publicado en Netlify 6b22954d042ffb5c664968e4 | El último 403 previo llegó siete segundos antes de publicar | Verificar siguiente ciclo |
+| 16/12/2026 | IMP-03 | Codex · main cbbd282 | Reintento de las 13:48:32 UTC volvió a dar HTTP 403 | Registro visible sin motivo en Netlify | Verificar diagnóstico antes de recuperar históricos |
+| 16/12/2026 | CM-01 | Codex · fix/compras-jurisdiccion | Inicio. Claves repetidas en edición y validación IVA sin filtrar tipo | Revisado contra main cbbd282 | Corregir selección, regla y jurisdicción |
+| 16/12/2026 | CM-01 | Codex · fix/compras-jurisdiccion | Selector de actividad, claves únicas, denominación y jurisdicción en compra importada | La asignación local pasa a control documental, se conserva el cruce oficial de la jurisdicción elegida | Validar compilación y conciliación |
+| 16/12/2026 | CM-01 | Codex · fix/compras-jurisdiccion | Compilación, tipos, lint de cambios y 59 pruebas focalizadas OK | Sin migración. La regla guarda la cuenta por empresa y proveedor | Revisar preview, guardar primero cuenta y después corrección, aprobar respaldo y recalcular |
