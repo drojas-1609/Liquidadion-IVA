@@ -15,12 +15,12 @@ export class JournalAccountError extends Error {
 }
 
 /** Asigna a cada línea la cuenta del plan del cliente (por rol o por id). */
-async function resolveLines(tx: Tx, scope: JournalScope, draft: DraftEntry) {
+export async function resolveLines(tx: Tx, scope: JournalScope, draft: DraftEntry, labels?:Map<string,string>) {
     const roles = [...new Set(draft.lines.flatMap((l) => (l.role ? [l.role] : [])))];
     const ids = [...new Set(draft.lines.flatMap((l) => (l.accountId ? [l.accountId] : [])))];
     const accounts = await tx.chartAccount.findMany({
         where: { organizationId: scope.organizationId, clientId: scope.clientId, OR: [{ role: { in: roles } }, { id: { in: ids } }] },
-        select: { id: true, role: true, active: true, imputable: true, name: true },
+        select: { id: true, code:true, role: true, active: true, imputable: true, name: true },
     });
     const byRole = new Map(accounts.filter((a) => a.role).map((a) => [a.role as string, a]));
     const byId = new Map(accounts.map((a) => [a.id, a]));
@@ -31,6 +31,7 @@ async function resolveLines(tx: Tx, scope: JournalScope, draft: DraftEntry) {
             throw new JournalAccountError("La cuenta elegida no pertenece al plan del cliente.", "paymentAccountId");
         }
         if (!acc.active || !acc.imputable) throw new JournalAccountError(`La cuenta «${acc.name}» está inactiva o no es imputable.`, l.role ? "role" : "paymentAccountId");
+        labels?.set(acc.id,acc.code+" · "+acc.name);
         return { organizationId: scope.organizationId, accountId: acc.id, position: i + 1, debit: l.debit, credit: l.credit, memo: l.memo, counterpartyId: l.counterpartyId ?? null };
     });
 }

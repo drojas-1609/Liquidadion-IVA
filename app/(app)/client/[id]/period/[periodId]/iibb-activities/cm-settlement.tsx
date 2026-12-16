@@ -8,8 +8,8 @@ import { display } from "@/lib/iibb/cm-draft";
 import { settlement, kinds, type Group, type Credit } from "@/lib/iibb/cm-settlement";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 
-export function CmSettlement({ prior, client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
-    prior:Record<string,string>; saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
+export function CmSettlement({ vat, prior, client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
+    vat?:string[]; prior:Record<string,string>; saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
     saveAction:(fields:Record<string,string>,expected?:string)=>Promise<string|null>;
     client:string; period:string; origins:Record<string,string>; descriptions:Record<string,string>; year:number; rates:Record<string,string>; clientId:string;  codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
@@ -17,7 +17,7 @@ export function CmSettlement({ prior, client,period,origins,descriptions,year,ra
     const source={codes,groups,credits,rates};
     const stale=saved && saved.signature!==signature;
     const fields=Object.fromEntries(Object.entries(saved?.fields??{}).filter(([key])=>!stale||! /^(place|manual)/.test(key)));
-    const [initial]=useState(()=>saved&&!stale?calculateCM(source,fields):null);
+    const [initial]=useState(()=>saved&&!stale?calculateCM(source,fields,vat):null);
     const [last,setLast]=useState(version);
     const [busy,setBusy]=useState(false);
     const [message,setMessage] = useState(stale?"Cambiaron datos del cálculo anterior. Revisá la distribución y volvé a calcular.":"");
@@ -61,7 +61,7 @@ export function CmSettlement({ prior, client,period,origins,descriptions,year,ra
             const data = new FormData(e.currentTarget);
             const input=Object.fromEntries(data) as Record<string,string>;
             let calculation;
-            try { calculation=calculateCM(source,input); }
+            try { calculation=calculateCM(source,input,vat); }
             catch(err){setMessage(err instanceof Error?err.message:"Revisá los importes.");return;}
             setBusy(true);
             try {

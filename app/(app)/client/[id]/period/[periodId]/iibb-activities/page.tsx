@@ -5,6 +5,7 @@ import { lockPeriodForWrite } from "@/lib/period-lock";
 import { recordAudit } from "@/lib/auth/audit";
 import { calculateCM, type Workpaper } from "@/lib/iibb/cm-workpaper";
 import { History } from "./history";
+import {learnConcepts} from "@/lib/dero-learning";
 import { CmSettlement } from "./cm-settlement";
 import type { Group } from "@/lib/iibb/cm-settlement";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
@@ -71,7 +72,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             prisma.invoice.groupBy({ by: ["pointOfSale", "iibbActivityCode"], where: { organizationId, periodId, category: "SALES" }, _count: { _all: true } }),
             prisma.invoice.findMany({
                 where,
-                select: { id: true, counterpartyDocType: true, counterpartyDocNumber: true, entityCuit: true, voucherDate: true, date: true, type: true, voucherCode: true, pointOfSale: true, number: true, counterpartyName: true, entityName: true, grossIncomeTaxBaseAmount: true, netAmount: true, iibbActivityCode: true },
+                select: { id: true, workNote:true, totalVatAmount:true, vatAmount:true, counterpartyDocType: true, counterpartyDocNumber: true, entityCuit: true, voucherDate: true, date: true, type: true, voucherCode: true, pointOfSale: true, number: true, counterpartyName: true, entityName: true, grossIncomeTaxBaseAmount: true, netAmount: true, iibbActivityCode: true },
                 orderBy: [{ pointOfSale: "asc" }, { number: "asc" }, { id: "asc" }],
                 skip: (pageNum - 1) * PAGE,
                 take: PAGE,
@@ -104,7 +105,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         }) : [];
         const sales = cm ? await prisma.invoice.findMany({
             where: { organizationId, periodId, category: "SALES" },
-            select: { id: true, iibbActivityCode: true, pointOfSale: true, counterpartyDocType: true, counterpartyDocNumber: true,
+            select: { id: true, totalVatAmount:true, vatAmount:true, iibbActivityCode: true, pointOfSale: true, counterpartyDocType: true, counterpartyDocNumber: true,
                 entityCuit: true, voucherCode: true, grossIncomeTaxBaseAmount: true, netAmount: true },
         }) : [];
         const deductions = cm ? await prisma.taxRecord.findMany({
@@ -112,7 +113,12 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: { jurisdictionCode:true, type:true, amount:true },
         }) : [];
         const credits = deductions.map(t=>({ code:t.jurisdictionCode ?? "", kind:t.type, amount:t.amount.times(100).toFixed(0) }));
-        return { prior:cm?await closedBalances(prisma,{organizationId,clientId:id,month:pm.month,year:pm.year}):{}, saved:pm.cmDraft?.data as Workpaper|null, rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
+        const history = !cm && invoices.some(i=>i.workNote?.includes("Revisar actividad")) ? await prisma.invoice.findMany({
+            where:{organizationId,period:{clientId:id,organizationId},category:"SALES",iibbActivityCode:{not:null},
+                workNote:{startsWith:"Dero Gestión · CAE ",contains:" · Revisar actividad · "}},
+            select:{workNote:true,iibbActivityCode:true},distinct:["workNote","iibbActivityCode"]
+        }) : [];
+        return { history, prior:cm?await closedBalances(prisma,{organizationId,clientId:id,month:pm.month,year:pm.year}):{}, saved:pm.cmDraft?.data as Workpaper|null, rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit, label } = guard.data;
@@ -173,6 +179,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
     }
     const totals = new Map<string, { count: number; amount: Prisma.Decimal }>();
     const eligible = new Map<string, Prisma.Decimal>();
+    const vatByGroup = new Map<string,bigint>();
     const consolidated = new Map<string,Group>();
     let pending = 0;
     let excluded = 0;
@@ -183,6 +190,9 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             const place = resolved.article === 10 ? resolved.jurisdiction ?? "" : "";
             const groupKey = JSON.stringify([activity,resolved.article,place]);
             const cents = BigInt(signed.times(100).toFixed(0)) + BigInt(consolidated.get(groupKey)?.amount ?? "0");
+            const vat = sale.voucherCode != null && sale.totalVatAmount != null
+                ? sale.totalVatAmount.times(voucherSign(sale.voucherCode)) : sale.vatAmount;
+            vatByGroup.set(groupKey,(vatByGroup.get(groupKey)??BigInt(0))+BigInt(vat.times(100).toFixed(0)));
             consolidated.set(groupKey,{activity, article:resolved.article, place, amount:cents.toString()});
         } else pending++;
         if (activity && resolved.article === 2) eligible.set(activity, (eligible.get(activity) ?? new Prisma.Decimal(0)).plus(signed));
@@ -191,11 +201,12 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         const group = totals.get(key) ?? { count: 0, amount: new Prisma.Decimal(0) };
         totals.set(key, { count: group.count + 1, amount: group.amount.plus(signed) });
     }
+    const suggest=learnConcepts(guard.data.history,client.activities.map(a=>a.code));
     const rows = invoices.map((inv) => {
         const r = resolveActivity({ pointOfSale: inv.pointOfSale, manualCode: inv.iibbActivityCode }, cfg);
         const d = inv.voucherDate ?? inv.date;
         return {
-            id: inv.id,
+            id: inv.id, recognition:suggest(inv.workNote),
             ...classify(inv),
             date: d ? d.toISOString().slice(0, 10).split("-").reverse().join("/") : "",
             voucher: `${inv.type ?? inv.voucherCode ?? ""} ${String(inv.pointOfSale).padStart(5, "0")}-${String(inv.number).padStart(8, "0")}`,
@@ -253,7 +264,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={href(1,null,true)}>Ventas por actividad</Link>
                 <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
             </nav>
-            {cm && <CmSettlement prior={guard.data.prior} year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
+            {cm && <CmSettlement vat={source.groups.map(g=>String(vatByGroup.get(JSON.stringify([g.activity,g.article,g.place]))))} prior={guard.data.prior} year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
                 saveAction={saveAction} canEdit={canEdit} version={version} saved={saved} signature={signature}
                 client={client.name} period={label}
                 descriptions={Object.fromEntries(client.activities.map(a=>[a.code,a.description]))}
