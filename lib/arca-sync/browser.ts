@@ -298,6 +298,21 @@ async function linkedExport(page: Page, target: URL) {
 }
 
 const LIVA_ORIGIN = "https://liva.afip.gob.ar";
+const draftNotice = /\bborrador\s+(?:sin\s+presentar|pendiente\s+de\s+presentaci[oó]n|abierto)\b/i;
+
+// Solo aceptar una referencia mensual inequívoca. No confundir fechas de día completo con períodos.
+function draftMonth(text: string) {
+    const refs = [...text.matchAll(/(?<![\d/-])(?:(0[1-9]|1[0-2])[/-](20\d{2})|(20\d{2})[/-](0[1-9]|1[0-2]))(?![\d/-])/g)];
+    const months = new Set(refs.map(m => (m[1] ?? m[4]) + "/" + (m[2] ?? m[3])));
+    return months.size === 1 ? [...months][0] : null;
+}
+
+function verifiedLedger(text: string, url: string, cuit: string) {
+    const ids = text.match(/\b\d{2}-?\d{8}-?\d\b/g) ?? [];
+    return new URL(url).origin === LIVA_ORIGIN && ids.length > 0 &&
+        ids.every(id => id.replace(/-/g, "") === cuit);
+}
+
 async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
@@ -307,19 +322,26 @@ async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
     await traceStep("portal-wait-ledger", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN));
     await page.waitForLoadState("domcontentloaded");
     // Una de las tres pantallas conocidas: bloqueo por otro borrador, datos iniciales o menú de libros.
-    await traceStep("ledger-wait-screen", () => page.getByText(/borrador sin presentar|datos iniciales|libro ventas|libro compras/i)
+    await traceStep("ledger-wait-screen", () => page.getByText(draftNotice).or(page.getByText(/datos iniciales|libro ventas|libro compras/i))
         .or(page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]')).filter({visible:true}).first().waitFor());
     await verifySession(page);
     const text = await page.locator("body").innerText();
-    if (/borrador sin presentar[\s\S]{0,100}otro per[ií]odo/i.test(text)) {
-        const draft=/otro per[ií]odo\s*[:(]?\s*((?:0[1-9]|1[0-2])\/20\d{2})\b/i.exec(text)?.[1];
-        const taxpayer=text.match(/\b\d{2}-?\d{8}-?\d\b/g)??[];
-        if (!draft || draft===period || retried || !task.initialData ||
-            !taxpayer.length || taxpayer.some(c=>c.replace(/-/g,"")!==task.cuit) ||
-            new URL(page.url()).origin!==LIVA_ORIGIN)
-            fail("ARCA_DRAFT_OTHER_PERIOD","ledger-unverified-draft");
+    if (draftNotice.test(text)) {
+        const notice = text.replace(/\s+/g, " ").split(draftNotice)[1] ?? "";
+        const reference = /^(?:,?\s*(?:correspondiente\s+a\s+|para\s+|de\s+|del\s+)?(?:el\s+|otro\s+)?per[ií]odo(?: fiscal)?\s*[:(]?\s*)(\d{2}[/-]\d{4}|\d{4}[/-]\d{2})\b/i.exec(notice);
+        const draft = draftMonth(text);
+        if (!draft || !reference || draftMonth(reference[1]) !== draft || !verifiedLedger(text, page.url(), task.cuit))
+            fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-unverified-draft");
+        if (draft === period) {
+            const resume = page.locator('a,button,[role="button"]').filter({ hasText: /^\s*(?:continuar|retomar|abrir) (?:el )?borrador\s*$/i }).filter({visible:true});
+            if (await resume.count() === 1) await traceStep("ledger-resume-draft", () => resume.click());
+            else if (!await page.locator('a[href*="verVentas.do"],a[href*="verCompras.do"]').filter({visible:true}).count())
+                fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-resume-unavailable");
+            return;
+        }
+        if (retried || !task.initialData) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-not-allowed");
         try {
-            await traceStep("ledger-draft-operation", () => discardOtherDraft(page,draft));
+            await traceStep("ledger-draft-operation", () => discardOtherDraft(page, draft, task.cuit));
         } catch (error) {
             if (error instanceof Error && error.name === "TimeoutError")
                 fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-unconfirmed");
@@ -333,15 +355,16 @@ async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
     if (initial) await traceStep("ledger-initial-data", () => fillInitialData(page, task.initialData));
 }
 
-async function discardOtherDraft(page: Page, draft:string) {
+async function discardOtherDraft(page: Page, draft: string, cuit: string) {
     await traceStep("ledger-discard-draft", () => page.locator('button,a,[role="button"]').filter({hasText:/^\s*(?:descartar|eliminar) (?:el )?borrador(?: de libro iva)?\s*$/i})
         .or(page.getByRole("button",{name:/^(?:descartar|eliminar) (?:el )?borrador(?: de libro iva)?$/i})).filter({visible:true}).click());
     const dialog = page.getByRole("dialog").filter({ hasText: /desea descartar el borrador/i });
-    const periods=(await dialog.innerText()).match(/\b\d{2}\/\d{4}\b/g)??[];
-    if(new URL(page.url()).origin!==LIVA_ORIGIN || !periods.length || periods.some(p=>p!==draft))
+    const confirmation = await dialog.innerText();
+    const current = await page.locator("body").innerText();
+    if (!verifiedLedger(current, page.url(), cuit) || draftMonth(confirmation) !== draft || draftMonth(current) !== draft)
         fail("ARCA_DRAFT_OTHER_PERIOD","ledger-confirm-period");
     await traceStep("ledger-confirm-discard", () => dialog.getByRole("button", { name: /^descartar borrador$/i }).click());
-    await traceStep("ledger-wait-discarded", () => page.waitForURL((url) => url.pathname.endsWith("/borradorEliminado.jsp")));
+    await traceStep("ledger-wait-discarded", () => page.waitForURL((url) => url.origin === LIVA_ORIGIN && url.pathname.endsWith("/borradorEliminado.jsp")));
     console.warn("[arca-sync] other draft discarded");
     await traceStep("ledger-back-portal", () => page.getByRole("button", { name: /^continuar$/i }).click());
     await traceStep("ledger-wait-portal", () => page.waitForURL((url) => url.origin === "https://siapweb.cloud.afip.gob.ar"));

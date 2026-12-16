@@ -6,7 +6,7 @@ Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea · IMP-01**. Reproducir el borrador de diciembre al pedir noviembre en pruebas simuladas. Leer el último estado de IMP-01 y el código vigente antes de cambiar selectores. Continuar con IMP-02 y después IMP-03.
+3. **Próxima tarea**. Revisar la rama `fix/portal-borradores-cuil` y su PR antes de repetir IMP-01 o IMP-02. Después de la publicación autorizada, verificar con el estudio el pendiente original y el mes solicitado. Si el aviso real difiere, registrar solo la etapa y texto anonimizado. Luego continuar con IMP-03.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -94,8 +94,8 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | ID | Estado inicial | Entrega verificable |
 |---|---|---|
 | DOC-01 | Relevado | Guía y reglas compartidas. Revisar al cambiar de rama |
-| IMP-01 | Pendiente · primero | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
-| IMP-02 | Pendiente | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
+| IMP-01 | Probado en simulación | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
+| IMP-02 | Probado localmente | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
 | IMP-03 | Pendiente | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
 | CM-01 | Propuesto | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
@@ -111,7 +111,7 @@ Los IDs sirven para rastrear entregas. Si el código ya satisface parte de un cr
 
 Caso comunicado. Al pedir noviembre de 2026 con diciembre abierto en ARCA falló «Importar ahora». Tras descartar diciembre manualmente, noviembre funcionó. Esto orienta el diagnóstico, pero falta confirmar la pantalla exacta del fallo automático.
 
-Revisar `lib/arca-sync/browser.ts` en `openLedger` y `discardOtherDraft`. La detección actual depende del texto «borrador sin presentar» próximo a «otro período» y de un mes MM/AAAA. Exige datos iniciales, origen, CUIT y confirmación. Investigar variantes de pantalla y tiempos antes de cambiar selectores. Registrar etapa, duración, mes solicitado, mes detectado y código de salida sin HTML sensible.
+En `lib/arca-sync/browser.ts`, `openLedger` distingue avisos de borrador abierto, pendiente de presentación o sin presentar con un mes explícito. Para el mismo mes retoma la opción del borrador o el libro disponible. Para otro mes, `discardOtherDraft` vuelve a validar origen, representado y período en la confirmación. El descarte requiere datos iniciales y se limita a un intento por apertura. No hay evidencia de la variante textual exacta del incidente ni de una prueba real.
 
 | Estado comprobado | Resultado esperado |
 |---|---|
@@ -124,7 +124,7 @@ Probar diciembre → noviembre, mismo mes, cruce de año, cambio de representado
 
 ### Factura B con CUIL y denominación vacía
 
-Caso de ventas de Portal IVA del 02/11/2026, tipo 006, PDV 00009, número 00000005, $50.000. El estudio confirma consumidor final. Omitir el CUIL real de los ejemplos. En `lib/libro-iva-import/build.ts`, la falta de nombre deriva a revisión salvo la excepción para documento 99. El libro puede no informar la condición fiscal. Verificar el tipo documental de origen antes de aplicar una regla.
+Caso de ventas de Portal IVA del 02/11/2026, tipo 006, PDV 00009, número 00000005, $50.000. El estudio confirma consumidor final. Omitir el CUIL real de los ejemplos. En `lib/libro-iva-import/build.ts`, se agregó una excepción específica para venta 006 de PORTAL_CSV con CUIL 86 válido. El nombre sigue vacío en el modelo y se agrega una nota en la vista previa. En Pendientes, «Revalidar con CUIL» reutiliza el motor y «Cargar comprobante» confirma. El control de documento 99 continúa separado. El libro puede no informar la condición fiscal. Verificar el tipo documental de origen antes de aplicar una regla.
 
 - Para la venta B con CUIL válido (tipo 86) y sin nombre, conservar tipo, número, importes y dato original. Priorizar denominación verificada del mismo cliente y documento. En su ausencia usar una etiqueta de visualización como «CUIL informado» o «Consumidor final» si consta esa condición. No inventar razón social, convertir a 99 ni inferir condición fiscal solo por ser B.
 - Admitir la fila sin edición si cumple los restantes controles. Reprocesar el pendiente existente y marcarlo resuelto solo tras confirmar la incorporación. Si ya existe, enlazarlo sin duplicarlo. Habilitar corrección para las filas que sí requieren intervención.
@@ -185,3 +185,9 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | DOC-01 | Codex · PR #138 · 43d87ca | Primera guía y punteros de editores | 46 pruebas existentes de la revisión inicial. Faltaba recorrido general | Revisar grabación larga |
 | 16/12/2026 | DOC-01 | Codex · PR #138 · docs/guia-dero-continuidad-20261216 | Relevado recorrido general. Se incorporaron prioridades, reglas de traspaso y verificador del índice | Revisión visual por intervalos, sin validar integraciones externas ni producción | IMP-01. Comprobar rama de trabajo y reproducir noviembre con borrador de diciembre en tests/arca-sync-browser.test.ts |
 | 16/12/2026 | DOC-01 | Codex · PR #138 | Verificador probado en repositorio temporal | 5/5 casos esperados. Alta, sin cambios, falta de bitácora, avance válido y reglas divergentes. Sin cambios al motor | Retomar IMP-01 en pruebas simuladas. La publicación de esta rama no equivale a desplegar |
+| 16/12/2026 | DOC-01 | Codex · PR #138 · main 2b3008e | Fusionado y publicado en producción | Netlify Published deploy 6b22187d96a5a6875e735f00, SHA coincidente. Sin migraciones | IMP-01, reproducir conflicto de borrador en simulación |
+| 16/12/2026 | IMP-01 | Codex · fix/portal-borradores-cuil | En curso. Base main 2b3008e verificada | El detector dependía del literal «otro período» | Simular aviso alternativo, mes coincidente y confirmación contradictoria |
+| 16/12/2026 | IMP-01 | Codex · fix/portal-borradores-cuil | Implementado reconocimiento de avisos y reanudación | Dos simulaciones fallaron antes del cambio. Suite en curso | Verificar descarte y reanudación |
+| 16/12/2026 | IMP-02 | Codex · fix/portal-borradores-cuil | En curso. Pendientes usa el mismo motor | Conservar campo vacío y validar documento | Probar revalidación sin editar |
+| 16/12/2026 | IMP-01 | Codex · fix/portal-borradores-cuil | Probado en simulación. Los dos casos que daban timeout ahora pasan | 28/28 en arca-sync-browser. No se operó ARCA real | Comprobar aviso real tras publicación, sin provocar descartes de prueba |
+| 16/12/2026 | IMP-02 | Codex · fix/portal-borradores-cuil | Probados venta B, CUIL, importes, pendiente sin editar y duplicado | 24/24 en portal y pending-rows. Build y tipos OK, lint con tres advertencias. Suite combinada 4225 aprobadas, 270 omitidas y 16 fallidas de páginas y migraciones, reproducidas con los seis archivos previos | Tras publicación, revalidar y confirmar una vez. Sin migraciones. IMP-03 sigue pendiente |

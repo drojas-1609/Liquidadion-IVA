@@ -18,7 +18,7 @@ import {
 } from "../invoice-model";
 import { checkVoucherDate, type InvoiceWarning } from "../invoice-rules";
 import { DOCUMENT_TYPES, VAT_RATES, VOUCHER_TYPES, VOUCHER_LIQUIDACIONES_A, CURRENCY_PESOS } from "../arca/catalogs";
-import { normalizeImportedDocNumber } from "../arca/document-rules";
+import { DOC_TYPE_CUIL, normalizeImportedDocNumber } from "../arca/document-rules";
 import { LEGEND_UNIDENTIFIED, UNIDENTIFIED_DOC_TYPE, unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { VOUCHER_INT_MAX } from "../api-input";
 import type { LidCategory, ParsedFile, ParsedRecord } from "./format";
@@ -371,19 +371,6 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
             else d.raise("REVIEW", "rango de comprobantes agrupado (número 'hasta' distinto): no se importa en esta etapa");
         }
     }
-    if (row.name === "") {
-        // La descarga de Portal IVA deja vacía la denominación de algunos consumidores
-        // identificados (p. ej. con DNI): falta un dato, no es un registro inválido.
-        const label = downloadLabel(ctx.source);
-        const unidentifiedSale = label !== null && category === "SALES" && Number(str(v.docType)) === UNIDENTIFIED_DOC_TYPE;
-        if (unidentifiedSale && ctx.consumerFinalLegend) {
-            row.name = LEGEND_UNIDENTIFIED;
-            row.notes.push(`denominación «${LEGEND_UNIDENTIFIED}» aplicada por confirmación: ${label} informa documento 99 sin denominación`);
-        } else if (unidentifiedSale) d.raise("REVIEW", CONSUMER_FINAL_PENDING(label));
-        else if (label) d.raise("REVIEW", `${label} no informa la denominación de la contraparte: completarla antes de importar`);
-        else d.raise("ERROR", "apellido y nombre o denominación vacío");
-    }
-
     // Documento de la contraparte (formato técnico; la condición fiscal no viene en el libro).
     const docType = Number(str(v.docType));
     row.docType = docType;
@@ -393,6 +380,22 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         const doc = normalizeImportedDocNumber(docType, stripZeros(str(v.docNumber)));
         if (!doc.ok) d.raise("ERROR", `documento de la contraparte: ${doc.error}`);
         else row.docNumber = doc.value;
+    }
+
+    if (row.name === "") {
+        // La descarga de Portal IVA deja vacía la denominación de algunos consumidores
+        // identificados (p. ej. con DNI): falta un dato, no es un registro inválido.
+        const label = downloadLabel(ctx.source);
+        const unidentifiedSale = label !== null && category === "SALES" && Number(str(v.docType)) === UNIDENTIFIED_DOC_TYPE;
+        if (ctx.source === "PORTAL_CSV" && category === "SALES" && voucherCode === 6 && docType === DOC_TYPE_CUIL && row.docNumber !== null) {
+            // Preservar el dato fiscal vacío. El CUIL ya fue validado, no corresponde aplicar la leyenda de 99.
+            row.notes.push("Factura B con CUIL validado. Portal IVA no informó la denominación del comprador.");
+        } else if (unidentifiedSale && ctx.consumerFinalLegend) {
+            row.name = LEGEND_UNIDENTIFIED;
+            row.notes.push(`denominación «${LEGEND_UNIDENTIFIED}» aplicada por confirmación: ${label} informa documento 99 sin denominación`);
+        } else if (unidentifiedSale) d.raise("REVIEW", CONSUMER_FINAL_PENDING(label));
+        else if (label) d.raise("REVIEW", `${label} no informa la denominación de la contraparte: completarla antes de importar`);
+        else d.raise("ERROR", "apellido y nombre o denominación vacío");
     }
 
     // Fecha frente al período (misma regla que la carga manual).
