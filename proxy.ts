@@ -1,4 +1,4 @@
-import {deroBody} from "@/lib/dero-auth";
+import {deroEnvelope} from "@/lib/dero-auth";
 import {driveCronPath,driveAuthorized} from "@/lib/drive/cron-auth";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -60,7 +60,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   }
 
   if(pathname==="/api/internal/dero"){
-    return await deroBody(request.clone())?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
+    return deroEnvelope(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
   }
   if(pathname===driveCronPath){
     return driveAuthorized(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");

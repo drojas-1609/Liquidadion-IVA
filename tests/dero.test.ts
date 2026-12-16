@@ -21,3 +21,37 @@ it.each([1,3,6,8])("resuelve venta y signo del tipo %i",voucherCode=>{
  expect(r.data.model.voucherTotalAmount.toFixed(2)).toBe("121.00");
  expect(r.data.legacy.totalAmount.toFixed(2)).toBe([3,8].includes(voucherCode)?"-121.00":"121.00");
 });
+
+import { NextRequest } from "next/server";
+import { proxy } from "../proxy";
+import { deroBody } from "../lib/dero-auth";
+
+it("el proxy no lee ni clona el POST, la función autentica cada byte antes de usarlo",async()=>{
+    const key="fa".repeat(32),ts=String(Math.floor(Date.now()/1000));
+    vi.stubEnv("DERO_SALES_KEY",key);
+    const log=vi.spyOn(console,"warn").mockImplementation(()=>{});
+    try {
+        const body=JSON.stringify({detalle:"Asesoría",importe:"10.00"});
+        function request(payload:string, signed=body, mime="application/json"){
+            const signature=createHmac("sha256",Buffer.from(key,"hex")).update(ts+"."+signed).digest("hex");
+            return new NextRequest("https://example.org/api/internal/dero",{method:"POST",body:payload,
+                headers:{"content-type":mime,"x-dero-time":ts,"x-dero-signature":signature}});
+        }
+        for(const mime of ["application/json","application/json; charset=utf-8"]){
+            const req=request(body,body,mime);
+            const clone=vi.spyOn(req,"clone");
+            expect((await proxy(req)).headers.get("x-middleware-next")).toBe("1");
+            expect(clone).not.toHaveBeenCalled();
+            expect(req.bodyUsed).toBe(false);
+            expect(await deroBody(req)).toBe(body);
+            expect(await deroBody(req)).toBeNull();
+        }
+        expect(await deroBody(request(body+" "))).toBeNull();
+        expect(await deroBody(request("x".repeat(8193),"x".repeat(8193)))).toBeNull();
+        const missing=request(body);
+        missing.headers.delete("x-dero-signature");
+        expect((await proxy(missing)).status).toBe(401);
+        expect(await deroBody(missing)).toBeNull();
+        expect(JSON.stringify(log.mock.calls)).not.toContain("Asesoría");
+    } finally {log.mockRestore();vi.unstubAllEnvs()}
+});
