@@ -10,7 +10,7 @@ export type Workpaper = {
 };
 export function calculateCM({codes,groups,credits,rates}:{
     codes:string[];groups:Group[];credits:Credit[];rates:Record<string,string>
-}, fields:Record<string,string>){
+}, fields:Record<string,string>,vat?:string[]){
     const data = new FormData();
     for(const [key,value] of Object.entries(fields)){
         if(!/^(office|first|place\d+|manual\d+-\d{3}|(active|rent|services|admin|other|shared|note|cu|prior|payment|debit)\d{3})$/.test(key)
@@ -26,6 +26,6 @@ export function calculateCM({codes,groups,credits,rates}:{
             return rate==="EXEMPT"?"0":rate;
         }
         return String(data.get(key)??"");
-    });
+    },vat);
     return {rows,adjustments};
 }

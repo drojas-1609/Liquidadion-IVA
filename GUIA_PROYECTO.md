@@ -96,11 +96,11 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | DOC-01 | Relevado | Guía y reglas compartidas. Revisar al cambiar de rama |
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
-| IMP-03 | Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
-| CM-01 | Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| IMP-03 | Aprendizaje por cliente en revisión. Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
+| CM-01 | Cuadro A B C en revisión. Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
-| CON-01 | Propuesto | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
+| CON-01 | Asiento sugerido en revisión | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
 | SUE-01 | Propuesto | Legajos y liquidación por etapas antes de LSD, recibos y conciliación con F.931 |
 
 Los IDs sirven para rastrear entregas. Si el código ya satisface parte de un criterio, registrar la evidencia y limitar el cambio a la brecha. El orden posterior al importador queda sujeto a las prioridades del estudio.
@@ -233,3 +233,10 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | IMP-03 | Codex · docs/control-produccion | Netlify registró 500 a las 20:12 UTC y 201 a las 20:17 UTC en POST /api/internal/dero. Alta confirmada en servidor | Sin reenvío manual ni cambios de Mac. Estado local no observado | Control visual de imputación en Ventas |
 | 16/12/2026 | CM-01 | Codex · docs/control-produccion | Lector de DDJJ #147 publicado en Netlify con #146 | Sin cierre ni presentación en producción | Revisar sugerencias antes de confirmar |
 | 16/12/2026 | IMP-03 | Codex · docs/control-produccion | Control visual en producción. Tres ventas con claves distintas. Actividad por PDV, nota de revisión de detalle, origen en CM y cuentas automáticas comprobados | Sin modificar comprobantes ni generar asientos. CM sin recalcular | Validar clasificaciones ambiguas antes de contabilizar |
+| 16/12/2026 | CM-01 | Codex · feat/cm-conceptos | Inicio sobre #148, IVA por jurisdicción, reglas y propuesta de ventas | En desarrollo | Validar distribución y confirmaciones |
+| 16/12/2026 | CM-01 | Codex · feat/cm-conceptos | Cuadro A/B/C y hoja Ingresos SIFERE con IVA firmado por grupo | Sin cambiar firma ni saldo | Probar distribución |
+| 16/12/2026 | IMP-03 | Codex · feat/cm-conceptos | Ventas por actividad aprende de asignaciones manuales Dero marcadas para revisión por cliente | Sin migración, conflictos a revisar | Probar mezclas y propuesta contable |
+| 16/12/2026 | CON-01 | Codex · feat/cm-conceptos | Propuesta mensual en Libro diario sin alta de cuentas ni asiento. Confirmación con huella y aviso de reemplazo | Pendiente pruebas | Verificar tipos y regresiones |
+| 16/12/2026 | CM-01 | Codex · feat/cm-conceptos | IVA de ventas y NC por grupo según distribución CM. B informativo, otros no gravados aparte. Contraste por PDV y provincia de contraparte | 440 pruebas seleccionadas, tipos, lint y build local. Sin cambios de datos | Validar resumen y Excel en preview |
+| 16/12/2026 | IMP-03 | Codex · feat/cm-conceptos | Confirmaciones en Ventas por actividad. Misma combinación o conceptos coincidentes, sin extrapolar mezclas | Pruebas de conflicto, vigencia y mes | Validar con nuevas ventas sin editar notas originales |
+| 16/12/2026 | CON-01 | Codex · feat/cm-conceptos | Vista previa en Libro diario y control de versión | Prueba API simulada rechaza propuestas ausentes o vencidas | Revisar en preview sin contabilizar. Pendiente autorización de fusión |
