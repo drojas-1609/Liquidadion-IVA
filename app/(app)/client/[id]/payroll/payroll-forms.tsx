@@ -78,7 +78,7 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
         if (!ok) { setF931Msg({ tone: "alert", text: err(json, "No se pudo grabar el F.931.") }); return; }
         setConfirmed(false);
         if (preview) pickF931Period(periodId);
-        setF931Msg({ tone: "status", text: `F.931 grabado. Crédito IVA ${money(json.credit)}. ${json.entryNumber ? "Asiento N.º " + json.entryNumber : "Sin asiento generado."}` });
+        setF931Msg({ tone: "status", text: `F.931 grabado. Revisá y confirmá en IVA el crédito sugerido de ${money(json.credit)}. ${json.entryNumber ? "Asiento N.º " + json.entryNumber : "Sin asiento generado."}` });
         router.refresh();
     }); };
 
@@ -140,7 +140,7 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
                     </>}
                     <button type="submit" className="btn btn-primary" style={{ justifySelf: "start" }} disabled={!selected?.open || (preview ? !confirmed : selected?.f931?.reference.startsWith("PDF F.931"))}>{preview ? "Confirmar y grabar F.931" : "Grabar F.931"}</button>
                 </fieldset>
-                <p className="hint">El estudio computa el crédito en el período del F.931 sin verificar el pago. El art. 21 de la Ley 27.541 exige contribuciones efectivamente abonadas. Revisá el pago antes de presentar IVA. El asiento no registra un pago bancario.</p>
+                <p className="hint">El crédito se sugiere en IVA del período del F.931. Confirmalo al guardar la posición. El art. 21 de la Ley 27.541 exige contribuciones efectivamente abonadas. Revisá el pago antes de presentar IVA. El asiento no registra un pago bancario.</p>
                 {f931Msg && <p role={f931Msg.tone}>{f931Msg.text}</p>}
             </form>
             <form className="card" onSubmit={saveSlip}>

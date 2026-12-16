@@ -14,7 +14,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 // PUT /api/periods/[id]/payroll-f931 — graba el F.931 del período:
 //  · crédito Anexo I Ley 27.541 = base imponible de contribuciones × puntos de
-//    la zona del cliente, cargado en el ajuste de crédito fiscal del período
+//    la zona del cliente, sugerido para confirmar en la liquidación de IVA
 //    (criterio del estudio, sin presumir pago);
 //  · asiento «F.931 MM/AAAA» si el cliente tiene plan de cuentas.
 // lockPeriodForWrite: con el período cerrado responde 409.
@@ -61,27 +61,18 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             throw new ValidationError("Volvé a adjuntar el PDF para conservar el desglose del asiento.", "pdf");
         }
         const credit = estimate;
-        if (credit.isZero() && (existing?.creditAmount.gt(0) || await tx.periodVatCreditAdjustment.findFirst({
-            where: { periodId: id, organizationId, regime: "LEY_27541_ANEXO_I", computableAmount: { gt: 0 } }, select: { periodId: true },
-        }))) throw new ValidationError("Ya existe crédito de IVA. Revisalo antes de reemplazarlo.", "contributionsBase");
-        const ref = (reference ?? `F.931 ${p}`) + ` · zona ${zone.code} (${zone.percent.replace(".", ",")} %)`;
+        const applied=await tx.periodVatCreditAdjustment.findFirst({where:{periodId:id,organizationId,regime:"LEY_27541_ANEXO_I"}});
+        if(applied && (!applied.computableAmount.equals(credit)||!applied.contributionsAmount.equals(contributionsBase)))
+            throw new ValidationError("Revisá el crédito ya confirmado en IVA antes de cambiar el F.931.","contributionsBase");
         const data = { zoneCode: zone.code, annexIPercent: zone.percent, contributionsBase, employerContributions, creditAmount: credit, reference: reference, updatedById: profileId };
         await tx.payrollF931.upsert({ where: { periodId: id }, create: { ...data, organizationId, clientId, periodId: id, createdById: profileId }, update: data });
-        if (credit.isZero()) {
-            await tx.periodVatCreditAdjustment.deleteMany({ where: { periodId: id, organizationId, regime: "LEY_27541_ANEXO_I" } });
-        } else {
-            const adj = { contributionsAmount: contributionsBase, computableAmount: credit, reference: ref.slice(0, 120), updatedById: profileId };
-            await tx.periodVatCreditAdjustment.upsert({
-                where: { periodId_regime: { periodId: id, regime: "LEY_27541_ANEXO_I" } },
-                create: { ...adj, organizationId, periodId: id, regime: "LEY_27541_ANEXO_I", createdById: profileId },
-                update: adj,
-            });
-        }
+        const separate=applied && await tx.journalEntry.findFirst({where:{organizationId,clientId,sourceKey:"ANEXO:"+id},select:{id:true}});
+        const booked=applied&&!separate ? credit : 0;
         let entry: { number: number; replaced: boolean } | null = null;
         const hasChart = (await tx.chartAccount.count({ where: { organizationId, clientId } })) > 0;
-        if (hasChart && (pdf || !employerContributions.isZero() || !credit.isZero())) {
+        if (hasChart && (pdf || !employerContributions.isZero() || booked!==0)) {
             try {
-                entry = await saveJournalEntry(tx, { organizationId, clientId, profileId }, buildF931Entry({ details: pdf?.lines, employerContributions, credit, month: period.month, year: period.year }), { periodId: id, sourceKey: `F931:${id}` });
+                entry = await saveJournalEntry(tx, { organizationId, clientId, profileId }, buildF931Entry({ details: pdf?.lines, employerContributions, credit:booked, month: period.month, year: period.year }), { periodId: id, sourceKey: `F931:${id}` });
             } catch (e) {
                 if (e instanceof JournalAccountError) throw new ValidationError(e.message, e.field);
                 throw e;

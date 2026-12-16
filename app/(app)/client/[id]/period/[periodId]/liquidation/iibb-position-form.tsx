@@ -38,7 +38,7 @@ const FILED: [keyof IibbPositionValues, string][] = [
     ["filedBalanceTaxpayer", "Saldo a favor del contribuyente"],
 ];
 
-export function IibbPositionForm({ periodId, canEdit, initial }: { periodId: string; canEdit: boolean; initial: IibbPositionValues }) {
+export function IibbPositionForm({ suggested, periodId, canEdit, initial }: { suggested?:string; periodId: string; canEdit: boolean; initial: IibbPositionValues }) {
     const router = useRouter();
     const [v, setV] = useState(initial);
     const [loading, setLoading] = useState(false);
@@ -114,6 +114,8 @@ export function IibbPositionForm({ periodId, canEdit, initial }: { periodId: str
                 presentada, los totales del formulario para controlarlos contra el cálculo.
             </p>
             <fieldset disabled={!canEdit || loading} style={{ border: 0, padding: 0, margin: 0 }}>
+                {canEdit && suggested && <p>Cierre anterior · $ {suggested}
+                  {Number(v.previousBalance.replace(",","."))===0 ? <button type="button" className="btn" onClick={()=>setV(x=>({...x,previousBalance:suggested}))}>Usar saldo y revisar</button> : " · Se conserva el saldo cargado."}</p>}
                 {AMOUNTS.map(([k, label]) => row(k, label))}
                 <div style={{ marginBottom: "var(--spacing-md)" }}>
                     <input className="input" aria-label="Referencia del saldo anterior" placeholder="Referencia (p. ej. DDJJ 09/2026, verificador)" value={v.reference} maxLength={120} onChange={set("reference")} style={{ width: "100%" }} />
