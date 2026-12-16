@@ -4,7 +4,7 @@ import { parseJsonBody, requireAuthenticatedProfile, requirePeriodAccess, withAp
 import { ConflictError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_CREATE } from "@/lib/auth/roles";
 import { parseExtraDays } from "@/lib/arca-sync/calendar";
-import { getSyncStatus, runNextSyncTask, startManualSync } from "@/lib/arca-sync/service";
+import { getSyncStatus, retrySource, runNextSyncTask, startManualSync } from "@/lib/arca-sync/service";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -46,7 +46,20 @@ export const POST = withApiAuthz(async (_request: Request, context: Context) => 
     if (status.initialData.required && !status.initialData.period) {
         throw new ConflictError("Confirmá los datos iniciales de IVA Simple del período antes de importar.");
     }
-    const started = await startManualSync(id, organizationId, profileId);
+    const params = new URL(_request.url).searchParams;
+    const retry = params.get("retry");
+    let started;
+    if (retry !== null || params.has("version")) {
+        const task = status.tasks.find(t => t.id === retry);
+        if (!task || task.updatedAt.toISOString() !== params.get("version") ||
+            status.tasks.some(t => ["PENDING", "RUNNING", "CONFIRMING"].includes(t.status)) ||
+            !await retrySource(id, organizationId, profileId, task)) {
+            throw new ConflictError("La importación cambió. Actualizá el estado antes de reintentar.");
+        }
+        started = "RETRIED";
+    } else {
+        started = await startManualSync(id, organizationId, profileId);
+    }
     if (started === "AWAITING_DECISION") {
         throw new ConflictError("Hay una vista previa sin resolver: confirmá o descartá cada fuente antes de volver a descargar.");
     }

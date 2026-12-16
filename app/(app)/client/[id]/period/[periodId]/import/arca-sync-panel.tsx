@@ -109,13 +109,20 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_INITIAL_DATA_REQUIRED: "IVA Simple pidió los datos iniciales del período y no hay una elección guardada. Confirmalos arriba y volvé a intentar.",
 };
 
+const localTime = new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires", dateStyle: "short", timeStyle: "medium",
+});
+type ResultRow = {
+    id: string; createdAt: string; source: string; status: string; downloaded: number | null;
+    imported: number | null; duplicates: number | null; pending: number; errorCode: string | null;
+};
 type Status = {
+    history: ResultRow[];
     configured: boolean;
     schedule: { enabled: boolean; extraDays: number[] } | null;
     initialData: InitialDataStatus;
-    tasks: Array<{
-        source: string; status: string; downloaded: number | null; imported: number | null; duplicates: number | null;
-        pending: number; errorCode: string | null; updatedAt: string;
+    tasks: Array<ResultRow & {
+        updatedAt: string;
         preview: SyncPreviewSummary | null;
         /** El archivo sigue guardado: las filas pendientes se pueden revisar y corregir. */
         correctable: boolean;
@@ -185,22 +192,24 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
         return () => { clearInterval(timer); controller.abort(); };
     }, [active, url]);
 
-    async function submit(method: "POST" | "PUT") {
+    async function submit(method: "POST" | "PUT", task?: Status["tasks"][number]) {
         setBusy(true);
         setMessage("");
         try {
-            const response = await fetch(url, {
+            const target = task ? url + "?" + new URLSearchParams({ retry: task.id, version: task.updatedAt }) : url;
+            const response = await fetch(target, {
                 method,
                 headers: { "Content-Type": "application/json" },
                 body: method === "PUT" ? JSON.stringify({ enabled, extraDays: days.filter(Boolean).map(Number) }) : undefined,
             });
             const result = await response.json();
             if (!response.ok) {
+                if (response.status === 409 && task) await refresh();
                 setMessage(result.error?.message ?? "No se pudo guardar.");
                 return;
             }
             apply(result);
-            setMessage(method === "PUT" ? "Calendario guardado." : "Importación solicitada.");
+            setMessage(method === "PUT" ? "Calendario guardado." : task ? "Reintento solicitado para " + LABELS[task.source] + "." : "Importación solicitada.");
         } catch {
             setMessage("No se pudo conectar. Volvé a intentar.");
         } finally {
@@ -240,9 +249,9 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
 
     const needsInitial = Boolean(status?.initialData.required && !status.initialData.period);
     const running = status?.tasks.some((task) => task.status === "RUNNING" || task.status === "PENDING") ?? false;
-    const canImport = Boolean(status?.configured) && !busy && !running && !(awaiting && !retryable) && !needsInitial;
+    const canImport = Boolean(status?.configured) && !busy && !active && !(awaiting && !retryable) && !needsInitial;
     const hasTasks = (status?.tasks.length ?? 0) > 0;
-    const step = needsInitial ? 1 : !hasTasks ? 2 : 3;
+    const step = needsInitial ? 1 : !hasTasks || running ? 2 : 3;
     return (
         <section className="card arca-panel" aria-label="Importación automática de ARCA">
             <div className="section-head">
@@ -252,7 +261,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                 </div>
                 <div className="toolbar">
                     <button type="button" className="btn btn-primary btn-lg" disabled={!canImport} onClick={() => void submit("POST")}>
-                        {running ? "Descargando de ARCA…" : "Importar ahora"}
+                        {running ? "Descargando de ARCA…" : retryable ? "Reintentar fuentes fallidas" : "Importar ahora"}
                     </button>
                 </div>
             </div>
@@ -294,6 +303,24 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                     </form>
                 </details>
             )}
+            {status && hasTasks && (
+                <div className="stack-sm">
+                    <p role="status">{status.tasks.filter(t => !["PENDING", "RUNNING", "CONFIRMING"].includes(t.status)).length} de {status.tasks.length} fuentes procesadas
+                        {retryable && " · Hay descargas fallidas. Los reintentos conservan las demás fuentes."}</p>
+                    {running && <p>Podés salir y volver a este período. La descarga continúa en segundo plano.</p>}
+                    {status.history?.length > 0 && <details>
+                        <summary>Historial del período · últimas {status.history.length} fuentes anteriores</summary>
+                        <div style={{overflowX:"auto"}}><table>
+                            <thead><tr>{["Inicio (Argentina)", "Fuente", "Estado", "Descargadas", "Incorporadas", "Duplicadas", "Pendientes"].map(h => <th key={h}>{h}</th>)}</tr></thead>
+                            <tbody>{status.history.map(t => <tr key={t.id}>
+                                <td>{localTime.format(new Date(t.createdAt))}</td><td>{LABELS[t.source]}</td>
+                                <td>{SHORT_STATUS[t.status] ?? t.status}{t.errorCode && ERROR_LABELS[t.errorCode] && <p>{ERROR_LABELS[t.errorCode]}</p>}</td>
+                                <td>{t.downloaded ?? "—"}</td><td>{t.imported ?? "—"}</td><td>{t.duplicates ?? "—"}</td><td>{t.pending}</td>
+                            </tr>)}</tbody>
+                        </table></div>
+                    </details>}
+                </div>
+            )}
             {hasTasks && (
                 <div className="source-list">
             {status?.tasks.map((task) => {
@@ -319,7 +346,12 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                     </div>
                                     <span className={`badge ${TASK_BADGE[task.status] ?? ""}`}>{SHORT_STATUS[task.status] ?? task.status}</span>
                                 </div>
+                                <small>Última actualización en Argentina · {localTime.format(new Date(task.updatedAt))}</small>
                                 {task.errorCode && <p className="callout callout-error">{ERROR_LABELS[task.errorCode]}</p>}
+                                {(task.status === "FAILED" || task.status === "AUTH_REQUIRED") && (
+                                    <button type="button" className="btn btn-secondary" disabled={!canImport}
+                                        onClick={() => void submit("POST", task)}>Reintentar solo {LABELS[task.source]}</button>
+                                )}
                                 {offersLegend && preview?.consumerFinal && (
                                     <label className="check callout">
                                         <input type="checkbox" checked={legend} disabled={busy} onChange={(event) => setLegend(event.target.checked)} />
