@@ -3,13 +3,15 @@ import { usePosition } from "../position";
 import { calculateCM,type Workpaper } from "@/lib/iibb/cm-workpaper";
 import Link from "next/link";
 import { useState, useRef, useEffect } from "react";
+import {OfficePurchases} from "./office-purchases";
+import type {Purchase} from "@/lib/iibb/office-purchases";
 import { CmReport } from "./cm-report";
 import { display } from "@/lib/iibb/cm-draft";
 import { settlement, kinds, type Group, type Credit } from "@/lib/iibb/cm-settlement";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 
-export function CmSettlement({ vat, prior, client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
-    vat?:string[]; prior:Record<string,string>; saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
+export function CmSettlement({ loadPurchases,cuit,vat, prior, client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
+    loadPurchases?:()=>Promise<Purchase[]|null>; cuit?:string; vat?:string[]; prior:Record<string,string>; saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
     saveAction:(fields:Record<string,string>,expected?:string,singleOfficeConfirmed?:boolean)=>Promise<string|null>;
     client:string; period:string; origins:Record<string,string>; descriptions:Record<string,string>; year:number; rates:Record<string,string>; clientId:string;  codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
@@ -23,6 +25,7 @@ export function CmSettlement({ vat, prior, client,period,origins,descriptions,ye
     const [message,setMessage] = useState(stale?"Cambiaron datos del cálculo anterior. Revisá la distribución y volvé a calcular.":"");
     const [rows,setRows] = useState<ReturnType<typeof settlement>>(initial?.rows??[]);
     const [adjustments,setAdjustments]=useState<Record<string,bigint>>(initial?.adjustments??{});
+    const changed=()=>{setRows([]);save([]);setAdjustments({});setMessage("Cambios sin guardar.");};
     const result=useRef<HTMLDivElement>(null);
     useEffect(()=>{
         if(rows.length||message){result.current?.focus();result.current?.scrollIntoView({block:"start"});}
@@ -55,7 +58,7 @@ export function CmSettlement({ vat, prior, client,period,origins,descriptions,ye
         {pending>0 && <p role="alert">{pending} comprobante(s) sin actividad fiscal, artículo o lugar de prestación. Completá la clasificación antes de calcular.</p>}
         {unresolved>0 && <p role="alert">{unresolved} deducción(es) sin jurisdicción válida o tipo reconocido. Revisá Retenciones y percepciones.</p>}
         {!codes.length && <p>Configurá las jurisdicciones en la ficha.</p>}
-        <form className="stack" style={{overflowX:"auto"}} onChange={()=>{setRows([]);save([]);setAdjustments({});setMessage("Cambios sin guardar.");}} onSubmit={async e=>{
+        <form className="stack" style={{overflowX:"auto"}} onChange={changed} onSubmit={async e=>{
             e.preventDefault();
             if (blocked) return;
             const data = new FormData(e.currentTarget);
@@ -87,6 +90,7 @@ export function CmSettlement({ vat, prior, client,period,origins,descriptions,ye
                 {multi && <fieldset><legend>Gastos de las oficinas · RG CA 1/2021 y 13/2021</legend>
                     <p>Marcá solo jurisdicciones con oficina. Si asignás directamente los gastos, dejá «Comunes asignados» vacío. Incluí gastos computables y no computables efectivamente soportados en {year-1} o del último balance cerrado en ese año. Distribuí cada gasto común una sola vez y documentá el criterio. Los campos vacíos se toman como cero.</p>
                     <label><input name="first" defaultChecked={!!fields.first} type="checkbox"/> Primer año con varias oficinas en {year}. Dividir el 20 % en partes iguales e ignorar importes.</label>
+                    {canEdit&&loadPurchases&&cuit&&<OfficePurchases onApply={changed} load={loadPurchases} cuit={cuit} codes={codes} year={year-1}/>}
                     {codes.map(c=><fieldset key={c}><legend><label><input name={"active"+c} defaultChecked={!!fields["active"+c]} type="checkbox"/>{jurisdictionLabel(c)}</label></legend>
                         {Object.entries({rent:"Alquiler",services:"Servicios",admin:"Administración",other:"Otros directos",shared:"Comunes asignados"}).map(([k,l])=><label key={k}>{l} {field(k+c,l+" "+c)} </label>)}
                         <label>Criterio de prorrateo <input name={"note"+c} defaultValue={fields["note"+c]}/></label>

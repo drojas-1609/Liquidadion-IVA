@@ -97,7 +97,7 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
 | IMP-03 | Aprendizaje por cliente fusionado. Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
-| CM-01 | Cuadro A B C fusionado, control art. 10 en revisión. Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| CM-01 | Cuadro A B C y control art. 10 publicados. Compras de oficinas en revisión. Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
 | CON-01 | Asiento sugerido fusionado | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
@@ -243,3 +243,6 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | CM-01 | Codex · fix/cm-art10 | #149 con #148 fusionado ebf517e. Inicio revisión de prestación y oficinas RG CA 1 y 13/2021 | Sin editar liquidaciones | Probar prioridades y avisos |
 | 16/12/2026 | CM-01 | Codex · fix/cm-art10 | Art. 10 sin domicilio ni sede como respaldo. Excepciones individuales, aviso y confirmación de oficina única en varias jurisdicciones | Sin inferir oficinas de PDV | Validar pruebas y build |
 | 16/12/2026 | CM-01 | Codex · fix/cm-art10 | Art. 10 CM y RG CA 1 y 13/2021. Prestación efectiva, PDV sugerido, gastos directos de oficinas del año anterior | 441 pruebas, lint y build local OK | Verificar producción #149 y preview del ajuste. Sin reabrir ni rectificar |
+| 16/12/2026 | CM-01 | Codex · feat/cm-compras | Inicio desde #150 cc87493. Gastos de oficinas desde compras y Excel histórico | No crear períodos ni asumir destino | Validar notas de crédito y cobertura |
+| 16/12/2026 | CM-01 | Codex · feat/cm-compras | #150 publicado. Consulta por organización, cliente y período previo. Excel local validado por CUIT y año | Lectura real contrastada en centavos | Revisar asignaciones antes de aplicar |
+| 16/12/2026 | CM-01 | Codex · feat/cm-compras | Compras por período previo o Excel histórico alternativo. Asignación directa por grupo y factura, exclusiones y cobertura. Se trasladan solo importes revisados a Otros directos | 443 pruebas, lint y build OK, lector probado con archivo real sin incorporarlo al repo | Validar UI y autorizar publicación. Verificar cobertura y gastos fuera del libro antes del recálculo |
