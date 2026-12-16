@@ -99,6 +99,11 @@ function PendingRow({ options, clientId, periodId, row }: { options:{id:string;m
 
             {mode === "view" && (
                 <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap" }}>
+                    {!purchases && row.source === "PORTAL_CSV" && row.voucherCode === 6 && Number(row.voucher.docType) === 86 && !row.name && (
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setMode("edit"); void send("check"); }}>
+                            Revalidar con CUIL
+                        </button>
+                    )}
                     <button type="button" className="btn btn-primary" onClick={() => setMode("edit")}>Editar en la fila</button>
                     <Link href={manualHref} className="btn btn-secondary">Corregir y cargar (alta manual)</Link>
                     <button type="button" className="btn btn-secondary" onClick={() => setMode("discard")}>Descartar</button>

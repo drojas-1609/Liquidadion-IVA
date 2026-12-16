@@ -1,3 +1,4 @@
+import { rebuildPendingRow, storeRecord } from "@/lib/libro-iva-import/pending";
 import { describe, it, expect } from "vitest";
 import { Prisma } from "@prisma/client";
 import { parsePortalDownload, extractSingleCsv, PORTAL_HEADERS } from "@/lib/libro-iva-import/portal-csv";
@@ -159,5 +160,34 @@ describe("solicitud con formato PORTAL_CSV", () => {
         expect(parseImportRequest({ ...base, format: "PORTAL_CSV", aliquotsFile: "AAAA" }, { requireToken: false })).toMatchObject({ ok: false, field: "aliquotsFile" });
         expect(parseImportRequest({ ...base, format: "XLS" }, { requireToken: false })).toMatchObject({ ok: false, field: "format" });
         expect(parseImportRequest(base, { requireToken: false })).toMatchObject({ ok: false, field: "aliquotsFile" });
+    });
+});
+
+describe("Portal IVA · venta B con CUIL", () => {
+    const november = ctx("SALES", { period: { month: 11, year: 2026 } });
+    const bill = sale({ code: 6, pos: 9, number: 5, date: "2026-11-02", docType: 86, name: "",
+        total: "50000.00", rates: { "21": ["41322.31", "8677.69"] } });
+    const check = (over: Partial<SynthPortalRow> = {}) => preview("SALES", portalCsv("SALES", [{ ...bill, ...over }]), november).rows[0];
+    it("conserva documento, base, IVA y total sin inventar denominación", () => {
+        const row = check();
+        expect(row.status).toBe("OK");
+        expect(row.model).toMatchObject({ counterpartyDocType: 86, counterpartyDocNumber: BUYER, counterpartyName: "", pointOfSale: 9, number: 5 });
+        expect(m(row.model!.voucherTotalAmount)).toBe("50000.00");
+        expect(m(row.model!.totalVatAmount)).toBe("8677.69");
+        expect(check({ name: "NOMBRE INFORMADO" }).model?.counterpartyName).toBe("NOMBRE INFORMADO");
+    });
+    it("revalida el pendiente original sin correcciones y detecta la segunda carga", () => {
+        const parsed = parsePortalDownload(portalCsv("SALES", [bill]), "SALES");
+        const pending = { category: "SALES", source: "PORTAL_CSV", turiva: false,
+            voucherRecord: storeRecord(parsed.vouchers.records[0]), aliquotRecords: parsed.aliquots.records.map(storeRecord) } as const;
+        const row = rebuildPendingRow(november, pending, {});
+        expect(row.status).toBe("OK");
+        expect(rebuildPendingRow({ ...november, existingKeys: new Set([row.key!]) }, pending, {}).status).toBe("DUPLICATE");
+    });
+    it("mantiene controles de documento, totales y compras", () => {
+        expect(check({ doc: "123" }).status).toBe("ERROR");
+        expect(check({ total: "50100.00" }).status).toBe("REVIEW");
+        expect(check({ docType: 80 }).status).toBe("REVIEW");
+        expect(preview("PURCHASES", portalCsv("PURCHASES", [purchase({ code: 6, docType: 86, doc: BUYER, name: "" })])).rows[0].messages.join(" ")).toMatch(/denominación/);
     });
 });

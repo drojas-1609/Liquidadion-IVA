@@ -152,6 +152,33 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(fake.log.portalImports[0].from).toBe("01/10/2026");
         });
 
+        it("noviembre con diciembre abierto en formato AAAA-MM", async () => {
+            const fake = arca({ portal: { otherDraft: "12/2026", draftNotice: "Existe un borrador pendiente de presentación para el período fiscal 2026-12.", found: { ventas: 1 }, books: { ventas: csv } } });
+            await run("SALES", fake, { ...RI, month: 11, initialData: none });
+            expect(fake.log.discardedDrafts).toEqual(["12/2026"]);
+            expect(fake.log.portalImports.map(x => x.from)).toEqual(["01/11/2026"]);
+            expect(fake.log.voucherQueries).toEqual([]);
+        });
+
+        it("reanuda un borrador explícito del mes solicitado sin completar datos", async () => {
+            const fake = arca({ portal: { otherDraft: "10/2026", resume: true, draftNotice: "Borrador sin presentar del período 10/2026", found: { ventas: 1 }, books: { ventas: csv } } });
+            await run("SALES", fake, RI);
+            expect(fake.log.discardedDrafts).toEqual([]);
+            expect(fake.log.initialData).toEqual([]);
+            expect(fake.log.portalImports).toHaveLength(1);
+        });
+
+        it.each([
+            { confirmPeriod: "10/2026" },
+            { draftNotice: "Borrador sin presentar del período 12/2026 o 11/2026" },
+            { draftNotice: "Borrador sin presentar del período 12/2026. CUIT 30-11111111-1" },
+        ])("bloquea avisos ambiguos o inconsistentes %j", async variant => {
+            const fake = arca({ portal: { otherDraft: "12/2026", ...variant } });
+            expect(await failure(run("SALES", fake, { ...RI, initialData: none }))).toBe("ARCA_DRAFT_OTHER_PERIOD");
+            expect(fake.log.discardedDrafts).toEqual([]);
+            expect(fake.log.portalImports).toEqual([]);
+        });
+
         it("conserva el borrador del mismo mes", async()=>{
             const fake=arca({portal:{otherDraft:"10/2026",draftExists:true,found:{ventas:1},books:{ventas:csv}}});
             await run("SALES",fake,RI);

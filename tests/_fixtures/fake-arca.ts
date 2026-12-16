@@ -38,6 +38,9 @@ export interface FakeArcaOptions {
         stuck?: boolean;
         /** Borrador sin presentar de otro período ("MM/AAAA") que bloquea la entrada. */
         otherDraft?: string;
+        draftNotice?: string;
+        confirmPeriod?: string;
+        resume?: boolean;
         /** Si el borrador del período ya existe, no se piden los datos iniciales. */
         draftExists?: boolean;
         iconsOnly?: boolean;
@@ -211,10 +214,11 @@ export function fakeArca(options: FakeArcaOptions) {
     };
     const livaChrome = (body: string) => html(`<header>REPRESENTANDO A: [${dashed(portalPerson)}]</header>${body}`);
     const blockedPage = (draft: string) => livaChrome(`
-        <div class="panel-danger"><h3>Error</h3><p>Tiene un borrador sin presentar, correspondiente a otro período (${draft}). Debe presentar o eliminar el borrador existente antes de comenzar una nueva presentación para otro período.</p></div>
+        <div class="panel-danger"><h3>Error</h3><p>${options.portal?.draftNotice ?? `Tiene un borrador sin presentar, correspondiente a otro período (${draft}). Debe presentar o eliminar el borrador existente antes de comenzar una nueva presentación para otro período.`}</p></div>
+        ${options.portal?.resume ? `<button onclick="location.href='menuPresentacion.do'">Continuar borrador</button>` : ""}
         <button type="button" onclick="history.back()">Volver</button>
         <button type="button" aria-label="Descartar el borrador de Libro IVA" id="desc">Descartar borrador</button>
-        <div role="dialog" id="dlg" hidden><h4>Descartar Borrador</h4><p>¿Desea descartar el borrador ${draft} y la información cargada en el mismo?</p>
+        <div role="dialog" id="dlg" hidden><h4>Descartar Borrador</h4><p>¿Desea descartar el borrador ${options.portal?.confirmPeriod ?? draft} y la información cargada en el mismo?</p>
             <button type="button" onclick="document.getElementById('dlg').hidden = true">Cancelar</button>
             <button type="button" onclick="location.href='borradorEliminado.jsp'">Descartar Borrador</button></div>
         <script>document.getElementById("desc").onclick = () => { document.getElementById("dlg").hidden = false; };</script>`);
@@ -298,7 +302,7 @@ export function fakeArca(options: FakeArcaOptions) {
             if (name === "mostrarMenu.do") {
                 requested = url.searchParams.get("p") ?? requested;
                 const asked = `${requested.slice(4)}/${requested.slice(0, 4)}`;
-                if (otherDraft && otherDraft !== asked) return page(blockedPage(otherDraft));
+                if (otherDraft && (otherDraft !== asked || options.portal?.resume)) return page(blockedPage(otherDraft));
                 if (options.portal?.stuck) return page(html("<p>Cargando...</p>"));
                 if (draftOpened) return page(menuPage());
                 // ARCA lleva a los datos iniciales cuando el borrador es nuevo.
