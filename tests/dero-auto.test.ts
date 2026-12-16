@@ -50,3 +50,23 @@ it("si octubre está cerrado no escribe",async()=>{
  await expect(send("2026-10-20")).rejects.toThrow("cerrado");
  expect(db.$transaction).not.toHaveBeenCalled();expect(db.deroReview.upsert).not.toHaveBeenCalled();
 });
+
+it.each(["SIGNED_BODY","CONFIG","ISSUER_FORMAT","ISSUER_MISMATCH","CLIENT_SCOPE","CLIENT_ISSUER","OWNER"])(
+ "403 %s conserva respuesta uniforme, sin escrituras ni datos privados",async reason=>{
+    const log=vi.spyOn(console,"warn").mockImplementation(()=>{});
+    try{
+        if(reason==="CONFIG")vi.stubEnv("DERO_CLIENT_ID","");
+        if(reason==="ISSUER_MISMATCH")vi.stubEnv("DERO_ISSUER_CUIT","20123456787");
+        if(reason==="CLIENT_SCOPE")db.client.findFirst.mockResolvedValue(null);
+        if(reason==="CLIENT_ISSUER")db.client.findFirst.mockResolvedValue({cuit:"20123456787"});
+        if(reason==="OWNER")db.membership.findFirst.mockResolvedValue(null);
+        const response=reason==="SIGNED_BODY"||reason==="ISSUER_FORMAT"
+            ?await POST(new Request("https://example.org",{method:"POST",body:reason==="SIGNED_BODY"?"":"{}"}))
+            :await send("2026-12-03");
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({result:"denied"});
+        expect(log.mock.calls).toEqual([["[dero] denied",reason]]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.deroReview.upsert).not.toHaveBeenCalled();
+    }finally{log.mockRestore()}
+ });
