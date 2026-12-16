@@ -97,7 +97,7 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
 | IMP-03 | Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
-| CM-01 | Compras publicadas. En rama, cierre y saldos | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| CM-01 | Cierre publicado. En rama, lector de saldos de DDJJ | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
 | CON-01 | Propuesto | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
@@ -222,6 +222,9 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | CM-01 | Codex · feat/cierre-saldos | #144 publicado 9fc7190. Inicio de arrastre confirmado, cotejo de DDJJ y F.931 | Sin cambios en datos | Validar cierres |
 | 16/12/2026 | CM-01 | Codex · feat/cierre-saldos | Sugerencias desde el cierre mensual con confirmación en IVA, local y CM | Se conservan saldos manuales | Completar cotejo y F.931 |
 | 16/12/2026 | CM-01 | Codex · feat/cierre-saldos | F.931 sugiere en IVA, asiento de crédito separado al confirmar | Protege asientos existentes | Probar con plan de cuentas |
+| 16/12/2026 | CM-01 | Codex · feat/lectura-ddjj | #145 publicado. Iniciada lectura de saldos CM03, F.5680 y F.2051 | Cotejo de modelos reales | Probar formatos y rechazos |
+| 16/12/2026 | CM-01 | Codex · feat/lectura-ddjj | Lectura de saldos desde PDF, control CUIT, período y jurisdicción. PDF hasta 4 MB, carga manual alternativa | Pruebas con archivos externos al repo | Probar regresiones |
+| 16/12/2026 | CM-01 | Codex · feat/lectura-ddjj | Compilación y 295 pruebas focalizadas OK. Lectura completa 24 CM03, dos F2051 y un F5680. Rechazo de dos CM05 | Sin OCR ni conservación del PDF. Revisar valores antes del cierre | Probar en preview y autorizar publicación |
 | 16/12/2026 | CM-01 | Codex · feat/cierre-saldos | Cierre coteja saldos de DDJJ transcritos y conserva SHA-256, diferencias y fundamento | Sin OCR ni archivo del PDF | Validar |
 | 16/12/2026 | CM-01 | Codex · feat/cierre-saldos | Compilación, tipos y 370 pruebas específicas OK. Incluye vista previa CM sin escritura | Se reproducen 16 fallos de migraciones y pantallas de clientes en copia previa. Sin migración | Verificar preview, cierre con CM03 recalculado y revisión manual de PDF. Pendiente extracción automática y detectar CM03 desactualizado al cerrar |
 | 16/12/2026 | IMP-03 | Codex · fix/dero-ddjj | #145 publicado 58caf77. Revisar restricción de variante y automatizar lectura | Base de archivos cotejada con main | Reproducir y probar |

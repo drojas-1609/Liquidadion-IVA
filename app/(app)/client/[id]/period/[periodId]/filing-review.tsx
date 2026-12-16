@@ -6,6 +6,7 @@ export function FilingReview({periodId,updatedAt,onChange}:{periodId:string;upda
     const [expected,setExpected]=useState<Amounts|null>(null);
     const [values,setValues]=useState<Amounts>({});
     const [files,setFiles]=useState<Amounts>({});
+    const [notices,setNotices]=useState<Amounts>({});
     const [reason,setReason]=useState("");
     const [error,setError]=useState("");
     useEffect(()=>{
@@ -31,20 +32,37 @@ export function FilingReview({periodId,updatedAt,onChange}:{periodId:string;upda
     const diff=(k:string)=>Number(values[k]?.replace(",","."))-Number(expected[k]);
     return <section className="stack">
         <strong>Control de DDJJ presentadas</strong>
-        <small>Verificá CUIT y período. Seleccioná cada PDF y transcribí sus saldos sin separadores de miles. Se guarda la huella del PDF y el cotejo. Conservá el original.</small>
+        <small>Verificá CUIT y período. Seleccioná cada PDF. Hasta 4 MB se procesa en el servidor para sugerir saldos. Revisá los valores y completá los faltantes sin separadores de miles. Se guarda la huella del PDF y el cotejo. Conservá el original.</small>
         {Array.from(new Set(keys.map(k=>k.startsWith("IVA")?"IVA":"IIBB"))).map(tax=>
             <label key={tax}>{tax} · PDF presentado
                 <input type="file" accept=".pdf" onChange={async e=>{
                     const input=e.currentTarget;
                     const file=input.files?.[0];
+                    onChange(null);
+                    const belongs=(key:string)=>(key.startsWith("IVA")?"IVA":"IIBB")===tax;
                     setFiles(f=>({...f,[tax]:""}));
+                    setReason("");
+                    setValues(v=>Object.fromEntries(Object.entries(v).filter(([key])=>!belongs(key))));
+                    setNotices(v=>({...v,[tax]:file?"Leyendo DDJJ…":""}));
                     if(!file)return;
                     try{
                         if(file.size>20000000||!(await file.slice(0,5).text()).startsWith("%PDF-"))throw Error();
                         const hash=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
-                        if(input.files?.[0]===file)setFiles(f=>({...f,[tax]:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")}));
-                    }catch{input.value="";input.setCustomValidity("Seleccioná un PDF válido de hasta 20 MB.");input.reportValidity();input.setCustomValidity("");}
-                }}/>{files[tax]&&" ✓"}
+                        let result:{values:Amounts;notice?:string;error?:string}={values:{},notice:"Más de 4 MB. Transcribí los importes del original."};
+                        if(file.size<=4000000){
+                            try{
+                                const response=await fetch("/api/periods/"+encodeURIComponent(periodId)+"/filing-pdf?tax="+tax,{method:"POST",body:file,headers:{"Content-Type":"application/pdf"}});
+                                if(!response.ok)throw Error();
+                                result=await response.json();
+                            }catch{result={values:{},notice:"Lectura no disponible. Completá manualmente."};}
+                        }
+                        if(input.files?.[0]!==file)return;
+                        setNotices(v=>({...v,[tax]:result.error||result.notice||""}));
+                        if(result.error){input.value="";return;}
+                        setValues(v=>({...Object.fromEntries(Object.entries(result.values).filter(([k])=>belongs(k)&&keys.includes(k))),...v}));
+                        setFiles(f=>({...f,[tax]:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")}));
+                    }catch{if(input.files?.[0]!==file)return;setNotices(v=>({...v,[tax]:"PDF inválido."}));input.value="";input.setCustomValidity("Seleccioná un PDF válido de hasta 20 MB.");input.reportValidity();input.setCustomValidity("");}
+                }}/>{files[tax]&&" ✓"}<small role="status">{notices[tax]}</small>
             </label>)}
         {keys.map(k=><label key={k}>{k} · Sistema $ {expected[k]}
             <input className="input" placeholder="Importe declarado" inputMode="decimal" value={values[k]??""} onChange={e=>setValues({...values,[k]:e.target.value})}/>
