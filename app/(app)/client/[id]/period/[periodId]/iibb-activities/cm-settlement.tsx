@@ -10,7 +10,7 @@ import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 
 export function CmSettlement({ vat, prior, client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
     vat?:string[]; prior:Record<string,string>; saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
-    saveAction:(fields:Record<string,string>,expected?:string)=>Promise<string|null>;
+    saveAction:(fields:Record<string,string>,expected?:string,singleOfficeConfirmed?:boolean)=>Promise<string|null>;
     client:string; period:string; origins:Record<string,string>; descriptions:Record<string,string>; year:number; rates:Record<string,string>; clientId:string;  codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
     const { save } = usePosition();
@@ -52,7 +52,7 @@ export function CmSettlement({ vat, prior, client,period,origins,descriptions,ye
         <h2>Datos de la DDJJ de IIBB · CM03</h2>
         <p>{canEdit?"Recalcular guarda el papel de trabajo sin presentar la DDJJ.":"Solo lectura."} Revisá exenciones, mínimos, adicionales y ajustes. Ingresá importes sin separador de miles.</p>
         {missing.length>0 && <p role="alert">Configurá las alícuotas pendientes o la exención antes de liquidar. {missing.join(" / ")} · <Link href={`/client/${clientId}/edit`}>Datos del cliente</Link></p>}
-        {pending>0 && <p role="alert">{pending} comprobante(s) sin actividad fiscal o artículo. Completá la clasificación antes de calcular.</p>}
+        {pending>0 && <p role="alert">{pending} comprobante(s) sin actividad fiscal, artículo o lugar de prestación. Completá la clasificación antes de calcular.</p>}
         {unresolved>0 && <p role="alert">{unresolved} deducción(es) sin jurisdicción válida o tipo reconocido. Revisá Retenciones y percepciones.</p>}
         {!codes.length && <p>Configurá las jurisdicciones en la ficha.</p>}
         <form className="stack" style={{overflowX:"auto"}} onChange={()=>{setRows([]);save([]);setAdjustments({});setMessage("Cambios sin guardar.");}} onSubmit={async e=>{
@@ -60,12 +60,13 @@ export function CmSettlement({ vat, prior, client,period,origins,descriptions,ye
             if (blocked) return;
             const data = new FormData(e.currentTarget);
             const input=Object.fromEntries(data) as Record<string,string>;
+            delete input.singleOfficeConfirmed;
             let calculation;
             try { calculation=calculateCM(source,input,vat); }
             catch(err){setMessage(err instanceof Error?err.message:"Revisá los importes.");return;}
             setBusy(true);
             try {
-                const stamp=await saveAction(input,last);
+                const stamp=await saveAction(input,last,data.has("singleOfficeConfirmed"));
                 if(!stamp){setMessage("Otra sesión modificó la liquidación. Actualizá la página antes de continuar.");return;}
                 setLast(stamp);
                 setMessage("");
@@ -77,10 +78,14 @@ export function CmSettlement({ vat, prior, client,period,origins,descriptions,ye
         }}>
             <fieldset disabled={!canEdit||busy} className="stack" style={{border:0,padding:0}}>
             {has10 && <>
-                <p>Art. 10 · Verificá el lugar efectivo de prestación de cada grupo (80 %). El 20 % restante se distribuye según los gastos de las oficinas. Si el origen sugerido difiere de la prestación, corregilo antes de calcular.</p>
+                <p>Art. 10 · El 80 % corresponde al lugar efectivo de prestación. El PDV es una sugerencia. El domicilio del cliente por sí solo no determina dónde trabajaste. El 20 % restante se distribuye según los gastos de las oficinas. Si el origen sugerido difiere de la prestación, corregilo antes de calcular.</p>
                 <label>Estudio u oficina {select("office","Jurisdicción del estudio")}</label>
-                {multi && <fieldset><legend>Gastos de las oficinas · RG CA 1/2021</legend>
-                    <p>Marcá solo jurisdicciones con oficina. Incluí gastos computables y no computables efectivamente soportados en {year-1} o del último balance cerrado en ese año. Distribuí cada gasto común una sola vez y documentá el criterio. Los campos vacíos se toman como cero.</p>
+                {codes.length>1 && !multi && office && <div key={office}>
+                    <p role="alert">El cálculo con una oficina atribuye todo el 20 % a {jurisdictionLabel(office)}. Si trabajás con oficinas en varias jurisdicciones elegí «Oficinas en varias jurisdicciones» y completá los gastos.</p>
+                    {canEdit&&<label><input type="checkbox" name="singleOfficeConfirmed" required/> Confirmo que el estudio tiene oficina en una sola jurisdicción.</label>}
+                </div>}
+                {multi && <fieldset><legend>Gastos de las oficinas · RG CA 1/2021 y 13/2021</legend>
+                    <p>Marcá solo jurisdicciones con oficina. Si asignás directamente los gastos, dejá «Comunes asignados» vacío. Incluí gastos computables y no computables efectivamente soportados en {year-1} o del último balance cerrado en ese año. Distribuí cada gasto común una sola vez y documentá el criterio. Los campos vacíos se toman como cero.</p>
                     <label><input name="first" defaultChecked={!!fields.first} type="checkbox"/> Primer año con varias oficinas en {year}. Dividir el 20 % en partes iguales e ignorar importes.</label>
                     {codes.map(c=><fieldset key={c}><legend><label><input name={"active"+c} defaultChecked={!!fields["active"+c]} type="checkbox"/>{jurisdictionLabel(c)}</label></legend>
                         {Object.entries({rent:"Alquiler",services:"Servicios",admin:"Administración",other:"Otros directos",shared:"Comunes asignados"}).map(([k,l])=><label key={k}>{l} {field(k+c,l+" "+c)} </label>)}

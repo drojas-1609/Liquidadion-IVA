@@ -96,11 +96,11 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | DOC-01 | Relevado | Guía y reglas compartidas. Revisar al cambiar de rama |
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
-| IMP-03 | Aprendizaje por cliente en revisión. Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
-| CM-01 | Cuadro A B C en revisión. Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| IMP-03 | Aprendizaje por cliente fusionado. Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
+| CM-01 | Cuadro A B C fusionado, control art. 10 en revisión. Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
-| CON-01 | Asiento sugerido en revisión | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
+| CON-01 | Asiento sugerido fusionado | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
 | SUE-01 | Propuesto | Legajos y liquidación por etapas antes de LSD, recibos y conciliación con F.931 |
 
 Los IDs sirven para rastrear entregas. Si el código ya satisface parte de un criterio, registrar la evidencia y limitar el cambio a la brecha. El orden posterior al importador queda sujeto a las prioridades del estudio.
@@ -240,3 +240,6 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | CM-01 | Codex · feat/cm-conceptos | IVA de ventas y NC por grupo según distribución CM. B informativo, otros no gravados aparte. Contraste por PDV y provincia de contraparte | 440 pruebas seleccionadas, tipos, lint y build local. Sin cambios de datos | Validar resumen y Excel en preview |
 | 16/12/2026 | IMP-03 | Codex · feat/cm-conceptos | Confirmaciones en Ventas por actividad. Misma combinación o conceptos coincidentes, sin extrapolar mezclas | Pruebas de conflicto, vigencia y mes | Validar con nuevas ventas sin editar notas originales |
 | 16/12/2026 | CON-01 | Codex · feat/cm-conceptos | Vista previa en Libro diario y control de versión | Prueba API simulada rechaza propuestas ausentes o vencidas | Revisar en preview sin contabilizar. Pendiente autorización de fusión |
+| 16/12/2026 | CM-01 | Codex · fix/cm-art10 | #149 con #148 fusionado ebf517e. Inicio revisión de prestación y oficinas RG CA 1 y 13/2021 | Sin editar liquidaciones | Probar prioridades y avisos |
+| 16/12/2026 | CM-01 | Codex · fix/cm-art10 | Art. 10 sin domicilio ni sede como respaldo. Excepciones individuales, aviso y confirmación de oficina única en varias jurisdicciones | Sin inferir oficinas de PDV | Validar pruebas y build |
+| 16/12/2026 | CM-01 | Codex · fix/cm-art10 | Art. 10 CM y RG CA 1 y 13/2021. Prestación efectiva, PDV sugerido, gastos directos de oficinas del año anterior | 441 pruebas, lint y build local OK | Verificar producción #149 y preview del ajuste. Sin reabrir ni rectificar |
