@@ -6,9 +6,9 @@ Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Completar el inventario con el recorrido del 16/12 a las 00.56.08, todavía sin acceso. Por pantalla registrar minuto, entrada, campos, acciones, excepciones, salida, equivalente Dero y brecha. Luego resolver P0 en cambios independientes y recién después ampliar el motor.
+3. **Próxima tarea · IMP-01**. Reproducir el borrador de diciembre al pedir noviembre en pruebas simuladas. Leer el último estado de IMP-01 y el código vigente antes de cambiar selectores. Continuar con IMP-02 y después IMP-03.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
-5. Al terminar, actualizar la bitácora del final en el mismo PR. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
+5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
 ## Qué se observó
 
@@ -40,7 +40,70 @@ Mantener el estilo oscuro de Dero y la navegación lateral. En cada pantalla mos
 | Sueldos | F.931 y boletas | Distinguir declaración, obligación, pago y respaldo. Exponer cálculo y revisión fiscal |
 | Facturación | Portal y conector Dero Gestión | Permisos por cliente, PDV, detalle de conceptos, seguimiento de CAE y conciliación con ARCA. Verificar delegación y ambiente antes de emitir |
 | Administración | Configuración, accesos, Drive y recuperación | Probar restauración aislada, registrar resultado y separar material de cifrado de los respaldos |
-| Por relevar | En el menú de referencia se leen Mercado Pago, Finanzas, Inventario y Producción | Verificar en el video faltante antes de definir alcance. No deducir procesos por el título |
+
+## Recorrido general del 16/12 · 00.56.08
+
+Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de todo el video y lectura de títulos cada cinco segundos aproximadamente. Los tiempos orientan la búsqueda. Una pantalla o un menú acredita lo visible, no el funcionamiento interno, la aceptación de un archivo por el organismo ni una presentación real. Las mejoras de la última columna son propuestas, salvo que la bitácora confirme su entrega.
+
+### Empresa · operación y tesorería
+
+| Tiempo | Lo que muestra la referencia | Aplicación en Dero y criterio de aceptación |
+|---|---|---|
+| 00:00–00:24 | Entrada al cliente y tablero | Identificar estudio, cliente, área y mes en todo momento. Al cambiar cliente invalidar selección, comprobantes y permisos anteriores |
+| 00:25–01:30 | Cobro masivo, alta individual y edición. Retención con tipo, régimen, certificado, monto y fecha | Desde Cobranzas seleccionar facturas, medio, fecha e importe por fila. Separar dinero recibido de retenciones y anticipos. Emitir recibo y enlazar deducción sin duplicar lo importado |
+| 01:35–02:44 | Cuenta corriente de clientes, presupuestos, abonos, clientes y análisis de ventas | Partir de contrapartes y saldos. Abrir detalle de deuda desde cada saldo. Diseñar conversión de presupuesto y periodicidad de abonos sin emitir dos veces para el mismo ciclo |
+| 02:45–03:15 | Comprobantes, edición restringida por CAE y centro de costo por renglón | Conservar original emitido e historial de cambios internos. Sugerir cuenta, centro y actividad por concepto. Impedir cambios fiscales sobre comprobante autorizado |
+| 03:20–04:00 | Vínculo de Mercado Pago, dos automatizaciones independientes y listado de operaciones con exportación | Reutilizar banco y billetera. Guardar identificador externo por cuenta y cliente. Conciliar bruto, cargos, impuestos y neto entre conexión, planilla y PDF. Separar importar cobros de facturar. Excluir transferencias propias y facturas preexistentes de una nueva emisión |
+| 04:05–05:05 | Compras, pagos masivos, pago individual, medios y retenciones | En Pagos mostrar comprobante, saldo, moneda, cotización, fecha, importe y medio. Validar por fila. Volver a intentar únicamente las rechazadas y enlazar con el asiento |
+| 05:10–07:00 | Disponibilidades, entradas y salidas, asignación a cuentas y centros, saldos, cheques y movimientos financieros | Una transferencia interna debe relacionar ambos movimientos. Distinguir fondos propios, terceros y cheques. No tratar un traspaso como venta o compra. Mostrar remanente antes de confirmar |
+| 07:05–07:55 | Conciliación con dos listas, filtros, importación y conciliación automática | Comparar contabilizados y extracto en paralelo con diferencia, coincidencias parciales y reversión auditada. Revisar `lib/bank-statements/collections.ts`, `match.ts` y `reconciliation-report.ts` antes de ampliar. Probar dos importes idénticos el mismo día |
+| 08:00–08:29 | Productos y servicios, listas de precios y menú de stock, depósitos y transporte. Producción figura en el menú | Usar catálogo común con código, unidad, precio, moneda, actividad y cuenta. Separar servicios de ítems con stock. El proceso de producción requiere relevamiento propio |
+
+### Empresa · impuestos, contabilidad y configuración
+
+| Tiempo | Lo que muestra la referencia | Aplicación en Dero y criterio de aceptación |
+|---|---|---|
+| 08:30–10:35 | Libros, IVA Simple junto a posición IVA, importación de saldos y retenciones, F.2002 | Comparar libro contra liquidación con acceso a filas de origen y ajustes. Mostrar el circuito vigente según período y condición. Tratar F.2002 como referencia observada, verificar vigencia antes de implementarlo |
+| 10:40–12:59 | SIFERE, percepciones y retenciones sufridas, practicadas, SICORE, e-SICOL, SIFERE Web y ARBA | Separar rol de contribuyente y agente. Filtrar por período, jurisdicción, tipo y estado. Previsualizar registros, rechazos y totales antes de exportar. Validar cada diseño por organismo y versión antes de ofrecerlo para presentación |
+| 13:00–15:30 | Asientos manuales y mensuales, sumas y saldos, mayor, estados, diario, plan y centros de costo | Revisar `lib/accounting/journal-books.ts`, `journal-service.ts` y `chart-service.ts`. Mantener el filtro del ejercicio al recorrer estado → cuenta → asiento → comprobante. La suma de imputaciones por centro debe coincidir con el renglón |
+| 15:35–16:40 | Ejercicio con apertura manual cuando falta cierre anterior, ajuste y cierres | Validar `lib/accounting/opening.ts` y `fiscal-years.ts`. Mostrar origen de apertura, comprobar Debe y Haber y evitar segunda apertura. Probar ejercicio inicial y ejercicio con cierre previo |
+| 16:45–17:39 | Empresa, datos fiscales, integraciones y sucursales | En ficha separar domicilio fiscal, sucursal y PDV con vigencias. Mantener las excepciones de atribución de ventas documentadas |
+| 17:40–18:45 | Jurisdicciones, actividades, coeficientes, matriz anual de tratamiento, alícuota y sobretasa. Observaciones de liquidación | Alertar por coeficientes de otro año cuando correspondan y tasas sin vigencia. Separar operaciones con contrapartes en jurisdicciones sin alta de errores efectivos de atribución. El domicilio de la contraparte por sí solo no debe reasignar servicios ni reemplazar PDV y régimen. Mostrar comprobantes explicativos |
+
+### Estudio · gestión de cartera
+
+| Tiempo | Lo que muestra la referencia | Aplicación en Dero y criterio de aceptación |
+|---|---|---|
+| 18:50–19:29 | Calendario, tareas, widget y conector Claude con estado, última utilización y desvinculación | Panel de integraciones por estudio, separado de las conexiones de empresa. Para un futuro MCP comenzar por consultas de solo lectura, permisos por cliente, registro de uso y revocación. La pantalla no demuestra MCP, autenticación con ARCA ni delegaciones |
+| 19:30–20:59 | Claves fiscales, clientes, grupos de trabajo, colaboradores y permisos diferenciados de Administración y Sueldos | Matriz colaborador × cliente × área con validación de servidor. Verificar acceso directo por URL, listados, exportaciones y revocación. No mostrar secretos en el tablero |
+| 21:00–22:24 | Ajuste por inflación, deudas y faltas, e-Ventanilla, planes, panel y recategorización de monotributo | Priorizar cola por responsable, obligación, vencimiento y última consulta exitosa. Distinguir sin respuesta, sin datos y no aplicable. Evaluar fuente autorizada de cada servicio antes de automatizar |
+| 22:25–23:20 | Alertas sobre proveedores y acceso a comprobantes involucrados | Conservar fecha y fuente del control. Abrir evidencia para revisión humana sin excluir comprobantes automáticamente |
+| 23:25–24:39 | Impuestos por empresa, configuración de correos, selección para envío de vencimientos y acciones pendientes con origen y fecha | Combinar `lib/calendar/arca-due-dates.ts` con obligaciones activas. Generar vista previa por destinatario, evitar envíos repetidos y pedir confirmación. Abrir el problema exacto desde la bandeja y cerrarlo al resolverlo |
+
+### Sueldos · módulo separado
+
+| Tiempo | Lo que muestra la referencia | Aplicación en Dero y criterio de aceptación |
+|---|---|---|
+| 24:40–26:19 | Cambio a Sueldos, liquidación de SAC por legajo y concepto, convenios y novedades | Separar mensuales, SAC y ajustes. Versionar conceptos y convenios por vigencia. Exponer fórmula, unidades, remunerativo, no remunerativo, descuentos, contribuciones y neto |
+| 26:20–27:54 | Empleador, recibo, reportes personalizados, legajos y familiares | Separar permisos laborales de contabilidad. Restringir acceso a datos personales y documentos. Conservar versión de datos al cierre |
+| 28:00–28:59 | SIRADIG, deducciones y ajustes, importación XML, reporte por período con remuneraciones | Validar legajo y período, detectar duplicados y permitir rastrear diferencias por trabajador. Conciliar bases con el F.931 sin duplicar el asiento de nómina |
+| 29:00–30:27 | Libro de Sueldos Digital, bloqueo por liquidación abierta, acceso a ARCA y recibos en PDF o ZIP | Listar liquidaciones que impiden exportar, separar exportación de presentación y asociar constancia. Verificar destinatario y permisos de cada recibo. La base de Dero en `lib/payroll` cubre F.931 y Anexo I, no acredita un liquidador integral |
+
+### Orden de ejecución y dependencias
+
+| ID | Estado inicial | Entrega verificable |
+|---|---|---|
+| DOC-01 | Relevado | Guía y reglas compartidas. Revisar al cambiar de rama |
+| IMP-01 | Pendiente · primero | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
+| IMP-02 | Pendiente | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
+| IMP-03 | Pendiente | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
+| CM-01 | Propuesto | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
+| EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
+| CON-01 | Propuesto | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
+| SUE-01 | Propuesto | Legajos y liquidación por etapas antes de LSD, recibos y conciliación con F.931 |
+
+Los IDs sirven para rastrear entregas. Si el código ya satisface parte de un criterio, registrar la evidencia y limitar el cambio a la brecha. El orden posterior al importador queda sujeto a las prioridades del estudio.
 
 ## P0 · Dos incidentes reproducibles del estudio
 
@@ -103,6 +166,22 @@ npm run build
 
 | Fecha | Base y alcance | Evidencia | Siguiente paso |
 |---|---|---|---|
-| 16/12/2026 | Referencia remota #137, revisión documental sobre copia local con cambios previos | 46 pruebas locales existentes aprobadas en las tres suites indicadas. Sin prueba real de los incidentes, migración ni despliegue | Incorporar recorrido 00.56.08, luego P0 y P1 |
+| 16/12/2026 | Referencia remota #137, revisión documental sobre copia local con cambios previos | 46 pruebas locales existentes aprobadas en las tres suites indicadas. Sin prueba real de los incidentes, migración ni despliegue | Recorrido incorporado en DOC-01. Continuar con IMP-01 |
 
-En cada entrega agregar fecha, rama, commit o PR, alcance, decisiones, pruebas con resultado, cambios de datos, estado del despliegue, bloqueos y tarea exacta para retomar. Actualizar también las secciones que hayan quedado obsoletas.
+### Protocolo de continuidad para todas las herramientas
+
+La guía es el registro común. Las reglas de cada editor apuntan a este archivo y solo cambian si cambia el protocolo. Para saber qué falta, buscar el último registro por ID, incluso si hay otra tarea más reciente. Mantener también actualizado el estado de la tabla de ejecución.
+
+- **Inicio**. Identificar tarea, rama remota, responsable y archivos afectados. Si hay trabajo en curso en otra rama, comparar primero los cambios. No duplicar ni sobrescribir avances. Si el registro y Git discrepan, reconstruir el estado con el historial, el diff y las pruebas antes de continuar.
+- **Durante el trabajo**. Registrar cada hito al producirse, incluso análisis, implementación parcial, prueba fallida, bloqueo o cambio de decisión. Una fila por avance. Agregar filas en orden cronológico, sin borrar el historial. En caso de ediciones concurrentes conservar ambas entradas y resolver el próximo paso.
+- **Antes del commit**. Preparar solo los archivos de la tarea y la guía. Ejecutar `node scripts/verificar-continuidad.mjs`. El control lee el índice de Git y revisa que haya una fila añadida con fecha e ID y que las reglas coincidan. No redacta la bitácora, no interpreta su contenido y no se instala como gancho automático. Para commits por API validar el mismo criterio en el diff.
+- **Traspaso**. Anotar última prueba, pendiente exacto y evidencia disponible. Usar rama y PR como referencia al propio cambio y SHA para commits anteriores. Indicar qué está solo en local. Si se trabaja desde otro equipo, verificar que la rama esté publicada y que el otro editor tenga el mismo commit. No publicar secretos ni enviar cambios a producción por esta regla.
+- **Cierre**. Actualizar el estado cuando se confirme una fusión, migración o verificación real. Una interrupción previa al guardado puede dejar avances sin registrar. Reconciliar los cambios locales y remotos al reiniciar.
+
+Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pruebas no se ejecutaron. Distinguir sugerencia, en curso, bloqueado, implementado, probado, fusionado y verificado en producción.
+
+| Fecha | ID | Herramienta y rama o PR | Estado y evidencia | Pruebas o bloqueo | Próximo paso |
+|---|---|---|---|---|---|
+| 16/12/2026 | DOC-01 | Codex · PR #138 · 43d87ca | Primera guía y punteros de editores | 46 pruebas existentes de la revisión inicial. Faltaba recorrido general | Revisar grabación larga |
+| 16/12/2026 | DOC-01 | Codex · PR #138 · docs/guia-dero-continuidad-20261216 | Relevado recorrido general. Se incorporaron prioridades, reglas de traspaso y verificador del índice | Revisión visual por intervalos, sin validar integraciones externas ni producción | IMP-01. Comprobar rama de trabajo y reproducir noviembre con borrador de diciembre en tests/arca-sync-browser.test.ts |
+| 16/12/2026 | DOC-01 | Codex · PR #138 | Verificador probado en repositorio temporal | 5/5 casos esperados. Alta, sin cambios, falta de bitácora, avance válido y reglas divergentes. Sin cambios al motor | Retomar IMP-01 en pruebas simuladas. La publicación de esta rama no equivale a desplegar |
