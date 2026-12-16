@@ -108,7 +108,8 @@ export const POST = withApiAuthz(async(request:Request)=>{
         const detail=profile?classifyDetail(f.detalle,profile,input.pointOfSale):null;
         const note="Dero Gestión · CAE "+f.cae+(detail?" · "+(detail.code?"IIBB "+detail.code:"Revisar actividad")+" · "+detail.detail:"");
         const row=await tx.invoice.create({data:{...manualInvoiceColumns({input,resolved,periodId,organizationId,clientId}),
-            source:"IMPORT",workNote:note,iibbActivityCode:detail?.code??null,createdById:actorProfileId,updatedById:actorProfileId,
+            // La variante solo se persiste en altas manuales (Invoice_voucher_variant_manual_check).
+            source:"IMPORT",voucherVariant:null,workNote:note,iibbActivityCode:detail?.code??null,createdById:actorProfileId,updatedById:actorProfileId,
             vatLines:{create:manualInvoiceVatLines(m)}}});
         if(review){
             const updated=await tx.deroReview.updateMany({where:{...scope,id:review.id,invoiceId:null,targetId:review.targetId,approvedAt:review.approvedAt},data:{invoiceId:row.id}});

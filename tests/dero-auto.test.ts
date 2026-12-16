@@ -12,9 +12,9 @@ vi.mock("@/lib/auth/audit",()=>({recordAudit:vi.fn()}));
 vi.mock("@/lib/period-lock",()=>({lockPeriodForWrite:vi.fn()}));
 const nov={id:"nov",year:2026,month:11,status:"OPEN"};
 const dec={...nov,id:"dec",month:12};
-const send=(fecha:string)=>POST(new Request("https://example.org",{method:"POST",body:JSON.stringify({
- emisor:"20123456786",fecha,tipo:1,pto_vta:5,numero:7,rate:"21",neto:"100.00",iva:"21.00",total:"121.00",
- cae:"12345678901234",doc_tipo:80,doc_nro:"30999999995",condicion_iva:1,nombre:"Prueba"
+const send=(fecha:string,tipo=1)=>POST(new Request("https://example.org",{method:"POST",body:JSON.stringify({
+ emisor:"20123456786",fecha,tipo,pto_vta:5,numero:7,rate:"21",neto:"100.00",iva:"21.00",total:"121.00",
+ cae:"12345678901234",doc_tipo:80,doc_nro:"30999999995",condicion_iva:tipo<6?1:5,nombre:"Prueba"
 })}));
 beforeEach(()=>{
  vi.resetAllMocks();
@@ -70,3 +70,10 @@ it.each(["SIGNED_BODY","CONFIG","ISSUER_FORMAT","ISSUER_MISMATCH","CLIENT_SCOPE"
         expect(db.deroReview.upsert).not.toHaveBeenCalled();
     }finally{log.mockRestore()}
  });
+
+it.each([1,3,6,8])("tipo %i respeta Invoice_voucher_variant_manual_check al importar",async tipo=>{
+ db.period.findFirst.mockResolvedValue(nov);
+ const response=await send("2026-11-10",tipo);
+ expect(response.status).toBe(201);
+ expect(db.invoice.create.mock.calls[0][0].data).toMatchObject({source:"IMPORT",voucherVariant:null,voucherCode:tipo});
+});
