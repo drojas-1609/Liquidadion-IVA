@@ -234,6 +234,27 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         };
         const signature=createHash("sha256").update(JSON.stringify(source)).digest("hex");
         const version=saved?.savedAt;
+        const expenseYear=Number(label.slice(-4))-1;
+        async function loadPurchases(){
+            "use server";
+            const {profileId}=await requireAuthenticatedProfile();
+            const {organizationId}=await requirePeriodAccess(profileId,periodId,ROLES_UPDATE,{expectClientId:id});
+            const rows=await prisma.invoice.findMany({
+                where:{organizationId,period:{clientId:id,organizationId,year:expenseYear},category:"PURCHASES"},
+                select:{counterpartyName:true,entityName:true,period:{select:{month:true}},type:true,pointOfSale:true,number:true,
+                    totalAmount:true,netAmount:true,nonTaxedAmount:true,exemptAmount:true,voucherCode:true,purchaseAccount:true,workNote:true,currencyCode:true},
+                orderBy:[{counterpartyName:"asc"},{id:"asc"}],take:10001
+            });
+            if(rows.length>10000||rows.some(r=>r.currencyCode && !["PES","ARS"].includes(r.currencyCode)))return null;
+            return rows.map(r=>{
+                // Los campos de compatibilidad totalAmount y netAmount ya incluyen el signo.
+                const sign=r.voucherCode==null?1:voucherSign(r.voucherCode);
+                const extra=new Prisma.Decimal(r.nonTaxedAmount??0).plus(r.exemptAmount??0).times(sign);
+                return {month:r.period.month,supplier:r.counterpartyName||r.entityName||"Sin proveedor",
+                    label:[r.period.month+"/"+expenseYear,r.type,r.pointOfSale+"-"+r.number,r.purchaseAccount,r.workNote].filter(Boolean).join(" · "),
+                    destination:"",total:r.totalAmount.times(100).toFixed(0),base:r.netAmount.plus(extra).times(100).toFixed(0)};
+            });
+        }
         const reviewOffices=source.codes.length>1 && source.groups.some(g=>g.article===10);
         async function saveAction(fields:Record<string,string>,expected?:string,singleOfficeConfirmed?:boolean){
             "use server";
@@ -270,7 +291,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
             </nav>
             {missingService>0&&<p role="alert">{missingService} comprobante(s) del art. 10 sin lugar de prestación. <Link href={href(1,null,true)}>Revisar por comprobante o PDV</Link></p>}
-            {cm && <CmSettlement vat={source.groups.map(g=>String(vatByGroup.get(JSON.stringify([g.activity,g.article,g.place]))))} prior={guard.data.prior} year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
+            {cm && <CmSettlement loadPurchases={loadPurchases} cuit={client.cuit} vat={source.groups.map(g=>String(vatByGroup.get(JSON.stringify([g.activity,g.article,g.place]))))} prior={guard.data.prior} year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
                 saveAction={saveAction} canEdit={canEdit} version={version} saved={saved} signature={signature}
                 client={client.name} period={label}
                 descriptions={Object.fromEntries(client.activities.map(a=>[a.code,a.description]))}
