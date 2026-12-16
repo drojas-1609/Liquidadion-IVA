@@ -1,12 +1,12 @@
 # Dero Company Gestión · Guía de diseño y continuidad
 
-Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `58caf77` (#145). El estado de producción se verifica por separado.
+Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `b56fba5` (#147). El estado de producción se verifica por separado.
 
 ## Retomar en cinco minutos
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Verificar el POST de la Mac tras publicar fix/dero-variante. Revisar que exista una sola venta. En paralelo avanzar con la lectura de DDJJ.
+3. **Próxima tarea**. Conector en producción con alta confirmada (201). Verificar visualmente el detalle y la imputación en Ventas, sin reenviar. Controlar el lector en el próximo cierre real, sin cerrar períodos de prueba en producción.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -97,7 +97,7 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | IMP-01 | Publicado #139 | Abrir mes correcto con borrador ajeno al mes. Pruebas simuladas y diagnóstico por etapa |
 | IMP-02 | Publicado #139 | Venta B con CUIL sin nombre, recuperación de fila y control de duplicados |
 | IMP-03 | Etapas 1 y 2 publicadas | Cola, reanudación y trazabilidad de importaciones por fuente, después de IMP-01 y 02 |
-| CM-01 | Cierre publicado. En rama, lector de saldos de DDJJ | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
+| CM-01 | Cierre publicado. Lector de saldos de DDJJ publicado | Observaciones, validación país y jurisdicciones, aprobación de diferencias y formatos por organismo |
 | TES-01 | Propuesto | Revisar aplicación actual, completar lotes, retenciones y conciliación. Separar integración directa con Mercado Pago de emisión |
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
 | CON-01 | Propuesto | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
@@ -229,3 +229,6 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | CM-01 | Codex · feat/cierre-saldos | Compilación, tipos y 370 pruebas específicas OK. Incluye vista previa CM sin escritura | Se reproducen 16 fallos de migraciones y pantallas de clientes en copia previa. Sin migración | Verificar preview, cierre con CM03 recalculado y revisión manual de PDF. Pendiente extracción automática y detectar CM03 desactualizado al cerrar |
 | 16/12/2026 | IMP-03 | Codex · fix/dero-ddjj | #145 publicado 58caf77. Revisar restricción de variante y automatizar lectura | Base de archivos cotejada con main | Reproducir y probar |
 | 16/12/2026 | IMP-03 | Codex · fix/dero-variante | Tipos 1 y 3 reproducen NONE incompatible con IMPORT. Se guarda null para importados | 31 pruebas verdes, incluidas 1, 3, 6 y 8 | Tras publicar verificar 200/201 y venta única. Sin migración |
+| 16/12/2026 | IMP-03 | Codex · docs/control-produccion | #146 publicado 821f1aa y #147 publicado b56fba5 con ambos cambios | Verificación de Netlify y código en main | Cotejar respuesta del conector |
+| 16/12/2026 | IMP-03 | Codex · docs/control-produccion | Netlify registró 500 a las 20:12 UTC y 201 a las 20:17 UTC en POST /api/internal/dero. Alta confirmada en servidor | Sin reenvío manual ni cambios de Mac. Estado local no observado | Control visual de imputación en Ventas |
+| 16/12/2026 | CM-01 | Codex · docs/control-produccion | Lector de DDJJ #147 publicado en Netlify con #146 | Sin cierre ni presentación en producción | Revisar sugerencias antes de confirmar |
