@@ -6,7 +6,7 @@ Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Conector en producción con alta confirmada (201). Verificar visualmente el detalle y la imputación en Ventas, sin reenviar. Controlar el lector en el próximo cierre real, sin cerrar períodos de prueba en producción.
+3. **Próxima tarea**. Control visual de Ventas completado. Revisar con el estudio la clasificación de conceptos ambiguos y distinguir en pantalla la actividad por PDV de la confirmada por detalle. Revisar el lector en el próximo cierre real.
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -232,3 +232,4 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 16/12/2026 | IMP-03 | Codex · docs/control-produccion | #146 publicado 821f1aa y #147 publicado b56fba5 con ambos cambios | Verificación de Netlify y código en main | Cotejar respuesta del conector |
 | 16/12/2026 | IMP-03 | Codex · docs/control-produccion | Netlify registró 500 a las 20:12 UTC y 201 a las 20:17 UTC en POST /api/internal/dero. Alta confirmada en servidor | Sin reenvío manual ni cambios de Mac. Estado local no observado | Control visual de imputación en Ventas |
 | 16/12/2026 | CM-01 | Codex · docs/control-produccion | Lector de DDJJ #147 publicado en Netlify con #146 | Sin cierre ni presentación en producción | Revisar sugerencias antes de confirmar |
+| 16/12/2026 | IMP-03 | Codex · docs/control-produccion | Control visual en producción. Tres ventas con claves distintas. Actividad por PDV, nota de revisión de detalle, origen en CM y cuentas automáticas comprobados | Sin modificar comprobantes ni generar asientos. CM sin recalcular | Validar clasificaciones ambiguas antes de contabilizar |
