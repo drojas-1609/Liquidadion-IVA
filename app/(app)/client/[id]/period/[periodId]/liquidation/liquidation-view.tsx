@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
 import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { VAT_CREDIT_ADJUSTMENT_LABELS, VAT_CREDIT_ADJUSTMENT_REGIMES } from "@/lib/vat-position-input";
+import { closedBalances } from "@/lib/closed-balances";
 import { VatPositionForm } from "./vat-position-form";
 import { IibbPositionForm } from "./iibb-position-form";
 
@@ -33,7 +34,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             where: { id: periodId, organizationId },
             include: {
                 client: { select: { name: true, iibbRegistration:true, activities: { select: { code: true, description: true }, orderBy: { code: "asc" } } } },
-                iibbPosition: true,
+                f931:true, iibbPosition: true,
                 vatSettings: { select: { previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
                 vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true } },
             },
@@ -46,6 +47,9 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
         const iibbJurisdiction = liquidation.client.iibbJurisdiction ?? null;
         return {
             ...found,
+            prior: await closedBalances(prisma, found, iibbJurisdiction),
+            annex: found.f931?.creditAmount.gt(0) && found.f931.annexIPercent.gt(0) ?
+                {base:s2(found.f931.contributionsBase),credit:s2(found.f931.creditAmount),zone:found.f931.zoneCode,rate:s2(found.f931.annexIPercent)} : null,
             liquidation,
             role,
             iibbJurisdictionLabel: iibbJurisdiction ? jurisdictionLabel(iibbJurisdiction) : null,
@@ -56,7 +60,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 ? { verifier: pos.filedVerifier, tax: pos.filedTaxAmount, deductions: pos.filedDeductionsAmount, balanceDgr: pos.filedBalanceDgr, balanceTaxpayer: pos.filedBalanceTaxpayer }
                 : null,
             iibbPositionValues: {
-                previousBalance: pos ? s2(pos.previousBalance) : s2(liquidation.iibbPreviousBalanceAuto?.amount), paymentsOnAccount: s2(pos?.paymentsOnAccount),
+                previousBalance: pos ? s2(pos.previousBalance) : "", paymentsOnAccount: s2(pos?.paymentsOnAccount),
                 otherCredits: s2(pos?.otherCredits), otherDebits: s2(pos?.otherDebits), reference: pos?.reference ?? "",
                 filedVerifier: pos?.filedVerifier ?? "", filedDate: pos?.filedDate ? pos.filedDate.toISOString().slice(0, 10) : "",
                 filedTaxAmount: s2(pos?.filedTaxAmount), filedDeductionsAmount: s2(pos?.filedDeductionsAmount),
@@ -189,7 +193,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 )}
             </div>
 
-            <VatPositionForm
+            <VatPositionForm suggested={period.prior["IVA libre"]} annex={period.annex}
                 periodId={periodId}
                 canEdit={roleAllows(ROLES_UPDATE, period.role) && period.status === "OPEN"}
                 previousTechnicalBalance={period.vatSettings?.previousTechnicalBalance.toFixed(2) ?? "0.00"}
@@ -383,7 +387,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 </div>}
             </div>
 
-            <IibbPositionForm
+            <IibbPositionForm suggested={period.prior[(period.liquidation.client.iibbJurisdiction??"")+" a favor"]}
                 periodId={periodId}
                 canEdit={roleAllows(ROLES_UPDATE, period.role) && period.status === "OPEN"}
                 initial={period.iibbPositionValues}

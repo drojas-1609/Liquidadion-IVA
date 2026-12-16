@@ -1,3 +1,8 @@
+import { compareFiling, expectedFiling } from "@/lib/filing-check";
+import { loadPeriodLiquidationInput } from "@/lib/liquidation-totals";
+import { computeLiquidation } from "@/lib/liquidation-calc";
+import { serializeLiquidation } from "@/lib/serializers";
+import type { Workpaper } from "@/lib/iibb/cm-workpaper";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { buildPeriodTransitionInput } from "@/lib/api-input";
@@ -54,7 +59,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const status = await lockPeriodForStatusChange(tx, id, organizationId);
         const period = await tx.period.findFirst({
             where: { id, organizationId },
-            select: { clientId: true, month: true, year: true, updatedAt: true },
+            select: { client:{select:{condition:true,iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}},cmDraft:{select:{data:true}},clientId: true, month: true, year: true, updatedAt: true },
         });
         if (!period) throw new NotFoundError();
         if (period.updatedAt.getTime() !== parsed.data.expectedUpdatedAt.getTime()) {
@@ -69,6 +74,23 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         }
 
         const now = new Date();
+        const client=period.client;
+        const cm=client.iibbRegistration==="CONVENIO_MULTILATERAL";
+        const local=client.iibbRegistration==="LOCAL";
+        const codes=cm||local?client.jurisdictions.map(j=>j.jurisdictionCode).sort():[];
+        if((cm&&!codes.length)||(local&&codes.length!==1))throw new ValidationError("Revisá las jurisdicciones de IIBB del cliente.","filing");
+        const draft=period.cmDraft?.data as Workpaper|null;
+        if(cm&&(!draft?.balances?.length||draft.balances.length!==codes.length))throw new ValidationError("Recalculá el CM03 antes del cierre.","filing");
+        const iva=client.condition==="Responsable Inscripto";
+        const input=iva||local?await loadPeriodLiquidationInput(tx,{organizationId,periodId:id}):null;
+        const calc=input?computeLiquidation(input):null;
+        if(local&&calc?.iibb.pending)throw new ValidationError("Completá las alícuotas de IIBB antes del cierre.","filing");
+        const expected=expectedFiling(iva,codes,cm?draft!.balances:null,calc?serializeLiquidation(calc):null);
+        if(!expected)throw new ValidationError("Recalculá la liquidación antes de cerrar.","filing");
+        const payload=body as {previewFiling?:boolean;filing?:unknown};
+        if(payload.previewFiling===true)return {expected};
+        const filing=compareFiling(expected,payload.filing);
+        if(!filing)throw new ValidationError("Revisá las DDJJ y las diferencias. Si cambió la liquidación, volvé a abrir el control.","filing");
         const last = await tx.periodLiquidationVersion.findFirst({
             where: { periodId: id, organizationId },
             orderBy: { version: "desc" },
@@ -86,7 +108,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 closedById: profileId,
                 engineVersion: snap.summary.engineVersion,
                 contentHash: snap.contentHash,
-                summary: JSON.parse(JSON.stringify(snap.summary)),
+                summary: JSON.parse(JSON.stringify({...snap.summary,filing})),
                 packageZip: snap.packageZip ? Buffer.from(snap.packageZip) : null,
                 packageSha256: snap.packageSha256,
             },
@@ -115,6 +137,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         return { ...updated, version, packageReady };
     }, { maxWait: 5000, timeout: 40000 });
 
+    if("expected" in result)return NextResponse.json({expected:result.expected});
     return NextResponse.json(
         { periodId: id, status: result.status, updatedAt: result.updatedAt.toISOString(), version: result.version, packageReady: result.packageReady },
         { status: 200 },

@@ -1,3 +1,4 @@
+import { closedBalances } from "@/lib/closed-balances";
 import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { lockPeriodForWrite } from "@/lib/period-lock";
@@ -111,7 +112,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             select: { jurisdictionCode:true, type:true, amount:true },
         }) : [];
         const credits = deductions.map(t=>({ code:t.jurisdictionCode ?? "", kind:t.type, amount:t.amount.times(100).toFixed(0) }));
-        return { saved:pm.cmDraft?.data as Workpaper|null, rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
+        return { prior:cm?await closedBalances(prisma,{organizationId,clientId:id,month:pm.month,year:pm.year}):{}, saved:pm.cmDraft?.data as Workpaper|null, rates, credits, points, sales, cm, rules, records, client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit: ROLES_UPDATE.includes(role) && !isPeriodClosed(period.status), label: `${String(pm.month).padStart(2, "0")}/${pm.year}` };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, total, byPos, invoices, byProvider, adjustments, costInvoices, pendingCount, splitRows, canEdit, label } = guard.data;
@@ -252,7 +253,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={href(1,null,true)}>Ventas por actividad</Link>
                 <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
             </nav>
-            {cm && <CmSettlement year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
+            {cm && <CmSettlement prior={guard.data.prior} year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
                 saveAction={saveAction} canEdit={canEdit} version={version} saved={saved} signature={signature}
                 client={client.name} period={label}
                 descriptions={Object.fromEntries(client.activities.map(a=>[a.code,a.description]))}

@@ -4,7 +4,6 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { isoDate } from "../invoice-model";
 import type { PeriodForCalc } from "../liquidation-calc";
 import { localIibbJurisdiction } from "../liquidation-totals";
-import { previousIibbBalance, iibbPositionWithPrevious } from "../iibb-previous-balance";
 import type { PackageVatAdjustment } from "./package";
 import type { ExportInvoice, ExportSettings, ExportTaxRecord } from "./types";
 
@@ -130,7 +129,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
             invoices: rows,
             taxRecords: p.taxRecords,
             client: { fiscalOnly:true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(p.client) },
-            iibbPosition: iibbPositionWithPrevious(p.iibbPosition, p.iibbPosition ? null : await previousIibbBalance(db, { organizationId: scope.organizationId, clientId: p.clientId, month: p.month, year: p.year })),
+            iibbPosition: p.iibbPosition,
             vatSettings: s ? { creditProrationMode: s.creditProrationMode, globalCoefficient: s.globalCoefficient, turivaIncluded: s.turivaIncluded, previousTechnicalBalance: s.previousTechnicalBalance, previousFreeBalance: s.previousFreeBalance } : null,
             vatCreditAdjustments: p.vatCreditAdjustments,
         },

@@ -8,8 +8,8 @@ import { display } from "@/lib/iibb/cm-draft";
 import { settlement, kinds, type Group, type Credit } from "@/lib/iibb/cm-settlement";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 
-export function CmSettlement({ client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
-    saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
+export function CmSettlement({ prior, client,period,origins,descriptions,year,rates,clientId,codes, groups, credits, pending, saved, signature, canEdit, saveAction, version }: {
+    prior:Record<string,string>; saved:Workpaper|null; signature:string; canEdit:boolean; version?:string;
     saveAction:(fields:Record<string,string>,expected?:string)=>Promise<string|null>;
     client:string; period:string; origins:Record<string,string>; descriptions:Record<string,string>; year:number; rates:Record<string,string>; clientId:string;  codes:string[]; groups:Group[]; credits:Credit[]; pending:number;
 }) {
@@ -103,7 +103,13 @@ export function CmSettlement({ client,period,origins,descriptions,year,rates,cli
             <p>Las deducciones provienen de los registros del período. Cargá el saldo anterior y los ajustes por fisco. La posición global de IIBB queda fuera de este cálculo.</p>
             <table className="table"><thead><tr><th>CM</th><th>Retenciones</th><th>Percepciones</th><th>SIRCREB</th><th>SIRTAC</th><th>A favor anterior</th><th>Otros créditos y pagos</th><th>Otros débitos</th></tr></thead>
             <tbody>{codes.map(c=><tr key={c}><td>{c}</td>{kinds.map(k=><td key={k}>{display(credits.filter(t=>t.code===c&&t.kind===k).reduce((s,t)=>s+BigInt(t.amount),BigInt(0)))}</td>)}
-                <td>{field("prior"+c,"Saldo anterior "+c,"0")}</td><td>{field("payment"+c,"Pagos "+c,"0")}</td><td>{field("debit"+c,"Débitos "+c,"0")}</td></tr>)}</tbody></table>
+                <td>{field("prior"+c,"Saldo anterior "+c,"0")}
+                {canEdit && prior[c+" a favor"] && <button type="button" className="btn" onClick={e=>{
+                    const input=e.currentTarget.form?.elements.namedItem("prior"+c);
+                    if(!(input instanceof HTMLInputElement))return;
+                    if(Number(input.value.replace(",","."))!==0){setMessage("Se conserva el saldo cargado para "+c+".");return;}
+                    input.value=prior[c+" a favor"];setRows([]);save([]);setAdjustments({});setMessage("Saldo sugerido. Recalculá para confirmar.");
+                }}>Usar cierre $ {prior[c+" a favor"]}</button>}</td><td>{field("payment"+c,"Pagos "+c,"0")}</td><td>{field("debit"+c,"Débitos "+c,"0")}</td></tr>)}</tbody></table>
             <button disabled={Boolean(blocked)} className="btn btn-primary">{busy?"Guardando…":"Recalcular IIBB"}</button></fieldset>
         </form>
     </section>

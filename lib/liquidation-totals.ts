@@ -2,7 +2,7 @@ import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { InvoiceForCalc, PeriodForCalc } from "./liquidation-calc";
-import { previousIibbBalance, iibbPositionWithPrevious, type PreviousIibbBalance } from "./iibb-previous-balance";
+import { type PreviousIibbBalance } from "./iibb-previous-balance";
 import { normalizeInvoiceRow, voucherDisplayLabel, voucherSign } from "./invoice-model";
 import { allocateCost, PROVIDER_MODES, type CostInvoice, type CostProvider, type ProviderMode, type RateMap } from "./iibb/provider-costs";
 import { pickYearRate, rateYearKey } from "./iibb/rate-years";
@@ -199,7 +199,6 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
     });
     if (!period) return null;
     // Sin datos de la DDJJ cargados: saldo anterior desde el período anterior registrado.
-    const auto = period.iibbPosition ? null : await previousIibbBalance(db, { organizationId: scope.organizationId, clientId: period.clientId, month: period.month, year: period.year });
     const inPeriod = { periodId: scope.periodId, organizationId: scope.organizationId };
 
     const [modeled, legacy] = await Promise.all([
@@ -325,8 +324,8 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         invoices,
         taxRecords: period.taxRecords,
         client: { fiscalOnly: true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(period.client) },
-        iibbPosition: iibbPositionWithPrevious(period.iibbPosition, auto),
-        iibbPreviousBalanceAuto: period.iibbPosition ? null : auto,
+        iibbPosition: period.iibbPosition,
+        iibbPreviousBalanceAuto: null,
         vatSettings: period.vatSettings,
         vatCreditAdjustments: period.vatCreditAdjustments,
         invoiceCount: [...modeled, ...legacy].reduce((n, g) => n + g._count._all, 0),
