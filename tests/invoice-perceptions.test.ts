@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { Prisma } from "@prisma/client";
-import { planInvoicePerceptions, planOtherTaxesSplit, sameVoucherNumber, IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE, type OtherTaxesInvoice, type PerceptionInvoice, type PerceptionRecord } from "@/lib/invoice-perceptions";
+import { MANUAL_IIBB, planInvoicePerceptions, planOtherTaxesSplit, sameVoucherNumber, IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE, type OtherTaxesInvoice, type PerceptionInvoice, type PerceptionRecord } from "@/lib/invoice-perceptions";
 
 const d = (v: string) => new Prisma.Decimal(v);
 const day = new Date("2026-10-16T00:00:00.000Z");
@@ -214,6 +214,14 @@ describe("IIBB informada por el fisco (lib/iibb-import): reemplaza a la tomada d
         jurisdictionCode: "901", importSource: "RENTAS_CIUDAD_PERCEPCIONES", voucherKind: "F", ...over,
     });
     const tomada = rec({ id: "inv-rec", type: IIBB_PERCEPTION_TYPE, nature: null, amount: d("35219.82"), voucherNumber: null, invoiceId: "f1", fromInvoice: true, jurisdictionCode: "920" });
+    it("respeta Santa Cruz elegida frente a una coincidencia de CABA y en conciliaciones posteriores", () => {
+        const assignment = {invoiceId:"f1",code:"920"};
+        expect(planInvoicePerceptions([factura()], [informada()], "901", assignment)).toMatchObject([{kind:"create",jurisdictionCode:"920"}]);
+        const local = {...tomada,description:MANUAL_IIBB};
+        expect(planInvoicePerceptions([factura()], [local,informada()], "901")).toEqual([]);
+        expect(planInvoicePerceptions([factura()], [local,informada({jurisdictionCode:"920"})], "901").map(a=>a.kind)).toEqual(["delete","link"]);
+    });
+
 
     it("sin registro previo: se vincula la informada (no se crea otra)", () => {
         expect(planInvoicePerceptions([factura()], [informada()], "920")).toEqual([{ kind: "link", recordId: "imp1", invoiceId: "f1" }]);
