@@ -169,8 +169,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         const doc = legacy ? inv.entityCuit?.replace(/\D/g, "") : inv.counterpartyDocNumber?.trim();
         const type = legacy ? 80 : inv.counterpartyDocType;
         const province = doc && !/^0+$/.test(doc) && type != null ? provinces.get(docKey(type, doc)) : null;
-        const resolved = resolveCm(ruleMap.get("inv:" + inv.id) ?? emptyRule, ruleMap.get("pv:" + inv.pointOfSale) ?? emptyRule, province ?? null, seat, points.get(inv.pointOfSale)?.jurisdiction);
-        resolved.article ??= points.get(inv.pointOfSale)?.article ?? null;
+        const resolved = resolveCm(ruleMap.get("inv:" + inv.id) ?? emptyRule, ruleMap.get("pv:" + inv.pointOfSale) ?? emptyRule, province ?? null, seat, points.get(inv.pointOfSale)?.jurisdiction,points.get(inv.pointOfSale)?.article);
         return {
             resolved,
             signed: inv.voucherCode != null && inv.grossIncomeTaxBaseAmount != null
@@ -181,12 +180,16 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
     const eligible = new Map<string, Prisma.Decimal>();
     const vatByGroup = new Map<string,bigint>();
     const consolidated = new Map<string,Group>();
+    let missingService = 0;
     let pending = 0;
     let excluded = 0;
     for (const sale of guard.data.sales) {
         const { resolved, signed } = classify(sale);
         const activity = resolveActivity({ pointOfSale: sale.pointOfSale, manualCode: sale.iibbActivityCode }, cfg).code;
-        if (activity && resolved.article) {
+        if(resolved.article===10 && !resolved.jurisdiction){
+            missingService++;
+            pending++;
+        } else if (activity && resolved.article) {
             const place = resolved.article === 10 ? resolved.jurisdiction ?? "" : "";
             const groupKey = JSON.stringify([activity,resolved.article,place]);
             const cents = BigInt(signed.times(100).toFixed(0)) + BigInt(consolidated.get(groupKey)?.amount ?? "0");
@@ -231,11 +234,13 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         };
         const signature=createHash("sha256").update(JSON.stringify(source)).digest("hex");
         const version=saved?.savedAt;
-        async function saveAction(fields:Record<string,string>,expected?:string){
+        const reviewOffices=source.codes.length>1 && source.groups.some(g=>g.article===10);
+        async function saveAction(fields:Record<string,string>,expected?:string,singleOfficeConfirmed?:boolean){
             "use server";
             if(process.env.ARCA_LOCAL_HOMO==="1") throw Error("Solo lectura");
             const {profileId}=await requireAuthenticatedProfile();
             const {organizationId}=await requirePeriodAccess(profileId,periodId,ROLES_UPDATE,{expectClientId:id});
+            if(reviewOffices && fields.office!=="multi" && singleOfficeConfirmed!==true) throw Error("Confirmá la oficina única.");
             if(source.pending) throw Error("Hay ventas pendientes");
             const {rows}=calculateCM(source,fields);
             const balances=rows.map(({code,payable,favor})=>({code,payable:String(payable),favor:String(favor)}));
@@ -264,6 +269,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={href(1,null,true)}>Ventas por actividad</Link>
                 <Link className="btn btn-secondary" href={periodUrl+"/taxes"}>Revisar deducciones</Link>
             </nav>
+            {missingService>0&&<p role="alert">{missingService} comprobante(s) del art. 10 sin lugar de prestación. <Link href={href(1,null,true)}>Revisar por comprobante o PDV</Link></p>}
             {cm && <CmSettlement vat={source.groups.map(g=>String(vatByGroup.get(JSON.stringify([g.activity,g.article,g.place]))))} prior={guard.data.prior} year={Number(guard.data.label.split("/")[1])} key={periodId+signature}
                 saveAction={saveAction} canEdit={canEdit} version={version} saved={saved} signature={signature}
                 client={client.name} period={label}
@@ -291,7 +297,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 <Link className="btn btn-secondary" href={`/client/${id}/iibb/cm-ventas?anio=${label.slice(-4)}`}>Informe anual por domicilio</Link>
                 <Link className="btn btn-secondary" href={`/client/${id}/iibb#pdv-cm`}>Vincular PDV a jurisdicción</Link>
             </nav>}
-            {cm && <p>Clasificación de ingresos del período. Se prioriza la corrección individual, luego la regla mensual, el vínculo habitual del PDV, la ficha del comprador y finalmente la sede sugerida. Revisá los casos especiales. Estas reglas alimentan el CM03. El informe anual por domicilio se conserva por separado.</p>}
+            {cm && <p>Clasificación de ingresos del período. Se prioriza la corrección individual, luego la regla mensual, el vínculo habitual del PDV, y, fuera del art. 10, la ficha del comprador y la sede. En el art. 10 verificá que el PDV coincida con el lugar de prestación y corregí las excepciones antes de liquidar. Revisá los casos especiales. Estas reglas alimentan el CM03. El informe anual por domicilio se conserva por separado.</p>}
             {cm && totals.size > 0 && <section className="card">
                 <h2>Ingresos por jurisdicción · todos los puntos del período</h2>
                 <table className="table">
