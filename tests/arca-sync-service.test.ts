@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/lib/prisma";
-import { runNextSyncTask, startManualSync } from "@/lib/arca-sync/service";
+import { getSyncStatus, retrySource, runNextSyncTask, startManualSync } from "@/lib/arca-sync/service";
 
 vi.mock("@/lib/prisma", () => ({
     default: {
         arcaSyncTask: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), createMany: vi.fn(), count: vi.fn() },
         arcaSyncFile: { deleteMany: vi.fn() },
         period: { findFirst: vi.fn() },
+        arcaSyncSchedule: { findUnique: vi.fn() },
+        arcaPeriodSetting: { findUnique: vi.fn() },
+        periodVatSettings: { findUnique: vi.fn() },
+        client: { findUnique: vi.fn() },
         membership: { findUnique: vi.fn() },
     },
 }));
@@ -46,6 +50,40 @@ describe("importación programada de ARCA", () => {
         expect(prisma.arcaSyncTask.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: "RUNNING" }),
         }));
+    });
+
+    it("limita el historial al cliente y período sin exponer archivos, incidencias ni vistas previas", async () => {
+        vi.mocked(prisma.arcaSyncTask.findFirst).mockResolvedValue({ runKey: "actual" } as never);
+        vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValueOnce([])
+            .mockResolvedValueOnce([{ id: "anterior" }] as never);
+        const status = await getSyncStatus("period", "client");
+        expect(status.history).toEqual([{ id: "anterior" }]);
+        const query = vi.mocked(prisma.arcaSyncTask.findMany).mock.calls[1][0]!;
+        expect(query.where).toEqual({ periodId: "period", clientId: "client", runKey: { not: "actual" } });
+        expect(query.take).toBe(12);
+        for (const key of ["files", "issues", "preview"]) expect(query.select).not.toHaveProperty(key);
+    });
+
+    it.each(["FAILED", "AUTH_REQUIRED"])("reintenta únicamente la fuente %s en el período abierto", async status => {
+        const current = { ...task, status, updatedAt: new Date() };
+        expect(await retrySource("period", "org", "profile", current)).toBe(true);
+        expect(prisma.arcaSyncTask.updateMany).toHaveBeenCalledWith({
+            where: { id: task.id, periodId: "period", organizationId: "org", source: "PURCHASES", status,
+                updatedAt: current.updatedAt, period: { status: "OPEN" } },
+            data: { status: "PENDING", actorProfileId: "profile", leaseUntil: null, errorCode: null },
+        });
+        expect(prisma.arcaSyncFile.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it.each(["PREVIEW", "DONE", "REVIEW", "RUNNING", "CONFIRMING", "EMPTY", "DISCARDED", "PENDING"])("preserva %s", async status => {
+        expect(await retrySource("period", "org", "profile", { ...task, status, updatedAt: new Date() })).toBe(false);
+        expect(prisma.arcaSyncTask.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("no crea otra corrida ante un reintento obsoleto", async () => {
+        vi.mocked(prisma.arcaSyncTask.updateMany).mockResolvedValueOnce({ count: 0 });
+        expect(await retrySource("period", "org", "profile", { ...task, status: "FAILED", updatedAt: new Date() })).toBe(false);
+        expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
     });
 
     it("al retomar sólo vuelve a poner en cola las fuentes fallidas", async () => {

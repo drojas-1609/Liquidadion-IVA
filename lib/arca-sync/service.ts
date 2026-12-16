@@ -54,11 +54,18 @@ export async function getSyncStatus(periodId: string, clientId: string) {
     ]);
     const tasks = latest ? await prisma.arcaSyncTask.findMany({
         where: { periodId, runKey: latest.runKey },
-        select: { source: true, status: true, downloaded: true, imported: true, duplicates: true, pending: true, errorCode: true, issues: true, preview: true, updatedAt: true, _count: { select: { files: true } } },
+        select: { id: true, createdAt: true, source: true, status: true, downloaded: true, imported: true, duplicates: true, pending: true, errorCode: true, issues: true, preview: true, updatedAt: true, _count: { select: { files: true } } },
+    }) : [];
+    // Solo metadatos de corridas anteriores, sin archivos ni datos fiscales de las filas.
+    const history = latest ? await prisma.arcaSyncTask.findMany({
+        where: { periodId, clientId, runKey: { not: latest.runKey } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 12,
+        select: { id: true, createdAt: true, source: true, status: true, downloaded: true, imported: true,
+            duplicates: true, pending: true, errorCode: true },
     }) : [];
     tasks.sort((a, b) => sourceOrder.get(a.source)! - sourceOrder.get(b.source)!);
     return {
-        schedule, configured: Boolean(connectorConfig() && client && hasClientCredential(client)),
+        history, schedule, configured: Boolean(connectorConfig() && client && hasClientCredential(client)),
         // Datos iniciales de IVA Simple: sólo para clientes que consultan el Portal IVA.
         // La configuración de IVA del período se muestra para comparar, nunca se cambia sola.
         initialData: {
@@ -84,6 +91,18 @@ export async function enqueueSync(periodId: string, organizationId: string, acto
     // previas sin confirmar y pendientes por corregir) y nada de ellas se incorpora.
     await prisma.arcaSyncFile.deleteMany({ where: { task: { periodId, runKey: { not: runKey } } } });
     await prisma.arcaSyncTask.updateMany({ where: { periodId, runKey: { not: runKey }, status: "PREVIEW" }, data: { status: "DISCARDED" } });
+}
+
+/** Un clic desactualizado nunca inicia otra corrida ni reemplaza una vista previa. */
+export async function retrySource(periodId: string, organizationId: string, actorProfileId: string,
+    task: { id: string; source: string; status: string; updatedAt: Date }) {
+    if (!sourceOrder.has(task.source) || !RETRYABLE.includes(task.status)) return false;
+    const result = await prisma.arcaSyncTask.updateMany({
+        where: { id: task.id, source: task.source, periodId, organizationId, status: task.status,
+            updatedAt: task.updatedAt, period: { status: "OPEN" } },
+        data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null },
+    });
+    return result.count === 1;
 }
 
 export async function startManualSync(periodId: string, organizationId: string, actorProfileId: string) {
