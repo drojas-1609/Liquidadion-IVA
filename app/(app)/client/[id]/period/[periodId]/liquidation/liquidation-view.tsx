@@ -2,7 +2,9 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
-import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
+import { PeriodStatusActions } from "../period-status-actions";
+import { formatPeriodLabel } from "@/lib/period";
+import { ROLES_PERIOD_CLOSE, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { VAT_CREDIT_ADJUSTMENT_LABELS, VAT_CREDIT_ADJUSTMENT_REGIMES } from "@/lib/vat-position-input";
 import { closedBalances } from "@/lib/closed-balances";
 import { VatPositionForm } from "./vat-position-form";
@@ -70,10 +72,28 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const period = guard.data;
+    const filing = view === "IIBB" && period.status === "OPEN" && roleAllows(ROLES_PERIOD_CLOSE, period.role) ? (
+        <section className="card stack">
+            <h2>DDJJ de IIBB presentada</h2>
+            <p>Seleccioná el PDF y cotejá los saldos. Si corresponde, completá también IVA.
+                La huella del PDF y el cotejo se guardan al confirmar el cierre de todo el período.
+                Conservá el archivo original.</p>
+            <PeriodStatusActions
+                closeLabel="Cargar DDJJ presentada y revisar"
+                taxesHref={`/client/${id}/period/${periodId}/taxes`}
+                periodId={periodId}
+                periodLabel={formatPeriodLabel(period)}
+                closed={false}
+                updatedAt={period.updatedAt.toISOString()}
+                canClose
+                canReopen={false}
+            />
+        </section>
+    ) : null;
 
     if (view === "IIBB" && period.client.iibbRegistration === "CONVENIO_MULTILATERAL") {
         const { default: Sales } = await import("../iibb-activities/page");
-        return Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) });
+        return <>{await Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) })}{filing}</>;
     }
     // Falla cerrada: con líneas sujetas a prorrateo global y sin coeficiente no
     // se muestra una liquidación parcial.
@@ -231,7 +251,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     </p>
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "var(--spacing-sm)" }}>
-                    <span>Base imponible (ventas sin IVA: gravado + no gravado + exento)</span>
+                    <span>{r.iibb.byActivity?.some(line => line.difference) ? "Base imponible de IIBB después de costos y ajustes" : "Base imponible (ventas sin IVA: gravado + no gravado + exento)"}</span>
                     <span style={{ fontWeight: 500 }}>${m(r.iibb.base)}</span>
                 </div>
                 {r.iibb.byActivity ? (
@@ -396,6 +416,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 <Link href={`/client/${id}/period/${periodId}/liquidation`}>Ver la liquidación de IVA del período →</Link>
             </p>
             </>)}
+            {filing}
         </div>
     );
 }

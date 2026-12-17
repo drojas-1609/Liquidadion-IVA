@@ -112,6 +112,22 @@ describe("computeLiquidation con IIBB por actividad", () => {
     expect(r.iibb.tax.toFixed(2)).toBe("31.50");
   });
 
+  it.each([["200", "900", "27"], ["1200", "0", "0"]])(
+    "concilia ventas antes de descontar costos de %s y conserva el IVA",
+    (cost, taxable, tax) => {
+      const result = computeLiquidation({
+        ...base,
+        iibbActivities: {
+          config: { ...cfg, costs: { "471190": { providers: D(cost), adjustment: D("0") } } },
+          slices: [{ pointOfSale: 1, manualCode: null, base: D("1100") }],
+        },
+      });
+      expect(result.iibb.base.toString()).toBe(taxable);
+      expect(result.iibb.tax.toString()).toBe(tax);
+      expect(result.iva.debit.toString()).toBe("231");
+    },
+  );
+
   it("sin detalle por actividad sigue la alícuota única", () => {
     const r = computeLiquidation(base);
     expect(r.iibb.byActivity).toBeNull();
