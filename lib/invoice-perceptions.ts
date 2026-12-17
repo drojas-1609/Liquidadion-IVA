@@ -373,7 +373,7 @@ export async function reconcileInvoicePerceptions(
         }),
         tx.taxRecord.findMany({
             where: { organizationId: scope.organizationId, periodId: scope.periodId, type: { in: [IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE] } },
-            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, pointOfSale:true, voucherKind: true },
+            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, review: true, updatedAt: true, pointOfSale:true, voucherKind: true },
         }),
         tx.clientJurisdiction.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId },
@@ -441,16 +441,38 @@ export async function reconcileInvoicePerceptions(
         applied += unlinks.length;
     }
     // Vínculos y actualizaciones: una por registro, hasta el tope.
+    const reported = new Map(records.filter(r => r.review === "REPORTED" && r.importSource && !r.fromInvoice)
+        .map(r => [r.id, r.updatedAt]));
+    const linkedReported: string[] = [];
     const singles = [...of("link"), ...of("update")];
     for (const a of singles) {
         if (!canWrite()) break;
+        // Reservar la sentencia final del lote antes del primer vínculo informado.
+        if (a.kind === "link" && reported.has(a.recordId) && !linkedReported.length) {
+            if (budget < 2 && writes > 0) break;
+            spend();
+        }
         spend();
         if (a.kind === "link") {
-            await tx.taxRecord.updateMany({ where: { id: a.recordId, organizationId: org }, data: { invoiceId: a.invoiceId, updatedById: by } });
+            const version = reported.get(a.recordId);
+            const result = await tx.taxRecord.updateMany({
+                where: { id: a.recordId, organizationId: org, periodId: scope.periodId,
+                    ...(version ? { review: "REPORTED", updatedAt: version, invoiceId: null } : {}) },
+                data: { invoiceId: a.invoiceId, updatedById: by },
+            });
+            if (version && result.count === 1) linkedReported.push(a.recordId);
         } else {
             await tx.taxRecord.updateMany({ where: { id: a.recordId, organizationId: org, fromInvoice: true }, data: { amount: a.amount, date: a.date, ...(a.jurisdictionCode !== undefined ? { jurisdictionCode: a.jurisdictionCode } : {}), updatedById: by } });
         }
         applied++;
+    }
+    // reset_tax_review invalida incluso un vínculo sin cambios fiscales.
+    // En la misma transacción restauramos sólo las informadas que acabamos de vincular.
+    if (linkedReported.length) {
+        await tx.taxRecord.updateMany({
+            where: { organizationId: org, periodId: scope.periodId, id: { in: linkedReported }, review: "PENDING" },
+            data: { review: "REPORTED" },
+        });
     }
     // Altas: todas en una sentencia.
     const creates = of("create");

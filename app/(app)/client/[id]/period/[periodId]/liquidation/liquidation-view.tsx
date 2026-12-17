@@ -36,6 +36,11 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             where: { id: periodId, organizationId },
             include: {
                 client: { select: { name: true, iibbRegistration:true, activities: { select: { code: true, description: true }, orderBy: { code: "asc" } } } },
+                taxRecords: {
+                    where: { organizationId, review: "PENDING", type: { in: view === "IVA"
+                        ? ["PERCEPCION IVA", "RETENCION IVA"] : ["PERCEPCION IIBB", "RETENCION IIBB", "SIRTAC", "SIRCREB"] } },
+                    select: { amount: true, type: true, jurisdictionCode: true },
+                },
                 f931:true, iibbPosition: true,
                 vatSettings: { select: { previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
                 vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true } },
@@ -72,6 +77,9 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const period = guard.data;
+    const pending = (period.taxRecords ?? []).filter(t => view === "IVA" || !period.liquidation.client.iibbJurisdiction ||
+        !t.jurisdictionCode || t.jurisdictionCode === period.liquidation.client.iibbJurisdiction);
+    const pendingTypes = [...new Set(pending.map(t => t.type))];
     const filing = period.status === "OPEN" && roleAllows(ROLES_PERIOD_CLOSE, period.role) ? (
         <section className="card stack">
             <h2>DDJJ de {view} presentada</h2>
@@ -135,6 +143,14 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 </p>
             </div>
 
+            {pending.length > 0 && <aside className="card">
+                <strong>Pendientes de control · fuera del saldo</strong>
+                {pendingTypes.map(type => {
+                    const rows = pending.filter(t => t.type === type);
+                    return <p key={type}>{type} ({rows.length}) · ${m(rows.reduce((a,t) => a.plus(t.amount), new Prisma.Decimal(0)))}</p>;
+                })}
+                <Link href={`/client/${id}/period/${periodId}/taxes#control-documental`}>Revisar respaldos y decidir qué computar</Link>
+            </aside>}
             {view === "IVA" && (<>
             {/* IVA Section */}
             <div className="card" style={{ marginBottom: "var(--spacing-xl)" }}>
@@ -181,7 +197,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     </div>
                 ))}
                 <p style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginBottom: "var(--spacing-sm)" }}>
-                    Sólo cancelan el saldo técnico a favor de ARCA. Se computan las retenciones y percepciones registradas; las informadas en los comprobantes de compra no se suman hasta registrarlas (ver Presentación ARCA).
+                    Sólo cancelan el saldo técnico a favor de ARCA. Las pendientes de control y las excluidas no se descuentan. La vinculación con una compra no duplica la percepción.
                 </p>
 
                 <div style={{ display: "flex", justifyContent: "space-between", marginTop: "var(--spacing-lg)", padding: "var(--spacing-md)", backgroundColor: "var(--surface-hover)", borderRadius: "var(--radius-md)" }}>

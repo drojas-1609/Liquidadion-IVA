@@ -27,8 +27,8 @@ export async function listPeriodInvoices(
         orderBy: [{ date: "desc" }, { id: "desc" }],
         skip: window.skip,
         take: window.pageSize,
-        // Sólo los códigos de alícuota: deciden editabilidad / eliminabilidad.
-        include: { vatLines: { select: { vatRateCode: true } } },
+        // Los códigos determinan las acciones. Compras muestra además el desglose.
+        include: { vatLines: { select: { vatRateCode: true, ...(category === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
     });
     return { invoices, window };
 }

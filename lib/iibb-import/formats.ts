@@ -295,7 +295,16 @@ function santaCruzPercepcion(line: string, n: number, ordinal: Map<string, numbe
     const c22 = line[21], c23 = line[22];
     const number = line.slice(23, 38).trim();
     const amount = signedSantaCruzAmount(line.slice(38, 53));
-    if (SC_LETTERS[c22] && /^[1-5]$/.test(c23) && /^\d{4}-\d{8}$/.test(number)) {
+    // El TXT suelto y el contenido del ZIP DIU tienen el mismo diseño.
+    // 61A con número compacto es factura A. No confundir con 6A (NC).
+    const compact = c22 === "6" && c23 === "1" && /^A[0-9]{9,12}$/.test(number)
+        ? number.slice(1) : c22 === "1" && c23 === "1" && /^[0-9]{9,12}$/.test(number) ? number : null;
+    if (compact) {
+        r.voucherKind = "F";
+        r.voucherLetter = "A";
+        r.pointOfSale = compact.slice(0, -8).padStart(4, "0");
+        r.voucherNumber = compact.slice(-8);
+    } else if (SC_LETTERS[c22] && /^[1-5]$/.test(c23) && /^\d{4}-\d{8}$/.test(number)) {
         // Variante codificada del F.5680.
         r.voucherLetter = SC_LETTERS[c22];
         r.voucherKind = SC_KINDS[c23] ?? null;

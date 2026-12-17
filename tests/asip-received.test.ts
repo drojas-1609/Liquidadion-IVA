@@ -28,6 +28,11 @@ it("DIU, SIFERE y recibidas tienen una identidad común",()=>{
     expect(x.excludedTotal).toBe("2.00");
     for(const txt of [line,"05/11/2026"+agent+"61A700000345     000000000010,25","05/11/2026"+agent+"11000700000345   000000000010,25"]){
         const r=preview(archive(txt));
+        if (txt !== line) {
+            const raw = preview(Buffer.from(txt));
+            expect(raw.rows[0]).toMatchObject({status:"OK", voucherKind:"F", voucherLetter:"A", pointOfSale:"0007",voucherNumber:"00000345",identity:x.rows[0].identity});
+            expect(raw.importableTotal).toBe("10.25");
+        }
         expect(r.rows[0]).toMatchObject({pointOfSale:"0007",voucherNumber:"00000345",identity:x.rows[0].identity});
     }
 });

@@ -422,7 +422,7 @@ describe.each(LISTS)("lista de %s — acciones por rol", (_name, Page, direction
   const actionsOf = async () => findAll(await call(), InvoiceRowActions).map((e) => e.props);
   const headers = async () => findAll(await call(), "th").map((e) => textOf(e.props.children));
 
-  it("lee sólo los códigos de alícuota, filtrando por período, organización y categoría", async () => {
+  it("lee alícuotas y el desglose de compras, filtrando por período, organización y categoría", async () => {
     rows();
     await call();
     expect(db.invoice.findMany).toHaveBeenCalledWith({
@@ -430,7 +430,7 @@ describe.each(LISTS)("lista de %s — acciones por rol", (_name, Page, direction
       orderBy: [{ date: "desc" }, { id: "desc" }],
       skip: 0,
       take: 100,
-      include: { vatLines: { select: { vatRateCode: true } } },
+      include: { vatLines: { select: { vatRateCode: true, ...(direction === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
     });
     expect(db.invoice.count).toHaveBeenCalledWith({ where: { periodId: "p_a", organizationId: ORG_A, category: direction } });
   });

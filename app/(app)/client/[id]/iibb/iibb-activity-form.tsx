@@ -91,7 +91,7 @@ export function IibbActivityForm({ clientId, activities, principalCode, pos, see
             <fieldset className="stack">
                 <legend>Prestadores: base por diferencia (opcional)</legend>
                 <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
-                    Criterio del estudio, sólo para la intermediación turística (p. ej. 791100, 791200, 960999): la base es lo cobrado menos lo pagado a estos prestadores. Se restan sus compras del período netas de IVA (facturas C por el total); las notas de crédito restan. Si un prestador factura varias cosas en la misma factura, repartilo por alícuota de IVA (p. ej. 10,5 % → no resta, transporte propio) o a mano por factura. En cada período podés ajustar el costo.
+                    Criterio del estudio, sólo para la intermediación turística (p. ej. 791100, 791200, 960999): el cálculo usa compras del período netas de IVA (facturas C por el total) y descuenta las notas de crédito del costo. Verificá los pagos y el carácter de la operación antes de usar esa diferencia. Si un prestador factura varias cosas en la misma factura, repartilo por alícuota de IVA (p. ej. 10,5 % → no resta, transporte propio) o a mano por factura. En cada período podés ajustar el costo.
                 </p>
                 {provs.length === 0 && <p style={{ color: "var(--secondary)" }}>Sin prestadores: la base es el total de las ventas de cada actividad.</p>}
                 {provs.map((p, i) => (

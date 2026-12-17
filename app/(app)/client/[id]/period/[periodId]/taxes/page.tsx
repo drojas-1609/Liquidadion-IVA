@@ -97,7 +97,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             {canCreate && <TaxRecordsImport periodId={periodId} />}
             {canCreate && <IibbDeductionsImport periodId={periodId} />}
 
-            <details className="card" open={guard.data.matches.size>0}><summary>Control documental · {taxes.filter(t=>t.review==="PENDING").length} pendientes · {guard.data.matches.size} coincidencias con extractos o tarjetas</summary>
+            <details id="control-documental" className="card" open={guard.data.matches.size>0 || taxes.some(t=>t.review==="PENDING")}><summary>Control documental · {taxes.filter(t=>t.review==="PENDING").length} pendientes · {guard.data.matches.size} coincidencias con extractos o tarjetas</summary>
                 <p>Pendientes y excluidas quedan fuera del cálculo. Los registros históricos conservan el tratamiento anterior hasta su revisión. Si cambia el importe, revisá el respaldo nuevamente.</p>
                 {taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(t.type)).sort((a,b)=>Number(b.review==="PENDING")-Number(a.review==="PENDING")).map(t=><details key={t.id} open={guard.data.matches.has(t.id)}>
                     <summary>{guard.data.matches.has(t.id)?"Revisar movimiento · ":""}{t.date.toISOString().slice(0,10)} · {t.jurisdictionCode} {t.type} · {t.agentCuit} · {t.voucherNumber??t.certificateNumber} · {money(t.amount)} · {{PENDING:"Pendiente",REPORTED:"Informada",APPROVED:"Aprobada",REJECTED:"Excluida",LEGACY:"Histórica"}[t.review]}</summary>
