@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readIibbArchive } from "./asip";
+import { type SirtacClient } from "./sirtac";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { raise, type ImportRowStatus } from "../tax-import/common";
 import { IIBB_IMPORT_FORMATS, parseIibbDeductions, type IibbImportFormat, type IibbImportRow } from "./formats";
@@ -55,21 +57,37 @@ export async function registeredIibbDeductions(db: Db, scope: { organizationId: 
 
 export function buildIibbImportPreview(
     file: Uint8Array,
-    period: { month: number; year: number },
+    period: { month: number; year: number; client?: SirtacClient },
     existing: ReadonlyMap<string, RegisteredIibbDeduction>,
     periodId: string,
+    perceptionsOnly = false,
 ): IibbImportPreview {
-    const parsed = parseIibbDeductions(file);
+    const parsed = file[0]===80 && file[1]===75 ? readIibbArchive(file,period) : parseIibbDeductions(file);
     const ym = `${period.year}-${String(period.month).padStart(2, "0")}`;
     const seen = new Set<string>();
     for (const r of parsed.rows) {
         if (r.status === "ERROR") continue;
+        if(perceptionsOnly && parsed.format?.startsWith("ASIP_") && r.type!=="PERCEPCION IIBB")
+            raise(r,"REVIEW","Retención no seleccionada. Para incluirla, activá la opción y repetí la vista previa.");
         if (!r.date || r.date.slice(0, 7) !== ym) raise(r, "REVIEW", `fecha fuera del período ${String(period.month).padStart(2, "0")}/${period.year}: si corresponde computarla acá, cargala a mano`);
         if (!r.identity) { raise(r, "ERROR", "faltan datos para identificar la deducción"); continue; }
         const k = key(r.jurisdictionCode, r.identity);
         if (seen.has(k)) { raise(r, "ERROR", "repetida en el archivo"); continue; }
         seen.add(k);
         const at = existing.get(k);
+        // El N° de liquidación no acredita por sí solo el N° de constancia del TXT.
+        // Ante coincidencia entre ambas fuentes, no sumar dos veces sin revisar.
+        if (!at && r.jurisdictionCode==="920" && r.agentCuit) {
+            const alt = r.type==="SIRTAC" && r.voucherNumber
+                ? "R|"+r.agentCuit+"|"+r.voucherNumber.replace(/^0+(?=\d)/,"").padStart(15,"0")
+                : r.type==="RETENCION IIBB" && r.certificateNumber
+                ? "SIRTAC|"+r.agentCuit+"|"+r.certificateNumber.replace(/^0+(?=\d)/,"") : null;
+            if (alt && (parsed.format==="ASIP_DIU"||parsed.format==="ASIP_EXCEL") && existing.get(key("920",alt))?.amount.equals(r.amount!) && existing.get(key("920",alt))?.period===ym.slice(-2)+"/"+period.year) {
+                r.status="DUPLICATE";
+                r.messages.push("Ya importada desde otra descarga de Santa Cruz.");
+            } else if (alt && existing.has(key("920",alt)))
+                raise(r,"REVIEW","posible coincidencia entre SIRTAC y el TXT de Santa Cruz. Verificá la constancia antes de computarla");
+        }
         if (at && (r.status as ImportRowStatus) !== "ERROR") {
             if (r.amount && r.amount.equals(at.amount)) {
                 r.messages.unshift(`ya registrada para el cliente en el período ${at.period}: se omite`);
@@ -84,11 +102,11 @@ export function buildIibbImportPreview(
     const sum = (pred: (r: IibbImportRow) => boolean) => parsed.rows.filter((r) => pred(r) && r.amount).reduce((s, r) => s.plus(r.amount!), new Prisma.Decimal(0));
     const fileSha256 = createHash("sha256").update(file).digest("hex");
     const token = createHash("sha256")
-        .update(JSON.stringify({ v: 1, periodId, fileSha256, rows: parsed.rows.map((r) => [r.line, r.status]), fileErrors: parsed.fileErrors }))
+        .update(JSON.stringify({ v: 2, perceptionsOnly, periodId, fileSha256, rows: parsed.rows.map((r) => [r.line, r.status, r.jurisdictionCode]), fileErrors: parsed.fileErrors }))
         .digest("hex");
     const meta = parsed.format ? IIBB_IMPORT_FORMATS[parsed.format] : null;
     return {
-        format: parsed.format, formatLabel: meta?.label ?? null, jurisdictionCode: (parsed.format==="SIFERE_SIRCREB"||parsed.format==="SIFERE_CONSULTAS") ? [...new Set(parsed.rows.map(r=>r.jurisdictionCode))].join(", ") : meta?.jurisdictionCode ?? null,
+        format: parsed.format, formatLabel: meta?.label ?? null, jurisdictionCode: (parsed.format==="ASIP_SIFERE"||parsed.format==="SIRTAC_XLSX"||parsed.format==="SIFERE_SIRCREB"||parsed.format==="SIFERE_CONSULTAS") ? [...new Set(parsed.rows.map(r=>r.jurisdictionCode))].join(", ") : meta?.jurisdictionCode ?? null,
         rows: parsed.rows, fileErrors: parsed.fileErrors, counts,
         importableTotal: sum((r) => r.status === "OK").toFixed(2),
         excludedTotal: sum((r) => r.status !== "OK").toFixed(2),

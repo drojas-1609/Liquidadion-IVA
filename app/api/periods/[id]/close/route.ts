@@ -75,13 +75,16 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
 
         const now = new Date();
         const client=period.client;
-        const cm=client.iibbRegistration==="CONVENIO_MULTILATERAL";
-        const local=client.iibbRegistration==="LOCAL";
+        const query=body as {previewFiling?:boolean;tax?:string};
+        // El filtro sólo vale para lectura. Cerrar exige siempre el cotejo completo.
+        const only=query.previewFiling===true?query.tax:undefined;
+        const cm=only!=="IVA" && client.iibbRegistration==="CONVENIO_MULTILATERAL";
+        const local=only!=="IVA" && client.iibbRegistration==="LOCAL";
         const codes=cm||local?client.jurisdictions.map(j=>j.jurisdictionCode).sort():[];
         if((cm&&!codes.length)||(local&&codes.length!==1))throw new ValidationError("Revisá las jurisdicciones de IIBB del cliente.","filing");
         const draft=period.cmDraft?.data as Workpaper|null;
         if(cm&&(!draft?.balances?.length||draft.balances.length!==codes.length))throw new ValidationError("Recalculá el CM03 antes del cierre.","filing");
-        const iva=client.condition==="Responsable Inscripto";
+        const iva=only!=="IIBB" && client.condition==="Responsable Inscripto";
         const input=iva||local?await loadPeriodLiquidationInput(tx,{organizationId,periodId:id}):null;
         const calc=input?computeLiquidation(input):null;
         if(local&&calc?.iibb.pending)throw new ValidationError("Completá las alícuotas de IIBB antes del cierre.","filing");
@@ -137,7 +140,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         return { ...updated, version, packageReady };
     }, { maxWait: 5000, timeout: 40000 });
 
-    if("expected" in result)return NextResponse.json({expected:result.expected});
+    if("expected" in result)return NextResponse.json({expected:result.expected},{headers:{"Cache-Control":"private, no-store","X-Filing-Scope":profileId}});
     return NextResponse.json(
         { periodId: id, status: result.status, updatedAt: result.updatedAt.toISOString(), version: result.version, packageReady: result.packageReady },
         { status: 200 },

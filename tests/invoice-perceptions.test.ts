@@ -268,3 +268,12 @@ describe("IIBB informada por el fisco (lib/iibb-import): reemplaza a la tomada d
         expect(planInvoicePerceptions([factura({ iibbPerceptionAmount: null })], [informada({ invoiceId: "f1" })], "920")).toEqual([{ kind: "unlink", recordId: "imp1" }]);
     });
 });
+
+it("ASIP respeta el punto de venta y no asigna a ciegas si dos compras coinciden",()=>{
+    const purchase=inv({vatPerceptionAmount:null,iibbPerceptionAmount:d("38.45")});
+    const reported=rec({type:IIBB_PERCEPTION_TYPE,importSource:"ASIP_DIU",pointOfSale:"0008",voucherNumber:"00013442",amount:d("38.45")});
+    expect(planInvoicePerceptions([purchase],[reported],"920").some(a=>a.kind==="link")).toBe(false);
+    expect(planInvoicePerceptions([purchase],[{...reported,pointOfSale:"0007"}],"920").some(a=>a.kind==="link")).toBe(true);
+    const noNumber={...reported,pointOfSale:null,voucherNumber:null,importSource:"ASIP_EXCEL"};
+    expect(planInvoicePerceptions([purchase,{...purchase,id:"other",number:1234}],[noNumber],"920").some(a=>a.kind==="link")).toBe(false);
+});

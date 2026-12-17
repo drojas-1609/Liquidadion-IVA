@@ -50,6 +50,8 @@ import { raise, validCuit, type ImportRowStatus } from "../tax-import/common";
  */
 
 export type IibbImportFormat =
+    | "ASIP_EXCEL" | "ASIP_DIU" | "ASIP_SIFERE"
+    | "SIRTAC_XLSX"
     | "ESICOL_PERCEPCIONES"
     | "ESICOL_RETENCIONES"
     | "ESICOL_BANCARIAS"
@@ -61,6 +63,10 @@ export type IibbImportFormat =
     | "SANTA_CRUZ_BANCARIAS" | "SIFERE_SIRCREB" | "SIFERE_CONSULTAS";
 
 export const IIBB_IMPORT_FORMATS: Readonly<Record<IibbImportFormat, { label: string; jurisdictionCode: string; type: IibbDeductionType }>> = {
+    ASIP_EXCEL: { label: "ASIP · Excel de recibidas", jurisdictionCode:"920", type:"PERCEPCION IIBB" },
+    ASIP_DIU: { label: "ASIP · ZIP DIU", jurisdictionCode:"920", type:"PERCEPCION IIBB" },
+    ASIP_SIFERE: { label: "ASIP · ZIP SIFERE", jurisdictionCode:"", type:"PERCEPCION IIBB" },
+    SIRTAC_XLSX: { label: "SIRTAC — retenciones por liquidación", jurisdictionCode: "", type: "SIRTAC" },
     ESICOL_PERCEPCIONES: { label: "e-SICOL (AGIP) — percepciones", jurisdictionCode: "901", type: "PERCEPCION IIBB" },
     ESICOL_RETENCIONES: { label: "e-SICOL (AGIP) — retenciones", jurisdictionCode: "901", type: "RETENCION IIBB" },
     ESICOL_BANCARIAS: { label: "e-SICOL (AGIP) — recaudaciones bancarias", jurisdictionCode: "901", type: "SIRCREB" },
@@ -74,7 +80,7 @@ export const IIBB_IMPORT_FORMATS: Readonly<Record<IibbImportFormat, { label: str
     SANTA_CRUZ_BANCARIAS: { label: "Santa Cruz — recaudaciones bancarias", jurisdictionCode: "920", type: "SIRCREB" },
 };
 
-export type IibbDeductionType = "RETENCION IIBB" | "PERCEPCION IIBB" | "SIRCREB";
+export type IibbDeductionType = "RETENCION IIBB" | "PERCEPCION IIBB" | "SIRCREB" | "SIRTAC";
 
 export interface IibbImportRow {
     line: number;
