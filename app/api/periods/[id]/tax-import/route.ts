@@ -84,7 +84,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if (ok.length > 0) {
             await tx.taxRecord.createMany({
                 data: ok.map((r) => ({
-                    organizationId, periodId: id,
+                    organizationId, periodId: id, importSource: "ARCA_IVA",
                     type: kind === "RETENTIONS" ? "RETENCION IVA" : "PERCEPCION IVA",
                     nature: kind === "RETENTIONS" ? ("RETENTION" as const) : ("PERCEPTION" as const),
                     date: new Date(`${r.date}T00:00:00.000Z`), amount: r.amount!,

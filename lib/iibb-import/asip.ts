@@ -103,10 +103,7 @@ function zip(files:ReturnType<typeof archive>,p:Period):IibbImportParse {
             return m[3]+m[2].replace(/-/g,"")+("ABCEM".indexOf(m[7])+1)+("FRCD".indexOf(m[6])+1)+m[4]+"-"+m[5]+"  "+amount;
         }
         if(l.length!==53)return fail("Línea DIU inválida.");
-        const raw=l.slice(23,38).trim();
-        // ASIP entrega 61 + A y el número, o 11 con número compacto.
-        const n=l.slice(21,23)==="61"&&/^A\d{9,12}$/.test(raw)?raw.slice(1):l.slice(21,23)==="11"&&/^\d{9,12}$/.test(raw)?raw:null;
-        return n?l.slice(0,21)+"11"+n.slice(0,-8).padStart(4,"0")+"-"+n.slice(-8)+"  "+l.slice(38):l;
+        return l;
     });
     const rows:IibbImportRow[]=[];
     for(const group of [normalized,ret]){

@@ -7,7 +7,7 @@ import { ROLES_READ, ROLES_UPDATE } from "@/lib/auth/roles";
 import { isPeriodClosed } from "@/lib/period-status";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { formatMoney, formatIsoDate } from "@/lib/format";
-import { normalizeInvoiceRow } from "@/lib/invoice-model";
+import { normalizeInvoiceRow, vatRateOf, voucherSign } from "@/lib/invoice-model";
 import { invoiceRowActions } from "@/lib/invoice-edit";
 import { otherConceptsOf } from "@/lib/invoice-list-view";
 import { invoiceEditHref } from "@/lib/invoice-form-client";
@@ -96,7 +96,7 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                         ) : (
                             invoices.map((invoice) => {
                                 // Vista única (modelo contable o fila heredada), con signo contable. Las
-                                // líneas leídas sólo traen el código de alícuota: no se pasan a la vista
+                                // líneas del desglose se muestran aparte
                                 // (misma entrada que antes de agregarlas).
                                 const { vatLines, ...columns } = invoice;
                                 const view = normalizeInvoiceRow(columns);
@@ -113,7 +113,16 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                                         <td className="nowrap">{number}{range}</td>
                                         <td>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
                                         <td className="num">${formatMoney(view.signedNet.toFixed(2))}</td>
-                                        <td className="num">${formatMoney(view.signedVat.toFixed(2))}</td>
+                                        <td className="num">${formatMoney(view.signedVat.toFixed(2))}
+                                            {vatLines.length > 1 && view.voucherCode !== null && <details>
+                                                <summary>Detalle de IVA por alícuota</summary>
+                                                {vatLines.map((l,i) => {
+                                                    const sign = voucherSign(view.voucherCode!);
+                                                    return <div key={i}>{vatRateOf(l.vatRateCode).toString().replace(".",",")}% · Neto ${formatMoney(l.netAmount.times(sign).toFixed(2))} · IVA ${formatMoney(l.vatAmount.times(sign).toFixed(2))}</div>;
+                                                })}
+                                                <Link href={`/client/${id}/iibb`}>Revisar reglas de IIBB por proveedor</Link>
+                                            </details>}
+                                        </td>
                                         <td>
                                             {otherConceptsOf(columns).map((c) => (
                                                 <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>

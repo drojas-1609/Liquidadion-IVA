@@ -188,7 +188,10 @@ export function iibbByActivity(slices: readonly IibbSaleSlice[], cfg: IibbActivi
         warnings.push(`Hay ${cfg.pendingCostInvoices} compra(s) de prestadores con reparto manual sin repartir: no se restaron de ninguna base. Repartilas en «Ventas por actividad de IIBB».`);
     }
     if (lines.some((l) => l.difference)) {
-        warnings.push("Base por diferencia (criterio del estudio): ventas − pagado a prestadores, compras netas de IVA (facturas C por el total). No surge de una base especial del Código Fiscal: revisala antes de presentar.");
+        const control = cfg.jurisdictionCode === "920"
+            ? "Santa Cruz, art. 181 del Código Fiscal. Verificá las transferencias a comitentes del período y excluí compraventas por cuenta propia. La factura de compra sola no acredita la transferencia."
+            : "Verificá el encuadre y los importes deducibles de la jurisdicción.";
+        warnings.push("Base por diferencia (criterio del estudio). Se descuentan compras netas de IVA (facturas C por el total) con los ajustes cargados. " + control);
     }
     const base = sum(lines.map((l) => l.base));
     const calculatedTax = sum(lines.map((l) => l.tax));
