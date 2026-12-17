@@ -277,3 +277,18 @@ it("ASIP respeta el punto de venta y no asigna a ciegas si dos compras coinciden
     const noNumber={...reported,pointOfSale:null,voucherNumber:null,importSource:"ASIP_EXCEL"};
     expect(planInvoicePerceptions([purchase,{...purchase,id:"other",number:1234}],[noNumber],"920").some(a=>a.kind==="link")).toBe(false);
 });
+
+it("conserva una compra aprobada si ARCA informa igual importe con otro número", () => {
+    const purchase=inv();
+    const approved=rec({invoiceId:purchase.id,fromInvoice:true,review:"APPROVED",amount:d("21985.02")});
+    const official=rec({id:"official",voucherNumber:"001000002222",amount:d("21985.02"),importSource:"ARCA_IVA"});
+    expect(planInvoicePerceptions([purchase],[approved,official],null)).toEqual([]);
+});
+
+import { fiscalObservation } from "@/lib/fiscal-observation";
+it("observa diferencias sin alterar la percepción fiscal", () => {
+    const imported={...rec(),description:null,importSource:"ARCA_IVA"};
+    expect(fiscalObservation(imported)).toContain("Sin compra");
+    expect(fiscalObservation(imported,inv())).toContain("organismo");
+    expect(fiscalObservation(imported,inv({vatPerceptionAmount:imported.amount}))).toBe("");
+});

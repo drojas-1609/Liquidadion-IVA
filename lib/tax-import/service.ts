@@ -76,6 +76,7 @@ export function buildTaxImportPreview(
     const seen = new Set<string>();
     for (const r of rows) {
         if (r.status === "ERROR") continue;
+        if (r.status === "REVIEW" && r.messages.every(m=>/^el (segundo|tercer) campo vale/.test(m))) r.status = "OK";
         const date = r.date ? parseIsoDateOnly(r.date) : null;
         if (!date || !isDateInPeriod(date, period)) raise(r, "REVIEW", `fecha fuera del período ${String(period.month).padStart(2, "0")}/${period.year}: si corresponde computarla acá, cargala a mano`);
         if (r.voucherTypeCode !== null && !F2051_VOUCHER_TYPE_CODES.includes(r.voucherTypeCode)) raise(r, "REVIEW", `tipo de comprobante ${r.voucherTypeCode} fuera de la tabla del F.2051`);

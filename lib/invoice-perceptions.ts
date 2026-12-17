@@ -74,6 +74,7 @@ export interface PerceptionRecord {
     /** Deducción de IIBB informada por el fisco (lib/iibb-import); NULL en lo demás. */
     description?: string | null;
     importSource?: string | null;
+    review?: string;
     /** Tipo de comprobante de e-SICOL (F, R, C, D) de la deducción informada. */
     pointOfSale?: string | null;
     voucherKind?: string | null;
@@ -146,6 +147,10 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                     if (linked) actions.push({ kind: "delete", recordId: linked.id });
                     actions.push({ kind: "link", recordId: reported.id, invoiceId: inv.id });
                     taken.add(reported.id);
+                } else if (linked?.review === "APPROVED") {
+                    // El estudio confirmó esta compra. Otro número con igual importe
+                    // no autoriza sustituirla por una percepción del organismo.
+                    pushFromInvoice(actions, inv, linked, date, f2051Type, agentCuit);
                 } else if (agentCuit !== null && records.some((r) => r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE
                     && r.nature === "PERCEPTION" && r.agentCuit === agentCuit && r.amount.equals(inv.vatPerceptionAmount as Prisma.Decimal))) {
                     byAmount.push({ inv, linked, date, f2051Type, agentCuit });
@@ -172,7 +177,7 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                     && (!selected || r.jurisdictionCode === selected) && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
                 : [];
             let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number && (!r.pointOfSale || Number(r.pointOfSale)===inv.pointOfSale));
-            if (candidates.length === 0) {
+            if (candidates.length === 0 && linked?.review !== "APPROVED") {
                 // Informada sin número (descarga de ASIP, Santa Cruz): misma fecha e importe con
                 // tolerancia de redondeo del agente (±0,05). Sólo con una coincidencia única.
                 candidates = reportedOfAgent.filter((r) => r.voucherNumber === null && r.date.getTime() === date.getTime()
@@ -434,16 +439,22 @@ export async function reconcileInvoicePerceptions(
         await tx.taxRecord.deleteMany({ where: { id: { in: deletes.map((a) => a.recordId) }, organizationId: org, fromInvoice: true } });
         applied += deletes.length;
     }
-    if (unlinks.length > 0) {
-        if (!canWrite()) return { changes: splitsNow.length + applied, pending: true };
-        spend();
-        await tx.taxRecord.updateMany({ where: { id: { in: unlinks.map((a) => a.recordId) }, organizationId: org }, data: { invoiceId: null, updatedById: by } });
-        applied += unlinks.length;
-    }
-    // Vínculos y actualizaciones: una por registro, hasta el tope.
     const reported = new Map(records.filter(r => r.review === "REPORTED" && r.importSource && !r.fromInvoice)
         .map(r => [r.id, r.updatedAt]));
     const linkedReported: string[] = [];
+    if (unlinks.length > 0) {
+        const keep = unlinks.filter(a=>reported.has(a.recordId)).map(a=>a.recordId);
+        if (keep.length && budget < 2 && writes > 0) return {changes:splitsNow.length+applied,pending:true};
+        if (!canWrite()) return { changes: splitsNow.length + applied, pending: true };
+        spend();
+        await tx.taxRecord.updateMany({ where: { id: { in: unlinks.map((a) => a.recordId) }, organizationId: org }, data: { invoiceId: null, updatedById: by } });
+        if (keep.length) {
+            spend();
+            linkedReported.push(...keep);
+        }
+        applied += unlinks.length;
+    }
+    // Vínculos y actualizaciones: una por registro, hasta el tope.
     const singles = [...of("link"), ...of("update")];
     for (const a of singles) {
         if (!canWrite()) break;
@@ -509,6 +520,15 @@ export async function releaseInvoicePerceptions(
 ): Promise<void> {
     await tx.taxRecord.deleteMany({ where: { organizationId: scope.organizationId, invoiceId: scope.invoiceId, fromInvoice: true, ...(opts.type ? { type: opts.type } : {}) } });
     if (opts.unlinkReported) {
-        await tx.taxRecord.updateMany({ where: { organizationId: scope.organizationId, invoiceId: scope.invoiceId }, data: { invoiceId: null, updatedById: scope.profileId } });
+        const where = { organizationId: scope.organizationId, invoiceId: scope.invoiceId };
+        const reported = await tx.taxRecord.findMany({
+            where: { ...where, review:"REPORTED", fromInvoice:false, importSource:{not:null} },
+            select: { id:true },
+        });
+        await tx.taxRecord.updateMany({ where, data: { invoiceId: null, updatedById: scope.profileId } });
+        if (reported.length) await tx.taxRecord.updateMany({
+            where: { organizationId:scope.organizationId, id:{in:reported.map(r=>r.id)}, invoiceId:null, review:"PENDING" },
+            data: { review:"REPORTED" },
+        });
     }
 }

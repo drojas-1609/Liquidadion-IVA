@@ -2,6 +2,7 @@ import {statementMatches} from "@/lib/iibb-statement";
 import {iibbDestination} from "@/lib/iibb-export/destination";
 import {Decision,Lots} from "./decision";
 import { Sifere } from "./sifere";
+import { fiscalObservation } from "@/lib/fiscal-observation";
 import { reviewIibb } from "@/lib/iibb-review";
 import Link from "next/link";
 import { TaxRecordsImport } from "./_components/tax-records-import";
@@ -44,8 +45,8 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             orderBy: { date: "desc" },
         });
         const purchases = await prisma.invoice.findMany({
-            where:{organizationId,periodId,category:"PURCHASES",OR:[{iibbPerceptionAmount:{not:null}},{otherTaxesAmount:{gt:0}},{linkedTaxRecords:{some:{type:"PERCEPCION IIBB"}}}]},
-            select:{id:true,pointOfSale:true,number:true,counterpartyDocNumber:true,voucherCode:true,voucherDate:true,date:true,iibbPerceptionAmount:true,otherTaxesAmount:true}
+            where:{organizationId,periodId,category:"PURCHASES",OR:[{vatPerceptionAmount:{not:null}},{linkedTaxRecords:{some:{type:"PERCEPCION IVA"}}},{iibbPerceptionAmount:{not:null}},{otherTaxesAmount:{gt:0}},{linkedTaxRecords:{some:{type:"PERCEPCION IIBB"}}}]},
+            select:{id:true,pointOfSale:true,number:true,counterpartyDocNumber:true,voucherCode:true,voucherDate:true,date:true,vatPerceptionAmount:true,iibbPerceptionAmount:true,otherTaxesAmount:true}
         });
         const client=await prisma.client.findFirst({where:{organizationId,id},select:{iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}});
         const dest=iibbDestination(client);
@@ -69,6 +70,8 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
     const canEdit = ROLES_UPDATE.includes(role) && !closed;
     const canDelete = ROLES_DELETE.includes(role) && !closed;
     const showActions = canEdit || canDelete;
+    const byInvoice = new Map(guard.data.purchases.map(i=>[i.id,i]));
+    const observations = new Map(taxes.map(t=>[t.id, fiscalObservation(t, t.invoiceId ? byInvoice.get(t.invoiceId) : undefined)]));
     const review=reviewIibb(guard.data.purchases,taxes);
     const pending=review.filter(r=>r.issues.length);
     const iibbSummary = summarizeIibbDeductions(taxes.filter(t=>!["PENDING","REJECTED"].includes(t.review)));
@@ -94,6 +97,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             </div>
 
             {canEdit && <InvoicePerceptionsSync periodId={periodId} />}
+            <p className="muted">Las importaciones oficiales válidas se computan por el importe informado, aun con diferencias o sin compra vinculada. Revisá las observaciones en la lista. Podés editar o eliminar registros importados según tus permisos en períodos abiertos. Las correcciones manuales requieren control documental.</p>
             {canCreate && <TaxRecordsImport periodId={periodId} />}
             {canCreate && <IibbDeductionsImport periodId={periodId} />}
 
@@ -101,7 +105,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
                 <p>Pendientes y excluidas quedan fuera del cálculo. Los registros históricos conservan el tratamiento anterior hasta su revisión. Si cambia el importe, revisá el respaldo nuevamente.</p>
                 {taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(t.type)).sort((a,b)=>Number(b.review==="PENDING")-Number(a.review==="PENDING")).map(t=><details key={t.id} open={guard.data.matches.has(t.id)}>
                     <summary>{guard.data.matches.has(t.id)?"Revisar movimiento · ":""}{t.date.toISOString().slice(0,10)} · {t.jurisdictionCode} {t.type} · {t.agentCuit} · {t.voucherNumber??t.certificateNumber} · {money(t.amount)} · {{PENDING:"Pendiente",REPORTED:"Informada",APPROVED:"Aprobada",REJECTED:"Excluida",LEGACY:"Histórica"}[t.review]}</summary>
-                    <p>{t.importSource??(t.fromInvoice?"Compra":"Manual")} · {t.description} · {t.evidence} {t.reviewedAt?.toISOString().slice(0,10)}</p>
+                    <p>{t.importSource??(t.fromInvoice?"Compra":t.description?.includes("de ARCA)")?"ARCA":"Manual")} · {t.description} · {t.evidence} {t.reviewedAt?.toISOString().slice(0,10)}</p>
                     {guard.data.matches.has(t.id)&&<p>Coincidencia de fecha e importe · {guard.data.matches.get(t.id)!.financialAccount.kind==="CARD"?"Tarjeta":"Extracto"} · {guard.data.matches.get(t.id)!.financialAccount.label} · {guard.data.matches.get(t.id)!.description}. Verificá el respaldo antes de computar.</p>}
                     {canEdit&&<Decision suggestion={guard.data.matches.has(t.id)?"MOV#"+guard.data.matches.get(t.id)!.id+" "+guard.data.matches.get(t.id)!.financialAccount.label:undefined} missing={t.type.endsWith(" IVA")?[]:(["agentCuit",...(t.type==="SIRCREB"?["bankExtra","cbu"]:["baseAmount",...((t.type==="RETENCION IIBB"||t.type==="SIRTAC")?["certificateNumber"]:[]),...(!t.invoiceId?["pointOfSale","voucherKind","voucherLetter","voucherNumber"]:[])])] as const).filter(k=>!t[k as keyof typeof t])} period={periodId} record={t.id} version={t.updatedAt.toISOString()}/>}
                 </details>)}
@@ -195,6 +199,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
                                         </td>
                                         <td>
                                             {tax.description}
+                                            {observations.get(tax.id) && <p className="text-sm" style={{color:"var(--warning)"}}>Observación · {observations.get(tax.id)}</p>}
                                             {tax.fromInvoice && <> <span className="badge badge-info">Del comprobante</span></>}
                                             {!tax.fromInvoice && tax.invoiceId && <> <span className="badge badge-success">Vinculada a la compra</span></>}
                                             {tax.jurisdictionCode && <> <span className="badge badge-plain">Jurisdicción {tax.jurisdictionCode}</span></>}

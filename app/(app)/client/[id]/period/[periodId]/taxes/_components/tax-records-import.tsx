@@ -32,7 +32,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
     const router = useRouter();
     const [kind, setKind] = useState<Kind>("RETENTIONS");
     const [file, setFile] = useState<File | null>(null);
-    const [integerPesos, setIntegerPesos] = useState(false);
+    const [integerPesos, setIntegerPesos] = useState(true);
     const [preview, setPreview] = useState<Preview | null>(null);
     // Tras confirmar se conserva la respuesta (con las filas no importadas) sin
     // ofrecer importar de nuevo: las pendientes nunca desaparecen en silencio.
@@ -109,10 +109,10 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
                         <option value="PERCEPTIONS">Percepciones</option>
                     </select>
                 </label>
-                <input key={kind} type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setIntegerPesos(false); reset(); }} aria-label="Archivo a importar" />
+                <input key={kind} type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setIntegerPesos(true); reset(); }} aria-label="Archivo a importar" />
                 <label style={{ fontSize: "0.875rem" }}>
                     <input type="checkbox" checked={integerPesos} disabled={busy} onChange={(e) => { setIntegerPesos(e.target.checked); reset(); }} />{" "}
-                    Confirmo que los importes sin decimales del archivo son pesos enteros
+                    Leer importes sin decimales como pesos enteros
                 </label>
                 <button type="button" className="btn btn-secondary" disabled={!file || busy} onClick={() => send(false)}>Vista previa</button>
                 {preview && !done && preview.fileErrors.length === 0 && preview.counts.OK > 0 && (

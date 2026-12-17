@@ -67,6 +67,10 @@ export function buildIibbImportPreview(
     const seen = new Set<string>();
     for (const r of parsed.rows) {
         if (r.status === "ERROR") continue;
+        // Datos complementarios de AGIP o del comprobante no impiden
+        // computar la recaudación identificada. Conservar la advertencia.
+        if (r.status === "REVIEW" && r.amount && !r.amount.isZero() && r.identity &&
+            r.messages.every(m => /^(coeficiente de jurisdicción|tipo de comprobante «Otros»)/.test(m))) r.status = "OK";
         if(perceptionsOnly && parsed.format?.startsWith("ASIP_") && r.type!=="PERCEPCION IIBB")
             raise(r,"REVIEW","Retención no seleccionada. Para incluirla, activá la opción y repetí la vista previa.");
         if (!r.date || r.date.slice(0, 7) !== ym) raise(r, "REVIEW", `fecha fuera del período ${String(period.month).padStart(2, "0")}/${period.year}: si corresponde computarla acá, cargala a mano`);

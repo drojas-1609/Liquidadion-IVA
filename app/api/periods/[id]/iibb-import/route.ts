@@ -93,7 +93,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 data: ok.map((r) => ({
                     organizationId, periodId: id, type: r.type,
                     date: new Date(`${r.date}T00:00:00.000Z`), amount: r.amount!,
-                    description: format==="SIRTAC_XLSX" ? iibbImportDescription(format)+" · "+r.messages[0] : iibbImportDescription(format),
+                    description: [iibbImportDescription(format), ...r.messages].join(" · ").slice(0, 240),
                     agentCuit: r.agentCuit, agentName: r.agentName,
                     voucherNumber: r.voucherNumber, certificateNumber: r.certificateNumber,
                     voucherKind: r.voucherKind, voucherLetter: r.voucherLetter, pointOfSale: r.pointOfSale,
