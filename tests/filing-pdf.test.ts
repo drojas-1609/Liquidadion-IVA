@@ -29,3 +29,15 @@ it("F.2051 distingue crédito anterior, libre y técnico",()=>{
         "Saldo de impuesto a favor de ARCA $ 0,00"];
     expect(parseFiling(rows,{...scope,tax:"IVA"}).values).toEqual({"IVA libre":"10.00","IVA técnico a favor":"30.01","IVA a pagar":"0.00"});
 });
+it("F.2051 con encabezado en columnas y saldo técnico repetido",()=>{
+    const form=["CUIT Denominación","20-12345678-6 EJEMPLO","Período Secuencia","202610 Original",
+        "Fecha de Presentación Nro. de Transacción","F.2051 V. 100",
+        "Saldo técnico a favor del contribuyente $ 500,00","Saldo técnico a favor del contribuyente $ 500,00",
+        "Saldo de libre disponibilidad a favor del contribuyente del período $ 430,01"];
+    const iva={...scope,tax:"IVA"};
+    expect(parseFiling(form,iva).values).toEqual({"IVA libre":"430.01","IVA técnico a favor":"500.00","IVA a pagar":"0.00"});
+    expect(parseFiling(form,scope).error).toBeTruthy();
+    expect(parseFiling(form,{...iva,period:"202611"}).error).toBeTruthy();
+    form[7]=form[7].replace("500","501");
+    expect(parseFiling(form,iva).values).toEqual({});
+});

@@ -75,6 +75,7 @@ export interface PerceptionRecord {
     description?: string | null;
     importSource?: string | null;
     /** Tipo de comprobante de e-SICOL (F, R, C, D) de la deducción informada. */
+    pointOfSale?: string | null;
     voucherKind?: string | null;
 }
 
@@ -170,12 +171,15 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                 ? records.filter((r) => r.invoiceId === null && !taken.has(r.id) && r.type === IIBB_PERCEPTION_TYPE && r.importSource
                     && (!selected || r.jurisdictionCode === selected) && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
                 : [];
-            let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number);
+            let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number && (!r.pointOfSale || Number(r.pointOfSale)===inv.pointOfSale));
             if (candidates.length === 0) {
                 // Informada sin número (descarga de ASIP, Santa Cruz): misma fecha e importe con
                 // tolerancia de redondeo del agente (±0,05). Sólo con una coincidencia única.
                 candidates = reportedOfAgent.filter((r) => r.voucherNumber === null && r.date.getTime() === date.getTime()
-                    && r.amount.minus(amount).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE));
+                    && r.amount.minus(amount).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)
+                    && !invoices.some(other=>other.id!==inv.id && other.counterpartyDocNumber===agentCuit &&
+                        (other.voucherDate??other.date)?.getTime()===date.getTime() && other.iibbPerceptionAmount &&
+                        r.amount.minus(signedIibb(other,other.iibbPerceptionAmount)).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)));
             }
             if (candidates.length === 1) {
                 if (linked) actions.push({ kind: "delete", recordId: linked.id });
@@ -369,7 +373,7 @@ export async function reconcileInvoicePerceptions(
         }),
         tx.taxRecord.findMany({
             where: { organizationId: scope.organizationId, periodId: scope.periodId, type: { in: [IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE] } },
-            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, voucherKind: true },
+            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, pointOfSale:true, voucherKind: true },
         }),
         tx.clientJurisdiction.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId },

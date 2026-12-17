@@ -1,5 +1,6 @@
 "use client";
 
+import { isIvaPerceptionsDownload } from "@/lib/tax-import/download-name";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -43,6 +44,10 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
 
     async function send(confirm: boolean) {
         if (!file || inFlight.current) return;
+        if (kind !== "PERCEPTIONS" && isIvaPerceptionsDownload(file.name)) {
+            setMessage({tone:"alert",text:"Seleccioná Percepciones en IVA para este CSV."});
+            return;
+        }
         inFlight.current = true;
         setBusy(true);
         setMessage(null);
@@ -104,7 +109,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
                         <option value="PERCEPTIONS">Percepciones</option>
                     </select>
                 </label>
-                <input key={kind} type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); reset(); }} aria-label="Archivo a importar" />
+                <input key={kind} type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setIntegerPesos(false); reset(); }} aria-label="Archivo a importar" />
                 <label style={{ fontSize: "0.875rem" }}>
                     <input type="checkbox" checked={integerPesos} disabled={busy} onChange={(e) => { setIntegerPesos(e.target.checked); reset(); }} />{" "}
                     Confirmo que los importes sin decimales del archivo son pesos enteros

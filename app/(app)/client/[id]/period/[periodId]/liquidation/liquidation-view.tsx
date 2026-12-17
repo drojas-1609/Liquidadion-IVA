@@ -2,8 +2,8 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
-import { PeriodStatusActions } from "../period-status-actions";
-import { formatPeriodLabel } from "@/lib/period";
+import { Lots } from "../taxes/decision";
+import { FilingReview } from "../filing-review";
 import { ROLES_PERIOD_CLOSE, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { VAT_CREDIT_ADJUSTMENT_LABELS, VAT_CREDIT_ADJUSTMENT_REGIMES } from "@/lib/vat-position-input";
 import { closedBalances } from "@/lib/closed-balances";
@@ -72,28 +72,17 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const period = guard.data;
-    const filing = view === "IIBB" && period.status === "OPEN" && roleAllows(ROLES_PERIOD_CLOSE, period.role) ? (
+    const filing = period.status === "OPEN" && roleAllows(ROLES_PERIOD_CLOSE, period.role) ? (
         <section className="card stack">
-            <h2>DDJJ de IIBB presentada</h2>
-            <p>Seleccioná el PDF y cotejá los saldos. Si corresponde, completá también IVA.
-                La huella del PDF y el cotejo se guardan al confirmar el cierre de todo el período.
-                Conservá el archivo original.</p>
-            <PeriodStatusActions
-                closeLabel="Cargar DDJJ presentada y revisar"
-                taxesHref={`/client/${id}/period/${periodId}/taxes`}
-                periodId={periodId}
-                periodLabel={formatPeriodLabel(period)}
-                closed={false}
-                updatedAt={period.updatedAt.toISOString()}
-                canClose
-                canReopen={false}
-            />
+            <h2>DDJJ de {view} presentada</h2>
+            <FilingReview key={periodId+view+period.updatedAt.toISOString()} periodId={periodId}
+                updatedAt={period.updatedAt.toISOString()} tax={view}/>
+            <Link href={`/client/${id}/period/${periodId}`}>Ir a Período para revisar el cierre</Link>
         </section>
     ) : null;
-
     if (view === "IIBB" && period.client.iibbRegistration === "CONVENIO_MULTILATERAL") {
         const { default: Sales } = await import("../iibb-activities/page");
-        return <>{await Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) })}{filing}</>;
+        return <>{await Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) })}<Lots period={periodId} dest="SIFERE"/>{filing}</>;
     }
     // Falla cerrada: con líneas sujetas a prorrateo global y sin coeficiente no
     // se muestra una liquidación parcial.
@@ -400,13 +389,14 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 {period.f5680 && <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap", marginTop: "var(--spacing-lg)" }}>
                     <span style={{ color: "var(--secondary)", fontSize: "0.875rem", alignSelf: "center" }}>Archivos para importar en el F.5680 (Mis Aplicaciones Web):</span>
                     {(["percepciones", "retenciones", "bancarias"] as const).map((kind) => (
-                        <a key={kind} className="btn btn-secondary" href={`/api/periods/${periodId}/iibb-export?kind=${kind}`}>
+                        <a key={kind} className="btn btn-secondary" href={`/api/periods/${periodId}/iibb-export?dest=F5680&kind=${kind}`}>
                             TXT {kind}
                         </a>
                     ))}
                 </div>}
             </div>
 
+            {period.liquidation.client.iibbJurisdiction==="901"&&<Lots period={periodId} dest="ESICOL"/>}
             <IibbPositionForm suggested={period.prior[(period.liquidation.client.iibbJurisdiction??"")+" a favor"]}
                 periodId={periodId}
                 canEdit={roleAllows(ROLES_UPDATE, period.role) && period.status === "OPEN"}

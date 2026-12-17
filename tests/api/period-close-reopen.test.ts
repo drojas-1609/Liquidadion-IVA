@@ -496,3 +496,11 @@ it("coteja el CM03 bajo bloqueo, sin cerrar en la vista previa ni aceptar una DD
   expect((await close("p_a",{expectedUpdatedAt:T0,filing})).status).toBe(200);
   expect(world.liquidationVersions![0]).toMatchObject({summary:{filing}});
 });
+
+it("la consulta de IVA no exige el CM03 y el filtro no permite omitirlo al cerrar",async()=>{
+  Object.assign(period("p_a"),{client:{condition:"Monotributo",iibbRegistration:"CONVENIO_MULTILATERAL",jurisdictions:[{jurisdictionCode:"920"}]},cmDraft:null});
+  const query={expectedUpdatedAt:T0,tax:"IVA"};
+  expect(await (await close("p_a",{...query,previewFiling:true})).json()).toEqual({expected:{}});
+  expect((await close("p_a",query)).status).toBe(422);
+  expectNoTransition();
+});

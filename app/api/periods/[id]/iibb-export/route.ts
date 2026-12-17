@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import prisma from "@/lib/prisma";
 import { buildF5680, F5680_TYPES, type F5680Kind } from "@/lib/iibb-export/f5680";
-import { localIibbJurisdiction } from "@/lib/liquidation-totals";
+import {iibbDestination} from "@/lib/iibb-export/destination";
 import {
     requireAuthenticatedProfile,
     resolveActiveOrganization,
@@ -46,13 +46,11 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     });
     if (!period) throw new NotFoundError();
     const query=new URL(request.url).searchParams;
-    const dest=query.get("dest")??"F5680";
+    const expected=iibbDestination(period.client);
+    const dest=query.get("dest")??expected;
+    if(!expected)throw new ConflictError("No hay un diseño verificado para la inscripción del cliente.");
     if(dest!=="F5680"&&dest!=="ESICOL"&&dest!=="SIFERE")throw new ValidationError("Destino inválido.");
-    if(dest==="SIFERE"&&period.client.iibbRegistration!=="CONVENIO_MULTILATERAL")throw new ConflictError("Se requiere Convenio Multilateral.");
-    if(dest==="ESICOL"&&localIibbJurisdiction(period.client)!=="901")throw new ConflictError("Se requiere inscripción local en CABA.");
-    if (dest==="F5680"&&localIibbJurisdiction(period.client) !== SANTA_CRUZ) {
-        throw new ConflictError("El F.5680 es la DDJJ local de Santa Cruz: el cliente debe estar inscripto como local sólo en Santa Cruz.");
-    }
+    if(dest!==expected)throw new ConflictError("El destino no corresponde a la inscripción del cliente. Usá "+expected+".");
     const records = await prisma.taxRecord.findMany({
         where: { periodId: id, organizationId,review:{notIn:["PENDING","REJECTED"]},type:{in:[...F5680_TYPES[kind]]},
           ...(dest==="F5680"?{OR:[{jurisdictionCode:SANTA_CRUZ},{jurisdictionCode:null}]}:query.get("scope")==="all"?{}:{review:"APPROVED",importSource:null}) },
