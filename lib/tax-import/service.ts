@@ -43,8 +43,8 @@ export interface TaxImportPreview {
 type Db = Pick<PrismaClient, "taxRecord"> | Prisma.TransactionClient;
 
 /** Identidades ya registradas para el cliente en cualquiera de sus períodos (lib/tax-identity). */
-export async function existingTaxKeys(db: Db, scope: { organizationId: string; clientId: string }, kind: TaxImportKind): Promise<Map<string, RegisteredTaxIdentity>> {
-    return registeredTaxIdentities(db, scope, [kind === "RETENTIONS" ? "RETENTION" : "PERCEPTION"]);
+export async function existingTaxKeys(db: Db, scope: { organizationId: string; clientId: string }, kind: TaxImportKind, period:{year:number;month:number}): Promise<Map<string, RegisteredTaxIdentity>> {
+    return registeredTaxIdentities(db, scope, [kind === "RETENTIONS" ? "RETENTION" : "PERCEPTION"], period);
 }
 
 /** Clave de identidad de una fila del archivo (misma composición que lo registrado). */
@@ -91,7 +91,10 @@ export function buildTaxImportPreview(
             // fecha difieren, no se descarta como duplicada: queda para revisar.
             const sameAmount = r.amount !== null && r.amount.equals(at.amount);
             const sameDate = r.date === at.date;
-            if (sameAmount && sameDate) {
+            const label = String(period.month).padStart(2,"0")+"/"+period.year;
+            if (kind === "PERCEPTIONS" && at.period !== label && r.date && at.date.slice(0,7) !== r.date.slice(0,7)) {
+                r.messages.push("Referencia repetida en "+at.period+" ($"+at.amount.toFixed(2)+"). Se conserva cada mes por separado.");
+            } else if (sameAmount && sameDate) {
                 r.messages.unshift(`ya registrada para el cliente en el período ${at.period}: se omite`);
                 r.status = "DUPLICATE";
             } else {

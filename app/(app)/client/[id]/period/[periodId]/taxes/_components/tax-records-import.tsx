@@ -99,7 +99,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
         <section className="card" aria-labelledby="tax-import" style={{ marginBottom: "var(--spacing-lg)" }}>
             <h2 id="tax-import" style={{ fontSize: "1.125rem", fontWeight: 600, marginBottom: "var(--spacing-sm)" }}>Importar retenciones o percepciones de IVA (ARCA)</h2>
             <p style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
-                Archivo <code>{KIND_FILE[kind]}</code> tal como se descarga. Se importan sólo las filas con fecha dentro del período; las ya registradas para el cliente (en cualquier período) se omiten.
+                Archivo <code>{KIND_FILE[kind]}</code> tal como se descarga. Se importan sólo las filas con fecha dentro del período; se omiten duplicados y se avisa si otra fecha de otro mes reutiliza la referencia de una percepción.
                 Para vincular una percepción a la compra que la informa, cargala desde «Nueva retención/percepción».
             </p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
