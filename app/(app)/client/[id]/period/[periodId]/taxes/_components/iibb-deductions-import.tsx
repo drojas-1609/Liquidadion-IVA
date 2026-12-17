@@ -35,7 +35,7 @@ async function toBase64(f: File): Promise<string> {
 
 export function IibbDeductionsImport({ periodId }: { periodId: string }) {
     const router = useRouter();
-    const [includeRet,setIncludeRet] = useState(false);
+    const [includeRet,setIncludeRet] = useState(true);
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [done, setDone] = useState(false);
@@ -107,7 +107,7 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
                 Lo que el fisco no informa se controla contra los comprobantes físicos y se carga a mano.
             </p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
-                <input type="file" accept=".txt,.csv,.xls,.xlsx,.zip,text/plain,text/csv" disabled={busy} onChange={(e) => { setIncludeRet(false); setFile(e.target.files?.[0] ?? null); setPreview(null); setDone(false); setMessage(null); }} aria-label="Archivo de deducciones de IIBB" />
+                <input type="file" accept=".txt,.csv,.xls,.xlsx,.zip,text/plain,text/csv" disabled={busy} onChange={(e) => { setIncludeRet(true); setFile(e.target.files?.[0] ?? null); setPreview(null); setDone(false); setMessage(null); }} aria-label="Archivo de deducciones de IIBB" />
                 {file&&/\.(zip|xlsx)$/i.test(file.name)&&!/^SrtPadron/i.test(file.name)&&
                     <label><input type="checkbox" disabled={busy} checked={includeRet} onChange={e=>{setIncludeRet(e.target.checked);setPreview(null);setDone(false);setMessage(null);}}/> Incluir también las retenciones de archivos mixtos ASIP</label>}
                 <button type="button" className="btn btn-secondary" disabled={!file || busy} onClick={() => send(false)}>Vista previa</button>

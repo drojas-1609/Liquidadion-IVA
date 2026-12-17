@@ -88,7 +88,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                     type: kind === "RETENTIONS" ? "RETENCION IVA" : "PERCEPCION IVA",
                     nature: kind === "RETENTIONS" ? ("RETENTION" as const) : ("PERCEPTION" as const),
                     date: new Date(`${r.date}T00:00:00.000Z`), amount: r.amount!,
-                    description: kind === "RETENTIONS" ? "Importada (retenciones de ARCA)" : "Importada (descarga de percepciones de ARCA)",
+                    description: [kind === "RETENTIONS" ? "Importada (retenciones de ARCA)" : "Importada (descarga de percepciones de ARCA)", ...r.messages].join(" · ").slice(0, 240),
                     taxCode: kind === "RETENTIONS" ? (r.taxCode ?? null) : null,
                     regimeCode: r.regimeCode, agentCuit: r.agentCuit, intermediaryCuit: r.intermediaryCuit,
                     voucherTypeCode: r.voucherTypeCode, voucherNumber: r.voucherNumber,
