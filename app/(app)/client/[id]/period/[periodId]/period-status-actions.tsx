@@ -29,6 +29,7 @@ import {
  * recargar la página (GET completo); nunca se repite la mutación.
  */
 export function PeriodStatusActions({
+    closeLabel = "Cerrar período",
     taxesHref,
     periodId,
     periodLabel,
@@ -37,6 +38,7 @@ export function PeriodStatusActions({
     canClose,
     canReopen,
 }: {
+    closeLabel?: string;
     taxesHref?: string;
     periodId: string;
     periodLabel: string;
@@ -106,7 +108,7 @@ export function PeriodStatusActions({
 
     if (!allowed) return null;
 
-    const label = closed ? "Reabrir período" : "Cerrar período";
+    const label = closed ? "Reabrir período" : closeLabel;
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "var(--spacing-sm)" }}>
             {!confirming && (
