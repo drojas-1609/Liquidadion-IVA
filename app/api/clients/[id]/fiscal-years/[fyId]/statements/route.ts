@@ -23,7 +23,7 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const view = await prisma.$transaction((tx) => loadStatements(tx, { organizationId, clientId: id }, fyId), { timeout: 30_000, maxWait: 5_000 });
     if (new URL(request.url).searchParams.get("format") !== "xlsx") return NextResponse.json(view);
     const client = await prisma.client.findFirst({ where: { id, organizationId }, select: { name: true } });
-    const buf = statementsWorkbook(view.paper, { equity: view.equity, annexes: view.annexes }, { client: client?.name ?? "", fiscalYear: view.fiscalYear.name, number: view.fiscalYear.number, startDate: view.fiscalYear.startDate, endDate: view.fiscalYear.endDate });
+    const buf = statementsWorkbook(view.paper, { equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow }, { client: client?.name ?? "", fiscalYear: view.fiscalYear.name, number: view.fiscalYear.number, startDate: view.fiscalYear.startDate, endDate: view.fiscalYear.endDate });
     return new NextResponse(new Uint8Array(buf), {
         headers: {
             "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

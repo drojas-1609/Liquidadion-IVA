@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import type { StmtPaper } from "./statements";
 import type { EepnPaper } from "./equity-statement";
 import type { AnnexPaper } from "./annexes";
+import type { EfePaper } from "./cash-flow";
 
 /**
  * Estados en Excel (etapas EECC E4a y E4b): situación patrimonial, resultados,
@@ -25,7 +26,7 @@ function sheet(rows: (string | number)[][], widths: number[]) {
 
 export interface StmtExportMeta { client: string; fiscalYear: string; number: number | null; startDate: string; endDate: string }
 
-export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper }, meta: StmtExportMeta): Buffer {
+export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper; cashFlow: EfePaper }, meta: StmtExportMeta): Buffer {
     const wb = XLSX.utils.book_new();
     const prior = p.comparative !== null;
     const head = (title: string, subtitle: string) => [
@@ -70,6 +71,23 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
         ...(prior && !eq.priorBreakdown ? [[], ["  (Comparativo: resultado y saldos al cierre según EECC del ejercicio anterior, sin desglose)"]] : []),
     ], [52, ...eq.columns.map(() => 16), 18, 18, 18, 18]), "Evolución del PN");
 
+    // Flujo de efectivo (método directo).
+    const cf = x.cashFlow;
+    const efe: (string | number)[][] = [
+        ...head("ESTADO DE FLUJO DE EFECTIVO", `Por el ejercicio finalizado el ${fmtDate(meta.endDate)}${comparing} — método directo${cf.synthetic ? " (presentación sintética)" : ""}`),
+        ["VARIACIÓN DEL EFECTIVO"],
+        ...[cf.opening, cf.change, cf.closing].map((r) => [`  ${r.label}`, "", ...amounts(r.current, r.prior)]),
+        [], ["CAUSAS DE LA VARIACIÓN DEL EFECTIVO"],
+    ];
+    for (const sec of cf.sections) {
+        if (sec.rows.length) efe.push([sec.label]);
+        for (const r of sec.rows) efe.push([`  ${r.label}`, "", ...amounts(r.current, r.prior)]);
+        efe.push([sec.total.label, "", ...amounts(sec.total.current, sec.total.prior)]);
+    }
+    efe.push([cf.change.label, "", ...amounts(cf.change.current, cf.change.prior)]);
+    if (prior && !cf.priorBreakdown) efe.push([], ["  (Comparativo: efectivo al cierre según EECC del ejercicio anterior, sin desglose)"]);
+    XLSX.utils.book_append_sheet(wb, sheet(efe, [70, 4, 18, 18]), "Flujo de efectivo");
+
     // Anexos.
     const ax = x.annexes;
     const an: (string | number)[][] = [["ANEXOS A LOS ESTADOS CONTABLES"]];
@@ -111,7 +129,7 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
     XLSX.utils.book_append_sheet(wb, sheet([
         ["Controles"],
         ["Código", "Control", "Resultado", "Diferencia"],
-        ...[...p.controls, ...x.equity.controls, ...x.annexes.controls].map((c) => [c.code, c.label, c.ok ? "Cumple" : "NO CUMPLE", n(c.difference)]),
+        ...[...p.controls, ...x.equity.controls, ...x.cashFlow.controls, ...x.annexes.controls].map((c) => [c.code, c.label, c.ok ? "Cumple" : "NO CUMPLE", n(c.difference)]),
         [],
         ["Comparativo"],
         ...(p.comparative
@@ -120,7 +138,7 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
         [],
         ["Observaciones"],
         ...(() => {
-            const all = [...p.issues, ...x.equity.issues, ...x.annexes.issues];
+            const all = [...p.issues, ...x.equity.issues, ...x.cashFlow.issues, ...x.annexes.issues];
             return all.length ? all.map((i) => [i.level === "BLOCK" ? "Bloquea" : "Revisar", i.message]) : [["—", "Sin observaciones"]];
         })(),
     ], [12, 80, 14, 16]), "Controles");

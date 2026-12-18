@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { Fragment, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ASSET_GROUPS, ESP_GROUP_LABEL, LIABILITY_GROUPS } from "@/lib/eecc/catalog";
 import type { StatementsView as View } from "@/lib/eecc/statements-service";
@@ -95,11 +95,18 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
 
     const eq = view.equity;
     const ax = view.annexes;
-    const allIssues = [...p.issues, ...eq.issues, ...ax.issues];
+    const cf = view.cashFlow;
+    const allIssues = [...p.issues, ...eq.issues, ...cf.issues, ...ax.issues];
     const blocks = allIssues.filter((i) => i.level === "BLOCK");
     const warns = allIssues.filter((i) => i.level === "WARN");
-    const allControls = [...p.controls, ...eq.controls, ...ax.controls];
+    const allControls = [...p.controls, ...eq.controls, ...cf.controls, ...ax.controls];
     const choiceLabel = Object.fromEntries(eq.choices.map((c) => [c.key, c.label]));
+    const efeChoiceLabel = Object.fromEntries(cf.choices.map((c) => [c.key, c.label]));
+    const efeRow = (r: View["cashFlow"]["opening"], indent = false) => (
+        <tr key={r.key} style={{ fontWeight: r.subtotal ? 600 : undefined }}>
+            <td style={{ paddingLeft: indent ? "1.5rem" : undefined }}>{r.label}</td><td></td>{amountCells(r.current, r.prior, r.subtotal)}
+        </tr>
+    );
     const head = (
         <thead><tr><th></th><th>Ref.</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>{dmy(p.comparative!.endDate)}</th>}</tr></thead>
     );
@@ -291,6 +298,55 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                     </table>
                 </div>
                 {prior && !eq.priorBreakdown && <p className="muted">Del ejercicio anterior se muestran el resultado y los saldos al cierre presentados (el PDF no trae el desglose).</p>}
+            </section>
+
+            <section className="card">
+                <h2 style={{ marginTop: 0 }}>Estado de flujo de efectivo</h2>
+                <p className="muted">Por el ejercicio finalizado el {dmy(view.fiscalYear.endDate)}. Método directo{cf.synthetic ? "; presentación sintética de las actividades operativas (entidad pequeña)" : ""}. Efectivo: caja, bancos y equivalentes.</p>
+                {cf.classified.length > 0 && (
+                    <div style={{ marginBottom: "1rem" }}>
+                        <h3>Movimientos de efectivo a clasificar</h3>
+                        <p className="muted">Mueven efectivo contra cuentas sin clasificación de flujo: elegí a qué actividad corresponden.</p>
+                        <table className="table">
+                            <thead><tr><th>Asiento</th><th>Fecha</th><th>Concepto</th><th style={num}>Efectivo</th><th>Concepto del EFE</th></tr></thead>
+                            <tbody>
+                                {cf.classified.map((c) => (
+                                    <tr key={c.entryId}>
+                                        <td>N.º {c.number}</td><td>{dmy(c.date)}</td><td>{c.description}</td><td style={num}>{money(c.amount)}</td>
+                                        <td>
+                                            {edit ? (
+                                                <select aria-label={`Concepto del EFE del asiento ${c.number}`} value={c.choice ?? ""} disabled={busy}
+                                                    onChange={(e) => send("POST", { action: "classify", purpose: "EFE", entryId: c.entryId, category: e.target.value || null }, "Clasificación guardada.")}>
+                                                    <option value="">— Elegir —</option>
+                                                    {cf.choices.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                                                </select>
+                                            ) : (c.choice ? efeChoiceLabel[c.choice] : <span style={{ color: "var(--danger, #b00)" }}>Sin clasificar</span>)}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+                <table className="table">
+                    {head}
+                    <tbody>
+                        <tr><td colSpan={prior ? 4 : 3} style={{ fontWeight: 700 }}>VARIACIÓN DEL EFECTIVO</td></tr>
+                        {efeRow(cf.opening, true)}
+                        {efeRow(cf.change, true)}
+                        {efeRow(cf.closing, true)}
+                        <tr><td colSpan={prior ? 4 : 3} style={{ fontWeight: 700, paddingTop: "1rem" }}>CAUSAS DE LA VARIACIÓN DEL EFECTIVO</td></tr>
+                        {cf.sections.map((s) => (
+                            <Fragment key={s.activity}>
+                                {s.rows.length > 0 && <tr><td colSpan={prior ? 4 : 3} style={{ fontStyle: "italic" }}>{s.label}</td></tr>}
+                                {s.rows.map((r) => efeRow(r, true))}
+                                {efeRow(s.total)}
+                            </Fragment>
+                        ))}
+                        {efeRow({ ...cf.change, key: "CHANGE", label: "Aumento (disminución) neta del efectivo" })}
+                    </tbody>
+                </table>
+                {prior && !cf.priorBreakdown && <p className="muted">Del ejercicio anterior se muestra el efectivo al cierre presentado (el PDF no trae el desglose).</p>}
             </section>
 
             {ax.fixedAssets.map((a) => (

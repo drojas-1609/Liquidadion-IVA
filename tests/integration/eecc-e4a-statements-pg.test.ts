@@ -140,8 +140,8 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
 
     it("el Excel trae los estados, notas y controles, con importes como número", async () => {
         const v = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
-        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
-        expect(wb.SheetNames).toEqual(["Situación patrimonial", "Resultados", "Evolución del PN", "Anexos", "Notas", "Controles"]);
+        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes, cashFlow: v.cashFlow }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
+        expect(wb.SheetNames).toEqual(["Situación patrimonial", "Resultados", "Evolución del PN", "Flujo de efectivo", "Anexos", "Notas", "Controles"]);
         const esp = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Situación patrimonial"], { header: 1 });
         expect(esp.find((r) => r[0] === "TOTAL DEL ACTIVO")?.slice(2)).toEqual([1500, 960]);
     });
@@ -168,7 +168,7 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
         expect(v.equity.issues).toEqual([]);
         expect(v.equity.rows.find((r) => r.key === "DIVIDENDS_CASH")?.cells.RETAINED).toBe("-30.00");
         expect(v.annexes.controls.filter((c) => c.code === "X7").every((c) => c.ok)).toBe(true);
-        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
+        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes, cashFlow: v.cashFlow }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
         const eepn = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Evolución del PN"], { header: 1 });
         expect(eepn.find((r) => r[0] === "Saldos al cierre del ejercicio")?.slice(-2)).toEqual([1470, 840]);
         const audit = await db.auditLog.findFirstOrThrow({ where: { organizationId: ORG_A, action: "eecc.entry_class" }, select: { targetId: true, metadata: true } });
