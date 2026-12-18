@@ -83,6 +83,7 @@ export const generateLiquidationExcel = (data: LiquidationData) => {
                 l.difference
                     ? `Base por diferencia (criterio del estudio): ventas ${l.difference.sales} − prestadores ${l.difference.providers}${Number(l.difference.adjustment) !== 0 ? ` − ajuste ${l.difference.adjustment}` : ""}${l.difference.clamped ? " (negativa: se tomó 0)" : ""}`
                     : "",
+                l.taxedOnly ? `Base sólo con lo gravado (criterio del estudio): ventas ${l.taxedOnly.sales} − no gravado y exento ${l.taxedOnly.excluded}. Fundamento: ${l.taxedOnly.basis}` : "",
             ].filter((x) => x !== "").join(" · "),
         ]),
         ...(data.iibb.additionals ?? []).map((a) => [`Adicionales: ${a.label}`, n(a.amount), "Alícuota adicional por actividad sobre la misma base; suma al saldo (débitos «Adicionales» de la DDJJ)"]),

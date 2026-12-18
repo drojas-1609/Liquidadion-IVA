@@ -1,6 +1,7 @@
 /** Validación de los cuerpos de configuración y asignación de actividades de IIBB (lógica pura). */
 import { normalizeCuit } from "../cuit";
 import { parseRateMap, PROVIDER_MODES, type ProviderMode, type RateMap } from "./provider-costs";
+import { isIibbBaseMode, type IibbBaseMode } from "./activity-base";
 
 type Result<T> = { ok: true; value: T } | { ok: false; field: string; error: string };
 const bad = (field: string, error: string): Result<never> => ({ ok: false, field, error });
@@ -11,6 +12,8 @@ export interface ActivityConfigInput {
     pos: { pointOfSale: number; activityCode: string }[];
     /** Prestadores (base por diferencia). undefined = no se modifican. */
     providers?: { cuit: string; name: string; activityCode: string; mode: ProviderMode; rateMap: RateMap | null }[];
+    /** Modos de base por actividad (criterio del estudio con fundamento). undefined = no se modifican. */
+    baseModes?: { activityCode: string; mode: IibbBaseMode; basis: string }[];
 }
 
 /** CUIT válido (lib/cuit) como 11 dígitos sin separadores; null si es inválido. */
@@ -23,7 +26,7 @@ export function cuitDigits(raw: string): string | null {
 export function buildActivityConfigInput(body: unknown, clientCodes: readonly string[]): Result<ActivityConfigInput> {
     if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("body", "cuerpo inválido");
     const b = body as Record<string, unknown>;
-    for (const k of Object.keys(b)) if (!["principalCode", "pos", "providers"].includes(k)) return bad(k, "campo no admitido");
+    for (const k of Object.keys(b)) if (!["principalCode", "pos", "providers", "baseModes"].includes(k)) return bad(k, "campo no admitido");
     const codes = new Set(clientCodes);
     let principalCode: string | null = null;
     if (b.principalCode !== null && b.principalCode !== undefined && b.principalCode !== "") {
@@ -43,7 +46,24 @@ export function buildActivityConfigInput(body: unknown, clientCodes: readonly st
         if (typeof r.activityCode !== "string" || !codes.has(r.activityCode)) return bad(`pos.${i}.activityCode`, "la actividad debe ser una actividad de la ficha");
         pos.push({ pointOfSale: p, activityCode: r.activityCode });
     }
-    if (b.providers === undefined) return { ok: true, value: { principalCode, pos } };
+    let baseModes: ActivityConfigInput["baseModes"];
+    if (b.baseModes !== undefined) {
+        if (!Array.isArray(b.baseModes) || b.baseModes.length > 50) return bad("baseModes", "lista de modos de base inválida");
+        const seenCode = new Set<string>();
+        baseModes = [];
+        for (const [i, raw] of b.baseModes.entries()) {
+            const r = raw as Record<string, unknown> | null;
+            if (!r || typeof r !== "object") return bad(`baseModes.${i}`, "fila inválida");
+            if (typeof r.activityCode !== "string" || !codes.has(r.activityCode)) return bad(`baseModes.${i}.activityCode`, "la actividad debe ser una actividad de la ficha");
+            if (seenCode.has(r.activityCode)) return bad(`baseModes.${i}.activityCode`, "actividad repetida");
+            seenCode.add(r.activityCode);
+            if (typeof r.mode !== "string" || !isIibbBaseMode(r.mode)) return bad(`baseModes.${i}.mode`, "modo de base inválido");
+            const basis = typeof r.basis === "string" ? r.basis.trim() : "";
+            if (basis === "" || basis.length > 300) return bad(`baseModes.${i}.basis`, "fundamento obligatorio: norma o criterio del estudio (hasta 300 caracteres)");
+            baseModes.push({ activityCode: r.activityCode, mode: r.mode, basis });
+        }
+    }
+    if (b.providers === undefined) return { ok: true, value: { principalCode, pos, ...(baseModes ? { baseModes } : {}) } };
     if (!Array.isArray(b.providers) || b.providers.length > 300) return bad("providers", "lista de prestadores inválida");
     const seenCuit = new Set<string>();
     const providers: NonNullable<ActivityConfigInput["providers"]> = [];
@@ -70,7 +90,7 @@ export function buildActivityConfigInput(body: unknown, clientCodes: readonly st
         } else if (r.rateMap !== undefined && r.rateMap !== null) return bad(`providers.${i}.rateMap`, "el mapa por alícuota sólo va con el modo «por alícuota de IVA»");
         providers.push({ cuit, name, activityCode: r.activityCode, mode: mode as ProviderMode, rateMap });
     }
-    return { ok: true, value: { principalCode, pos, providers } };
+    return { ok: true, value: { principalCode, pos, providers, ...(baseModes ? { baseModes } : {}) } };
 }
 
 export interface ActivityAssignmentInput {
