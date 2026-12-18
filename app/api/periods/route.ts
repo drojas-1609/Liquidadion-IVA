@@ -1,3 +1,4 @@
+import {onPeriodCreated} from "@/lib/bank-statements/fiscal-service";
 import { lockClientForUpdate } from "@/lib/client-lock";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
@@ -59,6 +60,7 @@ export const POST = withApiAuthz(async (request: Request) => {
                 year: parsed.data.year,
             },
         });
+        await onPeriodCreated(tx,{organizationId,clientId:parsed.data.clientId,profileId},period);
         return period;
     });
 

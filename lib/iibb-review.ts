@@ -16,11 +16,13 @@ export function reviewIibb(purchases:Purchase[], entries:Entry[]){
         if(inv) linked.add(inv.id);
         const physical=inv?.iibbPerceptionAmount && !inv.iibbPerceptionAmount.isZero()
             ? signedIibb(inv,inv.iibbPerceptionAmount) : null;
-        const source=t.importSource ? "Fisco" : inv ? "Compra" : "Manual";
+        const bank=t.importSource?.startsWith("MOV#");
+        const source=bank?"Extracto":t.importSource ? "Fisco" : inv ? "Compra" : "Manual";
         const issues:string[]=[];
         if(!t.jurisdictionCode) issues.push("Falta jurisdicción");
         if(!t.importSource) issues.push("Sin cruce fiscal confirmado");
-        if(t.importSource && !physical) issues.push(t.type==="RETENCION IIBB"?"Controlar certificado":"Revisar respaldo físico");
+        if(bank)issues.push("Pendiente de cruce con el organismo");
+        else if(t.importSource && !physical) issues.push(t.type==="RETENCION IIBB"?"Controlar certificado":"Revisar respaldo físico");
         if(physical && !physical.equals(t.amount)) issues.push("Importe distinto");
         if(inv && t.agentCuit && inv.counterpartyDocNumber && t.agentCuit!==inv.counterpartyDocNumber) issues.push("CUIT distinto");
         if(inv && t.pointOfSale && Number(t.pointOfSale)!==inv.pointOfSale) issues.push("PDV distinto");

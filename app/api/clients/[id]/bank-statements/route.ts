@@ -1,3 +1,4 @@
+import {onStatement} from "@/lib/bank-statements/fiscal-service";
 import {readSettlement,compareMP} from "@/lib/bank-statements/mp-settlement";
 import {requirePeriodAccess} from "@/lib/auth/authz";
 import {ROLES_READ} from "@/lib/auth/roles";
@@ -158,8 +159,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 alreadyLoaded: p.alreadyLoaded,
             });
         }
-        const result = await prisma.$transaction((tx) => confirmCardStatement(tx, scope, card, { newAccount, exchangeRate: body.exchangeRate as string | undefined }), { timeout: 25_000, maxWait: 5_000 });
-        const warning=result.replayed?"":await paper(result.statementId);
+        const result = await prisma.$transaction(tx=>confirmCardStatement(tx, scope, card, { newAccount, exchangeRate: body.exchangeRate as string | undefined }), { timeout: 25_000, maxWait: 5_000 });
+        const fiscalNote=fiscal?await onStatement(prisma,scope,result):" Sin acceso fiscal. No se procesaron pagos a cuenta.";
+        const warning=fiscalNote+(result.replayed?"":await paper(result.statementId));
         if (!result.replayed && card.parsed.closeDate) {
             const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
             const [year, month] = card.parsed.closeDate.split("-");
@@ -195,14 +197,15 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         });
     }
     const read = await readStatement(bytes, opening);
-    const result = await prisma.$transaction((tx) => confirmStatement(tx, scope, read, { newAccount }), { timeout: 25_000, maxWait: 5_000 });
-    let warning="";
+    const result = await prisma.$transaction(tx=>confirmStatement(tx, scope, read, { newAccount }), { timeout: 25_000, maxWait: 5_000 });
+    const fiscalNote=fiscal?await onStatement(prisma,scope,result):" Sin acceso fiscal. No se procesaron pagos a cuenta.";
+    let warning=fiscalNote;
     if (!result.replayed && read.parsed.dateTo) {
         const fa = await prisma.financialAccount.findFirst({ where: { id: result.financialAccountId, organizationId, clientId: id }, select: { label: true } });
         if(fiscal){
             const {reconcile}=await import("@/lib/bank-statements/collections");
             const n=await reconcile(prisma,actor,{statementId:result.statementId});
-            warning=n===null?" Revisá los cruces en Cobranzas y Pagos.":" Aplicaciones automáticas del cliente: "+n+".";
+            warning+=n===null?" Revisá los cruces en Cobranzas y Pagos.":" Aplicaciones automáticas del cliente: "+n+".";
         }
         warning+=await paper(result.statementId);
         const [year, month] = read.parsed.dateTo.split("-");
