@@ -373,3 +373,17 @@ describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendi
         expect(pv.rows.slice(0, 4).map((r) => r.status)).toEqual(before.rows.slice(0, 4).map((r) => r.status));
     });
 });
+
+it("ARCA admite referencias de percepciones recurrentes y omite la reimportación mensual", async () => {
+    const { registeredTaxIdentities } = await import("@/lib/tax-identity");
+    const period={year:2027,month:10};
+    const AGENT2=cuit("3066666666");
+    const csv=Buffer.from("493;0;"+AGENT2+";;2027-10-12;5;0000000000123456;250.90");
+    const prior={id:"old",nature:"PERCEPTION",agentCuit:AGENT2,regimeCode:493,voucherTypeCode:5,voucherNumber:"0000000000123456",date:new Date("2027-09-12"),period:{year:2027,month:9},amount:new Prisma.Decimal("199.00")};
+    const records=[prior];
+    const db={taxRecord:{findMany:async()=>records}};
+    const preview=async()=>buildTaxImportPreview("PERCEPTIONS",csv,period,await registeredTaxIdentities(db as never,{organizationId:"o",clientId:"c"},["PERCEPTION"],period),"p",{integerAmountsArePesos:true});
+    expect((await preview()).importableTotal).toBe("250.90");
+    records.push({...prior,id:"new",period,date:new Date("2027-10-12"),amount:new Prisma.Decimal("250.90")});
+    expect((await preview()).counts.DUPLICATE).toBe(1);
+});

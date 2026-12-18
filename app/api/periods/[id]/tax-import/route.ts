@@ -65,7 +65,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (!confirm) {
         const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { month: true, year: true } });
         if (!period) throw new NotFoundError();
-        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(prisma, clientScope, kind), id, opts);
+        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(prisma, clientScope, kind, period), id, opts);
         return NextResponse.json(serialize(preview), { status: 200 });
     }
 
@@ -77,7 +77,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         // retenciones/percepciones del MISMO cliente (otro período incluido)
         // antes de releer lo registrado.
         await lockClientTaxIdentity(tx, organizationId, period.clientId);
-        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(tx, { organizationId, clientId: period.clientId }, kind), id, opts);
+        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(tx, { organizationId, clientId: period.clientId }, kind, period), id, opts);
         if (preview.token !== body.token) throw new ConflictError("La vista previa ya no coincide con el período o con el archivo: generala de nuevo.");
         if (preview.fileErrors.length > 0) throw new ValidationError(preview.fileErrors[0], "file");
         const ok = preview.rows.filter((r) => r.status === "OK");
