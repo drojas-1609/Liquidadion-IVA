@@ -253,6 +253,19 @@ async function selectRepresentedClient(page: Page, task: ArcaDownloadTask, login
     }
 }
 
+/**
+ * Espera del archivo exportado. ARCA puede tardar más de un minuto en armar
+ * exportaciones grandes (p. ej., percepciones de un mes con muchos
+ * comprobantes): se espera hasta 3 minutos, sin pasar el plazo de la tarea
+ * (con 15 s de margen para registrar el resultado) y nunca menos de 45 s.
+ */
+export function exportWaitMs(now: number, deadline: number = Infinity): number {
+    return Math.max(EXPORT_WAIT_MIN_MS, Math.min(EXPORT_WAIT_MAX_MS, deadline - now - 15_000));
+}
+const EXPORT_WAIT_MIN_MS = 45_000;
+const EXPORT_WAIT_MAX_MS = 180_000;
+const exportWait = () => exportWaitMs(Date.now(), execution.getStore()?.options.deadline ?? Infinity);
+
 async function exportedFile(context: BrowserContext, page: Page, click: () => Promise<unknown>) {
     // Algunos exportadores abren otra pestaña. Capturamos el archivo en ambas.
     let resolveDownload!: (download: Download) => void;
@@ -266,7 +279,7 @@ async function exportedFile(context: BrowserContext, page: Page, click: () => Pr
         await click();
         const download = await Promise.race([
             downloadPromise,
-            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ArcaBrowserError("ARCA_TIMEOUT_EXPORT")), 45000); }),
+            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ArcaBrowserError("ARCA_TIMEOUT_EXPORT")), exportWait()); }),
         ]);
         if (await download.failure()) fail("ARCA_DOWNLOAD", "export-download");
         const path = await download.path();
@@ -289,9 +302,9 @@ async function exportedFile(context: BrowserContext, page: Page, click: () => Pr
  * llegan; sirve igual si ARCA la entrega como adjunto.
  */
 async function linkedExport(page: Page, target: URL) {
-    const result = await page.evaluate(async ({ url, limit }) => {
+    const result = await page.evaluate(async ({ url, limit, wait }) => {
         try {
-            const response = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(45000) });
+            const response = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(wait) });
             const bytes = new Uint8Array(await response.arrayBuffer());
             if (bytes.length > limit) return { status: response.status, type: "", data: "", size: bytes.length };
             let binary = "";
@@ -300,7 +313,7 @@ async function linkedExport(page: Page, target: URL) {
         } catch (error) {
             return { status: 0, type: error instanceof Error ? error.name : "", data: "", size: 0 };
         }
-    }, { url: target.href, limit: MAX_EXPORT_BYTES });
+    }, { url: target.href, limit: MAX_EXPORT_BYTES, wait: exportWait() });
     if (result.status === 0) {
         if (result.type === "TimeoutError") throw new ArcaBrowserError("ARCA_TIMEOUT_EXPORT");
         fail("ARCA_DOWNLOAD", "export-request");

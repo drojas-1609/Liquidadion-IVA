@@ -71,7 +71,7 @@ export async function savePendingAfterImport(
  * mapeo que la importación, con la cuenta de compras del proveedor). La escritura
  * la hace la ruta inventariada (POST /api/import-pending/[id]).
  */
-export async function importedInvoiceWriteData(tx: Prisma.TransactionClient, scope: ImportScope, model: InvoiceModelData, profileId: string) {
+export async function importedInvoiceWriteData(tx: Prisma.TransactionClient, scope: ImportScope, model: InvoiceModelData, profileId: string, observation: string | null = null) {
     const id = "c" + randomBytes(12).toString("hex");
     const { vatLines, ...columns } = importedInvoiceColumns(model, scope);
     let purchaseAccount: string | null = null;
@@ -85,7 +85,7 @@ export async function importedInvoiceWriteData(tx: Prisma.TransactionClient, sco
             purchaseAccount = rule?.account ?? null;
         }
     }
-    const invoice: Prisma.InvoiceCreateManyInput = { ...columns, id, purchaseAccount, createdById: profileId, updatedById: profileId };
+    const invoice: Prisma.InvoiceCreateManyInput = { ...columns, id, purchaseAccount, ...(observation ? { workNote: observation.slice(0, 500) } : {}), createdById: profileId, updatedById: profileId };
     const lines: Prisma.InvoiceVatLineCreateManyInput[] = vatLines.create.map((l) => ({ ...l, invoiceId: id, organizationId: scope.organizationId }));
     return { id, invoice, lines };
 }

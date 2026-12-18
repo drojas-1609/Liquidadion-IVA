@@ -50,6 +50,8 @@ export interface ImportRow {
     warnings: InvoiceWarning[];
     /** Notas informativas del lector (no cambian el estado de la fila). */
     notes: string[];
+    /** Observación que se guarda en el comprobante importado (nota del papel de trabajo). */
+    observation: string | null;
     voucherCode: number | null;
     pointOfSale: number | null;
     number: number | null;
@@ -215,6 +217,10 @@ export type CorrectableAmount = (typeof CORRECTABLE_AMOUNTS)[number];
 /** Diferencia de redondeo entre el total informado y la suma de sus componentes que se puede aceptar. */
 export const ROUNDING_TOLERANCE = D("0.02");
 
+/** Observación que se guarda cuando el total informado no es la suma de los componentes. */
+export const totalDifferenceObservation = (informed: Prisma.Decimal, computed: Prisma.Decimal) =>
+    `Importado con diferencia: el total informado por ARCA es ${informed.toFixed(2)} y la suma de sus componentes ${computed.toFixed(2)} (diferencia ${informed.minus(computed).toFixed(2)}); se guardó la suma de componentes.`;
+
 /**
  * Correcciones de filas pendientes, siempre elegidas por la persona (ninguna
  * se aplica por inferencia):
@@ -313,7 +319,7 @@ interface RowDraft {
 }
 function draft(line: number): RowDraft {
     const row: ImportRow = {
-        line, aliquotLines: [], status: "OK", messages: [], warnings: [], notes: [], voucherCode: null, pointOfSale: null, number: null,
+        line, aliquotLines: [], status: "OK", messages: [], warnings: [], notes: [], observation: null, voucherCode: null, pointOfSale: null, number: null,
         date: null, docType: null, docNumber: null, name: null, section: null, key: null, deletedOn: null, model: null, informedTotal: null,
     };
     return {
@@ -326,6 +332,9 @@ function draft(line: number): RowDraft {
 }
 
 /** Motivo de revisión que la sugerencia «CONSUMIDOR FINAL» resuelve (se usa para contarlo). */
+/** Comprobante clase T leído fuera del archivo de TurIVA. */
+export const TURIVA_ELSEWHERE = (where: string) =>
+    `Factura clase T (TurIVA): ${where} no informa el reintegro ni los datos del turista. Importala con el TXT de la pestaña TurIVA del Libro IVA Digital (o la descarga TurIVA de Portal IVA) y descartá esta fila.`;
 export const CONSUMER_FINAL_PENDING = (label: string) => `${label} no informa la denominación de la contraparte (documento 99): se puede aplicar la leyenda «${LEGEND_UNIDENTIFIED}»`;
 
 const CORRECTABLE_LABELS: Record<CorrectableAmount, string> = {
@@ -380,6 +389,14 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         const doc = normalizeImportedDocNumber(docType, stripZeros(str(v.docNumber)));
         if (!doc.ok) d.raise("ERROR", `documento de la contraparte: ${doc.error}`);
         else row.docNumber = doc.value;
+    }
+
+    // Clase T fuera del archivo de TurIVA: el archivo general no trae el reintegro
+    // ni los datos del turista, así que el resto de los controles sólo agrega ruido.
+    if (vt?.letter === "T" && !turivaFile) {
+        const where = downloadLabel(ctx.source) ?? "El archivo general del Libro IVA Digital";
+        d.raise(downloadLabel(ctx.source) ? "REVIEW" : "ERROR", `${TURIVA_ELSEWHERE(where)}`);
+        return;
     }
 
     if (row.name === "") {
@@ -611,10 +628,12 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
     };
     const computedTotal = computeVoucherTotal(amounts);
     const totalDifference = header.total.abs().minus(computedTotal);
-    if (!totalDifference.isZero() && ctx.corrections?.acceptRounding && totalDifference.abs().lessThanOrEqualTo(ROUNDING_TOLERANCE)) {
-        d.row.notes.push(`diferencia de redondeo aceptada: el total informado ${header.total.abs().toFixed(2)} se guarda como ${computedTotal.toFixed(2)} (diferencia ${totalDifference.toFixed(2)})`);
-    } else if (!computedTotal.equals(header.total.abs())) {
-        d.raise("REVIEW", `el total informado ${header.total.abs().toFixed(2)} no coincide con la suma de sus componentes ${computedTotal.toFixed(2)} (diferencia ${header.total.abs().minus(computedTotal).toFixed(2)})`);
+    // Decisión del estudio (18/12/2026): el comprobante se incorpora igual, con el
+    // total igual a la suma de sus componentes, y la diferencia queda como observación.
+    if (!totalDifference.isZero()) {
+        const observation = totalDifferenceObservation(header.total.abs(), computedTotal);
+        d.row.notes.push(observation);
+        d.row.observation = observation;
     }
 
     // Documento 99 (sin identificar / venta global diaria): mismas reglas que la
