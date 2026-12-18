@@ -101,6 +101,13 @@ async function baseInput(tx: Tx, s: Read, fy: Year): Promise<StmtInput> {
     };
 }
 
+/** Al ejercicio anterior no se le exige su propio comparativo: sólo se usan sus cifras del año. */
+export const priorYearInput = (base: StmtInput): StmtInput => ({ ...base, comparativeRequired: false });
+
+/** Las cifras cargadas del EECC anterior se usan si están confirmadas y el ejercicio no es el primero. */
+export const usesStoredComparative = (record: { status: string } | null, fyNumber: number | null) =>
+    record?.status === "CONFIRMED" && fyNumber !== 1;
+
 const RECORD_SELECT = {
     source: true, sourceName: true, priorEndDate: true, status: true, lines: true, reading: true, importedAt: true, confirmedAt: true,
 } as const;
@@ -128,10 +135,10 @@ async function comparativeFor(tx: Tx, s: Read, fy: Year) {
     let figures: ComparativeFigures | null = null;
     if (prior) {
         const coefficient = await coefficientTo(iso(prior.endDate));
-        const priorResult = computeStatements(await baseInput(tx, s, prior));
+        const priorResult = computeStatements(priorYearInput(await baseInput(tx, s, prior)));
         if (priorResult.blocked) extra.push({ level: "BLOCK", code: "PRIOR_BLOCKED", message: `El ejercicio anterior (${prior.name}) tiene información faltante: completala para armar el comparativo.` });
         if (coefficient) figures = { ...appFigures(priorResult), source: "APP", endDate: iso(prior.endDate), coefficient };
-    } else if (record?.status === "CONFIRMED") {
+    } else if (record && usesStoredComparative(record, fy.number)) {
         const coefficient = await coefficientTo(iso(record.priorEndDate));
         if (coefficient) figures = { ...figuresFromStored(record.lines as unknown as StoredLine[]), source: "PDF", endDate: iso(record.priorEndDate), coefficient };
     } else if (record && fy.number !== 1) {
@@ -146,7 +153,7 @@ function appFigures(r: StmtResult): Omit<ComparativeFigures, "source" | "endDate
         esp: rows.map((x) => ({ group: x.group, term: x.term, amount: x.current })),
         equity: r.equity.current,
         er: r.er.filter((x): x is typeof x & { key: ErLine } => (ER_LINES as readonly string[]).includes(x.key)).map((x) => ({ line: x.key, amount: x.current })),
-        composition: r.compositionNotes.flatMap((n) => n.lines.filter((l) => l.accountId).map((l) => ({ group: n.group, term: n.term, label: l.label, amount: l.current }))),
+        composition: r.compositionNotes.flatMap((n) => n.lines.filter((l) => l.accountId).map((l) => ({ group: n.group, term: n.term, accountId: l.accountId, label: l.label, amount: l.current }))),
         rfyt: r.rfytNote.lines.map((l) => ({ component: l.component, amount: l.current })),
     };
 }

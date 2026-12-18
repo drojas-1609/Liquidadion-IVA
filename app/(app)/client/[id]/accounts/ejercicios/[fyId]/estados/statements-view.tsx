@@ -86,7 +86,7 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     async function importPdf() {
         const file = fileRef.current?.files?.[0];
         if (!file) { setMsg({ ok: false, text: "Elegí el PDF de los estados contables del ejercicio anterior." }); return; }
-        if (file.size > 8 * 1024 * 1024) { setMsg({ ok: false, text: "El PDF supera los 8 MB." }); return; }
+        if (file.size > 4 * 1024 * 1024) { setMsg({ ok: false, text: "El PDF supera los 4 MB." }); return; }
         await send("POST", { action: "import", file: await toBase64(file), name: file.name }, "PDF leído. Revisá las cifras, asigná lo pendiente y confirmá.");
     }
     const setLine = (i: number, l: StoredLine) => { setLines((ls) => ls.map((x, k) => (k === i ? l : x))); setDirty(true); };
@@ -131,6 +131,12 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 <h2 style={{ marginTop: 0 }}>Ejercicio anterior (comparativo)</h2>
                 {view.comparative.mode === "APP" && <p>Las cifras salen del ejercicio anterior registrado en la app ({view.comparative.priorFiscalYear?.name}), reexpresadas a moneda de cierre{p.comparative ? <> con el coeficiente {Number(p.comparative.coefficient).toLocaleString("es-AR", { maximumFractionDigits: 6 })}</> : null}.</p>}
                 {view.comparative.mode === "FIRST" && <p>Es el primer ejercicio económico: los estados no llevan comparativo.</p>}
+                {view.comparative.mode === "FIRST" && rec && (
+                    <p>
+                        Quedaron cargadas cifras de un ejercicio anterior ({rec.source === "PDF" ? `PDF «${rec.sourceName}»` : "carga manual"}, al {dmy(rec.priorEndDate)}): no se usan porque es el primer ejercicio.{" "}
+                        {edit && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { if (window.confirm("¿Borrar las cifras cargadas del ejercicio anterior?")) void send("DELETE", undefined, "Cifras del ejercicio anterior borradas."); }}>Borrar</button>}
+                    </p>
+                )}
                 {view.comparative.mode === "PDF" && (
                     <>
                         <p>El ejercicio anterior (cierre {dmy(view.comparative.priorEndDate)}) no está en la app. Subí el PDF de los estados contables presentados: la app lee la situación patrimonial y los resultados, y vos revisás y confirmás las cifras antes de usarlas. Se reexpresan con los índices FACPCE{p.comparative ? <> (coeficiente {Number(p.comparative.coefficient).toLocaleString("es-AR", { maximumFractionDigits: 6 })})</> : null}.</p>

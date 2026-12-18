@@ -51,6 +51,11 @@ export interface ComparativeReading {
 }
 
 const AMOUNT = /^\(?-?\$?\s?\d{1,3}(\.\d{3})*(,\d{1,2})?\)?-?$|^\(?\d+,\d{1,2}\)?$|^-$|^–$/;
+/** Número suelto de 1 a 3 cifras: referencia a nota, anexo o página, no un importe. */
+const REF_NUMBER = /^\d{1,3}$/;
+/** Importe con separador de miles o decimales: descarta índices y referencias. */
+const MONEY = /\d\.\d{3}|,\d{1,2}\)?-?$/;
+const isAmount = (t: string) => AMOUNT.test(t) && !REF_NUMBER.test(t.trim());
 const DATE = /\b(\d{2})\/(\d{2})\/(\d{4})\b/g;
 const LIGATURE = /^(fi|fl|ff|ffi|ffl)$/i;
 
@@ -110,9 +115,9 @@ const ER_RULES: [RegExp, { line: ErLine } | { total: ErTotalKey }][] = [
     [/^gastos de comercializacion/, { line: "SELLING" }],
     [/^gastos de administracion/, { line: "ADMIN" }],
     [/^otros ingresos|^otros egresos/, { line: "OTHER_INCOME_EXPENSE" }],
-    [/^(resultados financieros|gastos de financiacion|resultado financiero)/, { line: "FIN_HOLDING" }],
+    [/^(resultados? financieros?|resultados? por tenencia|ingresos financieros|egresos financieros|gastos financieros|gastos de financiacion|intereses)/, { line: "FIN_HOLDING" }],
     [/^impuesto a las ganancias/, { line: "INCOME_TAX" }],
-    [/^(ingresos|ventas)/, { line: "SALES" }],
+    [/^(ingresos|ventas)(?!financier|portenencia)/, { line: "SALES" }],
 ];
 
 const toIso = (m: RegExpExecArray) => `${m[3]}-${m[2]}-${m[1]}`;
@@ -120,7 +125,7 @@ const toIso = (m: RegExpExecArray) => `${m[3]}-${m[2]}-${m[1]}`;
 function pageWithTitle(rows: readonly PdfRow[], title: RegExp): number | null {
     const pages = [...new Set(rows.filter((r) => title.test(norm(r.text))).map((r) => r.page))];
     for (const p of pages) {
-        const withAmounts = rows.filter((r) => r.page === p && r.cells.some((c) => AMOUNT.test(c.text) && /\d/.test(c.text))).length;
+        const withAmounts = rows.filter((r) => r.page === p && r.cells.some((c) => isAmount(c.text) && MONEY.test(c.text))).length;
         if (withAmounts >= 3) return p;
     }
     return null;
@@ -155,7 +160,7 @@ function readPage(rows: readonly PdfRow[], statement: "ESP" | "ER", issues: Read
     const st: PageRead = { pending: [], section: { term: null, side: null } };
     for (const row of rows.slice(Math.max(index, 0))) {
         const cells = mergeLigatures(row.cells);
-        const amounts = cells.filter((c) => AMOUNT.test(c.text));
+        const amounts = cells.filter((c) => isAmount(c.text));
         const labelText = cells.filter((c) => !AMOUNT.test(c.text)).map((c) => c.text.replace(DATE, " ").replace(/(^|\s)\$(?=\s|$)/g, " ")).join(" ").replace(/\s+/g, " ").trim();
         const n = norm(labelText);
         const k = compact(labelText);
@@ -304,13 +309,15 @@ export const COMPARATIVE_MAX_LINES = 200;
 
 /** Pasa la lectura del PDF a renglones guardables. */
 export function storedFromReading(r: ComparativeReading): StoredLine[] {
+    // Un renglón sin rótulo no se puede guardar: se le pone uno que el contador puede corregir.
+    const lbl = (t: string, page: number) => (t.trim() || `Renglón sin rótulo (pág. ${page})`).slice(0, 200);
     const out: StoredLine[] = r.lines.map((l) => {
-        const base = { statement: l.statement, label: l.label.slice(0, 200), amount: l.amount.toFixed(2) };
+        const base = { statement: l.statement, label: lbl(l.label, l.page), amount: l.amount.toFixed(2) };
         if (l.kind === "EQUITY") return { ...base, kind: "EQUITY" };
         if (l.kind === "TOTAL") return { ...base, kind: "TOTAL", total: l.total };
         return "group" in l ? { ...base, kind: "ITEM", group: l.group, term: l.term } : { ...base, kind: "ITEM", line: l.line };
     });
-    for (const u of r.unread) out.push({ statement: u.statement, kind: "UNASSIGNED", label: u.label.slice(0, 200), amount: u.amount.toFixed(2), ...(u.term ? { term: u.term } : {}) });
+    for (const u of r.unread) out.push({ statement: u.statement, kind: "UNASSIGNED", label: lbl(u.label, u.page), amount: u.amount.toFixed(2), ...(u.term ? { term: u.term } : {}) });
     return out.slice(0, COMPARATIVE_MAX_LINES);
 }
 
