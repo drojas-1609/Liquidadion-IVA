@@ -173,7 +173,7 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
             const selected = assignment?.invoiceId === inv.id ? assignment.code :
                 linked?.fromInvoice && linked.description === MANUAL_IIBB ? linked.jurisdictionCode : null;
             const reportedOfAgent = (!linked || linked.fromInvoice) && agentCuit !== null
-                ? records.filter((r) => r.invoiceId === null && !taken.has(r.id) && r.type === IIBB_PERCEPTION_TYPE && r.importSource
+                ? records.filter((r) => r.invoiceId === null && !taken.has(r.id) && r.type === IIBB_PERCEPTION_TYPE && r.importSource && !r.importSource.startsWith("MOV#")
                     && (!selected || r.jurisdictionCode === selected) && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
                 : [];
             let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number && (!r.pointOfSale || Number(r.pointOfSale)===inv.pointOfSale));

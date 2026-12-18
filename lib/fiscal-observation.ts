@@ -5,7 +5,9 @@ import { formatMoney } from "./format";
 type RecordData = Pick<TaxRecord, "type"|"importSource"|"description"|"fromInvoice"|"amount"|"agentCuit"|"date"|"voucherNumber">;
 type Purchase = Pick<Invoice, "vatPerceptionAmount"|"iibbPerceptionAmount"|"counterpartyDocNumber"|"voucherCode"|"pointOfSale"|"number"|"date"|"voucherDate">;
 
-export function fiscalObservation(t:RecordData, invoice?:Purchase):string {
+export function fiscalObservation(t:RecordData & {evidence?:string|null;review?:string}, invoice?:Purchase):string {
+    if(t.importSource?.startsWith("MOV#")) return t.review==="REPORTED"?"Computada por extracto. Pendiente de conciliación con el organismo.":"Revisá el estado del respaldo bancario.";
+    if(t.evidence?.includes("MOV#")&&!invoice)return t.evidence.includes("Diferencia")?t.evidence:"";
     if (t.fromInvoice || (!t.importSource && !t.description?.includes("de ARCA)")) ||
         !["PERCEPCION IVA","PERCEPCION IIBB"].includes(t.type)) return "";
     if (!invoice) return "Sin compra vinculada. Revisá el comprobante, extracto o resumen de tarjeta.";

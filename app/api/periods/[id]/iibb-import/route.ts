@@ -1,3 +1,4 @@
+import {syncFiscal} from "@/lib/bank-statements/fiscal-service";
 import {validCuit} from "@/lib/tax-import/common";
 import {lockTaxRecordForUpdate} from "@/lib/tax-record-lock";
 import { matchesConsulta } from "@/lib/iibb-import/formats";
@@ -106,6 +107,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const reconciled = ok.length > 0
             ? await reconcileInvoicePerceptions(tx, { organizationId, periodId: id, clientId: period.clientId, profileId })
             : { changes: 0, pending: false };
+        if(ok.length)await syncFiscal(tx,{organizationId,clientId:period.clientId,profileId},{id,...period});
         await recordAudit(tx, {
             organizationId,
             actorProfileId: profileId,

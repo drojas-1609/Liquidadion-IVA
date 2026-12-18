@@ -22,7 +22,7 @@ export function statementMatches(taxes:Deduction[],movements:Movement[]){
         byAmount.set(key,group);
     }
     for(const t of taxes){
-        if(t.type!=="PERCEPCION IIBB"||t.invoiceId||!t.importSource||t.review==="REJECTED"||t.evidence)continue;
+        if(t.importSource?.startsWith("MOV#")||t.type!=="PERCEPCION IIBB"||t.invoiceId||!t.importSource||t.review==="REJECTED"||t.evidence)continue;
         const candidates=(byAmount.get(t.amount.toFixed(2))??[]).filter(m=>{
             const cuit=m.description.match(/\b\d{2}-?\d{8}-?\d\b/)?.[0].replace(/-/g,"");
             if(cuit&&cuit!==t.agentCuit)return false;

@@ -1,3 +1,4 @@
+import {syncFiscal} from "@/lib/bank-statements/fiscal-service";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
@@ -100,6 +101,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         // Percepciones informadas por ARCA: se vinculan a sus comprobantes y
         // reemplazan a las tomadas del comprobante (lib/invoice-perceptions).
         if (kind === "PERCEPTIONS") await reconcileInvoicePerceptions(tx, { organizationId, periodId: id, clientId: period.clientId, profileId });
+        if(ok.length)await syncFiscal(tx,{organizationId,clientId:period.clientId,profileId},{id,...period});
         await recordAudit(tx, {
             organizationId,
             actorProfileId: profileId,
