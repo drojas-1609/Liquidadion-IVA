@@ -9,7 +9,8 @@ import { effectivePermissions, modulesAllow } from "../auth/permissions";
 import { ROLES_CONFIG, ROLES_CREATE } from "../auth/roles";
 import { ARCA_SYNC_AWAITING, ARCA_SYNC_SOURCES, ARCA_SYNC_TERMINAL, isScheduledDay, scheduleDate } from "./calendar";
 
-const RETRYABLE = ["FAILED", "AUTH_REQUIRED"];
+/** Estados desde los que «Importar {fuente}» vuelve a descargar una sola fuente. */
+const REQUEUEABLE = ["FAILED", "AUTH_REQUIRED", "DONE", "EMPTY", "REVIEW", "DISCARDED", "IDLE"];
 const terminal = new Set<string>(ARCA_SYNC_TERMINAL);
 const sourceOrder = new Map<string, number>(ARCA_SYNC_SOURCES.map((source, index) => [source, index]));
 
@@ -79,11 +80,14 @@ export async function getSyncStatus(periodId: string, clientId: string) {
     };
 }
 
-export async function enqueueSync(periodId: string, organizationId: string, actorProfileId: string, runKey: string) {
+export async function enqueueSync(periodId: string, organizationId: string, actorProfileId: string, runKey: string,
+    only?: (typeof ARCA_SYNC_SOURCES)[number]) {
     const period = await prisma.period.findFirst({ where: { id: periodId, organizationId }, select: { clientId: true } });
     if (!period) return;
     const created = await prisma.arcaSyncTask.createMany({
-        data: ARCA_SYNC_SOURCES.map((source) => ({ periodId, organizationId, clientId: period.clientId, actorProfileId, runKey, source })),
+        // Con `only`, las demás fuentes quedan sin pedir (IDLE) y cada una se importa con su botón.
+        data: ARCA_SYNC_SOURCES.map((source) => ({ periodId, organizationId, clientId: period.clientId, actorProfileId, runKey, source,
+            ...(only && source !== only ? { status: "IDLE" } : {}) })),
         skipDuplicates: true,
     });
     if (!created.count) return;
@@ -93,16 +97,33 @@ export async function enqueueSync(periodId: string, organizationId: string, acto
     await prisma.arcaSyncTask.updateMany({ where: { periodId, runKey: { not: runKey }, status: "PREVIEW" }, data: { status: "DISCARDED" } });
 }
 
-/** Un clic desactualizado nunca inicia otra corrida ni reemplaza una vista previa. */
-export async function retrySource(periodId: string, organizationId: string, actorProfileId: string,
+/**
+ * «Importar {fuente}»: vuelve a descargar sólo esa fuente dentro de la corrida
+ * actual (las demás no cambian). Un clic desactualizado nunca reemplaza una
+ * vista previa ni una descarga en curso. El archivo guardado de la fuente se
+ * borra: la descarga nueva lo reemplaza.
+ */
+export async function importSource(periodId: string, organizationId: string, actorProfileId: string,
     task: { id: string; source: string; status: string; updatedAt: Date }) {
-    if (!sourceOrder.has(task.source) || !RETRYABLE.includes(task.status)) return false;
+    if (!sourceOrder.has(task.source) || !REQUEUEABLE.includes(task.status)) return false;
     const result = await prisma.arcaSyncTask.updateMany({
         where: { id: task.id, source: task.source, periodId, organizationId, status: task.status,
             updatedAt: task.updatedAt, period: { status: "OPEN" } },
-        data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null },
+        data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null,
+            downloaded: null, imported: null, duplicates: null, pending: 0, preview: Prisma.DbNull },
     });
-    return result.count === 1;
+    if (result.count !== 1) return false;
+    await prisma.arcaSyncFile.deleteMany({ where: { taskId: task.id } });
+    return true;
+}
+
+/** Primera importación del período pedida para una sola fuente. */
+export async function startSourceSync(periodId: string, organizationId: string, actorProfileId: string, source: string) {
+    const only = ARCA_SYNC_SOURCES.find((s) => s === source);
+    if (!only) return false;
+    if (await prisma.arcaSyncTask.count({ where: { periodId } })) return false;
+    await enqueueSync(periodId, organizationId, actorProfileId, `manual-${Math.floor(Date.now() / 1000)}`, only);
+    return true;
 }
 
 /**
