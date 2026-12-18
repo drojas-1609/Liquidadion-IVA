@@ -9,16 +9,20 @@ export default async function arcaDownload(request: Request) {
     if (!origin) throw new Error("ARCA_SYNC_CONFIGURATION");
     const input = await request.json() as { taskId?: unknown; lease?: unknown };
     if (typeof input.taskId !== "string" || typeof input.lease !== "string") return new Response(null, { status: 400 });
-    const command = async (action: string, data: Record<string, unknown> = {}) => fetch(new URL("/api/internal/arca-sync", origin), {
+    const command = async (action: string, data: Record<string, unknown> = {}, timeout = 55000) => fetch(new URL("/api/internal/arca-sync", origin), {
         method: "POST", redirect: "error",
         headers: { Authorization: request.headers.get("authorization")!, "Content-Type": "application/json" },
-        body: JSON.stringify({ ...input, action, ...data }), signal: AbortSignal.timeout(55000),
+        body: JSON.stringify({ ...input, action, ...data }), signal: AbortSignal.timeout(timeout),
     });
     const details = await command("task");
     if (!details.ok) return new Response(null, { status: 204 });
     const task = await details.json() as ArcaDownloadTask;
     try {
-        const result = await downloadArca(task);
+        const onProgress = async (stage: string, retry: number) => {
+            await command("progress", { stage, retry }, 2500).catch(() => undefined);
+        };
+        const result = await downloadArca(task, { onProgress, deadline: Date.parse(input.lease) - 60000 });
+        if (!result.empty) await onProgress("PREPARE", 0);
         const saved = await command(result.empty ? "finish" : "import", result.empty ? { status: "EMPTY" } : { files: result.files, targetCuit: task.cuit });
         if (!saved.ok) throw new Error("ARCA_IMPORT_FAILED");
     } catch (error) {

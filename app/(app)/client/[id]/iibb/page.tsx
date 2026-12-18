@@ -36,6 +36,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                 activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } }, orderBy: { code: "asc" } },
                 posActivities: { select: { pointOfSale: true, activityCode: true }, orderBy: { pointOfSale: "asc" } },
                 iibbProviders: { select: { cuit: true, name: true, activityCode: true, mode: true, rateMap: true }, orderBy: { name: "asc" } },
+                iibbBaseModes: { select: { activityCode: true, mode: true, basis: true }, orderBy: { activityCode: "asc" } },
             },
         });
         if (!client) throw new NotFoundError();
@@ -145,9 +146,10 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
                             rateMap: p.rateMap && typeof p.rateMap === "object" && !Array.isArray(p.rateMap) ? (p.rateMap as RateMap) : null,
                         }))}
                         suppliers={suppliers}
+                        baseModes={client.iibbBaseModes.filter((b) => b.mode === "TAXED_ONLY").map((b) => ({ activityCode: b.activityCode, basis: b.basis }))}
                     />
                 ) : (
-                    <p>Actividad principal: <strong>{client.iibbPrincipalActivityCode ?? "sin definir"}</strong>. Puntos de venta asignados: {client.posActivities.length === 0 ? "ninguno" : client.posActivities.map((p) => `${p.pointOfSale} → ${p.activityCode}`).join(", ")}. Prestadores (base por diferencia): {client.iibbProviders.length === 0 ? "ninguno" : client.iibbProviders.map((p) => `${p.name} → ${p.mode === "SINGLE" ? p.activityCode : p.mode === "BY_VAT_RATE" ? "por alícuota" : "reparto manual"}`).join(", ")}.</p>
+                    <p>Actividad principal: <strong>{client.iibbPrincipalActivityCode ?? "sin definir"}</strong>. Puntos de venta asignados: {client.posActivities.length === 0 ? "ninguno" : client.posActivities.map((p) => `${p.pointOfSale} → ${p.activityCode}`).join(", ")}. Prestadores (base por diferencia): {client.iibbProviders.length === 0 ? "ninguno" : client.iibbProviders.map((p) => `${p.name} → ${p.mode === "SINGLE" ? p.activityCode : p.mode === "BY_VAT_RATE" ? "por alícuota" : "reparto manual"}`).join(", ")}. Base sólo con lo gravado: {client.iibbBaseModes.length === 0 ? "ninguna actividad" : client.iibbBaseModes.map((b) => `${b.activityCode} (${b.basis})`).join(", ")}.</p>
                 )
             )}
             <section className="card" aria-labelledby="income-title">

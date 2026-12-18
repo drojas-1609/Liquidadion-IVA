@@ -172,6 +172,7 @@ const LIQUIDATION_VERSION_MODEL = "periodLiquidationVersion";
  *    los importes de percepciones, impuestos internos y otros tributos).
  */
 export const CONTENT_WRITE_HELPERS: Readonly<Record<string, { fns: readonly string[]; models: readonly string[] }>> = {
+  "lib/bank-statements/fiscal-service.ts": { fns: ["syncFiscal"], models: ["taxRecord"] },
   "lib/invoice-perceptions.ts": { fns: ["reconcileInvoicePerceptions", "releaseInvoicePerceptions"], models: ["taxRecord", "invoice"] },
   // Tributos de compras llevados a lo declarado en el Libro IVA Digital (sólo esos importes; el total no cambia).
   "lib/libro-iva-import/tribute-sync-service.ts": { fns: ["applyTributeSync"], models: ["invoice"] },
@@ -477,6 +478,13 @@ function collectRaw(ctx: Ctx): RawQuery[] {
 }
 
 function checkRawInventory(ctx: Ctx, raws: RawQuery[]): void {
+  if (ctx.file === "lib/drive/weekly.ts") {
+    const names="Organization Client ClientPosActivity ClientIibbProvider ClientIibbRateYear ClientGrossIncomeYear Period Invoice InvoiceVatLine PeriodVatSettings PeriodVatCreditAdjustment PeriodIibbCostAdjustment ImportPendingRow InvoiceIibbCostSplit PeriodIibbPosition TaxRecord InvoiceImportDeletion PeriodLiquidationVersion ChartAccount JournalEntry FiscalYear JournalLine PayrollF931 PayrollUnionSlip ClientJurisdiction ClientActivity ClientActivityRate SupplierPurchaseAccount SupplierOtherTaxesRule ArcaPeriodSetting ClientCounterparty ClientAccountRule FinancialAccount BankStatement BankMovement MovementRule ClientCorporate ClientPartner ClientOfficer ClientMinute ClientCapitalEvent ClientContribution ClientPartnerLoan StudioAuditor FacpceIndex FacpceIndexImport EeccAxiRun FixedAsset EeccFixedAssetRun EeccInventoryItem EeccInventoryRun EeccInvestmentItem EeccInvestmentRun CmSalesRule ClientCmPoint BillingDraft PaymentReceipt CmWorkpaper InvoicePayment".split(" ");
+    const expected=names.map(t=>`SELECT '${t}' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."${t}" r`).join(" UNION ALL ");
+    if(raws.length!==1||raws[0].params.length!==0||raws[0].sql!==expected)
+      add(ctx,"RAW_NOT_INVENTORIED",null,"Respaldo semanal fuera del inventario de lectura");
+    return;
+  }
   if (ctx.file === "lib/arca-padron/ticket-store.ts") {
     // Excepción acotada al almacén técnico: SQL y parámetros exactos, sin tablas de negocio.
     // Ninguna sentencia borra el ticket cifrado: sólo se reemplaza al emitir otro.

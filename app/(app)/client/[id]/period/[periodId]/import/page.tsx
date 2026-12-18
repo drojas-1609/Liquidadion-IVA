@@ -29,7 +29,8 @@ export default async function ImportPage({ params }: { params: Promise<{ id: str
         });
         if (!period) throw new NotFoundError();
         const pending = await listOpenPending(prisma, { organizationId: access.organizationId, periodId, clientId: access.period.clientId });
-        return { ...period, pending, canSchedule: ROLES_CONFIG.includes(access.role) };
+        const options=await prisma.period.findMany({where:{organizationId:access.organizationId,clientId:id,status:"OPEN"},select:{id:true,year:true,month:true},orderBy:[{year:"desc"},{month:"desc"}]});
+        return { ...period, pending, options, canSchedule: ROLES_CONFIG.includes(access.role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     if (guard.data === null) return <PeriodClosedNotice clientId={id} periodId={periodId} />;
@@ -51,7 +52,7 @@ export default async function ImportPage({ params }: { params: Promise<{ id: str
                 turivaIncluded={period.vatSettings?.turivaIncluded === true}
                 prorationMode={period.vatSettings?.creditProrationMode ?? "NONE"}
             />
-            <PendingRows clientId={id} periodId={periodId} rows={period.pending.rows} alreadyLoaded={period.pending.alreadyLoaded} />
+            <PendingRows options={period.options} clientId={id} periodId={periodId} rows={period.pending.rows} alreadyLoaded={period.pending.alreadyLoaded} />
             <TributeSync clientId={id} periodId={periodId} />
         </div>
     );

@@ -30,7 +30,7 @@ export default async function Page({params}:{params:Promise<{id:string}>}){
         <h1>Extractos bancarios</h1>
         <p>{name} · <Link href={"/client/"+id+"/conciliacion"}>Imputar movimientos</Link> · <Link href={"/client/"+id+"/conciliacion/reporte"}>Ver conciliación contable</Link></p>
         {edit&&<section className="card stack"><h2>Papel de trabajo</h2>
-            <p className="muted">Unificá los movimientos por mes y cuenta. Los posibles impuestos se identifican por descripción y requieren comprobante. El Excel se actualiza al generarlo.</p>
+            <p className="muted">Unificá los movimientos por mes y cuenta. Con acceso fiscal, al confirmar se computan las retenciones y percepciones identificadas en pesos de períodos abiertos. El extracto sirve de respaldo. Revisá los cruces pendientes en Retenciones y percepciones. El Excel se actualiza al generarlo.</p>
             <Action clientId={id}><label>Cuenta<select name="account"><option value="">Todas las cuentas</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
                 <label>Desde<input type="month" name="from" required defaultValue={month}/></label>
                 <label>Hasta<input type="month" name="to" required defaultValue={month}/></label>

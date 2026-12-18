@@ -18,7 +18,7 @@ import {
 } from "../invoice-model";
 import { checkVoucherDate, type InvoiceWarning } from "../invoice-rules";
 import { DOCUMENT_TYPES, VAT_RATES, VOUCHER_TYPES, VOUCHER_LIQUIDACIONES_A, CURRENCY_PESOS } from "../arca/catalogs";
-import { normalizeImportedDocNumber } from "../arca/document-rules";
+import { DOC_TYPE_CUIL, normalizeImportedDocNumber } from "../arca/document-rules";
 import { LEGEND_UNIDENTIFIED, UNIDENTIFIED_DOC_TYPE, unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { VOUCHER_INT_MAX } from "../api-input";
 import type { LidCategory, ParsedFile, ParsedRecord } from "./format";
@@ -41,6 +41,7 @@ export type RowStatus = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
 const RANK: Record<RowStatus, number> = { OK: 0, DUPLICATE: 1, REVIEW: 2, ERROR: 3 };
 
 export interface ImportRow {
+    destination?: import("./months").Month;
     line: number;
     aliquotLines: number[];
     status: RowStatus;
@@ -147,6 +148,8 @@ export interface VoucherTypeTotals {
 }
 
 export interface PreviewContext {
+    monthFor?: ReturnType<typeof import("./months").calendar>;
+    confirmedOriginalDate?: string;
     category: LidCategory;
     period: { month: number; year: number };
     settings: PeriodVatSettingsLike;
@@ -368,19 +371,6 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
             else d.raise("REVIEW", "rango de comprobantes agrupado (número 'hasta' distinto): no se importa en esta etapa");
         }
     }
-    if (row.name === "") {
-        // La descarga de Portal IVA deja vacía la denominación de algunos consumidores
-        // identificados (p. ej. con DNI): falta un dato, no es un registro inválido.
-        const label = downloadLabel(ctx.source);
-        const unidentifiedSale = label !== null && category === "SALES" && Number(str(v.docType)) === UNIDENTIFIED_DOC_TYPE;
-        if (unidentifiedSale && ctx.consumerFinalLegend) {
-            row.name = LEGEND_UNIDENTIFIED;
-            row.notes.push(`denominación «${LEGEND_UNIDENTIFIED}» aplicada por confirmación: ${label} informa documento 99 sin denominación`);
-        } else if (unidentifiedSale) d.raise("REVIEW", CONSUMER_FINAL_PENDING(label));
-        else if (label) d.raise("REVIEW", `${label} no informa la denominación de la contraparte: completarla antes de importar`);
-        else d.raise("ERROR", "apellido y nombre o denominación vacío");
-    }
-
     // Documento de la contraparte (formato técnico; la condición fiscal no viene en el libro).
     const docType = Number(str(v.docType));
     row.docType = docType;
@@ -392,9 +382,34 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         else row.docNumber = doc.value;
     }
 
+    if (row.name === "") {
+        // La descarga de Portal IVA deja vacía la denominación de algunos consumidores
+        // identificados (p. ej. con DNI): falta un dato, no es un registro inválido.
+        const label = downloadLabel(ctx.source);
+        const unidentifiedSale = label !== null && category === "SALES" && Number(str(v.docType)) === UNIDENTIFIED_DOC_TYPE;
+        if (ctx.source === "PORTAL_CSV" && category === "SALES" && voucherCode === 6 && docType === DOC_TYPE_CUIL && row.docNumber !== null) {
+            // Preservar el dato fiscal vacío. El CUIL ya fue validado, no corresponde aplicar la leyenda de 99.
+            row.notes.push("Factura B con CUIL validado. Portal IVA no informó la denominación del comprador.");
+        } else if (unidentifiedSale && ctx.consumerFinalLegend) {
+            row.name = LEGEND_UNIDENTIFIED;
+            row.notes.push(`denominación «${LEGEND_UNIDENTIFIED}» aplicada por confirmación: ${label} informa documento 99 sin denominación`);
+        } else if (unidentifiedSale) d.raise("REVIEW", CONSUMER_FINAL_PENDING(label));
+        else if (label) d.raise("REVIEW", `${label} no informa la denominación de la contraparte: completarla antes de importar`);
+        else d.raise("ERROR", "apellido y nombre o denominación vacío");
+    }
+
     // Fecha frente al período (misma regla que la carga manual).
     const date = new Date(`${dateIso}T00:00:00.000Z`);
-    const dateCheck = checkVoucherDate(category, date, ctx.period);
+    const dest=ctx.monthFor?.(dateIso);
+    if(dest){
+        row.destination=dest;
+        if(dest.status==="closed")d.raise("REVIEW","Mes de emisión cerrado. No se incorpora.");
+        if(dest.status==="review")d.raise("REVIEW","Mes de emisión anterior inexistente. Confirmá el destino en pendientes.");
+        if(dest.status==="create"||dest.status==="use"&&(dest.month!==ctx.period.month||dest.year!==ctx.period.year))
+            row.notes.push((dest.status==="create"?"Se abrirá el período ":"Se imputará al período ")+dateIso.slice(0,7));
+        ctx={...ctx,period:dest,settings:dest.settings};
+    }
+    const dateCheck = ctx.confirmedOriginalDate===dateIso ? {ok:true as const,warnings:[]} : checkVoucherDate(category, date, ctx.period);
     if (!dateCheck.ok) d.raise("ERROR", dateCheck.error);
     else row.warnings = dateCheck.warnings;
 

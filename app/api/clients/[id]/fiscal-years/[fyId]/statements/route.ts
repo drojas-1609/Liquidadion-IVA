@@ -12,7 +12,8 @@ import { classifyEntry, confirmComparative, deleteComparative, importComparative
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
-const MAX_FILE = 8 * 1024 * 1024;
+// El PDF viaja en base64 dentro del JSON (+33 %): 4 MB quedan bajo el límite de cuerpo de Netlify (~6 MB).
+const MAX_FILE = 4 * 1024 * 1024;
 
 // GET /api/clients/[id]/fiscal-years/[fyId]/statements — estados básicos, evolución del PN, anexos, notas 4 y 5, controles y comparativo; ?format=xlsx descarga el Excel.
 export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
@@ -34,7 +35,7 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
 
 /** Lee el PDF fuera de la transacción (puede tardar hasta el límite del lector). */
 async function readPdf(b: Record<string, unknown>) {
-    if (typeof b.file !== "string" || b.file.length > Math.ceil((MAX_FILE * 4) / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.file)) throw new ValidationError("Adjuntá el PDF de los EECC del ejercicio anterior (hasta 8 MB).", "file");
+    if (typeof b.file !== "string" || b.file.length > Math.ceil((MAX_FILE * 4) / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.file)) throw new ValidationError("Adjuntá el PDF de los EECC del ejercicio anterior (hasta 4 MB).", "file");
     const bytes = new Uint8Array(Buffer.from(b.file, "base64"));
     if (bytes.length === 0 || !looksLikePdf(bytes)) throw new ValidationError("El archivo no es un PDF.", "file");
     let rows;

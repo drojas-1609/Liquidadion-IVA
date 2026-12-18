@@ -262,7 +262,7 @@ export interface LiquidationDTO {
     rate: string; base: string; tax: string; retentions: string; payable: string;
     withholdings: string; perceptions: string; customsPerceptions: string; bankCollections: string; previousBalance: string; paymentsOnAccount: string; otherCredits: string; otherDebits: string; totalDeductions: string; excludedOtherJurisdictions: string; balanceDgr: string; balanceTaxpayer: string;
     /** Detalle por actividad (null: alícuota única de la ficha). */
-    byActivity?: { code: string; description: string; base: string; rate: string; tax: string; rateSource: string; sources: string[]; additional?: { label: string; rate: string; amount: string }; difference?: { sales: string; providers: string; adjustment: string; cost: string; clamped: boolean } }[] | null;
+    byActivity?: { code: string; description: string; base: string; rate: string; tax: string; rateSource: string; sources: string[]; additional?: { label: string; rate: string; amount: string }; difference?: { sales: string; providers: string; adjustment: string; cost: string; clamped: boolean }; taxedOnly?: { sales: string; excluded: string; basis: string } }[] | null;
     warnings?: string[];
     /** Mínimo mensual (F2): se omite sin mínimos. */
     minimum?: { amount: string; code: string; calculatedTax: string; applied: boolean };
@@ -321,7 +321,7 @@ export function serializeLiquidation(r: LiquidationResult): LiquidationDTO {
       balanceTaxpayer: money(r.iibb.balanceTaxpayer),
       // Sin detalle por actividad (cálculo de alícuota única) la clave se omite.
       ...(r.iibb.byActivity
-        ? { byActivity: r.iibb.byActivity.map((l) => ({ code: l.code ?? "", description: l.description, base: money(l.base), rate: rate(l.rate), tax: money(l.tax), rateSource: l.rateSource, sources: l.sources, ...(l.additional ? { additional: { label: l.additional.label, rate: rate(l.additional.rate), amount: money(l.additional.amount) } } : {}), ...(l.difference ? { difference: { sales: money(l.difference.sales), providers: money(l.difference.providers), adjustment: money(l.difference.adjustment), cost: money(l.difference.cost), clamped: l.difference.clamped } } : {}) })) }
+        ? { byActivity: r.iibb.byActivity.map((l) => ({ code: l.code ?? "", description: l.description, base: money(l.base), rate: rate(l.rate), tax: money(l.tax), rateSource: l.rateSource, sources: l.sources, ...(l.additional ? { additional: { label: l.additional.label, rate: rate(l.additional.rate), amount: money(l.additional.amount) } } : {}), ...(l.difference ? { difference: { sales: money(l.difference.sales), providers: money(l.difference.providers), adjustment: money(l.difference.adjustment), cost: money(l.difference.cost), clamped: l.difference.clamped } } : {}), ...(l.taxedOnly ? { taxedOnly: { sales: money(l.taxedOnly.sales), excluded: money(l.taxedOnly.excluded), basis: l.taxedOnly.basis } } : {}) })) }
         : {}),
       warnings: r.iibb.warnings,
       ...(r.iibb.additionals.length > 0

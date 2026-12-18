@@ -77,7 +77,7 @@ export interface ComparativeFigures {
     equity: Dec;
     er: { line: ErLine; amount: Dec }[];
     /** Composición por cuenta (sólo si el ejercicio anterior está en la app). */
-    composition?: { group: EspGroup; term: Term; label: string; amount: Dec }[];
+    composition?: { group: EspGroup; term: Term; accountId?: string | null; label: string; amount: Dec }[];
     rfyt?: { component: RfytComponent; amount: Dec }[];
 }
 
@@ -224,11 +224,16 @@ export function computeStatements(input: StmtInput): StmtResult {
         let lines = slot.lines;
         if (comp?.composition) {
             const priorLines = comp.composition.filter((c) => c.group === slot.group && c.term === slot.term);
-            const merged = new Map<string, NoteLine>(lines.map((l) => [l.label, { ...l, prior: ZERO }]));
+            // Por cuenta, no por nombre: dos cuentas del mismo rubro pueden llamarse igual.
+            const lineKey = (accountId: string | null | undefined, lbl: string) => (accountId ? `id:${accountId}` : `label:${lbl}`);
+            const merged = new Map<string, NoteLine>(lines.map((l) => [lineKey(l.accountId, l.label), { ...l, prior: ZERO }]));
+            // Sin cuenta (cifras viejas), se busca por rótulo sólo si hay una única cuenta con ese nombre.
+            const byLabel = (lbl: string) => { const ks = lines.filter((l) => l.label === lbl); return ks.length === 1 ? lineKey(ks[0].accountId, lbl) : null; };
             for (const p of priorLines) {
-                const m = merged.get(p.label) ?? { accountId: null, label: p.label, current: ZERO, prior: ZERO };
+                const k2 = p.accountId ? lineKey(p.accountId, p.label) : (byLabel(p.label) ?? lineKey(null, p.label));
+                const m = merged.get(k2) ?? { accountId: p.accountId ?? null, label: p.label, current: ZERO, prior: ZERO };
                 m.prior = D(m.prior ?? ZERO).add(restate(p.amount, coef!));
-                merged.set(p.label, m);
+                merged.set(k2, m);
             }
             lines = [...merged.values()];
             prior = sum(lines.map((l) => l.prior ?? ZERO));

@@ -72,8 +72,11 @@ export interface PerceptionRecord {
     jurisdictionCode: string | null;
     date: Date;
     /** Deducción de IIBB informada por el fisco (lib/iibb-import); NULL en lo demás. */
+    description?: string | null;
     importSource?: string | null;
+    review?: string;
     /** Tipo de comprobante de e-SICOL (F, R, C, D) de la deducción informada. */
+    pointOfSale?: string | null;
     voucherKind?: string | null;
 }
 
@@ -101,7 +104,9 @@ const NUMBERLESS_TOLERANCE = new Prisma.Decimal("0.05");
  * compras del período; `records`, sus registros de tipo percepción de IVA o
  * IIBB; `headquarters`, la jurisdicción sede del cliente (o null).
  */
-export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: PerceptionRecord[], headquarters: string | null): PerceptionAction[] {
+export const MANUAL_IIBB = "Percepción de IIBB del comprobante · jurisdicción elegida";
+type Assignment = { invoiceId: string; code: string };
+export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: PerceptionRecord[], headquarters: string | null, assignment?: Assignment): PerceptionAction[] {
     const actions: PerceptionAction[] = [];
     const byId = new Map(invoices.map((i) => [i.id, i]));
     const taken = new Set<string>();
@@ -142,6 +147,10 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                     if (linked) actions.push({ kind: "delete", recordId: linked.id });
                     actions.push({ kind: "link", recordId: reported.id, invoiceId: inv.id });
                     taken.add(reported.id);
+                } else if (linked?.review === "APPROVED") {
+                    // El estudio confirmó esta compra. Otro número con igual importe
+                    // no autoriza sustituirla por una percepción del organismo.
+                    pushFromInvoice(actions, inv, linked, date, f2051Type, agentCuit);
                 } else if (agentCuit !== null && records.some((r) => r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE
                     && r.nature === "PERCEPTION" && r.agentCuit === agentCuit && r.amount.equals(inv.vatPerceptionAmount as Prisma.Decimal))) {
                     byAmount.push({ inv, linked, date, f2051Type, agentCuit });
@@ -161,16 +170,21 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
             // del comprobante se borra y la informada se vincula. Sólo con una coincidencia única.
             const number = last8Digits(inv.number);
             const credit = isCreditNote(inv);
+            const selected = assignment?.invoiceId === inv.id ? assignment.code :
+                linked?.fromInvoice && linked.description === MANUAL_IIBB ? linked.jurisdictionCode : null;
             const reportedOfAgent = (!linked || linked.fromInvoice) && agentCuit !== null
-                ? records.filter((r) => r.invoiceId === null && !taken.has(r.id) && r.type === IIBB_PERCEPTION_TYPE && r.importSource
-                    && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
+                ? records.filter((r) => r.invoiceId === null && !taken.has(r.id) && r.type === IIBB_PERCEPTION_TYPE && r.importSource && !r.importSource.startsWith("MOV#")
+                    && (!selected || r.jurisdictionCode === selected) && r.agentCuit === agentCuit && (r.voucherKind === "C") === credit)
                 : [];
-            let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number);
-            if (candidates.length === 0) {
+            let candidates = number === null ? [] : reportedOfAgent.filter((r) => r.voucherNumber !== null && last8Digits(r.voucherNumber) === number && (!r.pointOfSale || Number(r.pointOfSale)===inv.pointOfSale));
+            if (candidates.length === 0 && linked?.review !== "APPROVED") {
                 // Informada sin número (descarga de ASIP, Santa Cruz): misma fecha e importe con
                 // tolerancia de redondeo del agente (±0,05). Sólo con una coincidencia única.
                 candidates = reportedOfAgent.filter((r) => r.voucherNumber === null && r.date.getTime() === date.getTime()
-                    && r.amount.minus(amount).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE));
+                    && r.amount.minus(amount).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)
+                    && !invoices.some(other=>other.id!==inv.id && other.counterpartyDocNumber===agentCuit &&
+                        (other.voucherDate??other.date)?.getTime()===date.getTime() && other.iibbPerceptionAmount &&
+                        r.amount.minus(signedIibb(other,other.iibbPerceptionAmount)).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)));
             }
             if (candidates.length === 1) {
                 if (linked) actions.push({ kind: "delete", recordId: linked.id });
@@ -179,7 +193,7 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
             } else if (!linked) {
                 actions.push({
                     kind: "create", invoiceId: inv.id, type: IIBB_PERCEPTION_TYPE, amount, date,
-                    agentCuit, voucherTypeCode: f2051Type, voucherNumber: f2051VoucherNumber(inv.pointOfSale, inv.number), jurisdictionCode: headquarters,
+                    agentCuit, voucherTypeCode: f2051Type, voucherNumber: f2051VoucherNumber(inv.pointOfSale, inv.number), jurisdictionCode: selected ?? headquarters,
                 });
             } else if (linked.fromInvoice && (!linked.amount.equals(amount) || linked.date.getTime() !== date.getTime() || linked.jurisdictionCode === null && headquarters !== null)) {
                 actions.push({ kind: "update", recordId: linked.id, amount, date, jurisdictionCode: linked.jurisdictionCode ?? headquarters });
@@ -343,7 +357,7 @@ export const RECONCILE_DEADLINE_MS = 3500;
 export async function reconcileInvoicePerceptions(
     tx: Tx,
     scope: { organizationId: string; periodId: string; clientId: string; profileId: string | null },
-    opts: { maxWrites?: number; deadlineMs?: number; now?: () => number } = {},
+    opts: { assignment?: Assignment; maxWrites?: number; deadlineMs?: number; now?: () => number } = {},
 ): Promise<{ changes: number; pending: boolean }> {
     let budget = Math.max(1, opts.maxWrites ?? RECONCILE_MAX_WRITES);
     const now = opts.now ?? Date.now;
@@ -364,7 +378,7 @@ export async function reconcileInvoicePerceptions(
         }),
         tx.taxRecord.findMany({
             where: { organizationId: scope.organizationId, periodId: scope.periodId, type: { in: [IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE] } },
-            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, date: true, importSource: true, voucherKind: true },
+            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, review: true, updatedAt: true, pointOfSale:true, voucherKind: true },
         }),
         tx.clientJurisdiction.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId },
@@ -408,11 +422,11 @@ export async function reconcileInvoicePerceptions(
     }
     // Las percepciones dependen de la separación completa: si faltan tramos, siguen después.
     if (splitsNow.length < splits.length || !canWrite()) {
-        return { changes: splitsNow.length, pending: splitsNow.length < splits.length || planInvoicePerceptions(purchases, decRecords, headquarters).length > 0 };
+        return { changes: splitsNow.length, pending: splitsNow.length < splits.length || planInvoicePerceptions(purchases, decRecords, headquarters, opts.assignment).length > 0 };
     }
 
     // 2) Percepciones del comprobante -> Retenciones/Percepciones.
-    const actions = planInvoicePerceptions(purchases, decRecords, headquarters);
+    const actions = planInvoicePerceptions(purchases, decRecords, headquarters, opts.assignment);
     const by = scope.profileId;
     const org = scope.organizationId;
     let applied = 0;
@@ -425,23 +439,51 @@ export async function reconcileInvoicePerceptions(
         await tx.taxRecord.deleteMany({ where: { id: { in: deletes.map((a) => a.recordId) }, organizationId: org, fromInvoice: true } });
         applied += deletes.length;
     }
+    const reported = new Map(records.filter(r => r.review === "REPORTED" && r.importSource && !r.fromInvoice)
+        .map(r => [r.id, r.updatedAt]));
+    const linkedReported: string[] = [];
     if (unlinks.length > 0) {
+        const keep = unlinks.filter(a=>reported.has(a.recordId)).map(a=>a.recordId);
+        if (keep.length && budget < 2 && writes > 0) return {changes:splitsNow.length+applied,pending:true};
         if (!canWrite()) return { changes: splitsNow.length + applied, pending: true };
         spend();
         await tx.taxRecord.updateMany({ where: { id: { in: unlinks.map((a) => a.recordId) }, organizationId: org }, data: { invoiceId: null, updatedById: by } });
+        if (keep.length) {
+            spend();
+            linkedReported.push(...keep);
+        }
         applied += unlinks.length;
     }
     // Vínculos y actualizaciones: una por registro, hasta el tope.
     const singles = [...of("link"), ...of("update")];
     for (const a of singles) {
         if (!canWrite()) break;
+        // Reservar la sentencia final del lote antes del primer vínculo informado.
+        if (a.kind === "link" && reported.has(a.recordId) && !linkedReported.length) {
+            if (budget < 2 && writes > 0) break;
+            spend();
+        }
         spend();
         if (a.kind === "link") {
-            await tx.taxRecord.updateMany({ where: { id: a.recordId, organizationId: org }, data: { invoiceId: a.invoiceId, updatedById: by } });
+            const version = reported.get(a.recordId);
+            const result = await tx.taxRecord.updateMany({
+                where: { id: a.recordId, organizationId: org, periodId: scope.periodId,
+                    ...(version ? { review: "REPORTED", updatedAt: version, invoiceId: null } : {}) },
+                data: { invoiceId: a.invoiceId, updatedById: by },
+            });
+            if (version && result.count === 1) linkedReported.push(a.recordId);
         } else {
             await tx.taxRecord.updateMany({ where: { id: a.recordId, organizationId: org, fromInvoice: true }, data: { amount: a.amount, date: a.date, ...(a.jurisdictionCode !== undefined ? { jurisdictionCode: a.jurisdictionCode } : {}), updatedById: by } });
         }
         applied++;
+    }
+    // reset_tax_review invalida incluso un vínculo sin cambios fiscales.
+    // En la misma transacción restauramos sólo las informadas que acabamos de vincular.
+    if (linkedReported.length) {
+        await tx.taxRecord.updateMany({
+            where: { organizationId: org, periodId: scope.periodId, id: { in: linkedReported }, review: "PENDING" },
+            data: { review: "REPORTED" },
+        });
     }
     // Altas: todas en una sentencia.
     const creates = of("create");
@@ -478,6 +520,15 @@ export async function releaseInvoicePerceptions(
 ): Promise<void> {
     await tx.taxRecord.deleteMany({ where: { organizationId: scope.organizationId, invoiceId: scope.invoiceId, fromInvoice: true, ...(opts.type ? { type: opts.type } : {}) } });
     if (opts.unlinkReported) {
-        await tx.taxRecord.updateMany({ where: { organizationId: scope.organizationId, invoiceId: scope.invoiceId }, data: { invoiceId: null, updatedById: scope.profileId } });
+        const where = { organizationId: scope.organizationId, invoiceId: scope.invoiceId };
+        const reported = await tx.taxRecord.findMany({
+            where: { ...where, review:"REPORTED", fromInvoice:false, importSource:{not:null} },
+            select: { id:true },
+        });
+        await tx.taxRecord.updateMany({ where, data: { invoiceId: null, updatedById: scope.profileId } });
+        if (reported.length) await tx.taxRecord.updateMany({
+            where: { organizationId:scope.organizationId, id:{in:reported.map(r=>r.id)}, invoiceId:null, review:"PENDING" },
+            data: { review:"REPORTED" },
+        });
     }
 }

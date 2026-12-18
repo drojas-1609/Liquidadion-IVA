@@ -1,5 +1,6 @@
 "use client";
 
+import { FilingReview } from "./filing-review";
 import { useReducer, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { submitPeriodTransition, PERIOD_TRANSITION_UNCERTAIN_ERROR, type PeriodTransition } from "@/lib/period-mutations";
@@ -28,6 +29,7 @@ import {
  * recargar la página (GET completo); nunca se repite la mutación.
  */
 export function PeriodStatusActions({
+    closeLabel = "Cerrar período",
     taxesHref,
     periodId,
     periodLabel,
@@ -36,6 +38,7 @@ export function PeriodStatusActions({
     canClose,
     canReopen,
 }: {
+    closeLabel?: string;
     taxesHref?: string;
     periodId: string;
     periodLabel: string;
@@ -49,6 +52,7 @@ export function PeriodStatusActions({
     const [state, dispatch] = useReducer(periodTransitionReducer, PERIOD_TRANSITION_INITIAL);
     const [refreshing, startRefresh] = useTransition();
     const inFlight = useRef(false);
+    const [filing,setFiling]=useState<unknown>(null);
     const [reason, setReason] = useState("");
 
     const view: PeriodVersion = { status: closed ? "CLOSED" : "OPEN", updatedAt };
@@ -66,7 +70,7 @@ export function PeriodStatusActions({
         inFlight.current = true;
         dispatch({ type: "start", view });
         try {
-            const result = await submitPeriodTransition(transition, periodId, updatedAt, fetch, transition === "reopen" ? reason : undefined);
+            const result = await submitPeriodTransition(transition, periodId, updatedAt, fetch, transition === "reopen" ? reason : undefined,filing);
             if (result.ok) {
                 dispatch({ type: "succeed", confirmed: result.confirmed, view });
             } else if (result.uncertain) {
@@ -104,7 +108,7 @@ export function PeriodStatusActions({
 
     if (!allowed) return null;
 
-    const label = closed ? "Reabrir período" : "Cerrar período";
+    const label = closed ? "Reabrir período" : closeLabel;
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "var(--spacing-sm)" }}>
             {!confirming && (
@@ -130,14 +134,15 @@ export function PeriodStatusActions({
                                 ¿Cerrar el período <strong>{periodLabel}</strong>? {PERIOD_CLOSE_SCOPE_NOTICE}
                             </p>
                             <p style={{ marginBottom: "var(--spacing-sm)", color: "var(--secondary)" }}>{PERIOD_CLOSE_IIBB_NOTICE}</p>
+                            <FilingReview periodId={periodId} updatedAt={updatedAt} onChange={setFiling}/>
                             {taxesHref && <p>Antes del cierre, <a href={taxesHref}>revisá las deducciones de IIBB</a> contra los tickets, certificados y el detalle del organismo.</p>}
                         </>
                     )}
                     <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--spacing-sm)" }}>
-                        <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => dispatch({ type: "cancel", view })}>
+                        <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => {setFiling(null); dispatch({ type: "cancel", view });}}>
                             Cancelar
                         </button>
-                        <button type="button" className="btn btn-primary" disabled={loading || (closed && reason.trim().length < 5)} aria-busy={loading} onClick={handleConfirm}>
+                        <button type="button" className="btn btn-primary" disabled={loading || (!closed&&!filing) || (closed && reason.trim().length < 5)} aria-busy={loading} onClick={handleConfirm}>
                             {loading ? (closed ? "Reabriendo período..." : "Cerrando período...") : closed ? "Sí, reabrir" : "Sí, cerrar"}
                         </button>
                     </div>

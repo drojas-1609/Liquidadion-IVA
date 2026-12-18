@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { Prisma } from "@prisma/client";
-import { planInvoicePerceptions, planOtherTaxesSplit, sameVoucherNumber, IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE, type OtherTaxesInvoice, type PerceptionInvoice, type PerceptionRecord } from "@/lib/invoice-perceptions";
+import { MANUAL_IIBB, planInvoicePerceptions, planOtherTaxesSplit, sameVoucherNumber, IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE, type OtherTaxesInvoice, type PerceptionInvoice, type PerceptionRecord } from "@/lib/invoice-perceptions";
 
 const d = (v: string) => new Prisma.Decimal(v);
 const day = new Date("2026-10-16T00:00:00.000Z");
@@ -214,6 +214,14 @@ describe("IIBB informada por el fisco (lib/iibb-import): reemplaza a la tomada d
         jurisdictionCode: "901", importSource: "RENTAS_CIUDAD_PERCEPCIONES", voucherKind: "F", ...over,
     });
     const tomada = rec({ id: "inv-rec", type: IIBB_PERCEPTION_TYPE, nature: null, amount: d("35219.82"), voucherNumber: null, invoiceId: "f1", fromInvoice: true, jurisdictionCode: "920" });
+    it("respeta Santa Cruz elegida frente a una coincidencia de CABA y en conciliaciones posteriores", () => {
+        const assignment = {invoiceId:"f1",code:"920"};
+        expect(planInvoicePerceptions([factura()], [informada()], "901", assignment)).toMatchObject([{kind:"create",jurisdictionCode:"920"}]);
+        const local = {...tomada,description:MANUAL_IIBB};
+        expect(planInvoicePerceptions([factura()], [local,informada()], "901")).toEqual([]);
+        expect(planInvoicePerceptions([factura()], [local,informada({jurisdictionCode:"920"})], "901").map(a=>a.kind)).toEqual(["delete","link"]);
+    });
+
 
     it("sin registro previo: se vincula la informada (no se crea otra)", () => {
         expect(planInvoicePerceptions([factura()], [informada()], "920")).toEqual([{ kind: "link", recordId: "imp1", invoiceId: "f1" }]);
@@ -259,4 +267,28 @@ describe("IIBB informada por el fisco (lib/iibb-import): reemplaza a la tomada d
     it("si la compra deja de tener la percepción, la informada se desvincula (no se borra)", () => {
         expect(planInvoicePerceptions([factura({ iibbPerceptionAmount: null })], [informada({ invoiceId: "f1" })], "920")).toEqual([{ kind: "unlink", recordId: "imp1" }]);
     });
+});
+
+it("ASIP respeta el punto de venta y no asigna a ciegas si dos compras coinciden",()=>{
+    const purchase=inv({vatPerceptionAmount:null,iibbPerceptionAmount:d("38.45")});
+    const reported=rec({type:IIBB_PERCEPTION_TYPE,importSource:"ASIP_DIU",pointOfSale:"0008",voucherNumber:"00013442",amount:d("38.45")});
+    expect(planInvoicePerceptions([purchase],[reported],"920").some(a=>a.kind==="link")).toBe(false);
+    expect(planInvoicePerceptions([purchase],[{...reported,pointOfSale:"0007"}],"920").some(a=>a.kind==="link")).toBe(true);
+    const noNumber={...reported,pointOfSale:null,voucherNumber:null,importSource:"ASIP_EXCEL"};
+    expect(planInvoicePerceptions([purchase,{...purchase,id:"other",number:1234}],[noNumber],"920").some(a=>a.kind==="link")).toBe(false);
+});
+
+it("conserva una compra aprobada si ARCA informa igual importe con otro número", () => {
+    const purchase=inv();
+    const approved=rec({invoiceId:purchase.id,fromInvoice:true,review:"APPROVED",amount:d("21985.02")});
+    const official=rec({id:"official",voucherNumber:"001000002222",amount:d("21985.02"),importSource:"ARCA_IVA"});
+    expect(planInvoicePerceptions([purchase],[approved,official],null)).toEqual([]);
+});
+
+import { fiscalObservation } from "@/lib/fiscal-observation";
+it("observa diferencias sin alterar la percepción fiscal", () => {
+    const imported={...rec(),description:null,importSource:"ARCA_IVA"};
+    expect(fiscalObservation(imported)).toContain("Sin compra");
+    expect(fiscalObservation(imported,inv())).toContain("organismo");
+    expect(fiscalObservation(imported,inv({vatPerceptionAmount:imported.amount}))).toBe("");
 });

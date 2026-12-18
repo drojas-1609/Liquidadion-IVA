@@ -9,7 +9,7 @@ type Row = { pointOfSale: string; activityCode: string };
 type Provider = { cuit: string; name: string; activityCode: string; mode: ProviderMode; rateMap: RateMap | null };
 const MODE_LABEL: Record<ProviderMode, string> = { SINGLE: "Una sola actividad", BY_VAT_RATE: "Por alícuota de IVA", MANUAL: "Reparto manual por factura" };
 
-export function IibbActivityForm({ clientId, activities, principalCode, pos, seenPos, providers, suppliers }: {
+export function IibbActivityForm({ clientId, activities, principalCode, pos, seenPos, providers, suppliers, baseModes }: {
     clientId: string;
     activities: { code: string; label: string }[];
     principalCode: string | null;
@@ -19,6 +19,8 @@ export function IibbActivityForm({ clientId, activities, principalCode, pos, see
     providers: Provider[];
     /** Proveedores con compras del año, para agregarlos con un clic. */
     suppliers: { cuit: string; name: string }[];
+    /** Actividades con base «sólo gravado» (TAXED_ONLY) y su fundamento. */
+    baseModes: { activityCode: string; basis: string }[];
 }) {
     const router = useRouter();
     const inFlight = useRef(false);
@@ -27,6 +29,8 @@ export function IibbActivityForm({ clientId, activities, principalCode, pos, see
     const [rows, setRows] = useState<Row[]>(pos.map((p) => ({ pointOfSale: String(p.pointOfSale), activityCode: p.activityCode })));
     const [msg, setMsg] = useState<{ tone: "status" | "alert"; text: string } | null>(null);
     const [provs, setProvs] = useState<Provider[]>(providers);
+    // Actividad → fundamento; presente = base sólo con lo gravado.
+    const [taxedOnly, setTaxedOnly] = useState<Record<string, string>>(Object.fromEntries(baseModes.map((b) => [b.activityCode, b.basis])));
     const setProv = (i: number, patch: Partial<Provider>) => setProvs((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
     const addProv = (p: { cuit?: string; name?: string } = {}) => setProvs((ps) => [...ps, { cuit: p.cuit ?? "", name: p.name ?? "", activityCode: principal || activities[0]?.code || "", mode: "SINGLE", rateMap: null }]);
     const notMarked = suppliers.filter((s) => !provs.some((p) => p.cuit.replace(/\D/g, "") === s.cuit));
@@ -46,6 +50,7 @@ export function IibbActivityForm({ clientId, activities, principalCode, pos, see
                 providers: provs
                     .filter((p) => p.cuit.trim() !== "" || p.name.trim() !== "")
                     .map((p) => ({ cuit: p.cuit.trim(), name: p.name.trim(), activityCode: p.activityCode, mode: p.mode, ...(p.mode === "BY_VAT_RATE" ? { rateMap: p.rateMap ?? {} } : {}) })),
+                baseModes: Object.entries(taxedOnly).map(([activityCode, basis]) => ({ activityCode, mode: "TAXED_ONLY", basis: basis.trim() })),
             };
             const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/iibb-activities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
             const json = await res.json().catch(() => null);
@@ -91,7 +96,7 @@ export function IibbActivityForm({ clientId, activities, principalCode, pos, see
             <fieldset className="stack">
                 <legend>Prestadores: base por diferencia (opcional)</legend>
                 <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
-                    Criterio del estudio, sólo para la intermediación turística (p. ej. 791100, 791200, 960999): la base es lo cobrado menos lo pagado a estos prestadores. Se restan sus compras del período netas de IVA (facturas C por el total); las notas de crédito restan. Si un prestador factura varias cosas en la misma factura, repartilo por alícuota de IVA (p. ej. 10,5 % → no resta, transporte propio) o a mano por factura. En cada período podés ajustar el costo.
+                    Criterio del estudio, sólo para la intermediación turística (p. ej. 791100, 791200, 960999): el cálculo usa compras del período netas de IVA (facturas C por el total) y descuenta las notas de crédito del costo. Verificá los pagos y el carácter de la operación antes de usar esa diferencia. Si un prestador factura varias cosas en la misma factura, repartilo por alícuota de IVA (p. ej. 10,5 % → no resta, transporte propio) o a mano por factura. En cada período podés ajustar el costo.
                 </p>
                 {provs.length === 0 && <p style={{ color: "var(--secondary)" }}>Sin prestadores: la base es el total de las ventas de cada actividad.</p>}
                 {provs.map((p, i) => (
@@ -164,6 +169,38 @@ export function IibbActivityForm({ clientId, activities, principalCode, pos, see
                         </div>
                     </details>
                 )}
+            </fieldset>
+            <fieldset className="stack">
+                <legend>Base sólo con lo gravado (opcional)</legend>
+                <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
+                    Para actividades cuya factura discrimina lo propio (gravado) de lo que no integra la base: p. ej. una agencia que factura su comisión como gravada y lo de los prestadores como no gravado (Santa Cruz, Código Fiscal arts. 181 y 186 inc. 3). La base excluye el no gravado y el exento de esa actividad y no resta prestadores. Indicá la norma o el criterio: se muestra en cada liquidación.
+                </p>
+                {activities.map((a) => {
+                    const on = a.code in taxedOnly;
+                    return (
+                        <div key={a.code} style={{ display: "flex", gap: "0.5rem", alignItems: "end", flexWrap: "wrap" }}>
+                            <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", minWidth: "16rem", flex: 1 }}>
+                                <input
+                                    type="checkbox"
+                                    checked={on}
+                                    onChange={(e) => setTaxedOnly((m) => {
+                                        const next = { ...m };
+                                        if (e.target.checked) next[a.code] = next[a.code] ?? "";
+                                        else delete next[a.code];
+                                        return next;
+                                    })}
+                                />
+                                <span>{a.label}</span>
+                            </label>
+                            {on && (
+                                <label className="field" style={{ flex: 2, minWidth: "18rem" }}>
+                                    <span>Fundamento (norma o criterio del estudio)</span>
+                                    <input required maxLength={300} value={taxedOnly[a.code]} onChange={(e) => setTaxedOnly((m) => ({ ...m, [a.code]: e.target.value }))} aria-label={`Fundamento de la base sólo gravada, actividad ${a.code}`} />
+                                </label>
+                            )}
+                        </div>
+                    );
+                })}
             </fieldset>
             <div><button className="btn btn-primary" disabled={busy}>{busy ? "Guardando…" : "Guardar"}</button></div>
             {msg && <p role={msg.tone}>{msg.text}</p>}

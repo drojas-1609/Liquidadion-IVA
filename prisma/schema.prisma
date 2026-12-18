@@ -204,6 +204,7 @@ model OrgSetting {
 }
 
 model Client {
+  deroReviews DeroReview[]
   paymentReceipts PaymentReceipt[]
   billingAccess   BillingAccess[]
   cmPoints        ClientCmPoint[]
@@ -241,6 +242,7 @@ model Client {
   iibbPrincipalActivityCode String?                 @db.VarChar(12)
   posActivities             ClientPosActivity[]
   iibbProviders             ClientIibbProvider[]
+  iibbBaseModes             ClientIibbBaseMode[]
   counterparties            ClientCounterparty[]
   iibbRateYears             ClientIibbRateYear[]
   grossIncomeYears          ClientGrossIncomeYear[]
@@ -335,6 +337,28 @@ model ClientIibbProvider {
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([clientId, cuit])
+  @@index([organizationId])
+}
+
+/// Modo de base de IIBB de una actividad (criterio del estudio, con fundamento
+/// obligatorio). Sin fila: base total (gravado + no gravado + exento) o, si hay
+/// prestadores, base por diferencia. TAXED_ONLY: sólo lo gravado de las ventas
+/// (p. ej. comisión discriminada; docs/normativa/santa-cruz-codigo-fiscal-iibb.md).
+/// Se referencia la actividad por su código, como ClientIibbProvider.
+model ClientIibbBaseMode {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  activityCode   String   @db.VarChar(12)
+  mode           String   @db.VarChar(12)
+  /// Norma o criterio que respalda el modo (se muestra en la liquidación).
+  basis          String   @db.VarChar(300)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([clientId, activityCode])
   @@index([organizationId])
 }
 
@@ -1756,7 +1780,7 @@ model FinancialAccount {
   clientId         String
   /// BANK | WALLET | CARD
   kind             String   @db.VarChar(10)
-  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA | CARD_BH_VISA | HIPOTECARIO | SANTA_CRUZ
+  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA | CARD_BH_VISA | CARD_MP | HIPOTECARIO | SANTA_CRUZ
   format           String   @db.VarChar(20)
   label            String   @db.VarChar(80)
   /// CBU/CVU o número de cuenta (sólo dígitos) para reconocer el extracto.
@@ -2568,4 +2592,21 @@ model InvoicePayment {
   @@index([creditId])
   @@index([movementId])
   @@index([invoiceId, organizationId])
+}
+
+model DeroReview {
+  id String @id @default(cuid())
+  organizationId String
+  clientId String
+  client Client @relation(fields:[clientId, organizationId],references:[id,organizationId],onDelete:Cascade)
+  fingerprint String @unique
+  date String
+  label String
+  amount String
+  targetId String?
+  approvedBy String? @db.Uuid
+  approvedAt DateTime?
+  invoiceId String?
+  createdAt DateTime @default(now())
+  @@index([organizationId,clientId,invoiceId])
 }

@@ -24,7 +24,7 @@ const at = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
  */
 
 /** Lee el PDF si es un resumen de tarjeta; si no lo es, devuelve null (lo lee el lector de extractos). */
-export async function readCardStatement(bytes: Uint8Array): Promise<{ sha: string; parsed: ParsedCardStatement } | null> {
+export async function readCardStatement(bytes: Uint8Array, cardPeriod?: string): Promise<{ sha: string; parsed: ParsedCardStatement } | null> {
     if (bytes.length === 0 || bytes.length > MAX_STATEMENT_BYTES) throw new ValidationError("El archivo debe pesar menos de 4 MB.", "file");
     let rows;
     try {
@@ -34,7 +34,7 @@ export async function readCardStatement(bytes: Uint8Array): Promise<{ sha: strin
         throw new ValidationError("El archivo no es un PDF legible.", "file");
     }
     if (!detectCardFormat(rows)) return null;
-    return { sha: sha256(bytes), parsed: parseCardStatement(rows) };
+    return { sha: sha256(bytes), parsed: parseCardStatement(rows,cardPeriod) };
 }
 
 /**
@@ -88,8 +88,20 @@ export function matchCardItem(item: CardItem, ctx: Awaited<ReturnType<typeof loa
     return suppliers ? { status: "SUGGESTED", target: "ACCOUNT", counterpartyId: null, accountCode: suppliers, matchSource: "DEFAULT", ruleId: null } : r;
 }
 
+async function validateHolder(db: Db, scope: BankScope, parsed: ParsedCardStatement) {
+    if (parsed.format !== "CARD_MP" || !parsed.accountRef) return;
+    const owner = await db.client.findFirst({
+        where: { organizationId: scope.organizationId, id: scope.clientId },
+        select: { cuit: true },
+    });
+    if (owner?.cuit.replace(/\D/g, "") !== parsed.accountRef) {
+        throw new ValidationError("El CUIT de la tarjeta Mercado Pago no corresponde al cliente seleccionado.", "file");
+    }
+}
+
 export async function previewCardStatement(db: Db, scope: BankScope, read: { sha: string; parsed: ParsedCardStatement }) {
     const { sha, parsed } = read;
+    await validateHolder(db, scope, parsed);
     const account = await findAccountFor(db, scope, parsed);
     const already = await db.bankStatement.findFirst({ where: { organizationId: scope.organizationId, clientId: scope.clientId, sha256: sha }, select: { id: true } });
     let newMovements = parsed.items.length;
@@ -113,6 +125,7 @@ export interface CardConfirmInput {
 /** Confirma el resumen: crea la tarjeta si hace falta y graba los ítems nuevos imputados. Idempotente por sha256. */
 export async function confirmCardStatement(tx: Tx, scope: BankScope, read: { sha: string; parsed: ParsedCardStatement }, input: CardConfirmInput) {
     const { sha, parsed } = read;
+    await validateHolder(tx, scope, parsed);
     if (parsed.errors.length > 0) throw new ValidationError(`El resumen no cierra: ${parsed.errors[0].message}`, "file");
     if (parsed.items.length > MAX_MOVEMENTS) throw new ValidationError(`El resumen tiene más de ${MAX_MOVEMENTS} movimientos.`, "file");
     if (!parsed.accountRef || !/^[0-9]{6,30}$/.test(parsed.accountRef)) throw new ValidationError("El resumen no informa el número de cuenta o de socio de la tarjeta.", "file");

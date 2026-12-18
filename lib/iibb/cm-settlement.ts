@@ -26,19 +26,38 @@ export function offices(base:bigint, place:string, codes:string[], costs:bigint[
     return shares;
 }
 
-export function settlement(codes: string[], groups: Group[], credits: Credit[], read: (name:string)=>string) {
+export function settlement(codes: string[], groups: Group[], credits: Credit[], read: (name:string)=>string, vat?:string[]) {
     const input = (name:string,d=2) => units(read(name).trim(),d);
     if (!groups.length || !codes.length) throw Error("Faltan ventas o jurisdicciones.");
     const bases = new Map<string,bigint[]>();
+    const allocated = codes.map(()=>zero);
+    let available = vat?.length===groups.length;
     groups.forEach((g,i) => {
         const amount = BigInt(g.amount);
         if (amount < zero) throw Error("Base negativa. Requiere revisión manual.");
-        const split = g.article === 2
+        const allocate = (amount:bigint) => g.article === 2
             ? distribute(amount, codes.map(c=>input("cu"+c,4)), codes.map(()=>zero)).map(r=>r.amount)
             : g.article === 10
             ? read("office")==="multi" ? offices(amount,read("place"+i),codes,codes.map(c=>input("cost"+c)))
                 : professional(amount,read("place"+i),read("office"),codes)
             : codes.map(c=>input("manual"+i+"-"+c));
+        const split = allocate(amount);
+        if (available && vat) {
+            const signed = BigInt(vat[i]);
+            const absolute = signed<zero ? -signed : signed;
+            if (g.article===2 || g.article===10) {
+                allocate(absolute).forEach((v,j)=>allocated[j]+=signed<zero?-v:v);
+            } else if (amount) {
+                // Manual: prorrateo acumulado, sin perder centavos.
+                let base=zero, prior=zero;
+                split.forEach((v,j)=>{
+                    base+=v;
+                    const next=(base*absolute+amount/BigInt(2))/amount;
+                    allocated[j]+=signed<zero?prior-next:next-prior;
+                    prior=next;
+                });
+            } else if(signed) available=false;
+        }
         if (split.reduce((a,b)=>a+b,zero) !== amount) throw Error("La distribución manual debe coincidir con la base del artículo " + g.article);
         const previous = bases.get(g.activity);
         bases.set(g.activity, split.map((b,j)=>b+(previous?.[j] ?? zero)));
@@ -56,6 +75,6 @@ export function settlement(codes: string[], groups: Group[], credits: Credit[], 
         });
         const deductions = credits.filter(t=>t.code===code).reduce((s,t)=>s+BigInt(t.amount),zero);
         const balance = tax + input("debit"+code) - deductions - input("prior"+code) - input("payment"+code);
-        return {code,detail,tax,deductions,payable: balance>zero ? balance : zero, favor: balance<zero ? -balance : zero};
+        return {...(available?{vat:allocated[j]}:{}),code,detail,tax,deductions,payable: balance>zero ? balance : zero, favor: balance<zero ? -balance : zero};
     });
 }

@@ -20,6 +20,7 @@ export interface VatPositionFormRow {
 }
 
 interface Props {
+    suggested?:string; annex:{base:string;credit:string;zone:number;rate:string}|null;
     periodId: string;
     canEdit: boolean;
     previousTechnicalBalance: string;
@@ -40,7 +41,7 @@ function ratio(contributions: string, computable: string): string {
 }
 
 
-export function VatPositionForm({ periodId, canEdit, previousTechnicalBalance, previousTechnicalBalanceReference, previousFreeBalance, previousFreeBalanceReference, rows }: Props) {
+export function VatPositionForm({ suggested, annex, periodId, canEdit, previousTechnicalBalance, previousTechnicalBalanceReference, previousFreeBalance, previousFreeBalanceReference, rows }: Props) {
     const router = useRouter();
     const [prev, setPrev] = useState(previousTechnicalBalance);
     const [prevRef, setPrevRef] = useState(previousTechnicalBalanceReference);
@@ -120,6 +121,8 @@ export function VatPositionForm({ periodId, canEdit, previousTechnicalBalance, p
                     </div>
                     <div className={styles.balance}>
                         <label htmlFor="vp-free">Saldo a favor de libre disponibilidad (neto de usos)</label>
+                        {canEdit && suggested && <div>Último cierre mensual · $ {suggested}. Revisá los usos posteriores.
+                        {Number(free.replace(",","."))===0 ? <button className="btn" type="button" onClick={()=>{setFree(suggested);setSaved(false);if(!freeRef)setFreeRef("Cierre del mes anterior");}}>Usar saldo y revisar</button> : " Se conserva el importe cargado."}</div>}
                         <input id="vp-free" className="input" inputMode="decimal" value={free} onChange={(e) => setFree(e.target.value)} />
                         <input className="input" aria-label="Referencia del saldo de libre disponibilidad" placeholder="Referencia (DJ anterior)" value={freeRef} maxLength={120} onChange={(e) => setFreeRef(e.target.value)} />
                     </div>
@@ -130,6 +133,10 @@ export function VatPositionForm({ periodId, canEdit, previousTechnicalBalance, p
                     {values.map((r, i) => (
                         <fieldset key={r.regime} className={styles.adjustment}>
                             <legend>{r.label}</legend>
+                            {canEdit && annex && r.regime==="LEY_27541_ANEXO_I" && <p>F.931 · Rem. 10 $ {annex.base} · zona {annex.zone} ({annex.rate} %) · $ {annex.credit}
+                            {!Number(r.computableAmount.replace(",",".")) && !Number(r.contributionsAmount.replace(",",".")) ?
+                            <button type="button" className="btn" onClick={()=>{update(i,{contributionsAmount:annex.base,computableAmount:annex.credit,reference:"F.931 · zona "+annex.zone});setSaved(false);}}>Usar sugerencia y guardar para confirmar</button>
+                            : " · Revisá el importe cargado antes de guardar."}</p>}
                             <div className={styles.amounts}>
                                 <label>
                                     Crédito fiscal

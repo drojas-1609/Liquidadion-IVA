@@ -91,6 +91,7 @@ beforeEach(() => {
       periodRow("p_b", "c_b", ORG_B),
     ],
   });
+  for(const period of world.periods)Object.assign(period,{client:{condition:"Monotributo",iibbRegistration:"NO_INSCRIPTO",jurisdictions:[]}});
   wireDb(db, world, rec);
   H.db.current = db;
   H.snapshot.calls = [];
@@ -176,7 +177,7 @@ describe("POST /api/periods/[id]/close", () => {
     expect(order(db.period.update)).toBeLessThan(order(db.auditLog.create));
     expect(db.period.findFirst).toHaveBeenCalledWith({
       where: { id: "p_a", organizationId: ORG_A },
-      select: { clientId: true, month: true, year: true, updatedAt: true },
+      select: { client:{select:{condition:true,iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}},cmDraft:{select:{data:true}},clientId: true, month: true, year: true, updatedAt: true },
     });
   });
 
@@ -478,4 +479,28 @@ describe("pantallas viejas y bloqueo compartido con las escrituras", () => {
     expect(new Set(periodLocks.map((l) => l.sql.replace(/\s+/g, " ")))).toHaveProperty("size", 1);
     expect(periodLocks.map((l) => l.values)).toEqual([["p_a", ORG_A], ["p_a", ORG_A], ["p_a", ORG_A]]);
   });
+});
+
+it("coteja el CM03 bajo bloqueo, sin cerrar en la vista previa ni aceptar una DDJJ incompleta",async()=>{
+  Object.assign(period("p_a"),{
+    client:{condition:"Monotributo",iibbRegistration:"CONVENIO_MULTILATERAL",jurisdictions:[{jurisdictionCode:"920"}]},
+    cmDraft:{data:{balances:[{code:"920",payable:"0",favor:"393550"}]}}
+  });
+  const preview=await close("p_a",{expectedUpdatedAt:T0,previewFiling:true});
+  const expected={"920 a pagar":"0.00","920 a favor":"3935.50"};
+  expect(await preview.json()).toEqual({expected});
+  expect((await close()).status).toBe(422);
+  expectNoTransition();
+  expect(H.snapshot.calls).toHaveLength(0);
+  const filing={expected,values:expected,files:{IIBB:"a".repeat(64)}};
+  expect((await close("p_a",{expectedUpdatedAt:T0,filing})).status).toBe(200);
+  expect(world.liquidationVersions![0]).toMatchObject({summary:{filing}});
+});
+
+it("la consulta de IVA no exige el CM03 y el filtro no permite omitirlo al cerrar",async()=>{
+  Object.assign(period("p_a"),{client:{condition:"Monotributo",iibbRegistration:"CONVENIO_MULTILATERAL",jurisdictions:[{jurisdictionCode:"920"}]},cmDraft:null});
+  const query={expectedUpdatedAt:T0,tax:"IVA"};
+  expect(await (await close("p_a",{...query,previewFiling:true})).json()).toEqual({expected:{}});
+  expect((await close("p_a",query)).status).toBe(422);
+  expectNoTransition();
 });

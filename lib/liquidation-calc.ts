@@ -299,7 +299,8 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   const freeBalanceInFavor = ivaPayable.isNegative() ? ivaPayable.negated() : zero;
 
   const fallbackIibbRate = period.client.fiscalOnly ? zero : period.client.defaultIibbRate ?? zero;
-  const iibbBase = sum(sales.map((s) => s.grossIncomeTaxBase));
+  const iibbSales = sum(sales.map((s) => s.grossIncomeTaxBase));
+  let iibbBase = iibbSales;
   let iibbRate = fallbackIibbRate;
   let iibbTax = roundMoney(D(iibbBase).times(iibbRate).div(100));
   let iibbByAct: IibbActivityLine[] | null = null;
@@ -308,8 +309,10 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   let iibbAdditionals: IibbActivityResult["additionals"] = [];
   if (period.iibbActivities) {
     const r = iibbByActivity(period.iibbActivities.slices, period.iibbActivities.config, fallbackIibbRate);
-    // Falla cerrada: el detalle por actividad debe sumar la misma base que las ventas.
-    if (!r.base.equals(iibbBase)) throw new Error("Liquidación: la base de IIBB por actividad no coincide con las ventas del período.");
+    // Conciliar ventas antes de costos y exclusiones, incluso si la base por diferencia se limitó a cero.
+    const assignedSales = sum(r.lines.map(line => line.difference?.sales ?? line.taxedOnly?.sales ?? line.base));
+    if (!assignedSales.equals(iibbSales)) throw new Error("Liquidación: la base de IIBB por actividad no coincide con las ventas del período.");
+    iibbBase = r.base;
     iibbRate = r.effectiveRate;
     iibbTax = r.tax;
     iibbByAct = r.lines;

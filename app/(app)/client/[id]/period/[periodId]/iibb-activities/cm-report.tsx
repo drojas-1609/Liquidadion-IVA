@@ -45,6 +45,13 @@ export function CmReport({groups=[],codes,activities,descriptions,rates,origins,
         deductions:sum(c=>c.deductions),debit:sum(c=>c.debit),payable:sum(c=>c.row?.payable),favor:sum(c=>c.row?.favor)
     };
     const headers=["Jurisdicción","Origen","Base imp.","Alícuota","Imp. det.","Deducciones","Débitos","A pagar","A favor"];
+    const columns=["Jurisdicción","A · Gravados","B · No gravados (IVA)","C · Exentos","Total A+B+C"];
+    const income=cards.map(c=>{
+        const exempt=c.row?.detail.reduce((s,d)=>s+(rates[d.activity+"-"+c.code]==="EXEMPT"?d.base:zero),zero)??zero;
+        const vat=c.row?.vat;
+        return {name:c.title,values:[(c.base??zero)-exempt,vat,exempt,vat===undefined?undefined:vat+(c.base??zero)]};
+    });
+    if(complete) income.push({name:"Total",values:columns.slice(1).map((_,i)=>income.some(r=>r.values[i]===undefined)?undefined:income.reduce((s,r)=>s+(r.values[i]??zero),zero))});
     const summary=[
         ...cards.map(c=>[c.title,excel(c.origin),excel(c.base),c.rate,excel(c.row?.tax),excel(c.deductions),excel(c.debit),excel(c.row?.payable),excel(c.row?.favor)]),
         ["Total",excel(totals.origin),excel(totals.base),"",excel(totals.tax),excel(totals.deductions),excel(totals.debit),excel(totals.payable),excel(totals.favor)]
@@ -58,6 +65,12 @@ export function CmReport({groups=[],codes,activities,descriptions,rates,origins,
         overview["!cols"]=headers.map((_,i)=>({wch:i===0?42:19}));
         for(const key of Object.keys(overview))if(overview[key].t==="n")overview[key].z='#,##0.00';
         x.utils.book_append_sheet(book,overview,"Resumen CM03");
+        if(complete){
+            const sheet=x.utils.aoa_to_sheet([columns,...income.map(r=>[r.name,...r.values.map(excel)])]);
+            sheet["!cols"]=columns.map(()=>({wch:29}));
+            for(const key of Object.keys(sheet))if(sheet[key]?.t==="n")sheet[key].z='#,##0.00';
+            x.utils.book_append_sheet(book,sheet,"Ingresos SIFERE");
+        }
         for(const c of cards){
             const sheet=x.utils.aoa_to_sheet([
                 ["Liquidación de Ingresos Brutos",period],[client],["Convenio Multilateral",c.title],
@@ -128,5 +141,11 @@ export function CmReport({groups=[],codes,activities,descriptions,rates,origins,
             </table>
         </div>
         </>}
+        {complete&&<div style={{overflowX:"auto"}}>
+            <h3>Totales por jurisdicción · SIFERE</h3>
+            <p className="muted">A + C coincide con la base. B propone el IVA de ventas neto de notas de crédito, distribuido como los ingresos. Revisá otros no gravados por separado. El IVA no modifica el impuesto.</p>
+            <table className="table"><thead><tr>{columns.map(t=><th key={t}>{t}</th>)}</tr></thead>
+            <tbody>{income.map(r=><tr key={r.name}><th scope="row">{r.name}</th>{r.values.map((v,i)=><td key={i}>{money(v)}</td>)}</tr>)}</tbody></table>
+        </div>}
     </section>;
 }
