@@ -256,7 +256,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     </p>
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "var(--spacing-sm)" }}>
-                    <span>{r.iibb.byActivity?.some(line => line.difference) ? "Base imponible de IIBB después de costos y ajustes" : "Base imponible (ventas sin IVA: gravado + no gravado + exento)"}</span>
+                    <span>{r.iibb.byActivity?.some(line => line.difference || line.taxedOnly) ? "Base imponible de IIBB después de costos, ajustes y exclusiones" : "Base imponible (ventas sin IVA: gravado + no gravado + exento)"}</span>
                     <span style={{ fontWeight: 500 }}>${m(r.iibb.base)}</span>
                 </div>
                 {r.iibb.byActivity ? (
@@ -287,6 +287,11 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                                                     ventas ${m(l.difference.sales)} − prestadores ${m(l.difference.providers)}
                                                     {!l.difference.adjustment.isZero() && <> − ajuste ${m(l.difference.adjustment)}</>}
                                                     {l.difference.clamped && " (negativa: 0)"}
+                                                </small>
+                                            )}
+                                            {l.taxedOnly && (
+                                                <small style={{ display: "block" }} title={l.taxedOnly.basis}>
+                                                    ventas ${m(l.taxedOnly.sales)} − no gravado y exento ${m(l.taxedOnly.excluded)} · {l.taxedOnly.basis}
                                                 </small>
                                             )}
                                         </td>

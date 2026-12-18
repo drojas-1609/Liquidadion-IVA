@@ -309,8 +309,8 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   let iibbAdditionals: IibbActivityResult["additionals"] = [];
   if (period.iibbActivities) {
     const r = iibbByActivity(period.iibbActivities.slices, period.iibbActivities.config, fallbackIibbRate);
-    // Conciliar ventas antes de costos, incluso si la base por diferencia se limitó a cero.
-    const assignedSales = sum(r.lines.map(line => line.difference?.sales ?? line.base));
+    // Conciliar ventas antes de costos y exclusiones, incluso si la base por diferencia se limitó a cero.
+    const assignedSales = sum(r.lines.map(line => line.difference?.sales ?? line.taxedOnly?.sales ?? line.base));
     if (!assignedSales.equals(iibbSales)) throw new Error("Liquidación: la base de IIBB por actividad no coincide con las ventas del período.");
     iibbBase = r.base;
     iibbRate = r.effectiveRate;

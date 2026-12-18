@@ -7,7 +7,7 @@ import { normalizeInvoiceRow, voucherDisplayLabel, voucherSign } from "./invoice
 import { allocateCost, PROVIDER_MODES, type CostInvoice, type CostProvider, type ProviderMode, type RateMap } from "./iibb/provider-costs";
 import { pickYearRate, rateYearKey } from "./iibb/rate-years";
 import { sum } from "./decimal";
-import type { IibbSaleSlice } from "./iibb/activity-base";
+import { isIibbBaseMode, type IibbBaseMode, type IibbSaleSlice } from "./iibb/activity-base";
 
 /**
  * Entrada de `computeLiquidation` para el período COMPLETO sin cargar cada
@@ -189,6 +189,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                     iibbPrincipalActivityCode: true,
                     jurisdictions: { select: { jurisdictionCode: true } },
                     posActivities: { select: { pointOfSale: true, activityCode: true } },
+                    iibbBaseModes: { select: { activityCode: true, mode: true, basis: true } },
                     activities: { select: { ...fiscalFields, description: true, rates: { select: { jurisdictionCode: true, rate: true, treatment: true, minimumAmount: true, additionalLabel: true, additionalRate: true } } } },
                 },
             },
@@ -271,7 +272,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
             db.invoice.groupBy({
                 by: ["voucherCode", "pointOfSale", "iibbActivityCode"],
                 where: { ...inPeriod, ...MODELED, category: "SALES" },
-                _sum: { grossIncomeTaxBaseAmount: true },
+                _sum: { grossIncomeTaxBaseAmount: true, taxedNetAmount: true, netWithoutVatBreakdownAmount: true },
                 orderBy: [{ voucherCode: "asc" }, { pointOfSale: "asc" }, { iibbActivityCode: "asc" }],
             }),
             db.invoice.groupBy({
@@ -283,15 +284,15 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         ]);
         // Misma base con signo que la liquidación (normalizeInvoiceRow).
         const slices: IibbSaleSlice[] = [
-            ...modeledSales.map((g) => ({
-                pointOfSale: g.pointOfSale,
-                manualCode: g.iibbActivityCode,
-                base: normalizeInvoiceRow({
+            ...modeledSales.map((g) => {
+                const n = normalizeInvoiceRow({
                     category: "SALES", netAmount: ZERO, vatAmount: ZERO, totalAmount: ZERO, voucherCode: g.voucherCode,
-                    taxedNetAmount: ZERO, totalVatAmount: ZERO, netWithoutVatBreakdownAmount: ZERO, directComputableVatCreditAmount: ZERO,
+                    taxedNetAmount: z(g._sum.taxedNetAmount), totalVatAmount: ZERO, netWithoutVatBreakdownAmount: z(g._sum.netWithoutVatBreakdownAmount), directComputableVatCreditAmount: ZERO,
                     grossIncomeTaxBaseAmount: z(g._sum.grossIncomeTaxBaseAmount), voucherTotalAmount: ZERO,
-                }).grossIncomeTaxBase,
-            })),
+                });
+                // taxedBase: neto gravado + neto sin discriminar, con signo (modo «solo gravado»).
+                return { pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: n.grossIncomeTaxBase, taxedBase: n.signedNet };
+            }),
             ...legacySales.map((g) => ({ pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: z(g._sum.netAmount) })),
         ];
         // F2: alícuota del año del período; si no está confirmada, la de la ficha (con advertencia).
@@ -311,6 +312,9 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                 posMap: Object.fromEntries(period.client.posActivities.map((p) => [p.pointOfSale, p.activityCode])),
                 ...(Object.keys(costs).length > 0 ? { costs } : {}),
                 ...(pendingCount > 0 ? { pendingCostInvoices: pendingCount } : {}),
+                ...(period.client.iibbBaseModes.length > 0
+                    ? { baseModes: Object.fromEntries(period.client.iibbBaseModes.filter((b) => isIibbBaseMode(b.mode)).map((b) => [b.activityCode, { mode: b.mode as IibbBaseMode, basis: b.basis }])) }
+                    : {}),
                 activities: fiscal.map((a) => {
                     const r = a.rates.find((x) => x.jurisdictionCode === jur);
                     return { code: a.code, description: a.description, ...pickYearRate(yearMap, r, jur, a.code) };

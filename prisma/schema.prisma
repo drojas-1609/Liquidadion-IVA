@@ -242,6 +242,7 @@ model Client {
   iibbPrincipalActivityCode String?                 @db.VarChar(12)
   posActivities             ClientPosActivity[]
   iibbProviders             ClientIibbProvider[]
+  iibbBaseModes             ClientIibbBaseMode[]
   counterparties            ClientCounterparty[]
   iibbRateYears             ClientIibbRateYear[]
   grossIncomeYears          ClientGrossIncomeYear[]
@@ -333,6 +334,28 @@ model ClientIibbProvider {
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([clientId, cuit])
+  @@index([organizationId])
+}
+
+/// Modo de base de IIBB de una actividad (criterio del estudio, con fundamento
+/// obligatorio). Sin fila: base total (gravado + no gravado + exento) o, si hay
+/// prestadores, base por diferencia. TAXED_ONLY: sólo lo gravado de las ventas
+/// (p. ej. comisión discriminada; docs/normativa/santa-cruz-codigo-fiscal-iibb.md).
+/// Se referencia la actividad por su código, como ClientIibbProvider.
+model ClientIibbBaseMode {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  activityCode   String   @db.VarChar(12)
+  mode           String   @db.VarChar(12)
+  /// Norma o criterio que respalda el modo (se muestra en la liquidación).
+  basis          String   @db.VarChar(300)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([clientId, activityCode])
   @@index([organizationId])
 }
 
