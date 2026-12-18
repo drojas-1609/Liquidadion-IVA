@@ -31,7 +31,7 @@ Mantener el estilo oscuro de Dero y la navegación lateral. En cada pantalla mos
 
 | Área | Punto de partida en Dero | Mejora o control para verificar |
 |---|---|---|
-| Estudio y clientes | Dashboard, clientes, ficha, usuarios y auditores | Calendario por responsable, vencimientos, tareas y fallos por cliente. Evaluar alertas fiscales, planes y domicilio electrónico según fuentes disponibles |
+| Estudio y clientes | Dashboard, clientes, ficha con varios teléfonos y correos (CLI-159), usuarios y auditores | Calendario por responsable, vencimientos, tareas y fallos por cliente. Evaluar alertas fiscales, planes y domicilio electrónico según fuentes disponibles |
 | Ventas y compras | Comprobantes, importación, contrapartes, reglas de cuentas | Buscar por documento y comprobante, sugerir cuenta y actividad, explicar conflictos, volver a procesar una sola fila |
 | IVA | Libros, liquidación, presentación, datos iniciales | Ver origen del crédito, saldos anteriores, diferencias y acuse. Evitar doble cómputo entre fuentes |
 | IIBB local y CM | Liquidación, actividades, ventas CM, deducciones | Resumen por jurisdicción, detalle expandible, validación país y asistencia SIFERE. Mantener liquidación guardada al navegar |
@@ -271,3 +271,6 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 18/12/2026 | BAN-FISCAL | Codex · feat/extractos-fiscales | PR #157 fusionado y publicado en Netlify e158d0a | Vista previa exitosa, 48 pruebas OK, pantallas de extractos y control documental verificadas en producción | Pendiente cotejo con extracto real |
 | 18/12/2026 | BAN-158 | Codex · feat/tarjeta-mercado-pago | Inicio del lector de resumen de tarjeta Mercado Pago | Base PR #157 | Validar ciclo, titular, operaciones y saldos |
 | 18/12/2026 | BAN-158 | Codex · feat/tarjeta-mercado-pago | Lector CARD_MP, control de titular y período, cuotas, reintegros, validación de saldos y migración preparada | 119 pruebas del proyecto y 2 locales con PDF real y persistencia simulada OK. Tipos y lint OK | Autorizado migrar, publicar y registrar en producción |
+| 18/12/2026 | BAN-158 | Codex · feat/tarjeta-mercado-pago | PR #158 publicado 4592bf7. Migración 20261218103000_card_mp aplicada desde SQL de Supabase con registro de checksum en Prisma | Importación verificada en producción. Recarga en vista previa sin nuevos movimientos | Revisar imputaciones sugeridas y control de etiquetas bancarias de IVA |
+| 18/12/2026 | CLI-159 | Codex · fix/contactos-multiples | Alta y edición con varios teléfonos y correos | Base #158 | Probar validador compartido y API |
+| 18/12/2026 | CLI-159 | Codex · fix/contactos-multiples | Alta y edición admiten coma, punto y coma y salto de línea. Validación por posición sin migración | 387 controles específicos OK, tipos y lint OK, suite 4275 OK y mismas 23 fallas previas | Publicar con autorización y verificar formulario nuevo sin tocar el alta en curso |
