@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { D } from "@/lib/decimal";
 import { applySelectionChange, restorePreferred } from "@/lib/invoice-form-client";
 import type { InvoiceFormState } from "@/lib/invoice-form-client";
-import { buildImportPreview, totalDifferenceObservation } from "@/lib/libro-iva-import/build";
+import { buildImportPreview, totalDifferenceNeedsReview, totalDifferenceObservation } from "@/lib/libro-iva-import/build";
 import { parseLidFile } from "@/lib/libro-iva-import/format";
 import { ansiFile, cuit, salesAliquotLine, salesVoucherLine } from "./helpers/libro-iva-synth";
 import { importWriteData, type ConfirmPlan } from "@/lib/libro-iva-import/service";
@@ -36,6 +36,20 @@ describe("diferencia entre el total informado y la suma de componentes", () => {
         expect(invoices[0].workNote).toBe("Importado con diferencia: el total informado por ARCA es 1210.03 y la suma de sus componentes 1210.00 (diferencia 0.03); se guardó la suma de componentes.");
         expect(String(invoices[0].voucherTotalAmount)).toBe("1210");
         expect("workNote" in invoices[1]).toBe(false);
+    });
+});
+
+describe("tope de la diferencia de total según el origen", () => {
+    it("TXT del Libro IVA Digital y TurIVA: nunca queda pendiente; Mis Comprobantes: hasta $ 1; Portal IVA: sólo si es evidente", () => {
+        expect(totalDifferenceNeedsReview("LID_TXT", D("1000000"), D("1"))).toBe(false);
+        expect(totalDifferenceNeedsReview(undefined, D("1000000"), D("1"))).toBe(false);
+        expect(totalDifferenceNeedsReview("MIS_COMPROBANTES", D("101.00"), D("100.00"))).toBe(false);
+        expect(totalDifferenceNeedsReview("MIS_COMPROBANTES", D("101.01"), D("100.00"))).toBe(true);
+        // Portal IVA: más de $ 100 y más del 1 % del total.
+        expect(totalDifferenceNeedsReview("PORTAL_CSV", D("50100.00"), D("50000.00"))).toBe(false);
+        expect(totalDifferenceNeedsReview("PORTAL_CSV", D("500.00"), D("300.00"))).toBe(true);
+        expect(totalDifferenceNeedsReview("PORTAL_CSV", D("100000.00"), D("99800.00"))).toBe(false);
+        expect(totalDifferenceNeedsReview("PORTAL_CSV", D("100000.00"), D("98000.00"))).toBe(true);
     });
 });
 

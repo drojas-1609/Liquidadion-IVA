@@ -250,7 +250,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
 
     const needsInitial = Boolean(status?.initialData.required && !status.initialData.period);
     const running = status?.tasks.some((task) => task.status === "RUNNING" || task.status === "PENDING") ?? false;
-    const canImport = Boolean(status?.configured) && !busy && !active && !(awaiting && !retryable) && !needsInitial;
+    const canImport = Boolean(status?.configured) && !busy && !active && !awaiting && !needsInitial;
     const hasTasks = (status?.tasks.length ?? 0) > 0;
     const step = needsInitial ? 1 : !hasTasks || running ? 2 : 3;
     return (
@@ -262,7 +262,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                 </div>
                 <div className="toolbar">
                     <button type="button" className="btn btn-primary btn-lg" disabled={!canImport} onClick={() => void submit("POST")}>
-                        {running ? "Descargando de ARCA…" : retryable ? "Reintentar fuentes fallidas" : "Importar ahora"}
+                        {running ? "Descargando de ARCA…" : retryable ? "Importar todo de nuevo" : "Importar ahora"}
                     </button>
                 </div>
             </div>
@@ -276,7 +276,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
             {!status && !message && <p className="muted" aria-live="polite">Consultando el estado de la importación…</p>}
             {status && !status.configured && <p className="callout callout-warning">Falta conectar el servicio de descarga de ARCA.</p>}
             {needsInitial && <p className="callout callout-info">Confirmá los datos iniciales de IVA Simple del período para importar.</p>}
-            {awaiting && !retryable && <p className="callout callout-warning">Hay vistas previas sin resolver: confirmá o descartá cada una para poder descargar de nuevo.</p>}
+            {awaiting && <p className="callout callout-warning">Hay vistas previas sin resolver: confirmá o descartá cada una para poder descargar de nuevo.</p>}
             {message && <p role="status" className="callout callout-info">{message}</p>}
             {!message && <p role="status" className="sr-only" />}
             {status && (
@@ -307,7 +307,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
             {status && hasTasks && (
                 <div className="stack-sm">
                     <p role="status">{status.tasks.filter(t => !["PENDING", "RUNNING", "CONFIRMING"].includes(t.status)).length} de {status.tasks.length} fuentes procesadas
-                        {retryable && " · Hay descargas fallidas. Los reintentos conservan las demás fuentes."}</p>
+                        {retryable && " · Hay descargas fallidas. «Reintentar solo …» repite esa fuente; «Importar todo de nuevo» vuelve a descargar las cuatro."}</p>
                     {running && <p>Podés salir y volver a este período. La descarga continúa en segundo plano.</p>}
                     {status.history?.length > 0 && <details>
                         <summary>Historial del período · últimas {status.history.length} fuentes anteriores</summary>

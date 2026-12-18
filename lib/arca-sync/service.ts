@@ -105,20 +105,18 @@ export async function retrySource(periodId: string, organizationId: string, acto
     return result.count === 1;
 }
 
+/**
+ * «Importar ahora» descarga siempre las cuatro fuentes en una corrida nueva,
+ * aunque la anterior haya dejado alguna fallida (para reintentar sólo una está
+ * «Reintentar solo …»). Sólo espera si hay una descarga en curso o una vista
+ * previa sin resolver.
+ */
 export async function startManualSync(periodId: string, organizationId: string, actorProfileId: string) {
-    const pending = await prisma.arcaSyncTask.findFirst({
-        where: { periodId, status: { notIn: [...terminal] } }, orderBy: { updatedAt: "asc" }, select: { runKey: true },
+    const open = await prisma.arcaSyncTask.findMany({
+        where: { periodId, status: { notIn: [...terminal] } }, select: { status: true },
     });
-    if (pending) {
-        const retried = await prisma.arcaSyncTask.updateMany({
-            where: { periodId, runKey: pending.runKey, status: { in: RETRYABLE } },
-            data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null },
-        });
-        if (retried?.count) return "RETRIED" as const;
-        // Sin fuentes para reintentar: si hay vistas previas, primero se resuelven.
-        const awaiting = await prisma.arcaSyncTask.count({ where: { periodId, runKey: pending.runKey, status: { in: [...ARCA_SYNC_AWAITING] } } });
-        return awaiting ? "AWAITING_DECISION" as const : "RUNNING" as const;
-    }
+    if (open.some((task) => task.status === "PENDING" || task.status === "RUNNING")) return "RUNNING" as const;
+    if (open.some((task) => (ARCA_SYNC_AWAITING as readonly string[]).includes(task.status))) return "AWAITING_DECISION" as const;
     // El bucket absorbe el doble clic simultáneo sin impedir una nueva corrida posterior.
     const runKey = `manual-${Math.floor(Date.now() / 1000)}`;
     await enqueueSync(periodId, organizationId, actorProfileId, runKey);

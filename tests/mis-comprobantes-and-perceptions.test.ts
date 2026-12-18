@@ -331,10 +331,22 @@ describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendi
         return buildImportPreview({ ...CTX, category: "SALES", corrections }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes });
     };
 
-    it("sin correcciones quedan pendientes las que necesitan un dato; las diferencias de total entran con observación", () => {
+    it("sin correcciones: las diferencias de centavos entran con observación; la de $ 9.000 supera el tope y queda pendiente", () => {
         const pv = preview();
-        expect(pv.rows.map((r) => r.status)).toEqual(["REVIEW", "OK", "OK", "REVIEW", "OK"]);
-        expect(pv.rows[4].observation).toMatch(/total informado por ARCA es 9121\.00 y la suma de sus componentes 121\.00 \(diferencia 9000\.00\)/);
+        expect(pv.rows.map((r) => r.status)).toEqual(["REVIEW", "OK", "OK", "REVIEW", "REVIEW"]);
+        expect(pv.rows[4].messages).toEqual(["el total informado 9121.00 no coincide con la suma de sus componentes 121.00 (diferencia 9000.00): supera el tope de 1.00 para Mis Comprobantes, que no detalla todos los tributos; corregí los importes de la línea o importala desde el Libro IVA Digital"]);
+        expect(pv.rows[4].observation).toBeNull();
+    });
+
+    it("tope de Mis Comprobantes: hasta $ 1,00 entra con observación; más, queda pendiente", () => {
+        const rows = (total: string) => {
+            const f = utf8([H_EMITIDOS, emitido("2027-10-05", 6, 9, total, { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" })]);
+            const p = parseMisComprobantes(f, "SALES", CLIENT);
+            return buildImportPreview({ ...CTX, category: "SALES" }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes }).rows[0];
+        };
+        expect(rows("122,00").status).toBe("OK");
+        expect(rows("122,00").observation).toMatch(/\(diferencia 1\.00\)/);
+        expect(rows("122,01").status).toBe("REVIEW");
     });
 
     it("la diferencia de total (en ambos sentidos) se importa guardando el total calculado, con observación", () => {
@@ -370,7 +382,7 @@ describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendi
     it("corrige importes de cabecera de una línea elegida y deja constancia", () => {
         const before = preview();
         const line = before.rows[4].line;
-        expect(before.rows[4].observation).toMatch(/diferencia 9000\.00/);
+        expect(before.rows[4].status).toBe("REVIEW");
         const pv = preview({ lineAmounts: { [String(line)]: { otherTaxes: "9000.00" } } });
         expect(pv.rows[4].status).toBe("OK");
         expect(pv.rows[4].model!.voucherTotalAmount.toFixed(2)).toBe("9121.00");

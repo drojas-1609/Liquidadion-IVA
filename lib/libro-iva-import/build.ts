@@ -217,6 +217,25 @@ export type CorrectableAmount = (typeof CORRECTABLE_AMOUNTS)[number];
 /** Diferencia de redondeo entre el total informado y la suma de sus componentes que se puede aceptar. */
 export const ROUNDING_TOLERANCE = D("0.02");
 
+/**
+ * Topes de la diferencia de total por origen (decisión del estudio, 18/12/2026):
+ *  - Mis Comprobantes no detalla todos los tributos (p. ej. percepciones): por
+ *    encima de MIS_COMPROBANTES_TOTAL_CAP la fila queda para revisar;
+ *  - Portal IVA: sólo una diferencia evidente (más de PORTAL_GROSS_AMOUNT y más
+ *    de PORTAL_GROSS_RATIO del total) queda para revisar;
+ *  - TXT del Libro IVA Digital y de TurIVA: siempre se importa con observación.
+ */
+export const MIS_COMPROBANTES_TOTAL_CAP = D("1.00");
+export const PORTAL_GROSS_AMOUNT = D("100.00");
+export const PORTAL_GROSS_RATIO = D("0.01");
+
+export function totalDifferenceNeedsReview(source: ImportSource | undefined, informed: Prisma.Decimal, computed: Prisma.Decimal) {
+    const diff = informed.minus(computed).abs();
+    if (source === "MIS_COMPROBANTES") return diff.greaterThan(MIS_COMPROBANTES_TOTAL_CAP);
+    if (source === "PORTAL_CSV") return diff.greaterThan(PORTAL_GROSS_AMOUNT) && diff.greaterThan(informed.abs().times(PORTAL_GROSS_RATIO));
+    return false;
+}
+
 /** Observación que se guarda cuando el total informado no es la suma de los componentes. */
 export const totalDifferenceObservation = (informed: Prisma.Decimal, computed: Prisma.Decimal) =>
     `Importado con diferencia: el total informado por ARCA es ${informed.toFixed(2)} y la suma de sus componentes ${computed.toFixed(2)} (diferencia ${informed.minus(computed).toFixed(2)}); se guardó la suma de componentes.`;
@@ -629,8 +648,14 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
     const computedTotal = computeVoucherTotal(amounts);
     const totalDifference = header.total.abs().minus(computedTotal);
     // Decisión del estudio (18/12/2026): el comprobante se incorpora igual, con el
-    // total igual a la suma de sus componentes, y la diferencia queda como observación.
-    if (!totalDifference.isZero()) {
+    // total igual a la suma de sus componentes, y la diferencia queda como observación,
+    // salvo que supere el tope de su origen (ver totalDifferenceNeedsReview).
+    if (!totalDifference.isZero() && totalDifferenceNeedsReview(ctx.source, header.total.abs(), computedTotal)) {
+        const cap = ctx.source === "MIS_COMPROBANTES"
+            ? `supera el tope de ${MIS_COMPROBANTES_TOTAL_CAP.toFixed(2)} para Mis Comprobantes, que no detalla todos los tributos`
+            : `es demasiado grande para atribuirla a redondeos de Portal IVA`;
+        d.raise("REVIEW", `el total informado ${header.total.abs().toFixed(2)} no coincide con la suma de sus componentes ${computedTotal.toFixed(2)} (diferencia ${totalDifference.toFixed(2)}): ${cap}; corregí los importes de la línea o importala desde el Libro IVA Digital`);
+    } else if (!totalDifference.isZero()) {
         const observation = totalDifferenceObservation(header.total.abs(), computedTotal);
         d.row.notes.push(observation);
         d.row.observation = observation;
