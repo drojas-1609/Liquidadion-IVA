@@ -156,6 +156,14 @@ async function checkCounterparties(tx: Tx, scope: JournalScope, lines: ManualLin
     if (found !== ids.length) throw new ValidationError("Una de las fichas no pertenece al cliente.", "lines");
 }
 
+/** Cuenta inactiva o no imputable en un asiento manual o corregido: error de validación con su motivo. */
+async function asValidation<T>(run: () => Promise<T>): Promise<T> {
+    try { return await run(); } catch (e) {
+        if (e instanceof JournalAccountError) throw new ValidationError(e.message, "lines");
+        throw e;
+    }
+}
+
 const toDraft = (kind: JournalKind, p: ReturnType<typeof parseManualEntry>): DraftEntry => ({
     kind, date: p.date, description: p.description,
     lines: p.lines.map((l) => ({ accountId: l.accountId, debit: D(l.debit), credit: D(l.credit), memo: l.memo, counterpartyId: l.counterpartyId })),
@@ -166,7 +174,7 @@ export async function createManualEntry(tx: Tx, scope: JournalScope, raw: unknow
     const p = parseManualEntry(raw);
     await checkCounterparties(tx, scope, p.lines);
     const fy = await assertDateOpen(tx, scope, new Date(`${p.date}T00:00:00.000Z`));
-    const r = await saveJournalEntry(tx, scope, toDraft("MANUAL", p), { periodId: null, sourceKey: null, ledger: "HISTORIC", fiscalYearId: fy?.id ?? null });
+    const r = await asValidation(() => saveJournalEntry(tx, scope, toDraft("MANUAL", p), { periodId: null, sourceKey: null, ledger: "HISTORIC", fiscalYearId: fy?.id ?? null }));
     await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "journal.entry_manual", targetType: "Client", targetId: scope.clientId, metadata: { number: r.number, lines: p.lines.length } });
     return { id: r.id, number: r.number };
 }
@@ -191,12 +199,16 @@ export async function updateJournalEntry(tx: Tx, scope: JournalScope, entryId: s
     if (await tx.paymentReceipt.count({ where: { organizationId: scope.organizationId, clientId: scope.clientId, OR: [{ entryId: entry.id }, { obligationId: entry.id }] } })) {
         throw new ConflictError(`el asiento N.º ${entry.number} tiene un comprobante de pago vinculado: revisá los comprobantes antes de modificarlo`);
     }
+    // Un cobro o pago aplicado a una factura (p. ej. CASH_INVOICE) guarda su importe y fecha en la aplicación.
+    if (await tx.invoicePayment.count({ where: { entryId: entry.id } })) {
+        throw new ConflictError(`el asiento N.º ${entry.number} registra un cobro o pago aplicado a una factura: corregí la aplicación desde el comprobante`);
+    }
     const p = parseManualEntry(raw);
     await checkCounterparties(tx, scope, p.lines);
     await assertDateOpen(tx, scope, entry.date);
     const newDate = new Date(`${p.date}T00:00:00.000Z`);
     const fy = await assertDateOpen(tx, scope, newDate);
-    const lines = await resolveLines(tx, scope, toDraft(entry.kind as JournalKind, p));
+    const lines = await asValidation(() => resolveLines(tx, scope, toDraft(entry.kind as JournalKind, p)));
     await tx.journalLine.deleteMany({ where: { entryId: entry.id } });
     await tx.journalEntry.update({
         where: { id: entry.id },

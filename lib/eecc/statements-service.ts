@@ -208,7 +208,26 @@ const erAmount = (r: StmtResult, key: string) => {
 };
 
 interface Extras { eepn: EepnResult; annexes: AnnexResult }
-interface PriorExtras { eepn: EepnPrior | null; annexes: AnnexPrior | null }
+interface PriorExtras {
+    eepn: EepnPrior | null; annexes: AnnexPrior | null;
+    /** Ejercicio anterior en la app con su EEPN o sus anexos bloqueados: el comparativo no es confiable. */
+    blocked?: { name: string; eepn: boolean; annexes: boolean };
+}
+
+/**
+ * Control X4. Para el comparativo se admite el redondeo de la reexpresión que
+ * el ESP ya imputó al patrimonio neto anterior (equity.priorRounding) más un centavo.
+ */
+export function x4Control(label: string, a: Prisma.Decimal, b: Prisma.Decimal, tolerance: Prisma.Decimal = ZERO) {
+    const difference = a.sub(b);
+    return { code: "X4", label, ok: difference.abs().lte(tolerance), difference, detail: `${a.toFixed(2)} vs ${b.toFixed(2)}` };
+}
+
+/** Marca el EEPN o los anexos como bloqueados cuando los del ejercicio anterior lo están. */
+export function markPriorBlocked(target: { issues: { level: "BLOCK" | "WARN"; code: string; message: string }[]; blocked: boolean }, name: string, what: string) {
+    target.issues.push({ level: "BLOCK", code: "PRIOR_BLOCKED", message: `${what} del ejercicio anterior (${name}) tiene información faltante: completala para armar el comparativo.` });
+    target.blocked = true;
+}
 
 /** EEPN y anexos de un ejercicio, dado el comparativo (ya reexpresado). */
 async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, prior: PriorExtras): Promise<Extras> {
@@ -238,12 +257,12 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
     });
     // X4: patrimonio neto al cierre del EEPN = patrimonio neto del ESP (y lo mismo para el comparativo).
     const closingRow = eepn.rows[eepn.rows.length - 1];
-    const x4 = (label: string, a: Prisma.Decimal, b: Prisma.Decimal) => {
-        const difference = a.sub(b);
-        eepn.controls.unshift({ code: "X4", label, ok: difference.isZero(), difference, detail: `${a.toFixed(2)} vs ${b.toFixed(2)}` });
-    };
-    x4("Patrimonio neto al cierre del EEPN = patrimonio neto del estado de situación patrimonial", closingRow.total, result.equity.current);
-    if (closingRow.prior !== null && result.equity.prior !== null) x4("Patrimonio neto al cierre anterior del EEPN = patrimonio neto comparativo del ESP", closingRow.prior, result.equity.prior);
+    eepn.controls.unshift(x4Control("Patrimonio neto al cierre del EEPN = patrimonio neto del estado de situación patrimonial", closingRow.total, result.equity.current));
+    if (closingRow.prior !== null && result.equity.prior !== null) {
+        eepn.controls.splice(1, 0, x4Control("Patrimonio neto al cierre anterior del EEPN = patrimonio neto comparativo del ESP", closingRow.prior, result.equity.prior,
+            result.equity.priorRounding.abs().add(D("0.01"))));
+    }
+    if (prior.blocked?.eepn) markPriorBlocked(eepn, prior.blocked.name, "El estado de evolución del patrimonio neto");
     eepn.blocked = eepn.blocked || eepn.controls.some((c) => !c.ok);
 
     // Anexo VI: costo reexpresado de cada cuenta de inversiones (antes de la valuación al cierre, que se registra al cierre con coeficiente 1).
@@ -282,6 +301,7 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
         statements,
         prior: prior.annexes,
     });
+    if (prior.blocked?.annexes) markPriorBlocked(annexes, prior.blocked.name, "Los anexos");
     return { eepn, annexes };
 }
 
@@ -295,6 +315,7 @@ async function priorExtras(tx: Tx, s: Read, comp: Awaited<ReturnType<typeof comp
         const rows = Object.fromEntries(Object.entries(eepnTotals(p.eepn)).map(([key, v]) => [key, k(v as Prisma.Decimal)]));
         const t = annexTotals(p.annexes);
         return {
+            blocked: { name: comp.priorYear.data.fy.name, eepn: p.eepn.blocked, annexes: p.annexes.blocked },
             eepn: { breakdown: true, rows },
             annexes: {
                 breakdown: true,

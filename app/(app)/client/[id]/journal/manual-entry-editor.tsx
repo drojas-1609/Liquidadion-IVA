@@ -1,5 +1,6 @@
 "use client";
 
+import { parseAmountInput } from "@/lib/format";
 import { useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -8,12 +9,7 @@ export interface EditorEntry { id: string; number: number; date: string; descrip
 
 const empty = (): EditorEntryLine => ({ accountId: "", debit: "", credit: "", memo: "", counterpartyId: null });
 /** Importe escrito con coma o punto decimal → número (0 si está vacío o no se entiende). */
-const toNum = (s: string) => {
-    const raw = s.trim();
-    const t = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw;
-    const n = Number(t);
-    return t === "" || !Number.isFinite(n) ? 0 : n;
-};
+const toNum = parseAmountInput;
 const toApi = (s: string) => { const n = toNum(s); return n === 0 ? "" : n.toFixed(2); };
 const fmt = (n: number) => n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 

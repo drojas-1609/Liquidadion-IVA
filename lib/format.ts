@@ -40,3 +40,16 @@ export function utcDateIso(value: Date): string | null {
 export function formatUtcDate(value: Date): string {
   return formatIsoDate(utcDateIso(value));
 }
+
+/**
+ * Importe tipeado por una persona: admite «1.500,25» (es-AR), «1500.25» y
+ * «1.500» (punto de miles: un punto seguido de grupos de tres dígitos y sin
+ * coma). Vacío o inválido devuelve 0.
+ */
+export function parseAmountInput(input: string): number {
+    const raw = input.trim().replace(/\s/g, "");
+    const t = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".")
+        : /^-?\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, "") : raw;
+    const n = Number(t);
+    return t === "" || !Number.isFinite(n) ? 0 : n;
+}
