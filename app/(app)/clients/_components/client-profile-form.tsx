@@ -258,7 +258,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
         setFormErrors((errs) => (errs.some((e) => e.key === key) ? errs.filter((e) => e.key !== key) : errs));
     }
 
-    const set = (k: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    const set = (k: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const value = e.target.value;
         setFields((f) => ({ ...f, [k]: value }));
         clearError(k);
@@ -721,15 +721,17 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                 <div style={SECTION}>
                     <h2 style={{ fontSize: "1.125rem", fontWeight: 600 }}>Contacto</h2>
                     {contactPending && <p role="status" style={NOTICE}>{CONTACT_PENDING_NOTICE}</p>}
+                    <p id={id("contacts-help")} style={HINT}>Podés ingresar varios teléfonos y correos. Separalos con coma, punto y coma o un salto de línea.</p>
                     <div>
-                        <label htmlFor={a11y("phone").id} style={LABEL}>Teléfono</label>
-                        <input
-                            {...a11y("phone")}
+                        <label htmlFor={a11y("phone").id} style={LABEL}>Teléfonos</label>
+                        <textarea
+                            {...a11y("phone", id("contacts-help"))}
                             name="phone"
-                            type="tel"
+                            inputMode="tel"
+                            rows={2}
                             className="input"
                             style={fieldStyle("phone", errorMap)}
-                            placeholder="+54 11 5555-0000"
+                            placeholder="+54 11 5555-0000; 02902 123456"
                             aria-required={mode === "create" || initial.phone.trim() !== ""}
                             value={fields.phone}
                             onChange={set("phone")}
@@ -737,14 +739,17 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                         <FieldError baseId={baseId} fieldKey="phone" errors={errorMap} />
                     </div>
                     <div>
-                        <label htmlFor={a11y("contactEmail").id} style={LABEL}>Email de contacto</label>
-                        <input
+                        <label htmlFor={a11y("contactEmail").id} style={LABEL}>Correos de contacto</label>
+                        <textarea
                             {...a11y("contactEmail", id("contactEmail-hint"))}
                             name="contactEmail"
-                            type="email"
+                            inputMode="email"
+                            rows={2}
+                            autoCapitalize="none"
+                            spellCheck={false}
                             className="input"
                             style={fieldStyle("contactEmail", errorMap)}
-                            placeholder="contacto@ejemplo.com"
+                            placeholder="ventas@ejemplo.com; pagos@ejemplo.com"
                             aria-required={mode === "create" || initial.contactEmail.trim() !== ""}
                             value={fields.contactEmail}
                             onChange={set("contactEmail")}
