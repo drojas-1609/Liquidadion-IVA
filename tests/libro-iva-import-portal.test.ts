@@ -81,7 +81,7 @@ describe("descarga de Portal IVA: lectura", () => {
         ]));
         expect(p.rows.map((r) => r.status)).toEqual(["REVIEW", "REVIEW", "REVIEW"]);
         expect(p.rows[0].messages[0]).toMatch(/no informa la denominación/);
-        expect(p.rows[1].messages.join(" ")).toMatch(/no informa el reintegro TurIVA/);
+        expect(p.rows[1].messages).toEqual([expect.stringMatching(/^Factura clase T \(TurIVA\): la descarga .* no informa el reintegro ni los datos del turista\. Importala con el TXT de la pestaña TurIVA/)]);
         expect(p.rows[2].messages.join(" ")).toMatch(/0 %.*código de operación/);
     });
     it("archivo equivocado: otro libro, encabezado distinto o UTF-8 impiden confirmar", () => {
@@ -186,7 +186,9 @@ describe("Portal IVA · venta B con CUIL", () => {
     });
     it("mantiene controles de documento, totales y compras", () => {
         expect(check({ doc: "123" }).status).toBe("ERROR");
-        expect(check({ total: "50100.00" }).status).toBe("REVIEW");
+        // Total que no cierra: se importa con la observación de la diferencia.
+        expect(check({ total: "50100.00" }).status).toBe("OK");
+        expect(check({ total: "50100.00" }).observation).toMatch(/Importado con diferencia/);
         expect(check({ docType: 80 }).status).toBe("REVIEW");
         expect(preview("PURCHASES", portalCsv("PURCHASES", [purchase({ code: 6, docType: 86, doc: BUYER, name: "" })])).rows[0].messages.join(" ")).toMatch(/denominación/);
     });

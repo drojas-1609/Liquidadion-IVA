@@ -36,7 +36,6 @@ function PendingRow({ options, clientId, periodId, row }: { options:{id:string;m
     const [mode, setMode] = useState<"view" | "edit" | "discard">("view");
     const [voucher, setVoucher] = useState<Record<string, string>>(row.voucher);
     const [aliquots, setAliquots] = useState(row.aliquots);
-    const [acceptRounding, setAcceptRounding] = useState(false);
     const [acceptReportedVat, setAcceptReportedVat] = useState(false);
     const [dest,setDest]=useState("");
     const [reason, setReason] = useState("");
@@ -57,7 +56,7 @@ function PendingRow({ options, clientId, periodId, row }: { options:{id:string;m
         }));
         return { ...(Object.keys(v).length ? { voucher: v } : {}), ...(Object.keys(a).length ? { aliquots: a } : {}) };
     }
-    const corrections = () => (acceptRounding || acceptReportedVat ? { ...(acceptRounding ? { acceptRounding: true } : {}), ...(acceptReportedVat ? { acceptReportedVat: true } : {}) } : undefined);
+    const corrections = () => (acceptReportedVat ? { acceptReportedVat: true } : undefined);
 
     async function send(action: "check" | "confirm" | "discard") {
         if (inFlight.current) return;
@@ -141,7 +140,6 @@ function PendingRow({ options, clientId, periodId, row }: { options:{id:string;m
                         </table>
                     )}
                     <p className="muted text-sm">Importes con punto decimal (por ejemplo 1234.56). Códigos de alícuota: 3 = 0 %, 4 = 10,5 %, 5 = 21 %, 6 = 27 %, 8 = 5 %, 9 = 2,5 %.</p>
-                    <label className="check"><input type="checkbox" checked={acceptRounding} disabled={busy} onChange={(e) => { setAcceptRounding(e.target.checked); dirty(); }} /> Aceptar diferencias de redondeo (hasta $0,02)</label>
                     <label className="check"><input type="checkbox" checked={acceptReportedVat} disabled={busy} onChange={(e) => { setAcceptReportedVat(e.target.checked); dirty(); }} /> Registrar el IVA informado (diferencia hasta $1 por alícuota)</label>
                     <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap" }}>
                         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => send("check")}>{busy ? "Validando…" : "Validar"}</button>

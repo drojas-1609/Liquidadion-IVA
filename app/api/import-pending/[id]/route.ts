@@ -102,7 +102,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         }
         if (out.model.lidSection === "TURIVA") await assertTurivaIncludedUnderLock(tx, target.periodId, organizationId);
         await assertNoSalesRangeConflictsUnderLock(tx, target, { category: stored.category, rows: [{ key: out.key, model: out.model, reimportsDeleted: false }] });
-        const { id: invoiceId, invoice, lines } = await importedInvoiceWriteData(tx, target, out.model, profileId);
+        const { id: invoiceId, invoice, lines } = await importedInvoiceWriteData(tx, target, out.model, profileId, out.observation);
         await tx.invoice.createMany({ data: [invoice] });
         if (lines.length > 0) await tx.invoiceVatLine.createMany({ data: lines });
         if (stored.category === "PURCHASES") await reconcileInvoicePerceptions(tx, { organizationId, periodId: target.periodId, clientId: scope.clientId, profileId });

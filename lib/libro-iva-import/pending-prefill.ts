@@ -13,6 +13,8 @@ import { isStoredRecord, pendingFieldValues } from "./pending";
  * y la elige la persona. Con más de una alícuota el alta manual (una sola
  * alícuota) no alcanza: se precarga sin neto ni alícuota y se avisa.
  */
+const TURIVA_CODES = [195, 196, 197];
+
 export async function loadPendingPrefill(
     db: Pick<PrismaClient, "importPendingRow">,
     scope: { organizationId: string; periodId: string },
@@ -44,6 +46,8 @@ export async function loadPendingPrefill(
     };
     const note = aliquots.length > 1
         ? `Datos precargados desde la importación. El archivo trae ${aliquots.length} alícuotas: el alta manual admite una sola; si necesitás varias, corregí la fila en la importación.`
-        : "Datos precargados desde la fila pendiente de importación: revisalos, elegí la condición frente al IVA y guardá. La fila deja de figurar como pendiente.";
+        : TURIVA_CODES.includes(int(v.voucherCode) ?? 0)
+            ? "Datos precargados desde la fila pendiente de importación. Elegí la condición frente al IVA (consumidor final o cliente del exterior): ahí vuelven a aparecer el comprobante, la alícuota y los importes. Después elegí la relación TurIVA y el documento del turista (la clase T no admite el documento 99) y guardá."
+            : "Datos precargados desde la fila pendiente de importación: elegí la condición frente al IVA (al elegirla vuelven a aparecer el comprobante, el documento y la alícuota), revisalos y guardá. La fila deja de figurar como pendiente.";
     return { state, note };
 }

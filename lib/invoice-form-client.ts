@@ -96,6 +96,26 @@ export function applySelectionChange(
     };
 }
 
+/**
+ * Datos precargados (fila pendiente de importación o comprobante en edición):
+ * después de un cambio, vuelve a poner cada selector dependiente que quedó
+ * vacío con su valor precargado, si sigue siendo válido; y el número de
+ * documento, si el tipo vuelve a ser el precargado. Nunca toca el selector que
+ * el usuario acaba de cambiar ni un valor que el usuario ya eligió.
+ */
+export function restorePreferred(ctx: InvoiceFormContext, state: InvoiceFormState, preferred: InvoiceFormState, changed: SelectionKey | null = null): InvoiceFormState {
+    let selection = state.selection;
+    const keys: SelectionKey[] = ["counterpartyCondition", "voucherCode", "voucherVariant", "turivaRelationCode", "docType", "vatRate"];
+    for (const key of keys) {
+        const wanted = preferred.selection[key];
+        if (key === changed || wanted === null || selection[key] !== null) continue;
+        const tried = resolveInvoiceFormOptions(ctx, { ...selection, [key]: wanted }).selection;
+        if (tried[key] === wanted) selection = tried;
+    }
+    const docBack = selection.docType !== null && selection.docType === preferred.selection.docType && state.fields.docNumber === "";
+    return { ...state, selection, fields: docBack ? { ...state.fields, docNumber: preferred.fields.docNumber } : state.fields };
+}
+
 export function applyFieldChange(state: InvoiceFormState, key: FieldKey, value: string): InvoiceFormState {
     return { ...state, fields: { ...state.fields, [key]: value } };
 }
