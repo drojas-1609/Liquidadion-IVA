@@ -52,6 +52,9 @@ export const AUDIT_ACTIONS = [
   // Ejercicios contables y asiento de apertura (Contabilidad).
   "fiscal_year.create",
   "fiscal_year.opening_save",
+  "fiscal_year.close",
+  "fiscal_year.reopen",
+  "fiscal_year.reopen_notice",
   // Reglas de sugerencia de cuentas del cliente (POST / DELETE /api/clients/[id]/account-rules).
   "account_rule.save",
   "account_rule.delete",
@@ -114,6 +117,8 @@ export const AUDIT_ACTIONS = [
   "journal.entry_generate",
   "journal.tax_payment",
   "journal.entry_delete",
+  "journal.entry_manual",
+  "journal.entry_update",
   "drive.connect",
   "drive.disconnect",
   "drive.backup_upload",
@@ -158,6 +163,7 @@ export const AUDIT_ACTIONS = [
   "eecc.comparative_save",
   "eecc.comparative_confirm",
   "eecc.comparative_delete",
+  "eecc.entry_class",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -272,6 +278,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "journal.entry_generate": ["kind", "number", "replaced"],
   "journal.tax_payment": ["tax", "number", "idcbPercent"],
   "journal.entry_delete": ["kind", "number"],
+  "journal.entry_manual": ["number", "lines"],
+  "journal.entry_update": ["kind", "number", "lines"],
   "drive.connect": ["rootFolderName"],
   "drive.disconnect": [],
   "drive.backup_upload": ["category", "queued"],
@@ -328,6 +336,10 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "counterparty.arca_change_ack": ["count"],
   // Sin importes ni cuentas: fechas, libro y conteos.
   "fiscal_year.create": ["startDate", "endDate"],
+  "fiscal_year.close": ["endDate", "nextFiscalYearId"],
+  // Reapertura: NUNCA el motivo ni el correo del contador (quedan en FiscalYearReopening).
+  "fiscal_year.reopen": ["endDate", "reopeningId"],
+  "fiscal_year.reopen_notice": ["reopeningId", "status", "attempt"],
   "fiscal_year.opening_save": ["ledger", "lines", "number", "replaced", "createdFichas"],
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],
@@ -355,7 +367,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.record_delete": ["kind", "recordId"],
   "eecc.chart_attributes_save": ["accounts"],
   "eecc.chart_attributes_suggest": ["applied"],
-  "eecc.fiscal_year_save": ["number", "entitySize"],
+  "eecc.fiscal_year_save": ["number", "entitySize", "auditorId"],
   "eecc.auditor_create": [],
   "eecc.auditor_update": ["active"],
   // Índices FACPCE (serie única del sistema): targetType "FacpceIndexImport" o "FacpceIndex".
@@ -389,6 +401,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.comparative_save": ["lines"],
   "eecc.comparative_confirm": [],
   "eecc.comparative_delete": [],
+  "eecc.entry_class": ["purpose", "category"],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

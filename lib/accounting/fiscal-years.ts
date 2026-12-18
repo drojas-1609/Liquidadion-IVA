@@ -1,6 +1,6 @@
 import "server-only";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { NotFoundError, ValidationError } from "../auth/errors";
+import { ConflictError, NotFoundError, ValidationError } from "../auth/errors";
 import { recordAudit } from "../auth/audit";
 import { saveJournalEntry, JournalAccountError } from "./journal-service";
 import { buildOpeningEntry, openingSourceKey, translateLegacyCodes, validateOpening, type Ledger, type OpeningLineInput } from "./opening";
@@ -17,11 +17,11 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
  */
 export async function listFiscalYears(db: Db, scope: Omit<FyScope, "profileId">) {
     const [years, openings] = await Promise.all([
-        db.fiscalYear.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, name: true, startDate: true, endDate: true }, orderBy: { startDate: "desc" } }),
+        db.fiscalYear.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, name: true, startDate: true, endDate: true, status: true }, orderBy: { startDate: "desc" } }),
         db.journalEntry.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, kind: "OPENING" }, select: { fiscalYearId: true, ledger: true, number: true, updatedAt: true } }),
     ]);
     return years.map((y) => ({
-        id: y.id, name: y.name, startDate: iso(y.startDate), endDate: iso(y.endDate),
+        id: y.id, name: y.name, startDate: iso(y.startDate), endDate: iso(y.endDate), status: y.status,
         openings: Object.fromEntries(openings.filter((o) => o.fiscalYearId === y.id).map((o) => [o.ledger, { number: o.number, updatedAt: o.updatedAt.toISOString() }])) as Partial<Record<Ledger, { number: number; updatedAt: string }>>,
     }));
 }
@@ -39,6 +39,25 @@ export async function createFiscalYear(tx: Tx, scope: FyScope, input: { name: st
     const created = await tx.fiscalYear.create({ data: { organizationId: scope.organizationId, clientId: scope.clientId, name, startDate: at(input.startDate), endDate: at(input.endDate), createdById: scope.profileId }, select: { id: true } });
     await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "fiscal_year.create", targetType: "FiscalYear", targetId: created.id, metadata: { startDate: input.startDate, endDate: input.endDate } });
     return created;
+}
+
+/**
+ * Cierra el ejercicio: desde ahí sus fechas no admiten asientos nuevos, cambios
+ * ni bajas (tampoco los papeles del EECC). Sólo se cierra cuando ya está abierto
+ * el ejercicio siguiente (empieza el día después del cierre).
+ */
+export async function closeFiscalYear(tx: Tx, scope: FyScope, fiscalYearId: string) {
+    const fy = await tx.fiscalYear.findFirst({ where: { id: fiscalYearId, organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, name: true, endDate: true, status: true } });
+    if (!fy) throw new NotFoundError();
+    if (fy.status !== "OPEN" && fy.status !== "CLOSING") throw new ConflictError(`el ejercicio «${fy.name}» ya está cerrado`);
+    const next = await tx.fiscalYear.findFirst({
+        where: { organizationId: scope.organizationId, clientId: scope.clientId, startDate: new Date(fy.endDate.getTime() + 86_400_000) },
+        select: { id: true },
+    });
+    if (!next) throw new ConflictError(`antes de cerrar «${fy.name}» abrí el ejercicio siguiente (que empiece el ${iso(new Date(fy.endDate.getTime() + 86_400_000)).split("-").reverse().join("/")})`);
+    await tx.fiscalYear.update({ where: { id: fy.id }, data: { status: "CLOSED" } });
+    await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId: scope.profileId, action: "fiscal_year.close", targetType: "FiscalYear", targetId: fy.id, metadata: { endDate: iso(fy.endDate), nextFiscalYearId: next.id } });
+    return { ok: true };
 }
 
 async function findYear(db: Db, scope: Omit<FyScope, "profileId">, fiscalYearId: string) {

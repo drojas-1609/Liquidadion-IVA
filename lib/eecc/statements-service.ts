@@ -1,11 +1,17 @@
+import type { EntityReading } from "./entity-pdf";
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { recordAudit } from "@/lib/auth/audit";
-import { D } from "../decimal";
+import { D, roundMoney, ZERO } from "../decimal";
 import { openingSourceKey } from "../accounting/opening";
-import type { ErGroup, EspGroup, ExpenseNature, TermClass } from "./catalog";
-import { axiSourceKey, loadAxi } from "./axi-service";
+import type { ErGroup, EspGroup, ExpenseFunction, ExpenseNature, TermClass } from "./catalog";
+import { axiSourceKey, loadAxi, type AxiView } from "./axi-service";
+import { loadDepreciation } from "./fixed-assets-service";
+import { loadInventory } from "./inventory-service";
+import { loadInvestments } from "./investments-service";
+import { computeEquityStatement, eepnTotals, isEepnChoice, serializeEquityStatement, type EepnChoice, type EepnPrior, type EepnResult } from "./equity-statement";
+import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
 
@@ -44,15 +50,17 @@ async function findYear(tx: Tx, s: Read, fiscalYearId: string) {
 }
 type Year = Awaited<ReturnType<typeof findYear>>;
 
-async function planAccounts(tx: Tx, s: Read): Promise<StmtAccount[]> {
+type PlanAccount = StmtAccount & { expenseFunction: ExpenseFunction | null };
+async function planAccounts(tx: Tx, s: Read): Promise<PlanAccount[]> {
     const plan = await tx.chartAccount.findMany({
         where: { organizationId: s.organizationId, clientId: s.clientId },
-        select: { id: true, code: true, name: true, imputable: true, eeccEspGroup: true, eeccTermClass: true, eeccErGroup: true, eeccExpenseNature: true },
+        select: { id: true, code: true, name: true, imputable: true, eeccEspGroup: true, eeccTermClass: true, eeccErGroup: true, eeccExpenseNature: true, eeccExpenseFunction: true },
     });
     return plan.map((a) => ({
         id: a.id, code: a.code, name: a.name, imputable: a.imputable,
         espGroup: (a.eeccEspGroup as EspGroup | null) ?? null, termClass: (a.eeccTermClass as TermClass | null) ?? null,
         erGroup: (a.eeccErGroup as ErGroup | null) ?? null, expenseNature: (a.eeccExpenseNature as ExpenseNature | null) ?? null,
+        expenseFunction: (a.eeccExpenseFunction as ExpenseFunction | null) ?? null,
     }));
 }
 
@@ -75,7 +83,9 @@ async function adjustedBalances(tx: Tx, s: Read, fy: Year) {
     const axi = bySource.get(keys[2]) ?? [];
     const out = new Map<string, Prisma.Decimal>();
     for (const l of [...opening, ...movements.flatMap((e) => e.lines), ...axi]) out.set(l.accountId, D(out.get(l.accountId) ?? 0).add(D(l.debit).sub(D(l.credit))));
-    return [...out].map(([accountId, amount]) => ({ accountId, amount }));
+    const openingMap = new Map<string, Prisma.Decimal>();
+    for (const l of opening) openingMap.set(l.accountId, D(openingMap.get(l.accountId) ?? 0).add(D(l.debit).sub(D(l.credit))));
+    return { balances: [...out].map(([accountId, amount]) => ({ accountId, amount })), opening: openingMap };
 }
 
 async function indexOf(tx: Tx, month: string) {
@@ -83,22 +93,24 @@ async function indexOf(tx: Tx, month: string) {
     return r ? D(r.value) : null;
 }
 
+interface YearData { fy: Year; input: StmtInput; accounts: PlanAccount[]; opening: Map<string, Prisma.Decimal>; axi: AxiView }
 /** Datos del ejercicio sin el comparativo (el motor también los usa para el ejercicio anterior). */
-async function baseInput(tx: Tx, s: Read, fy: Year): Promise<StmtInput> {
-    const [accounts, balances, axiView, invt] = await Promise.all([
+async function yearData(tx: Tx, s: Read, fy: Year): Promise<YearData> {
+    const [accounts, ledger, axiView, invt] = await Promise.all([
         planAccounts(tx, s),
         adjustedBalances(tx, s, fy),
         loadAxi(tx, s, fy.id),
         tx.eeccInvestmentRun.findFirst({ where: { fiscalYearId: fy.id, organizationId: s.organizationId }, select: { resultAccountId: true } }),
     ]);
-    return {
+    const input: StmtInput = {
         fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
-        accounts, balances,
+        accounts, balances: ledger.balances,
         axi: { posted: axiView.saved?.status === "POSTED", stale: axiView.saved?.stale ?? false, recpamAccountId: axiView.recpamAccountId },
         holdingAccountIds: invt?.resultAccountId ? [invt.resultAccountId] : [],
         comparative: null,
         comparativeRequired: fy.number !== 1,
     };
+    return { fy, input, accounts, opening: ledger.opening, axi: axiView };
 }
 
 /** Al ejercicio anterior no se le exige su propio comparativo: sólo se usan sus cifras del año. */
@@ -133,9 +145,12 @@ async function comparativeFor(tx: Tx, s: Read, fy: Year) {
         return closeIndex.div(priorIndex);
     };
     let figures: ComparativeFigures | null = null;
+    let priorYear: { data: YearData; result: StmtResult } | null = null;
     if (prior) {
         const coefficient = await coefficientTo(iso(prior.endDate));
-        const priorResult = computeStatements(priorYearInput(await baseInput(tx, s, prior)));
+        const data = await yearData(tx, s, prior);
+        const priorResult = computeStatements(priorYearInput(data.input));
+        priorYear = { data, result: priorResult };
         if (priorResult.blocked) extra.push({ level: "BLOCK", code: "PRIOR_BLOCKED", message: `El ejercicio anterior (${prior.name}) tiene información faltante: completala para armar el comparativo.` });
         if (coefficient) figures = { ...appFigures(priorResult), source: "APP", endDate: iso(prior.endDate), coefficient };
     } else if (record && usesStoredComparative(record, fy.number)) {
@@ -144,7 +159,7 @@ async function comparativeFor(tx: Tx, s: Read, fy: Year) {
     } else if (record && fy.number !== 1) {
         extra.push({ level: "BLOCK", code: "COMPARATIVE_DRAFT", message: "Las cifras del ejercicio anterior están cargadas pero sin confirmar: revisalas y confirmalas." });
     }
-    return { prior, record, figures, extra };
+    return { prior, record, figures, extra, priorYear };
 }
 
 function appFigures(r: StmtResult): Omit<ComparativeFigures, "source" | "endDate" | "coefficient"> {
@@ -158,12 +173,195 @@ function appFigures(r: StmtResult): Omit<ComparativeFigures, "source" | "endDate
     };
 }
 
+// ——— Evolución del patrimonio neto y anexos (E4b) ———
+
+const statusOf = (saved: { status: string } | null | undefined): ModuleStatus => (saved ? (saved.status === "POSTED" ? "POSTED" : "PROPOSED") : "NONE");
+const faFig = (f: Record<string, string>): FaFiguresIn => ({
+    costStart: D(f.costStart), additions: D(f.additions), disposals: D(f.disposals), costEnd: D(f.costEnd),
+    accumStart: D(f.accumStart), accumDisposals: D(f.accumDisposals), depreciation: D(f.depreciation), accumEnd: D(f.accumEnd),
+    netEnd: D(f.netEnd), netStart: D(f.netStart),
+});
+
+/** Movimientos del libro histórico del ejercicio (sin la apertura), con fecha y líneas. */
+async function historicEntries(tx: Tx, s: Read, fy: Year) {
+    const entries = await tx.journalEntry.findMany({
+        where: { organizationId: s.organizationId, clientId: s.clientId, ledger: "HISTORIC", kind: { not: "OPENING" }, date: { gte: fy.startDate, lte: fy.endDate } },
+        select: { id: true, number: true, date: true, description: true, lines: { select: { accountId: true, debit: true, credit: true } } },
+        orderBy: [{ date: "asc" }, { number: "asc" }],
+    });
+    return entries.map((e) => ({ id: e.id, number: e.number, date: iso(e.date), description: e.description ?? "", lines: e.lines.map((l) => ({ accountId: l.accountId, amount: D(l.debit).sub(D(l.credit)) })) }));
+}
+
+async function indicesFor(tx: Tx, fy: Year) {
+    const from = new Date(Date.UTC(fy.startDate.getUTCFullYear(), fy.startDate.getUTCMonth() - 1, 1));
+    const rows = await tx.facpceIndex.findMany({ where: { month: { gte: iso(from).slice(0, 7), lte: monthOf(iso(fy.endDate)) } }, select: { month: true, value: true } });
+    return new Map(rows.map((r) => [r.month, D(r.value)]));
+}
+
+const espAmount = (r: StmtResult, group: string) => {
+    const rows = [...r.assets.current.rows, ...r.assets.nonCurrent.rows].filter((x) => x.group === group);
+    return { current: rows.reduce((t, x) => t.add(x.current), ZERO), prior: rows.some((x) => x.prior !== null) ? rows.reduce((t, x) => t.add(x.prior ?? ZERO), ZERO) : null };
+};
+const erAmount = (r: StmtResult, key: string) => {
+    const row = r.er.find((x) => x.key === key);
+    return { current: row?.current ?? ZERO, prior: row?.prior ?? null };
+};
+
+interface Extras { eepn: EepnResult; annexes: AnnexResult }
+interface PriorExtras {
+    eepn: EepnPrior | null; annexes: AnnexPrior | null;
+    /** Ejercicio anterior en la app con su EEPN o sus anexos bloqueados: el comparativo no es confiable. */
+    blocked?: { name: string; eepn: boolean; annexes: boolean };
+}
+
+/**
+ * Control X4. Para el comparativo se admite el redondeo de la reexpresión que
+ * el ESP ya imputó al patrimonio neto anterior (equity.priorRounding) más un centavo.
+ */
+export function x4Control(label: string, a: Prisma.Decimal, b: Prisma.Decimal, tolerance: Prisma.Decimal = ZERO) {
+    const difference = a.sub(b);
+    return { code: "X4", label, ok: difference.abs().lte(tolerance), difference, detail: `${a.toFixed(2)} vs ${b.toFixed(2)}` };
+}
+
+/** Marca el EEPN o los anexos como bloqueados cuando los del ejercicio anterior lo están. */
+export function markPriorBlocked(target: { issues: { level: "BLOCK" | "WARN"; code: string; message: string }[]; blocked: boolean }, name: string, what: string) {
+    target.issues.push({ level: "BLOCK", code: "PRIOR_BLOCKED", message: `${what} del ejercicio anterior (${name}) tiene información faltante: completala para armar el comparativo.` });
+    target.blocked = true;
+}
+
+/** EEPN y anexos de un ejercicio, dado el comparativo (ya reexpresado). */
+async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, prior: PriorExtras): Promise<Extras> {
+    const { fy, accounts } = data;
+    const [entries, indices, choices, fa, inv, invt] = await Promise.all([
+        historicEntries(tx, s, fy),
+        indicesFor(tx, fy),
+        tx.eeccEntryClass.findMany({ where: { fiscalYearId: fy.id, organizationId: s.organizationId, purpose: "EEPN" }, select: { journalEntryId: true, category: true } }),
+        loadDepreciation(tx, s, fy.id),
+        loadInventory(tx, s, fy.id),
+        loadInvestments(tx, s, fy.id),
+    ]);
+    const choiceMap = new Map<string, EepnChoice>();
+    for (const c of choices) if (isEepnChoice(c.category)) choiceMap.set(c.journalEntryId, c.category);
+
+    const eepn = computeEquityStatement({
+        fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
+        accounts,
+        openingAdjusted: data.opening,
+        closing: new Map(data.input.balances.map((b) => [b.accountId, b.amount])),
+        result: result.result.current,
+        indices,
+        entries,
+        choices: choiceMap,
+        axiPosted: data.input.axi.posted && !data.input.axi.stale,
+        prior: prior.eepn,
+    });
+    // X4: patrimonio neto al cierre del EEPN = patrimonio neto del ESP (y lo mismo para el comparativo).
+    const closingRow = eepn.rows[eepn.rows.length - 1];
+    eepn.controls.unshift(x4Control("Patrimonio neto al cierre del EEPN = patrimonio neto del estado de situación patrimonial", closingRow.total, result.equity.current));
+    if (closingRow.prior !== null && result.equity.prior !== null) {
+        eepn.controls.splice(1, 0, x4Control("Patrimonio neto al cierre anterior del EEPN = patrimonio neto comparativo del ESP", closingRow.prior, result.equity.prior,
+            result.equity.priorRounding.abs().add(D("0.01"))));
+    }
+    if (prior.blocked?.eepn) markPriorBlocked(eepn, prior.blocked.name, "El estado de evolución del patrimonio neto");
+    eepn.blocked = eepn.blocked || eepn.controls.some((c) => !c.ok);
+
+    // Anexo VI: costo reexpresado de cada cuenta de inversiones (antes de la valuación al cierre, que se registra al cierre con coeficiente 1).
+    const valuation = invt.saved?.status === "POSTED"
+        ? await tx.journalEntry.findFirst({ where: { organizationId: s.organizationId, investmentRun: { fiscalYearId: fy.id } }, select: { lines: { select: { accountId: true, debit: true, credit: true } } } })
+        : null;
+    const restatedCost = new Map<string, Prisma.Decimal | null>();
+    for (const r of data.axi.current.rows) {
+        if (r.espGroup !== "INVESTMENTS") continue;
+        if (r.treatment === "MONETARY") { restatedCost.set(r.accountId, D(r.restated)); continue; }
+        const full = r.months.reduce((t, m) => t.add(D(m.restated)), D(r.openingRestated));
+        const val = (valuation?.lines ?? []).filter((l) => l.accountId === r.accountId).reduce((t, l) => t.add(D(l.debit).sub(D(l.credit))), ZERO);
+        restatedCost.set(r.accountId, data.input.axi.posted ? roundMoney(full.sub(val)) : null);
+    }
+    const openingStock = data.axi.current.rows.filter((r) => r.espGroup === "INVENTORIES").reduce((t, r) => t.add(D(r.openingRestated)), ZERO);
+    const statements: StatementAmounts = {
+        esp: { FIXED_ASSETS: espAmount(result, "FIXED_ASSETS"), INTANGIBLES: espAmount(result, "INTANGIBLES"), INVENTORIES: espAmount(result, "INVENTORIES"), INVESTMENTS: espAmount(result, "INVESTMENTS") },
+        er: { COST: erAmount(result, "COST"), SELLING: erAmount(result, "SELLING"), ADMIN: erAmount(result, "ADMIN") },
+    };
+    const annexes = computeAnnexes({
+        accounts: accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, espGroup: a.espGroup, erGroup: a.erGroup, expenseFunction: a.expenseFunction, expenseNature: a.expenseNature })),
+        balances: new Map(data.input.balances.map((b) => [b.accountId, b.amount])),
+        fixedAssets: {
+            status: statusOf(fa.saved), stale: fa.saved?.stale ?? false,
+            rows: (fa.saved?.paper.rows ?? []).map((r) => ({ annex: r.annex as "I" | "II", category: r.category, figures: r.restated ? faFig(r.restated) : null })),
+        },
+        inventory: { status: statusOf(inv.saved), stale: inv.saved?.stale ?? false, cmvAccountId: inv.cmvAccountId, openingRestated: roundMoney(openingStock) },
+        investments: {
+            status: statusOf(invt.saved), stale: invt.saved?.stale ?? false, restatedCost,
+            items: invt.items.map((i) => ({
+                accountId: i.accountId, description: i.description, kindLabel: i.kindLabel, currency: i.currency,
+                quantity: D(i.quantity), unitPrice: D(i.unitPrice), exchangeRate: i.exchangeRate ? D(i.exchangeRate) : null,
+                maturityDate: i.maturityDate ? String(i.maturityDate).slice(0, 10) : null, value: D(i.value),
+            })),
+        },
+        statements,
+        prior: prior.annexes,
+    });
+    if (prior.blocked?.annexes) markPriorBlocked(annexes, prior.blocked.name, "Los anexos");
+    return { eepn, annexes };
+}
+
+/** Comparativo del EEPN y de los anexos: del ejercicio anterior en la app, o sólo los totales del PDF. */
+async function priorExtras(tx: Tx, s: Read, comp: Awaited<ReturnType<typeof comparativeFor>>, result: StmtResult): Promise<PriorExtras> {
+    const coefficient = comp.figures?.coefficient ?? null;
+    if (!coefficient) return { eepn: null, annexes: null };
+    if (comp.priorYear) {
+        const p = await extrasFor(tx, s, comp.priorYear.data, comp.priorYear.result, { eepn: null, annexes: null });
+        const k = (d: Prisma.Decimal) => roundMoney(d.mul(coefficient));
+        const rows = Object.fromEntries(Object.entries(eepnTotals(p.eepn)).map(([key, v]) => [key, k(v as Prisma.Decimal)]));
+        const t = annexTotals(p.annexes);
+        return {
+            blocked: { name: comp.priorYear.data.fy.name, eepn: p.eepn.blocked, annexes: p.annexes.blocked },
+            eepn: { breakdown: true, rows },
+            annexes: {
+                breakdown: true,
+                annex3: Object.fromEntries(Object.entries(t.annex3).map(([key, v]) => [key, k(v as Prisma.Decimal)])),
+                annex4: Object.fromEntries(Object.entries(t.annex4).map(([key, v]) => [key, k(v as Prisma.Decimal)])),
+            },
+        };
+    }
+    // PDF: sólo el resultado y el patrimonio al cierre anterior (ya reexpresados por el motor de estados).
+    const rows: EepnPrior["rows"] = {};
+    if (result.equity.prior !== null) rows.CLOSING = result.equity.prior;
+    if (result.result.prior !== null) rows.RESULT = result.result.prior;
+    return { eepn: { breakdown: false, rows }, annexes: { breakdown: false } };
+}
+
+/** Elige el renglón del EEPN de un movimiento que no se deduce de las cuentas. */
+export async function classifyEntry(tx: Tx, s: StmtScope, fiscalYearId: string, raw: unknown) {
+    const fy = await findYear(tx, s, fiscalYearId);
+    if (!EDITABLE.includes(fy.status)) throw new ConflictError("el ejercicio ya está cerrado o emitido: no se puede modificar");
+    const b = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+    const entryId = typeof b.entryId === "string" ? b.entryId : "";
+    const category = b.category === null ? null : b.category;
+    if (!entryId) throw new ValidationError("Falta el asiento.", "entryId");
+    if (category !== null && !isEepnChoice(category)) throw new ValidationError("Renglón del estado de evolución del patrimonio neto inválido.", "category");
+    const entry = await tx.journalEntry.findFirst({
+        where: { id: entryId, organizationId: s.organizationId, clientId: s.clientId, ledger: "HISTORIC", date: { gte: fy.startDate, lte: fy.endDate } },
+        select: { id: true },
+    });
+    if (!entry) throw new NotFoundError();
+    const where = { fiscalYearId_purpose_journalEntryId: { fiscalYearId, purpose: "EEPN", journalEntryId: entryId } };
+    if (category === null) await tx.eeccEntryClass.deleteMany({ where: { fiscalYearId, organizationId: s.organizationId, purpose: "EEPN", journalEntryId: entryId } });
+    else await tx.eeccEntryClass.upsert({
+        where,
+        create: { organizationId: s.organizationId, clientId: s.clientId, fiscalYearId, journalEntryId: entryId, purpose: "EEPN", category, updatedById: s.profileId },
+        update: { category, updatedById: s.profileId },
+    });
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.entry_class", targetType: "JournalEntry", targetId: entryId, metadata: { purpose: "EEPN", category: category ?? "NONE" } });
+    return { ok: true };
+}
+
 /** Vista de los estados: cálculo al día y estado del comparativo. */
 export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
     const fy = await findYear(tx, s, fiscalYearId);
-    const input = await baseInput(tx, s, fy);
+    const data = await yearData(tx, s, fy);
     const comp = await comparativeFor(tx, s, fy);
-    const result = computeStatements({ ...input, comparative: comp.figures });
+    const result = computeStatements({ ...data.input, comparative: comp.figures });
     if (comp.extra.length) {
         // El faltante de comparativo ya lo explica el aviso más preciso.
         result.issues = [...comp.extra, ...result.issues.filter((i) => i.code !== "NO_COMPARATIVE")];
@@ -171,6 +369,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
     }
     if (fy.number === null) result.issues.push({ level: "WARN", code: "NO_FY_NUMBER", message: "Falta el número de ejercicio económico (datos de la entidad): sin él se supone que no es el primero y se exige comparativo." });
     const priorEnd = iso(dayBefore(fy.startDate));
+    const extras = await extrasFor(tx, s, data, result, await priorExtras(tx, s, comp, result));
     return {
         fiscalYear: { id: fy.id, name: fy.name, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), status: fy.status },
         editable: EDITABLE.includes(fy.status),
@@ -187,6 +386,8 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
             } : null,
         },
         paper: serializeStatements(result),
+        equity: serializeEquityStatement(extras.eepn),
+        annexes: serializeAnnexes(extras.annexes),
         erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
     };
 }
@@ -203,7 +404,7 @@ async function assertComparativeEditable(tx: Tx, s: Read, fiscalYearId: string) 
 }
 
 /** Guarda lo leído del PDF como borrador (reemplaza uno anterior). */
-export async function importComparativePdf(tx: Tx, s: StmtScope, fiscalYearId: string, file: { name: string; sha256: string; reading: ComparativeReading }) {
+export async function importComparativePdf(tx: Tx, s: StmtScope, fiscalYearId: string, file: { name: string; sha256: string; reading: ComparativeReading; entity?: EntityReading }) {
     const fy = await assertComparativeEditable(tx, s, fiscalYearId);
     if (file.reading.issues.some((i) => i.level === "ERROR")) return { ok: false, issues: file.reading.issues };
     const expected = iso(dayBefore(fy.startDate));
@@ -214,7 +415,7 @@ export async function importComparativePdf(tx: Tx, s: StmtScope, fiscalYearId: s
     const lines = storedFromReading(file.reading);
     const data = {
         source: "PDF", sourceName: file.name.slice(0, 200) || "eecc.pdf", sourceSha256: file.sha256, priorEndDate: at(file.reading.endDate ?? expected),
-        status: "DRAFT", lines: lines as unknown as Prisma.InputJsonValue, reading: { issues } as unknown as Prisma.InputJsonValue,
+        status: "DRAFT", lines: lines as unknown as Prisma.InputJsonValue, reading: { issues, ...(file.entity ? { entity: file.entity } : {}) } as unknown as Prisma.InputJsonValue,
         importedAt: new Date(), importedById: s.profileId, confirmedAt: null, confirmedById: null,
     };
     await tx.eeccComparative.upsert({

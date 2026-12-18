@@ -234,13 +234,22 @@ export async function applySuggestedAttributes(tx: Tx, s: Scope) {
 
 export async function saveFiscalYearEecc(tx: Tx, s: Scope, fiscalYearId: string, raw: unknown) {
     const v = asValidation(() => validateFiscalYearEecc(raw));
-    const fy = await tx.fiscalYear.findFirst({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, status: true } });
+    const fy = await tx.fiscalYear.findFirst({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, status: true, auditorId: true } });
     if (!fy) throw new NotFoundError();
     if (fy.status === "ISSUED") throw new ConflictError("los EECC de este ejercicio ya se emitieron");
+    // Con el ejercicio cerrado, el firmante queda fijo: el aviso de reapertura le llega a él.
+    if (fy.status === "CLOSED" && (v.auditorId ?? null) !== (fy.auditorId ?? null)) {
+        throw new ConflictError("el ejercicio está cerrado: el contador firmante no se puede cambiar hasta reabrirlo");
+    }
+    // Uno que ya estaba asignado se conserva aunque después se haya desactivado.
+    if (v.auditorId && v.auditorId !== fy.auditorId) {
+        const a = await tx.studioAuditor.findFirst({ where: { id: v.auditorId, organizationId: s.organizationId, active: true }, select: { id: true } });
+        if (!a) throw new ValidationError("El contador elegido no está activo en el estudio.", "auditorId");
+    }
     // La condición repite «no emitido»: una emisión que se confirme entre la lectura y esta escritura no se pisa.
-    const w = await tx.fiscalYear.updateMany({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId, status: { not: "ISSUED" } }, data: v });
+    const w = await tx.fiscalYear.updateMany({ where: { id: fiscalYearId, clientId: s.clientId, organizationId: s.organizationId, status: { not: "ISSUED" }, ...(fy.status === "CLOSED" ? { auditorId: fy.auditorId } : {}) }, data: v });
     if (w.count === 0) throw new ConflictError("los EECC de este ejercicio ya se emitieron");
-    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.fiscal_year_save", targetType: "FiscalYear", targetId: fiscalYearId, metadata: { number: v.number, entitySize: v.entitySize } });
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.fiscal_year_save", targetType: "FiscalYear", targetId: fiscalYearId, metadata: { number: v.number, entitySize: v.entitySize, auditorId: v.auditorId } });
     return v;
 }
 
@@ -256,7 +265,7 @@ export async function loadEeccData(tx: Tx, organizationId: string, clientId: str
         tx.clientCapitalEvent.findMany({ where: { clientId, organizationId }, orderBy: { date: "asc" } }),
         tx.clientContribution.findMany({ where: { clientId, organizationId }, orderBy: { integratedOn: "asc" } }),
         tx.clientPartnerLoan.findMany({ where: { clientId, organizationId }, orderBy: { date: "asc" } }),
-        tx.fiscalYear.findMany({ where: { clientId, organizationId }, orderBy: { startDate: "desc" }, select: { id: true, name: true, startDate: true, endDate: true, number: true, entitySize: true, entitySizeBasis: true, status: true } }),
+        tx.fiscalYear.findMany({ where: { clientId, organizationId }, orderBy: { startDate: "desc" }, select: { id: true, name: true, startDate: true, endDate: true, number: true, entitySize: true, entitySizeBasis: true, status: true, auditorId: true } }),
         tx.studioAuditor.count({ where: { organizationId, active: true } }),
     ]);
     if (!client) throw new NotFoundError();

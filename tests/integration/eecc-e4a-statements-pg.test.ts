@@ -4,12 +4,13 @@ import * as XLSX from "xlsx";
 import { createFiscalYear, saveOpening } from "@/lib/accounting/fiscal-years";
 import { saveJournalEntry } from "@/lib/accounting/journal-service";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
-import { confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines } from "@/lib/eecc/statements-service";
+import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines } from "@/lib/eecc/statements-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 import type { ComparativeReading } from "@/lib/eecc/comparative-pdf";
 
 /**
- * EECC · etapa E4a (estados básicos y comparativo) contra un PostgreSQL 17 LOCAL
+ * EECC · etapas E4a (estados básicos y comparativo) y E4b (evolución del
+ * patrimonio neto y anexos) contra un PostgreSQL 17 LOCAL
  * Y DESCARTABLE, con datos SINTÉTICOS e índices ficticios de 1994/1995 (no se
  * cruzan con la serie real ni con las otras pruebas del EECC).
  */
@@ -29,6 +30,8 @@ const ol = (accountCode: string, debit: string, credit: string) => ({ accountCod
 const PLAN = [
     { code: "1.01.01.01", name: "Caja", esp: "CASH_BANKS", term: "CURRENT", monetary: true },
     { code: "3.01.01.01", name: "Capital social", esp: "EQ_CAPITAL" },
+    { code: "2.01.01.01", name: "Dividendos a pagar", esp: "OTHER_PAYABLES", term: "CURRENT", monetary: true },
+    { code: "3.03.01.01", name: "Resultados no asignados", esp: "EQ_RETAINED" },
     { code: "4.01.01.01", name: "Ventas", esp: "RESULT", er: "SALES" },
     { code: "4.09.01.01", name: "RECPAM", esp: "RESULT", er: "FIN_HOLDING" },
 ];
@@ -137,10 +140,39 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
 
     it("el Excel trae los estados, notas y controles, con importes como número", async () => {
         const v = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
-        const wb = XLSX.read(statementsWorkbook(v.paper, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
-        expect(wb.SheetNames).toEqual(["Situación patrimonial", "Resultados", "Notas", "Controles"]);
+        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
+        expect(wb.SheetNames).toEqual(["Situación patrimonial", "Resultados", "Evolución del PN", "Anexos", "Notas", "Controles"]);
         const esp = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Situación patrimonial"], { header: 1 });
         expect(esp.find((r) => r[0] === "TOTAL DEL ACTIVO")?.slice(2)).toEqual([1500, 960]);
+    });
+
+    it("EEPN: los dividendos en efectivo esperan la clasificación del contador; X4 contra el ESP", async () => {
+        const rna = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "3.03.01.01" }, select: { id: true } });
+        const div = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "2.01.01.01" }, select: { id: true } });
+        const entry = await db.$transaction((tx) => saveJournalEntry(tx, scopeA, {
+            kind: "BANK_STATEMENT", date: "1995-03-15", description: "dividendos sintéticos",
+            lines: [{ accountId: rna.id, debit: D(30), credit: D(0), memo: "" }, { accountId: div.id, debit: D(0), credit: D(30), memo: "" }],
+        }, { periodId: null, sourceKey: null }));
+        const v0 = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        expect(v0.equity.issues.map((i) => i.code)).toEqual(["EEPN_PENDING"]);
+        expect(v0.equity.classified.map((c) => [c.entryId, c.amount, c.choice])).toEqual([[entry.id, "-30.00", null]]);
+        expect(v0.equity.controls.filter((c) => c.code === "X4").every((c) => c.ok)).toBe(true);
+        expect(v0.equity.rows.at(-1)?.total).toBe(v0.paper.equity.current);
+        expect(v0.paper.equity.current).toBe("1470.00");
+        expect(v0.equity.rows.find((r) => r.key === "CLOSING")?.prior).toBe("840.00");
+
+        await expect(db.$transaction((tx) => classifyEntry(tx, scopeA, fyId, { entryId: entry.id, category: "NOPE" }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => classifyEntry(tx, scopeB, fyId, { entryId: entry.id, category: "DIVIDENDS_CASH" }))).rejects.toBeInstanceOf(NotFoundError);
+        await db.$transaction((tx) => classifyEntry(tx, scopeA, fyId, { entryId: entry.id, category: "DIVIDENDS_CASH" }));
+        const v = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        expect(v.equity.issues).toEqual([]);
+        expect(v.equity.rows.find((r) => r.key === "DIVIDENDS_CASH")?.cells.RETAINED).toBe("-30.00");
+        expect(v.annexes.controls.filter((c) => c.code === "X7").every((c) => c.ok)).toBe(true);
+        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
+        const eepn = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Evolución del PN"], { header: 1 });
+        expect(eepn.find((r) => r[0] === "Saldos al cierre del ejercicio")?.slice(-2)).toEqual([1470, 840]);
+        const audit = await db.auditLog.findFirstOrThrow({ where: { organizationId: ORG_A, action: "eecc.entry_class" }, select: { targetId: true, metadata: true } });
+        expect(audit).toEqual({ targetId: entry.id, metadata: { purpose: "EEPN", category: "DIVIDENDS_CASH" } });
     });
 
     it("otra organización no ve el ejercicio; con el ejercicio anterior en la app no se usa el PDF", async () => {

@@ -11,6 +11,8 @@ import {
     MEDIUMS, MEDIUM_LABEL, MINUTE_KINDS, MINUTE_KIND_LABEL, type FyStatus,
 } from "@/lib/eecc/entity";
 import { minuteOptions } from "@/lib/eecc/entity";
+import { suggestCorporate } from "@/lib/eecc/corporate-suggest";
+import type { EntityReading } from "@/lib/eecc/entity-pdf";
 import { RecordList, SingleForm, type Field, type Values } from "./eecc-forms";
 
 export const dynamic = "force-dynamic";
@@ -34,10 +36,31 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
         const data = await loadEeccData(prisma, organizationId, id);
         const year = data.fiscalYears.find((f) => f.id === fy) ?? data.fiscalYears[0] ?? null;
         const missing = await readinessFor(prisma, data, organizationId, id, year?.id ?? null);
-        return { data, year, missing, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const auditors = await prisma.studioAuditor.findMany({ where: { organizationId, OR: [{ active: true }, ...(year?.auditorId ? [{ id: year.auditorId }] : [])] }, select: { id: true, fullName: true, email: true }, orderBy: { fullName: "asc" } });
+        // Propuesta para «Datos de la sociedad»: ficha del cliente y, si se subió, el PDF del EECC anterior.
+        const [clientRow, arcaActivities, comparative] = await Promise.all([
+            prisma.client.findFirst({ where: { id, organizationId }, select: { name: true, cuit: true, address: true } }),
+            prisma.clientActivity.findMany({ where: { organizationId, clientId: id, nomenclator: "ARCA" }, select: { code: true, description: true }, orderBy: { createdAt: "asc" } }),
+            year ? prisma.eeccComparative.findFirst({ where: { organizationId, clientId: id, fiscalYearId: year.id, source: "PDF" }, select: { sourceName: true, reading: true } }) : null,
+        ]);
+        const entity = (comparative?.reading as { entity?: EntityReading } | null)?.entity ?? null;
+        const lastFy = data.fiscalYears[0] ?? null;
+        const corporateSuggest = clientRow ? suggestCorporate({
+            current: data.corporate as Record<string, unknown> | null,
+            client: clientRow, arcaActivities,
+            lastFyEnd: lastFy ? new Date(lastFy.endDate).toISOString().slice(0, 10) : null,
+            pdf: entity && comparative ? { reading: entity, sourceName: comparative.sourceName ?? "EECC anterior" } : null,
+        }) : { suggestions: [], warnings: [] };
+        const priorFyNumber = entity?.fyNumber ?? null;
+        return { data, year, missing, auditors, corporateSuggest, priorFyNumber, hasPriorPdf: Boolean(comparative), canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { data, year, missing, canEdit } = guard.data;
+    const { data, year, missing, auditors, corporateSuggest, priorFyNumber, hasPriorPdf, canEdit } = guard.data;
+    const SOURCE_LABEL = { PROFILE: "Ficha del cliente", PDF: "EECC anterior (PDF del comparativo)" } as const;
+    const suggestionNotes = [
+        ...corporateSuggest.warnings,
+        ...(hasPriorPdf ? [] : ["Lo que falte se puede tomar del PDF de los EECC anteriores si lo subís para el comparativo (Estados contables → Comparativo). Si es la primera vez que presenta EECC, cargalo a mano."]),
+    ];
     const api = `/api/clients/${encodeURIComponent(id)}/eecc`;
     const partnerOpts = data.partners.map((p) => ({ value: p.id, label: p.fullName }));
     const minuteOpts = minuteOptions(data.minutes);
@@ -91,18 +114,21 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
 
             <SingleForm formId="corp" title="Datos de la sociedad" canEdit={canEdit} url={api} fields={corporateFields}
                 intro={`CUIT ${data.client.cuit}. Estos datos van a la carátula y a «Datos de la entidad».${jurisdiction ? ` Norma contable: ${jurisdiction.adoptedStandard}${jurisdiction.adoptionResolution ? ` (${jurisdiction.adoptionResolution})` : " — resolución de adopción sin confirmar"}.` : ""}`}
-                initial={c ? toValues(c) : {}} />
+                initial={c ? toValues(c) : {}}
+                suggestions={corporateSuggest.suggestions.map((x) => ({ field: x.field, value: x.value, sourceLabel: SOURCE_LABEL[x.source] }))}
+                suggestionNotes={suggestionNotes} />
 
             {year && (
                 <SingleForm key={year.id} formId="fy" title={`Ejercicio · ${year.name}`} canEdit={canEdit && year.status !== "ISSUED"}
                     url={`/api/clients/${encodeURIComponent(id)}/fiscal-years/${encodeURIComponent(year.id)}/eecc`}
-                    intro={`Estado: ${FY_STATUS_LABEL[year.status as FyStatus] ?? year.status}. La clasificación EP / EM define las dispensas de exposición; dejá escrito el fundamento.`}
+                    intro={`Estado: ${FY_STATUS_LABEL[year.status as FyStatus] ?? year.status}. La clasificación EP / EM define las dispensas de exposición; dejá escrito el fundamento.${priorFyNumber && !year.number ? ` Según el PDF del EECC anterior (ejercicio N° ${priorFyNumber}), este sería el N° ${priorFyNumber + 1}.` : ""}`}
                     fields={[
                         { name: "number", label: "N° de ejercicio económico", type: "number", width: 90 },
                         { name: "entitySize", label: "Clasificación del ente", type: "select", options: opts(ENTITY_SIZES, ENTITY_SIZE_LABEL) },
                         { name: "entitySizeBasis", label: "Fundamento de la clasificación", type: "textarea" },
+                        { name: "auditorId", label: "Contador firmante (recibe el aviso si se reabre el ejercicio)", type: "select", options: auditors.map((a) => ({ value: a.id, label: a.email ? a.fullName : `${a.fullName} (sin correo)` })) },
                     ]}
-                    initial={toValues({ number: year.number, entitySize: year.entitySize, entitySizeBasis: year.entitySizeBasis })} />
+                    initial={toValues({ number: year.number, entitySize: year.entitySize, entitySizeBasis: year.entitySizeBasis, auditorId: year.auditorId })} />
             )}
 
             <RecordList formId="partners" title="Socios / accionistas" baseUrl={`${api}/partners`} canEdit={canEdit} empty="Sin socios cargados."

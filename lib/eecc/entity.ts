@@ -87,6 +87,13 @@ function cuit(r: Raw, field: string): string {
     if (!c.ok) throw new EntityInputError(field, c.error);
     return c.value;
 }
+function email(r: Raw, field: string): string | null {
+    const t = text(r, field, 254);
+    if (t === null) return null;
+    const v = t.toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new EntityInputError(field, "correo inválido");
+    return v;
+}
 function url(r: Raw, field: string): string | null {
     const t = text(r, field, 500);
     if (t === null) return null;
@@ -229,15 +236,15 @@ export function validateLoan(raw: unknown) {
 }
 
 export function validateAuditor(raw: unknown) {
-    const r = asObject(raw, ["fullName", "title", "registration", "cuit", "active"]);
+    const r = asObject(raw, ["fullName", "title", "registration", "cuit", "email", "active"]);
     return {
         fullName: text(r, "fullName", 150, true)!, title: text(r, "title", 120, true)!, registration: text(r, "registration", 150, true)!,
-        cuit: cuit(r, "cuit"), active: r.active === undefined || r.active === null ? true : bool(r, "active"),
+        cuit: cuit(r, "cuit"), email: email(r, "email"), active: r.active === undefined || r.active === null ? true : bool(r, "active"),
     };
 }
 
 export function validateFiscalYearEecc(raw: unknown) {
-    const r = asObject(raw, ["number", "entitySize", "entitySizeBasis"]);
+    const r = asObject(raw, ["number", "entitySize", "entitySizeBasis", "auditorId"]);
     let number: number | null = null;
     if (!empty(r.number)) {
         // Texto sólo con dígitos: Number("0x1A") o Number("1e2") darían otro número que el escrito.
@@ -249,5 +256,6 @@ export function validateFiscalYearEecc(raw: unknown) {
     const entitySize = oneOf(r, "entitySize", ENTITY_SIZES);
     const entitySizeBasis = longText(r, "entitySizeBasis", 1000);
     if (entitySize && !entitySizeBasis) throw new EntityInputError("entitySizeBasis", "la clasificación del ente necesita su fundamento");
-    return { number, entitySize, entitySizeBasis };
+    const auditorId = empty(r.auditorId) ? null : typeof r.auditorId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(r.auditorId) ? r.auditorId : (() => { throw new EntityInputError("auditorId", "contador inválido"); })();
+    return { number, entitySize, entitySizeBasis, auditorId };
 }
