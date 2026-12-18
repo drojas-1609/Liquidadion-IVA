@@ -4,7 +4,7 @@ import { parseJsonBody, requireAuthenticatedProfile, requirePeriodAccess, withAp
 import { ConflictError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_CREATE } from "@/lib/auth/roles";
 import { parseExtraDays } from "@/lib/arca-sync/calendar";
-import { getSyncStatus, retrySource, runNextSyncTask, startManualSync } from "@/lib/arca-sync/service";
+import { getSyncStatus, importSource, runNextSyncTask, startManualSync, startSourceSync } from "@/lib/arca-sync/service";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -48,13 +48,20 @@ export const POST = withApiAuthz(async (_request: Request, context: Context) => 
     }
     const params = new URL(_request.url).searchParams;
     const retry = params.get("retry");
+    const source = params.get("source");
     let started;
-    if (retry !== null || params.has("version")) {
+    if (source !== null && retry === null) {
+        // Primera importación del período, de una sola fuente.
+        if (status.tasks.length || !await startSourceSync(id, organizationId, profileId, source)) {
+            throw new ConflictError("La importación cambió. Actualizá el estado antes de importar.");
+        }
+        started = "STARTED";
+    } else if (retry !== null || params.has("version")) {
         const task = status.tasks.find(t => t.id === retry);
         if (!task || task.updatedAt.toISOString() !== params.get("version") ||
             status.tasks.some(t => ["PENDING", "RUNNING", "CONFIRMING"].includes(t.status)) ||
-            !await retrySource(id, organizationId, profileId, task)) {
-            throw new ConflictError("La importación cambió. Actualizá el estado antes de reintentar.");
+            !await importSource(id, organizationId, profileId, task)) {
+            throw new ConflictError("La importación cambió. Actualizá el estado antes de importar.");
         }
         started = "RETRIED";
     } else {

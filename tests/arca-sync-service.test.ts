@@ -1,6 +1,7 @@
+import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/lib/prisma";
-import { getSyncStatus, retrySource, runNextSyncTask, startManualSync } from "@/lib/arca-sync/service";
+import { getSyncStatus, importSource, runNextSyncTask, startManualSync, startSourceSync } from "@/lib/arca-sync/service";
 
 vi.mock("@/lib/prisma", () => ({
     default: {
@@ -64,25 +65,42 @@ describe("importación programada de ARCA", () => {
         for (const key of ["files", "issues", "preview"]) expect(query.select).not.toHaveProperty(key);
     });
 
-    it.each(["FAILED", "AUTH_REQUIRED"])("reintenta únicamente la fuente %s en el período abierto", async status => {
+    it.each(["FAILED", "AUTH_REQUIRED", "DONE", "EMPTY", "REVIEW", "DISCARDED", "IDLE"])("«Importar» vuelve a descargar sólo la fuente en estado %s del período abierto", async status => {
         const current = { ...task, status, updatedAt: new Date() };
-        expect(await retrySource("period", "org", "profile", current)).toBe(true);
+        expect(await importSource("period", "org", "profile", current)).toBe(true);
         expect(prisma.arcaSyncTask.updateMany).toHaveBeenCalledWith({
             where: { id: task.id, periodId: "period", organizationId: "org", source: "PURCHASES", status,
                 updatedAt: current.updatedAt, period: { status: "OPEN" } },
-            data: { status: "PENDING", actorProfileId: "profile", leaseUntil: null, errorCode: null },
+            data: { status: "PENDING", actorProfileId: "profile", leaseUntil: null, errorCode: null,
+                downloaded: null, imported: null, duplicates: null, pending: 0, preview: Prisma.DbNull },
         });
-        expect(prisma.arcaSyncFile.deleteMany).not.toHaveBeenCalled();
+        expect(prisma.arcaSyncFile.deleteMany).toHaveBeenCalledWith({ where: { taskId: task.id } });
     });
 
-    it.each(["PREVIEW", "DONE", "REVIEW", "RUNNING", "CONFIRMING", "EMPTY", "DISCARDED", "PENDING"])("preserva %s", async status => {
-        expect(await retrySource("period", "org", "profile", { ...task, status, updatedAt: new Date() })).toBe(false);
+    it.each(["PREVIEW", "RUNNING", "CONFIRMING", "PENDING"])("preserva %s", async status => {
+        expect(await importSource("period", "org", "profile", { ...task, status, updatedAt: new Date() })).toBe(false);
         expect(prisma.arcaSyncTask.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("la primera importación de una sola fuente deja las demás sin pedir", async () => {
+        vi.mocked(prisma.arcaSyncTask.count).mockResolvedValue(0);
+        vi.mocked(prisma.period.findFirst).mockResolvedValue({ clientId: "client" } as never);
+        vi.mocked(prisma.arcaSyncTask.createMany).mockResolvedValue({ count: 4 });
+        expect(await startSourceSync("period", "org", "profile", "PERCEPTIONS")).toBe(true);
+        const data = vi.mocked(prisma.arcaSyncTask.createMany).mock.calls[0][0]!.data as { source: string; status?: string }[];
+        expect(data.map((d) => [d.source, d.status ?? "PENDING"])).toEqual([["SALES", "IDLE"], ["PURCHASES", "IDLE"], ["RETENTIONS", "IDLE"], ["PERCEPTIONS", "PENDING"]]);
+    });
+
+    it("una sola fuente no crea corrida si ya hay una ni acepta fuentes desconocidas", async () => {
+        vi.mocked(prisma.arcaSyncTask.count).mockResolvedValue(4);
+        expect(await startSourceSync("period", "org", "profile", "SALES")).toBe(false);
+        expect(await startSourceSync("period", "org", "profile", "OTRA")).toBe(false);
+        expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
     });
 
     it("no crea otra corrida ante un reintento obsoleto", async () => {
         vi.mocked(prisma.arcaSyncTask.updateMany).mockResolvedValueOnce({ count: 0 });
-        expect(await retrySource("period", "org", "profile", { ...task, status: "FAILED", updatedAt: new Date() })).toBe(false);
+        expect(await importSource("period", "org", "profile", { ...task, status: "FAILED", updatedAt: new Date() })).toBe(false);
         expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
     });
 
@@ -106,7 +124,7 @@ describe("importación programada de ARCA", () => {
     it("con vistas previas sin resolver no vuelve a descargar", async () => {
         vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValue([{ status: "PREVIEW" }, { status: "FAILED" }] as never);
         await expect(startManualSync("period", "org", "profile")).resolves.toBe("AWAITING_DECISION");
-        expect(prisma.arcaSyncTask.findMany).toHaveBeenCalledWith({ where: { periodId: "period", status: { notIn: ["DONE", "EMPTY", "REVIEW", "DISCARDED"] } }, select: { status: true } });
+        expect(prisma.arcaSyncTask.findMany).toHaveBeenCalledWith({ where: { periodId: "period", status: { notIn: ["DONE", "EMPTY", "REVIEW", "DISCARDED", "IDLE"] } }, select: { status: true } });
         expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
     });
 
