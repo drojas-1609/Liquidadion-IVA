@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { bookSourceKey } from "@/lib/accounting/journal-books";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, resolveActiveOrganization, requireOrganizationRole, requirePeriodAccess, parseJsonBody, withApiAuthz } from "@/lib/auth/authz";
@@ -6,7 +8,7 @@ import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { MissingGlobalProrationCoefficientError } from "@/lib/invoice-model";
 import { UnbalancedEntryError } from "@/lib/accounting/journal";
-import { JournalAccountError, buildPeriodEntry, periodSourceKey, saveJournalEntry } from "@/lib/accounting/journal-service";
+import { resolveLines, JournalAccountError, buildPeriodEntry, periodSourceKey, saveJournalEntry } from "@/lib/accounting/journal-service";
 import { buildBookEntry } from "@/lib/accounting/journal-books-service";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -33,8 +35,24 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const r = await prisma.$transaction(async (tx) => {
             let out;
             try {
-                out = await buildBookEntry(tx, { organizationId, clientId, profileId }, id, kind, { save: true });
+                const scope={organizationId,clientId,profileId};
+                out = await buildBookEntry(tx,scope,id,kind,{save:kind==="PURCHASES_BOOK"});
+                if(kind==="SALES_BOOK" && out.entry){
+                    const sourceKey=bookSourceKey(kind,id);
+                    const existing=await tx.journalEntry.findFirst({where:{organizationId,clientId,sourceKey},select:{id:true,number:true,updatedAt:true}});
+                    const labels=new Map<string,string>();
+                    const lines=await resolveLines(tx,scope,out.entry,labels);
+                    const preview=lines.map(l=>({...l,account:labels.get(l.accountId)}));
+                    const digest=createHash("sha256").update(JSON.stringify([id,existing,preview,out.warnings,out.stats])).digest("hex");
+                    const data=body as {preview?:boolean;confirm?:string};
+                    if(data.preview===true)return {digest,existing:existing?.number,warnings:out.warnings,
+                        lines:preview.map(({account,memo,debit,credit})=>({account,memo,debit,credit}))};
+                    if(data.confirm!==digest)throw new ValidationError("Actualizá la sugerencia y confirmá el asiento vigente.","confirm");
+                    const saved=await saveJournalEntry(tx,scope,out.entry,{periodId:id,sourceKey});
+                    out={...out,saved};
+                }
             } catch (e) {
+                if(e instanceof JournalAccountError)throw new ValidationError(e.message,e.field);
                 if (e instanceof MissingGlobalProrationCoefficientError) throw new ValidationError("Falta el coeficiente de prorrateo del crédito fiscal en la liquidación.", "kind");
                 if (e instanceof UnbalancedEntryError) throw new ValidationError(e.message, "kind");
                 throw e;
@@ -42,7 +60,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if (!out.saved) throw new ValidationError("El período no tiene comprobantes de ese libro.", "kind");
             await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "journal.entry_generate", targetType: "Period", targetId: id, metadata: { kind, number: out.saved.number, replaced: out.saved.replaced } });
             return { ...out.saved, warnings: out.warnings };
-        }, { timeout: 20_000, maxWait: 5_000 });
+        }, { isolationLevel:"RepeatableRead", timeout: 20_000, maxWait: 5_000 });
         return NextResponse.json(r);
     }
 

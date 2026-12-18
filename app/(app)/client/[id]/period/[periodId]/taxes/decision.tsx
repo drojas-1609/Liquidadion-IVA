@@ -2,7 +2,7 @@
 import {useRouter} from "next/navigation";
 import {useState} from "react";
 const labels:Record<string,string>={agentCuit:"CUIT agente",pointOfSale:"Sucursal / PDV",voucherNumber:"Nº comprobante",certificateNumber:"Nº constancia",voucherKind:"Tipo F, R, C o D",voucherLetter:"Letra",baseAmount:"Base en pesos",cbu:"CBU de 22 dígitos",bankExtra:"CAP, CCP o dato bancario e-SICOL"};
-export function Decision({period,record,version,missing}:{period:string;record:string;version:string;missing:string[]}){
+export function Decision({period,record,version,missing,suggestion}:{suggestion?:string;period:string;record:string;version:string;missing:string[]}){
     const router=useRouter();
     const [msg,set]=useState(""),[busy,lock]=useState(false);
     return <form onSubmit={async e=>{
@@ -19,7 +19,7 @@ export function Decision({period,record,version,missing}:{period:string;record:s
     }}><fieldset disabled={busy} style={{border:0,display:"flex",gap:6,flexWrap:"wrap"}}>
         {missing.length>0&&<details style={{width:"100%"}}><summary>Completar datos faltantes del lote según el respaldo</summary>
             {missing.map(k=><label key={k}>{labels[k]}<input name={k} maxLength={22}/></label>)}</details>}
-        <input name="evidence" required minLength={4} maxLength={240} placeholder="Respaldo y motivo" aria-label="Respaldo y motivo"/>
+        <input key={suggestion} defaultValue={suggestion} name="evidence" required minLength={4} maxLength={240} placeholder="Respaldo y motivo" aria-label="Respaldo y motivo"/>
         <button className="btn btn-primary" value="APPROVED">Computar</button>
         <button className="btn btn-secondary" value="REJECTED">Excluir</button>
         <button className="btn btn-secondary" value="PENDING">Dejar pendiente</button>
@@ -27,9 +27,9 @@ export function Decision({period,record,version,missing}:{period:string;record:s
 }
 export function Lots({period,dest}:{period:string;dest:string}){
     const [msg,set]=useState("");
-    return <details className="card"><summary>Archivos para {dest} · validación previa</summary>
-        <p>Los adicionales contienen únicamente registros aprobados sin origen fiscal. Usá el lote completo solo para una carga vacía. Verificá los totales en destino antes de presentar. Formatos en prueba.</p>
-        {["adicionales","all"].map(scope=><div key={scope}><strong>{scope==="all"?"Lote completo":"Adicionales"}</strong>
+    return <details className="card"><summary>Archivos para {dest==="F5680"?"Santa Cruz · DIU F.5680":dest==="SIFERE"?"Convenio Multilateral · SIFERE":"CABA · e-SICOL"} · validación previa</summary>
+        <p>{dest==="F5680"?"El lote local usa el formato de Mis Aplicaciones Web.":"Los adicionales contienen únicamente registros aprobados sin origen fiscal."} Usá el lote completo solo para una carga vacía. Verificá los totales en destino antes de presentar. Formatos en prueba.</p>
+        {(dest==="F5680"?["all"]:["adicionales","all"]).map(scope=><div key={scope}><strong>{scope==="all"?"Lote completo":"Adicionales"}</strong>
         {["percepciones","retenciones","bancarias"].map(kind=><button key={kind} className="btn btn-secondary" onClick={async()=>{
             set("");
             try{

@@ -52,13 +52,27 @@ export interface IibbActivityConfig {
     costs?: Readonly<Record<string, { providers: Prisma.Decimal; adjustment: Prisma.Decimal }>>;
     /** Compras de prestadores «reparto manual» sin repartir: no restaron (se advierte). */
     pendingCostInvoices?: number;
+    /**
+     * Modo de base por actividad (criterio del estudio con fundamento, ficha IIBB).
+     * TAXED_ONLY: la base es sólo lo gravado de las ventas (neto gravado + neto
+     * sin discriminar); el no gravado y el exento quedan afuera y no se restan
+     * prestadores. P. ej. comisión discriminada en la factura (Santa Cruz,
+     * Código Fiscal arts. 181 y 186 inc. 3; docs/normativa/santa-cruz-codigo-fiscal-iibb.md).
+     */
+    baseModes?: Readonly<Record<string, { mode: IibbBaseMode; basis: string }>>;
 }
+
+export const IIBB_BASE_MODES = ["TAXED_ONLY"] as const;
+export type IibbBaseMode = (typeof IIBB_BASE_MODES)[number];
+export const isIibbBaseMode = (m: string): m is IibbBaseMode => (IIBB_BASE_MODES as readonly string[]).includes(m);
 
 /** Ventas agrupadas: base IIBB con signo por punto de venta y corrección manual. */
 export interface IibbSaleSlice {
     pointOfSale: number | null;
     manualCode: string | null;
     base: Prisma.Decimal;
+    /** Parte gravada de `base` (neto gravado + neto sin discriminar), con signo. undefined: sin detalle (filas heredadas). */
+    taxedBase?: Prisma.Decimal;
 }
 
 export interface IibbActivityLine {
@@ -75,6 +89,8 @@ export interface IibbActivityLine {
     additional?: { label: string; rate: Prisma.Decimal; amount: Prisma.Decimal } | null;
     /** Base por diferencia: ventas de la actividad, costo de prestadores (compras + ajuste) y el detalle. `base` = ventas − costo (≥ 0). */
     difference?: { sales: Prisma.Decimal; providers: Prisma.Decimal; adjustment: Prisma.Decimal; cost: Prisma.Decimal; clamped: boolean } | null;
+    /** Base «solo gravado»: ventas de la actividad, no gravado y exento excluidos, y el fundamento cargado. `base` = ventas − excluido. */
+    taxedOnly?: { sales: Prisma.Decimal; excluded: Prisma.Decimal; basis: string } | null;
 }
 
 export interface IibbActivityResult {
@@ -109,12 +125,15 @@ export function resolveActivity(slice: Pick<IibbSaleSlice, "pointOfSale" | "manu
 const pct = (r: Prisma.Decimal) => r.toFixed(2).replace(".", ",");
 
 export function iibbByActivity(slices: readonly IibbSaleSlice[], cfg: IibbActivityConfig, fallbackRate: Prisma.Decimal): IibbActivityResult {
-    const groups = new Map<string, { code: string | null; base: Prisma.Decimal[]; sources: Set<ActivitySource> }>();
+    const groups = new Map<string, { code: string | null; base: Prisma.Decimal[]; taxed: Prisma.Decimal[]; untaxedDetail: boolean; sources: Set<ActivitySource> }>();
+    const empty = (code: string | null) => ({ code, base: [] as Prisma.Decimal[], taxed: [] as Prisma.Decimal[], untaxedDetail: false, sources: new Set<ActivitySource>() });
     for (const s of slices) {
         const r = resolveActivity(s, cfg);
         const key = r.code ?? "";
-        const g = groups.get(key) ?? { code: r.code, base: [], sources: new Set<ActivitySource>() };
+        const g = groups.get(key) ?? empty(r.code);
         g.base.push(s.base);
+        g.taxed.push(s.taxedBase ?? s.base);
+        if (s.taxedBase === undefined) g.untaxedDetail = true;
         g.sources.add(r.source);
         groups.set(key, g);
     }
@@ -125,7 +144,10 @@ export function iibbByActivity(slices: readonly IibbSaleSlice[], cfg: IibbActivi
             warnings.push(`Hay costo de prestadores asignado a la actividad ${code}, que ya no está en la ficha: no se restó. Revisá los prestadores.`);
             continue;
         }
-        if (!groups.has(code)) groups.set(code, { code, base: [], sources: new Set<ActivitySource>() });
+        if (!groups.has(code)) groups.set(code, empty(code));
+    }
+    for (const code of Object.keys(cfg.baseModes ?? {})) {
+        if (!cfg.activities.some((a) => a.code === code)) warnings.push(`Hay un modo de base cargado para la actividad ${code}, que ya no está en la ficha: no se aplicó.`);
     }
     if (!cfg.principalCode || !cfg.activities.some((a) => a.code === cfg.principalCode)) {
         warnings.push("El cliente no tiene actividad principal de IIBB definida.");
@@ -135,10 +157,19 @@ export function iibbByActivity(slices: readonly IibbSaleSlice[], cfg: IibbActivi
     const lines: IibbActivityLine[] = [];
     for (const g of [...groups.values()].sort((a, b) => (a.code ?? "~").localeCompare(b.code ?? "~"))) {
         const sales = sum(g.base);
-        const c = g.code && cfg.activities.some((a) => a.code === g.code) ? cfg.costs?.[g.code] : undefined;
+        const known = !!g.code && cfg.activities.some((a) => a.code === g.code);
+        const bm = known ? cfg.baseModes?.[g.code as string] : undefined;
+        const c = known ? cfg.costs?.[g.code as string] : undefined;
         let base = sales;
         let difference: IibbActivityLine["difference"] = null;
-        if (c) {
+        let taxedOnly: IibbActivityLine["taxedOnly"] = null;
+        if (bm?.mode === "TAXED_ONLY") {
+            base = sum(g.taxed);
+            taxedOnly = { sales, excluded: sales.minus(base), basis: bm.basis };
+            warnings.push(`Actividad ${g.code}: base sólo con lo gravado (criterio del estudio): se excluyeron $ ${taxedOnly.excluded.toFixed(2)} no gravados o exentos. Fundamento: ${bm.basis}`);
+            if (g.untaxedDetail) warnings.push(`Actividad ${g.code}: hay ventas cargadas sin el detalle de gravado, no gravado y exento; entraron completas a la base.`);
+            if (c && !c.providers.plus(c.adjustment).isZero()) warnings.push(`Actividad ${g.code}: no se restaron $ ${c.providers.plus(c.adjustment).toFixed(2)} de prestadores y ajustes, porque la base sólo con lo gravado ya deja afuera lo de terceros.`);
+        } else if (c) {
             const cost = c.providers.plus(c.adjustment);
             const diff = sales.minus(cost);
             const clamped = diff.isNegative();
@@ -182,13 +213,17 @@ export function iibbByActivity(slices: readonly IibbSaleSlice[], cfg: IibbActivi
             sources: [...g.sources].sort(),
             ...(additional ? { additional } : {}),
             ...(difference ? { difference } : {}),
+            ...(taxedOnly ? { taxedOnly } : {}),
         });
     }
     if (cfg.pendingCostInvoices) {
         warnings.push(`Hay ${cfg.pendingCostInvoices} compra(s) de prestadores con reparto manual sin repartir: no se restaron de ninguna base. Repartilas en «Ventas por actividad de IIBB».`);
     }
     if (lines.some((l) => l.difference)) {
-        warnings.push("Base por diferencia (criterio del estudio): ventas − pagado a prestadores, compras netas de IVA (facturas C por el total). No surge de una base especial del Código Fiscal: revisala antes de presentar.");
+        const control = cfg.jurisdictionCode === "920"
+            ? "Santa Cruz, art. 181 del Código Fiscal. Verificá las transferencias a comitentes del período y excluí compraventas por cuenta propia. La factura de compra sola no acredita la transferencia."
+            : "Verificá el encuadre y los importes deducibles de la jurisdicción.";
+        warnings.push("Base por diferencia (criterio del estudio). Se descuentan compras netas de IVA (facturas C por el total) con los ajustes cargados. " + control);
     }
     const base = sum(lines.map((l) => l.base));
     const calculatedTax = sum(lines.map((l) => l.tax));

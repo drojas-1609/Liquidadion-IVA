@@ -10,7 +10,7 @@ const d = (v: string) => new Prisma.Decimal(v);
 const matches = (row: Record<string, unknown>, where: Record<string, unknown>) =>
     Object.entries(where).every(([k, v]) => (v && typeof v === "object" && "in" in (v as object)) ? (v as { in: unknown[] }).in.includes(row[k]) : row[k] === v);
 
-function world(n: number) {
+function world(n: number, simulateTrigger = false) {
     const invoices = Array.from({ length: n }, (_, i) => ({
         id: `inv${i}`, voucherCode: 1, pointOfSale: 7, number: 1000 + i, voucherDate: day, date: day,
         counterpartyDocType: 80, counterpartyDocNumber: AGENT, vatPerceptionAmount: null, iibbPerceptionAmount: null,
@@ -26,7 +26,10 @@ function world(n: number) {
         },
         taxRecord: {
             findMany: async () => records.map((r) => ({ ...r })),
-            updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => { writes.count++; records.filter((r) => matches(r, where)).forEach((r) => Object.assign(r, data)); return { count: 1 }; },
+            updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => { writes.count++; records.filter((r) => matches(r, where)).forEach((r) => {
+                Object.assign(r, data);
+                if (simulateTrigger && data.invoiceId) r.review = "PENDING";
+            }); return { count: 1 }; },
             deleteMany: async ({ where }: { where: Record<string, unknown> }) => { writes.count++; for (let i = records.length - 1; i >= 0; i--) if (matches(records[i], where)) records.splice(i, 1); return { count: 1 }; },
             createMany: async ({ data }: { data: Record<string, unknown>[] }) => { writes.count++; data.forEach((r) => records.push({ id: `t${seq++}`, nature: null, voucherNumber: null, ...r })); return { count: data.length }; },
         },
@@ -84,4 +87,15 @@ describe("conciliación por tramos (tope de escrituras por transacción)", () =>
         const r = await reconcileInvoicePerceptions(w.tx, scope, { deadlineMs: 0, now: () => (t += 10_000) });
         expect(r).toEqual({ changes: 1, pending: true });
     });
+});
+
+it.each(["REPORTED","PENDING","REJECTED"])("vínculo ARCA con estado %s sólo recupera una informada", async review => {
+    const w = world(1, true);
+    Object.assign(w.invoices[0], { otherTaxesAmount:null, vatPerceptionAmount:d("100") });
+    w.records.push({ id:"r", organizationId:"o", periodId:"p", type:IVA_PERCEPTION_TYPE, nature:"PERCEPTION",
+        amount:d("100"), invoiceId:null, agentCuit:AGENT, voucherNumber:"000700001000", fromInvoice:false,
+        importSource:"ARCA_IVA", review, updatedAt:day });
+    await reconcileInvoicePerceptions(w.tx,scope);
+    expect(w.records[0].invoiceId).toBe("inv0");
+    expect(w.records[0].review).toBe(review === "REPORTED" ? "REPORTED" : "PENDING");
 });

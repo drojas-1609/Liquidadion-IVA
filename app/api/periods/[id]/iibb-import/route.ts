@@ -1,3 +1,4 @@
+import {syncFiscal} from "@/lib/bank-statements/fiscal-service";
 import {validCuit} from "@/lib/tax-import/common";
 import {lockTaxRecordForUpdate} from "@/lib/tax-record-lock";
 import { matchesConsulta } from "@/lib/iibb-import/formats";
@@ -70,19 +71,19 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (access.organizationId !== organizationId) throw new NotFoundError();
 
     if (!confirm) {
-        const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { client:{select:{cuit:true}}, month: true, year: true } });
+        const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { client:{select:{cuit:true,iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}}, month: true, year: true } });
         if (!period) throw new NotFoundError();
-        const preview = buildIibbImportPreview(file, period, await registeredIibbDeductions(prisma, { organizationId, clientId: access.period.clientId }), id);
+        const preview = buildIibbImportPreview(file, period, await registeredIibbDeductions(prisma, { organizationId, clientId: access.period.clientId }), id, body.perceptionsOnly===true);
         checkSifereFile(preview,body.fileName,period);
         return NextResponse.json(serialize(preview), { status: 200 });
     }
 
     const result = await prisma.$transaction(async (tx) => {
         await lockPeriodForWrite(tx, id, organizationId);
-        const period = await tx.period.findFirst({ where: { id, organizationId }, select: { client:{select:{cuit:true}}, month: true, year: true, clientId: true } });
+        const period = await tx.period.findFirst({ where: { id, organizationId }, select: { client:{select:{cuit:true,iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}}, month: true, year: true, clientId: true } });
         if (!period) throw new NotFoundError();
         await lockClientTaxIdentity(tx, organizationId, period.clientId);
-        const preview = buildIibbImportPreview(file, period, await registeredIibbDeductions(tx, { organizationId, clientId: period.clientId }), id);
+        const preview = buildIibbImportPreview(file, period, await registeredIibbDeductions(tx, { organizationId, clientId: period.clientId }), id, body.perceptionsOnly===true);
         checkSifereFile(preview,body.fileName,period);
         if (preview.token !== body.token) throw new ConflictError("La vista previa ya no coincide con el período o con el archivo: generala de nuevo.");
         if (preview.fileErrors.length > 0 || !preview.format) throw new ValidationError(preview.fileErrors[0] ?? "formato no reconocido", "file");
@@ -93,7 +94,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 data: ok.map((r) => ({
                     organizationId, periodId: id, type: r.type,
                     date: new Date(`${r.date}T00:00:00.000Z`), amount: r.amount!,
-                    description: iibbImportDescription(format),
+                    description: [iibbImportDescription(format), ...r.messages].join(" · ").slice(0, 240),
                     agentCuit: r.agentCuit, agentName: r.agentName,
                     voucherNumber: r.voucherNumber, certificateNumber: r.certificateNumber,
                     voucherKind: r.voucherKind, voucherLetter: r.voucherLetter, pointOfSale: r.pointOfSale,
@@ -106,6 +107,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const reconciled = ok.length > 0
             ? await reconcileInvoicePerceptions(tx, { organizationId, periodId: id, clientId: period.clientId, profileId })
             : { changes: 0, pending: false };
+        if(ok.length)await syncFiscal(tx,{organizationId,clientId:period.clientId,profileId},{id,...period});
         await recordAudit(tx, {
             organizationId,
             actorProfileId: profileId,

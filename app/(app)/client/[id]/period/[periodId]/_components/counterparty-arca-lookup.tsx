@@ -40,6 +40,10 @@ export function CounterpartyArcaLookup(props: { docType: number | null; docNumbe
     // Sólo se muestra lo que corresponde al CUIT vigente del formulario.
     const lookup: Lookup = state.phase !== "idle" && state.forCuit === cuit ? state : { phase: "idle" };
 
+    const proposal = lookup.phase === "proposal" ? lookup.proposal : null;
+    const same = proposal?.proposedName?.trim() === currentName.trim();
+    const replace = !!proposal?.proposedName && !!currentName.trim() && !same;
+
     async function consult() {
         const queried = docNumber;
         const forCuit = cuit as string;
@@ -55,7 +59,7 @@ export function CounterpartyArcaLookup(props: { docType: number | null; docNumbe
     }
 
     function apply(p: CounterpartyProposal) {
-        const name = applyCounterpartyName(p, confirmOverwrite);
+        const name = applyCounterpartyName({ ...p, sameAsCurrent: same, overwrites: replace }, confirmOverwrite);
         if (name !== null) onApplyName(name);
         setLookup({ phase: "idle" });
     }
@@ -73,9 +77,9 @@ export function CounterpartyArcaLookup(props: { docType: number | null; docNumbe
                 <div role="group" aria-label="Propuesta de ARCA" style={{ marginTop: "var(--spacing-sm)" }}>
                     <p>
                         <strong>Denominación según ARCA:</strong> {lookup.proposal.proposedName ?? "ARCA no la informa"}
-                        {lookup.proposal.sameAsCurrent && " (coincide con la cargada)"}
+                        {same && " · Ya aplicada"}
                     </p>
-                    {lookup.proposal.overwrites && (
+                    {replace && (
                         <label style={{ display: "block" }}>
                             <input type="checkbox" checked={confirmOverwrite} onChange={(e) => setConfirmOverwrite(e.target.checked)} />{" "}
                             Reemplazar «{currentName.trim()}» por la denominación de ARCA
@@ -87,15 +91,15 @@ export function CounterpartyArcaLookup(props: { docType: number | null; docNumbe
                     <p style={{ fontSize: "0.85rem", color: "var(--secondary)" }}>{lookup.proposal.conditionNote}</p>
                     {lookup.proposal.notices.map((n) => <p key={n} style={{ fontSize: "0.85rem" }}>ARCA: {n}</p>)}
                     <div style={{ display: "flex", gap: "var(--spacing-xs)" }}>
-                        <button
+                        {!same && <button
                             type="button"
                             className="btn btn-primary"
-                            disabled={lookup.proposal.proposedName === null || lookup.proposal.sameAsCurrent || (lookup.proposal.overwrites && !confirmOverwrite)}
+                            disabled={lookup.proposal.proposedName === null || disabled || (replace && !confirmOverwrite)}
                             onClick={() => apply(lookup.proposal)}
                         >
                             Aplicar la denominación
-                        </button>
-                        <button type="button" className="btn btn-secondary" onClick={() => setLookup({ phase: "idle" })}>Descartar</button>
+                        </button>}
+                        <button type="button" className="btn btn-secondary" onClick={() => setLookup({ phase: "idle" })}>{same ? "Cerrar" : "Descartar"}</button>
                     </div>
                 </div>
             )}

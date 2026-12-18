@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-type Row = { id: string; date: string; voucher: string; name: string; amount: string; code: string | null; source: string; manual: boolean };
+type Row = { recognition?:{detail:string;suggestion:string|null;conflict:boolean}|null; id: string; date: string; voucher: string; name: string; amount: string; code: string | null; source: string; manual: boolean };
 
 export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }: {
     periodId: string; rows: Row[]; activities: { code: string; label: string }[]; canEdit: boolean;
@@ -17,25 +17,26 @@ export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }:
     const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
     const all = rows.length > 0 && rows.every((r) => sel.has(r.id));
 
-    async function apply(value: string | null) {
-        if (inFlight.current || sel.size === 0) return;
+    async function apply(value: string | null, ids=sel) {
+        if (inFlight.current || ids.size === 0) return;
         inFlight.current = true; setBusy(true); setMsg(null);
         try {
             const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/iibb-activities`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ assignments: [...sel].map((invoiceId) => ({ invoiceId, code: value })) }),
+                body: JSON.stringify({ assignments: [...ids].map((invoiceId) => ({ invoiceId, code: value })) }),
             });
             const json = await res.json().catch(() => null);
             if (!res.ok) { setMsg({ tone: "alert", text: json?.error?.message ?? "No se pudo guardar." }); return; }
             setMsg({ tone: "status", text: value ? `${json.updated} comprobante(s) asignados a ${value}.` : `Se quitó la corrección manual de ${json.updated} comprobante(s).` });
-            setSel(new Set());
+            setSel(prev=>new Set([...prev].filter(id=>!ids.has(id))));
             router.refresh();
         } finally { inFlight.current = false; setBusy(false); }
     }
 
     return (
         <div className="stack">
+            {rows.some(r=>r.recognition)&&<p className="muted">Las asignaciones manuales de conceptos de Dero Gestión sirven de ejemplo para futuras ventas de este cliente. Las sugerencias requieren confirmación.</p>}
             {canEdit && (
                 <div style={{ display: "flex", gap: "0.5rem", alignItems: "end", flexWrap: "wrap" }}>
                     <label className="field" style={{ minWidth: "18rem" }}>
@@ -62,7 +63,13 @@ export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }:
                             {canEdit && <td><input type="checkbox" aria-label={`Seleccionar ${r.voucher}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>}
                             <td>{r.date}</td>
                             <td>{r.voucher}</td>
-                            <td>{r.name}</td>
+                            <td>{r.name}{r.recognition&&<div>
+                                <small>{r.recognition.detail}</small>
+                                {!r.manual&&(r.recognition.conflict?<p>Antecedentes distintos · Revisar</p>:r.recognition.suggestion&&
+                                    <p>Sugerencia por concepto · {activities.find(a=>a.code===r.recognition?.suggestion)?.label}
+                                    {canEdit&&<button className="btn btn-secondary" type="button" disabled={busy}
+                                        onClick={()=>void apply(r.recognition!.suggestion,new Set([r.id]))}>Confirmar actividad</button>}</p>)}
+                            </div>}</td>
                             <td style={{ textAlign: "right" }}>{r.amount}</td>
                             <td>{r.code ?? "—"} <small style={{ color: r.manual ? "var(--primary)" : "var(--secondary)" }}>({r.source})</small></td>
                         </tr>

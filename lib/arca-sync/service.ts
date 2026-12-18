@@ -1,3 +1,5 @@
+import {newPeriod,destination} from "../dero-period";
+import { scheduledPeriod } from "./calendar";
 import { storedInitialData, usesPortalIva } from "./initial-data";
 import prisma from "../prisma";
 import { credentialKey } from "./credential-crypto";
@@ -52,11 +54,18 @@ export async function getSyncStatus(periodId: string, clientId: string) {
     ]);
     const tasks = latest ? await prisma.arcaSyncTask.findMany({
         where: { periodId, runKey: latest.runKey },
-        select: { source: true, status: true, downloaded: true, imported: true, duplicates: true, pending: true, errorCode: true, issues: true, preview: true, updatedAt: true, _count: { select: { files: true } } },
+        select: { id: true, createdAt: true, source: true, status: true, downloaded: true, imported: true, duplicates: true, pending: true, errorCode: true, issues: true, preview: true, updatedAt: true, _count: { select: { files: true } } },
+    }) : [];
+    // Solo metadatos de corridas anteriores, sin archivos ni datos fiscales de las filas.
+    const history = latest ? await prisma.arcaSyncTask.findMany({
+        where: { periodId, clientId, runKey: { not: latest.runKey } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 12,
+        select: { id: true, createdAt: true, source: true, status: true, downloaded: true, imported: true,
+            duplicates: true, pending: true, errorCode: true },
     }) : [];
     tasks.sort((a, b) => sourceOrder.get(a.source)! - sourceOrder.get(b.source)!);
     return {
-        schedule, configured: Boolean(connectorConfig() && client && hasClientCredential(client)),
+        history, schedule, configured: Boolean(connectorConfig() && client && hasClientCredential(client)),
         // Datos iniciales de IVA Simple: sólo para clientes que consultan el Portal IVA.
         // La configuración de IVA del período se muestra para comparar, nunca se cambia sola.
         initialData: {
@@ -84,6 +93,18 @@ export async function enqueueSync(periodId: string, organizationId: string, acto
     await prisma.arcaSyncTask.updateMany({ where: { periodId, runKey: { not: runKey }, status: "PREVIEW" }, data: { status: "DISCARDED" } });
 }
 
+/** Un clic desactualizado nunca inicia otra corrida ni reemplaza una vista previa. */
+export async function retrySource(periodId: string, organizationId: string, actorProfileId: string,
+    task: { id: string; source: string; status: string; updatedAt: Date }) {
+    if (!sourceOrder.has(task.source) || !RETRYABLE.includes(task.status)) return false;
+    const result = await prisma.arcaSyncTask.updateMany({
+        where: { id: task.id, source: task.source, periodId, organizationId, status: task.status,
+            updatedAt: task.updatedAt, period: { status: "OPEN" } },
+        data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null },
+    });
+    return result.count === 1;
+}
+
 export async function startManualSync(periodId: string, organizationId: string, actorProfileId: string) {
     const pending = await prisma.arcaSyncTask.findFirst({
         where: { periodId, status: { notIn: [...terminal] } }, orderBy: { updatedAt: "asc" }, select: { runKey: true },
@@ -109,13 +130,27 @@ export async function enqueueScheduledSyncs(now: Date) {
     const date = scheduleDate(now);
     const schedules = await prisma.arcaSyncSchedule.findMany({
         where: { enabled: true }, include: { client: { select: { id: true, cuit: true, arcaCredentials: { select: { targetCuit: true } }, periods: {
-            where: { month: date.month, year: date.year, status: "OPEN" }, select: { id: true }, take: 1,
+            where: { ...scheduledPeriod(date), status: "OPEN" }, select: { id: true }, take: 1,
         } } } },
     });
     for (const schedule of schedules) {
-        const period = schedule.client.periods[0];
-        if (!period || !isScheduledDay(date, schedule.extraDays) || !hasClientCredential(schedule.client)) continue;
+        let period = schedule.client.periods[0];
+        if (!isScheduledDay(date, schedule.extraDays) || !hasClientCredential(schedule.client)) continue;
         if (await canImport(schedule.actorProfileId, schedule.organizationId, schedule.clientId, ROLES_CONFIG)) {
+            if(!period){
+                const {organizationId,clientId,actorProfileId}=schedule;
+                const ym=scheduledPeriod(date);
+                const last=await prisma.period.findFirst({where:{organizationId,clientId},orderBy:[{year:"desc"},{month:"desc"}]});
+                if(destination(ym,null,last)!=="create")continue;
+                try {
+                    const id=await prisma.$transaction(tx=>newPeriod(tx,{clientId,organizationId,actorProfileId},ym),{maxWait:5000,timeout:10000});
+                    period={id};
+                } catch(error) {
+                    if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==="P2002")continue;
+                    if(error instanceof Error&&error.message.startsWith("Cambió el último período"))continue;
+                    throw error;
+                }
+            }
             await enqueueSync(period.id, schedule.organizationId, schedule.actorProfileId, date.key);
         }
     }

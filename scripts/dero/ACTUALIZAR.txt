@@ -1,0 +1,9 @@
+Usar después de publicar el servidor con soporte para detalle. No se cambia el Llavero, la base local ni el punto de inicio. Ejecutar en la carpeta descomprimida
+python3 actualizar.py
+Confirmar con ACTUALIZAR. Luego consultar
+launchctl print gui/$(id -u)/ar.com.derocompany.ventas | grep state
+tail -n 10 ~/.dero/errores.log
+El detalle se incorpora en ventas nuevas y en comprobantes pendientes de alta. No corrige automáticamente ventas ya cargadas. Se envían las tareas facturadas al servidor del estudio. Revisá que esas descripciones sean apropiadas. Si no hay detalle confiable o excede los límites, se conserva el circuito anterior.
+Para recuperar noviembre y diciembre de 2026 usar solo la versión de recuperar_ventas.py incluida aquí. No ejecutar la de Descargas anterior. Si ya se ejecutó, la cola existente se conserva.
+python3 recuperar_ventas.py
+Primero muestra importes. Confirmar con IMPORTAR solo si corresponde.
