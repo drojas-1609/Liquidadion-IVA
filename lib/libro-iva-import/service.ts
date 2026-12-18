@@ -237,7 +237,7 @@ export function importedInvoiceColumns(m: InvoiceModelData, scope: ImportScope) 
 
 export interface ConfirmPlan {
     /** reimportsDeleted: el comprobante se había eliminado de la app y se vuelve a importar por confirmación expresa. */
-    rows: { destination?:Month; key: string; model: InvoiceModelData; reimportsDeleted: boolean }[];
+    rows: { destination?:Month; key: string; model: InvoiceModelData; reimportsDeleted: boolean; observation?: string | null }[];
     /** Filas ERROR/REVIEW que quedan guardadas como pendientes de importación (pending.ts). */
     pending: PendingRowData[];
     result: ConfirmResult;
@@ -265,7 +265,7 @@ export async function planConfirm(
     if (fresh.token !== opts.token) throw new ConflictError(STALE_PREVIEW_MESSAGE);
     const { preview } = fresh;
     if (preview.fileErrors.length > 0) throw new ValidationError("los archivos tienen problemas que impiden confirmar: " + preview.fileErrors[0], "files");
-    const rows = preview.rows.flatMap((r) => (r.status === "OK" && r.model !== null && r.key !== null ? [{ destination:r.destination,key: r.key, model: r.model, reimportsDeleted: r.deletedOn !== null }] : []));
+    const rows = preview.rows.flatMap((r) => (r.status === "OK" && r.model !== null && r.key !== null ? [{ destination:r.destination,key: r.key, model: r.model, reimportsDeleted: r.deletedOn !== null, observation: r.observation }] : []));
     const pending = pendingRowsOf(preview.rows, files.category, fresh.format, preview.turivaFile);
     // Sin filas OK se puede confirmar igual para dejar guardadas las pendientes.
     if (rows.length === 0 && pending.length === 0) throw new ValidationError("no hay comprobantes para importar", "files");
@@ -314,7 +314,7 @@ export function importWriteData(plan: ConfirmPlan, scope: ImportScope, profileId
     for (const r of plan.rows) {
         const id = "c" + randomBytes(12).toString("hex");
         const { vatLines: lines, ...columns } = importedInvoiceColumns(r.model, scope);
-        invoices.push({ ...columns, id, createdById: profileId, updatedById: profileId });
+        invoices.push({ ...columns, id, ...(r.observation ? { workNote: r.observation.slice(0, 500) } : {}), createdById: profileId, updatedById: profileId });
         for (const l of lines.create) vatLines.push({ ...l, invoiceId: id, organizationId: scope.organizationId });
     }
     return { invoices, vatLines };

@@ -14,6 +14,7 @@ import {
     INVOICE_FORM_TEXT,
     applyFieldChange,
     applySelectionChange,
+    restorePreferred,
     buildInvoiceUpdateBody,
     buildInvoiceV2Body,
     docNumberLabel,
@@ -108,7 +109,10 @@ export function InvoiceForm(props: InvoiceFormProps) {
 
     function onSelect(key: SelectionKey, raw: string) {
         setState((prev) => {
-            const next = applySelectionChange(ctx, prev, key, raw).state;
+            const changed = applySelectionChange(ctx, prev, key, raw).state;
+            // Lo precargado (fila pendiente o comprobante en edición) vuelve cuando sigue siendo válido.
+            const preferred = edit?.initial ?? prefill?.state;
+            const next = preferred ? restorePreferred(ctx, changed, preferred, key) : changed;
             // Documento 99: el modo se elige de nuevo cada vez (nunca queda uno por defecto).
             const is99 = next.selection.docType === DOC_TYPE_UNIDENTIFIED;
             return { ...next, unidentified: is99 ? (prev.selection.docType === DOC_TYPE_UNIDENTIFIED ? prev.unidentified : EMPTY_UNIDENTIFIED) : undefined };

@@ -86,27 +86,32 @@ describe("importación programada de ARCA", () => {
         expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
     });
 
-    it("al retomar sólo vuelve a poner en cola las fuentes fallidas", async () => {
-        vi.mocked(prisma.arcaSyncTask.findFirst).mockResolvedValue({ runKey: "existing" } as never);
-        await startManualSync("period", "org", "profile");
+    it("con una fuente fallida, «Importar» vuelve a descargar las cuatro en una corrida nueva", async () => {
+        vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValue([{ status: "FAILED" }] as never);
+        vi.mocked(prisma.period.findFirst).mockResolvedValue({ clientId: "client" } as never);
+        vi.mocked(prisma.arcaSyncTask.createMany).mockResolvedValue({ count: 4 });
+        await expect(startManualSync("period", "org", "profile")).resolves.toBe("STARTED");
+        expect(prisma.arcaSyncTask.createMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: ["SALES", "PURCHASES", "RETENTIONS", "PERCEPTIONS"].map((source) => expect.objectContaining({ source, runKey: expect.stringMatching(/^manual-\d+$/) })),
+        }));
+        expect(prisma.arcaSyncTask.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "PENDING" }) }));
+    });
+
+    it("con una descarga en curso no crea otra corrida", async () => {
+        vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValue([{ status: "RUNNING" }, { status: "FAILED" }] as never);
+        await expect(startManualSync("period", "org", "profile")).resolves.toBe("RUNNING");
         expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
-        expect(prisma.arcaSyncTask.updateMany).toHaveBeenCalledWith({
-            where: { periodId: "period", runKey: "existing", status: { in: ["FAILED", "AUTH_REQUIRED"] } },
-            data: { status: "PENDING", actorProfileId: "profile", leaseUntil: null, errorCode: null },
-        });
     });
 
     it("con vistas previas sin resolver no vuelve a descargar", async () => {
-        vi.mocked(prisma.arcaSyncTask.findFirst).mockResolvedValue({ runKey: "existing" } as never);
-        vi.mocked(prisma.arcaSyncTask.updateMany).mockResolvedValue({ count: 0 });
-        vi.mocked(prisma.arcaSyncTask.count).mockResolvedValue(2);
+        vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValue([{ status: "PREVIEW" }, { status: "FAILED" }] as never);
         await expect(startManualSync("period", "org", "profile")).resolves.toBe("AWAITING_DECISION");
-        expect(prisma.arcaSyncTask.count).toHaveBeenCalledWith({ where: { periodId: "period", runKey: "existing", status: { in: ["PREVIEW", "CONFIRMING"] } } });
+        expect(prisma.arcaSyncTask.findMany).toHaveBeenCalledWith({ where: { periodId: "period", status: { notIn: ["DONE", "EMPTY", "REVIEW", "DISCARDED"] } }, select: { status: true } });
         expect(prisma.arcaSyncTask.createMany).not.toHaveBeenCalled();
     });
 
     it("una corrida nueva descarta las vistas previas anteriores y borra los archivos de las corridas anteriores", async () => {
-        vi.mocked(prisma.arcaSyncTask.findFirst).mockResolvedValue(null);
+        vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValue([]);
         vi.mocked(prisma.period.findFirst).mockResolvedValue({ clientId: "client" } as never);
         vi.mocked(prisma.arcaSyncTask.createMany).mockResolvedValue({ count: 4 });
         await expect(startManualSync("period", "org", "profile")).resolves.toBe("STARTED");
