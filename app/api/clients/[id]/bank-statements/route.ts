@@ -91,7 +91,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         }
         return NextResponse.json(result);
     }
-    const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate", "opening"].includes(k));
+    const extra = Object.keys(body).find((k) => !["file", "mode", "newAccount", "exchangeRate", "opening", "cardPeriod"].includes(k));
     if (extra) throw new ValidationError("campo no admitido", extra);
     if (typeof body.file !== "string" || body.file.length > Math.ceil((MAX_STATEMENT_BYTES * 4) / 3) + 4) throw new ValidationError("Adjuntá el PDF o Excel del extracto (hasta 4 MB).", "file");
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.file)) throw new ValidationError("El archivo no llegó completo. Volvé a elegirlo.", "file");
@@ -139,14 +139,14 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         return NextResponse.json({mpBackup:result.queued?"Reporte encolado para respaldo en Drive.":"El reporte ya estaba registrado para respaldo."});
     }
     const opening = typeof body.opening === "string" ? body.opening.trim() : undefined;
-    const card = ext ? null : await readCardStatement(bytes);
+    const card = ext ? null : await readCardStatement(bytes,typeof body.cardPeriod==="string"?body.cardPeriod:undefined);
     if (card) {
         if (mode === "preview") {
             const p = await previewCardStatement(prisma, scope, card);
             const usd = p.parsed.items.reduce((s, i) => s + (i.usd.isZero() ? 0 : 1), 0);
             return NextResponse.json({
                 statementKind: "CARD", format: p.parsed.format, institution: `${p.parsed.institution} · ${p.parsed.brand}`, kind: "CARD",
-                accountRefLast4: p.parsed.accountRef ? p.parsed.accountRef.slice(-4) : null, holderMatches: null,
+                accountRefLast4: p.parsed.format!=="CARD_MP" && p.parsed.accountRef ? p.parsed.accountRef.slice(-4) : null, holderMatches: p.parsed.format==="CARD_MP" && p.parsed.accountRef ? true : null,
                 dateFrom: p.parsed.closeDate, dateTo: p.parsed.closeDate, dueDate: p.parsed.dueDate,
                 opening: p.parsed.previous.ars.toFixed(2), closing: p.parsed.total.ars.toFixed(2),
                 inflows: p.parsed.payments.ars.abs().toFixed(2), outflows: p.parsed.items.reduce((s, i) => s.plus(i.ars), ZERO).toFixed(2),

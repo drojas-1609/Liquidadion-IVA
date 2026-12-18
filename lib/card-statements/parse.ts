@@ -7,6 +7,7 @@
  * impuestos y devoluciones = total a pagar, en pesos y en dólares por separado.
  * Las columnas de pesos y dólares se distinguen por la posición horizontal.
  */
+import { isMpCard, mpCard } from "./mercado-pago";
 import { Prisma } from "@prisma/client";
 import type { PdfRow } from "../bank-statements/pdf-rows";
 import { parseMoney, type ParseIssue } from "../bank-statements/parse";
@@ -15,8 +16,8 @@ type Dec = Prisma.Decimal;
 const D = (v: string | number) => new Prisma.Decimal(v);
 const ZERO = D(0);
 
-export type CardFormat = "CARD_BH_VISA" | "CARD_SANTANDER" | "CARD_GALICIA" | "CARD_BNA_MC" | "CARD_BNA_VISA";
-export const CARD_FORMATS: readonly CardFormat[] = ["CARD_BH_VISA", "CARD_SANTANDER", "CARD_GALICIA", "CARD_BNA_MC", "CARD_BNA_VISA"];
+export type CardFormat = "CARD_MP" | "CARD_BH_VISA" | "CARD_SANTANDER" | "CARD_GALICIA" | "CARD_BNA_MC" | "CARD_BNA_VISA";
+export const CARD_FORMATS: readonly CardFormat[] = ["CARD_MP", "CARD_BH_VISA", "CARD_SANTANDER", "CARD_GALICIA", "CARD_BNA_MC", "CARD_BNA_VISA"];
 /** PURCHASE consumo en un pago · INSTALLMENT cuota k/N · TAX impuestos, intereses y cargos · CREDIT devolución o bonificación. */
 export type CardItemKind = "PURCHASE" | "INSTALLMENT" | "TAX" | "CREDIT";
 
@@ -39,7 +40,7 @@ export interface ParsedCardStatement {
     format: CardFormat;
     institution: string;
     brand: string;
-    /** Número de cuenta o de socio (sólo dígitos). */
+    /** Número de cuenta o de socio. Mercado Pago usa CUIT del titular dentro del formato CARD_MP. */
     accountRef: string | null;
     closeDate: string | null;
     dueDate: string | null;
@@ -56,7 +57,7 @@ export interface ParsedCardStatement {
 
 export class UnknownCardFormatError extends Error {
     constructor() {
-        super("No se reconoce el resumen de tarjeta. Formatos admitidos: Santander (American Express y Visa), Galicia (Visa y Mastercard) y Banco Nación (Mastercard/Nativa y Visa).");
+        super("No se reconoce el resumen de tarjeta. Formatos admitidos: Mercado Pago, Hipotecario, Santander (American Express y Visa), Galicia (Visa y Mastercard) y Banco Nación (Mastercard/Nativa y Visa).");
     }
 }
 
@@ -215,6 +216,7 @@ const SPECS: Spec[] = [
 
 export function detectCardFormat(rows: readonly PdfRow[]): CardFormat | null {
     const head = rows.slice(0, 60).map((r) => r.text).join("\n");
+    if (isMpCard(rows)) return "CARD_MP";
     return SPECS.find((s) => s.detect(head))?.format ?? null;
 }
 
@@ -233,8 +235,9 @@ function kindOf(description: string, installment: CardItem["installment"], ars: 
 }
 
 /** Lee un resumen de tarjeta. Lanza UnknownCardFormatError si no se reconoce. */
-export function parseCardStatement(input: readonly PdfRow[]): ParsedCardStatement {
+export function parseCardStatement(input: readonly PdfRow[], cardPeriod?: string): ParsedCardStatement {
     const format = detectCardFormat(input);
+    if (format === "CARD_MP") return mpCard(input,cardPeriod);
     const spec = SPECS.find((s) => s.format === format);
     if (!spec || !format) throw new UnknownCardFormatError();
     const rows = input
