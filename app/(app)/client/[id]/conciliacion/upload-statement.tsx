@@ -48,6 +48,7 @@ async function toBase64(file: File): Promise<string> {
 export function UploadStatement(props: { clientId: string; accounts: Opt[]; defaults: { BANK: string; WALLET: string; CARD: string } }) {
     const router = useRouter();
     const [mp,setMp]=useState<MPControl|null>(null);
+    const [cardPeriod,setCardPeriod]=useState("");
     const [opening, setOpening] = useState("");
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
@@ -67,6 +68,7 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
         setMsg(null);
         try {
             const body: Record<string, unknown> = { file: await toBase64(file), mode };
+            if (cardPeriod) body.cardPeriod=cardPeriod;
             if (opening) body.opening = opening;
             if (mode === "confirm" && preview && !preview.account) body.newAccount = { label, chartAccountCode: chartCode };
             if (mode === "confirm" && preview?.kind === "CARD" && rate.trim() !== "") body.exchangeRate = rate.trim();
@@ -106,11 +108,14 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
     return (
         <section className="card">
             <h2 style={{ marginTop: 0 }}>Cargar extracto o resumen de tarjeta</h2>
-            <p className="muted">Mercado Pago · Cargá el PDF del mes y luego el Excel de liquidaciones (settlement-report) para controlar IIBB.</p>
+            <p className="muted">Mercado Pago · Para la tarjeta de crédito cargá el PDF del resumen y verificá el mes de cierre. Para la billetera cargá el extracto y luego el Excel de liquidaciones para controlar IIBB.</p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
-                <input type="file" accept="application/pdf,.pdf,.xls,.xlsx" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF o Excel" onChange={(e) => { setMp(null); setOpening(""); setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
+                <input type="file" accept="application/pdf,.pdf,.xls,.xlsx" disabled={busy} aria-label="Extracto o resumen de tarjeta en PDF o Excel" onChange={(e) => { setMp(null); setOpening(""); setCardPeriod(e.target.files?.[0]?.name.match(/resumen-tarjeta-mercado-pago-(20\d{2}-\d{2})/i)?.[1]??""); setFile(e.target.files?.[0] ?? null); setPreview(null); setMsg(null); }} />
                 {file && /\.xls$/i.test(file.name) && <label>Saldo inicial verificado de Santa Cruz (sin miles)
                     <input disabled={busy} value={opening} placeholder="Ej. 1250,50" onChange={e => { setOpening(e.target.value); setPreview(null); setMsg(null); }} />
+                </label>}
+                {file && (preview?.format==="CARD_MP" || cardPeriod || /tarjeta-mercado-pago/i.test(file.name)) && <label>Mes de cierre · tarjeta Mercado Pago
+                    <input type="month" disabled={busy} value={cardPeriod} onChange={e=>{ setCardPeriod(e.target.value); setPreview(null); setMsg(null); }} />
                 </label>}
                 <button type="button" className="btn btn-secondary" disabled={busy || !file} onClick={() => send("preview")}>{busy && !preview ? "Leyendo…" : "Ver vista previa"}</button>
             </div>
@@ -119,7 +124,7 @@ export function UploadStatement(props: { clientId: string; accounts: Opt[]; defa
             {preview && (
                 <div style={{ marginTop: "var(--spacing-md)" }}>
                     <p>
-                        <strong>{preview.institution}</strong>{preview.accountRefLast4 && <> · terminada en {preview.accountRefLast4}</>} · {fmt(preview.dateFrom)} al {fmt(preview.dateTo)}
+                        <strong>{preview.institution}</strong>{preview.accountRefLast4 && <> · terminada en {preview.accountRefLast4}</>} · {preview.kind==="CARD" ? "Cierre "+fmt(preview.dateTo) : fmt(preview.dateFrom)+" al "+fmt(preview.dateTo)}
                         {preview.account ? <> · cuenta «{preview.account.label}»</> : <> · <em>cuenta nueva</em></>}
                     </p>
                     {preview.kind === "CARD" ? (
