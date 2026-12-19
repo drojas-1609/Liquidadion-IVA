@@ -8,7 +8,8 @@ import {
 } from "@/lib/eecc/catalog";
 import { missingAttributes, validateAttributes } from "@/lib/eecc/attributes";
 
-export interface AccountRow { id: string; code: string; name: string; active: boolean; attributes: EeccAttributes }
+export interface AccountRow { id: string; code: string; name: string; active: boolean; attributes: EeccAttributes; partnerId: string | null }
+export interface PartnerOption { id: string; fullName: string }
 
 type Key = keyof EeccAttributes;
 const SELECTS: { key: Key; label: string; list: readonly string[]; labels: Record<string, string> }[] = [
@@ -22,12 +23,12 @@ const SELECTS: { key: Key; label: string; list: readonly string[]; labels: Recor
 ];
 
 /** Atributos de partida de una cuenta: lo editado, lo leído al montar o, si llegó después, lo del servidor. */
-export function baseline(id: string, rows: Map<string, EeccAttributes>, initial: Map<string, EeccAttributes>, accounts: AccountRow[]): EeccAttributes {
+export function baseline(id: string, rows: Map<string, EeccAttributes>, initial: Map<string, EeccAttributes>, accounts: Pick<AccountRow, "id" | "attributes">[]): EeccAttributes {
     return rows.get(id) ?? initial.get(id) ?? accounts.find((a) => a.id === id)!.attributes;
 }
 
 /** Cuentas con cambios sin guardar; una cuenta que llegó después de montar se compara con sus atributos del servidor. */
-export function changedAccounts(accounts: AccountRow[], rows: Map<string, EeccAttributes>, initial: Map<string, EeccAttributes>): AccountRow[] {
+export function changedAccounts<A extends Pick<AccountRow, "id" | "attributes">>(accounts: A[], rows: Map<string, EeccAttributes>, initial: Map<string, EeccAttributes>): A[] {
     return accounts.filter((a) => JSON.stringify(rows.get(a.id) ?? a.attributes) !== JSON.stringify(initial.get(a.id) ?? a.attributes));
 }
 
@@ -41,16 +42,21 @@ export function resultMessage(method: "PUT" | "POST", n: unknown): string {
 }
 
 /** Editor de los atributos EECC de las cuentas imputables (rubro, plazo, monetaria, ER, Anexo IV, anexo, flujo, parte relacionada). */
-export function AttributesEditor(props: { clientId: string; accounts: AccountRow[]; canEdit: boolean }) {
+export function AttributesEditor(props: { clientId: string; accounts: AccountRow[]; partners: PartnerOption[]; canEdit: boolean }) {
     const router = useRouter();
     const initial = useMemo(() => new Map(props.accounts.map((a) => [a.id, a.attributes])), [props.accounts]);
     const [rows, setRows] = useState(() => new Map(initial));
+    // Socio vinculado (Anexo V): sólo las cuentas tocadas; el resto conserva el del servidor.
+    const [links, setLinks] = useState(() => new Map<string, string | null>());
     const [onlyMissing, setOnlyMissing] = useState(false);
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const inFlight = useRef(false);
     const url = `/api/clients/${encodeURIComponent(props.clientId)}/eecc/chart-attributes`;
-    const changed = changedAccounts(props.accounts, rows, initial);
+    const linkOf = (a: AccountRow) => ((rows.get(a.id) ?? a.attributes).relatedParty ? (links.has(a.id) ? links.get(a.id)! : a.partnerId) : null);
+    const linkChanged = (a: AccountRow) => linkOf(a) !== a.partnerId;
+    const changedAttrs = changedAccounts(props.accounts, rows, initial);
+    const changed = props.accounts.filter((a) => changedAttrs.includes(a) || linkChanged(a));
     // Una cuenta que no estaba al montar usa sus atributos del servidor como punto de partida.
     const set = (id: string, key: Key, value: unknown) => setRows((m) => new Map(m).set(id, { ...baseline(id, m, initial, props.accounts), [key]: value }));
 
@@ -73,7 +79,7 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
             const r = validateAttributes(rows.get(a.id) ?? a.attributes);
             if (!r.ok) { setMsg({ ok: false, text: `Cuenta ${a.code}: ${r.error}` }); return; }
         }
-        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) ?? a.attributes, base: initial.get(a.id) ?? a.attributes })) });
+        call("PUT", { items: changed.map((a) => ({ accountId: a.id, attributes: rows.get(a.id) ?? a.attributes, base: initial.get(a.id) ?? a.attributes, partnerId: linkOf(a), basePartnerId: a.partnerId })) });
     }
     const visible = props.accounts.filter((a) => !onlyMissing || missingAttributes(rows.get(a.id) ?? a.attributes).length > 0);
     const pending = props.accounts.filter((a) => missingAttributes(rows.get(a.id) ?? a.attributes).length > 0).length;
@@ -88,14 +94,14 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
                 <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button type="button" className="btn btn-secondary" disabled={busy || changed.length > 0} onClick={() => call("POST")} title={changed.length > 0 ? "Guardá o descartá los cambios primero" : undefined}>Completar las cuentas sin rubro con la sugerencia</button>
                     <button type="button" className="btn btn-primary" disabled={busy || changed.length === 0} onClick={save}>{busy ? "Guardando…" : `Guardar cambios (${changed.length})`}</button>
-                    {changed.length > 0 && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setRows(new Map(initial))}>Descartar</button>}
+                    {changed.length > 0 && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { setRows(new Map(initial)); setLinks(new Map()); }}>Descartar</button>}
                 </p>
             )}
             {msg && <p role={msg.ok ? "status" : "alert"} className="text-sm" style={{ color: msg.ok ? "var(--success, #15803d)" : "var(--danger, #dc2626)" }}>{msg.text}</p>}
             <div style={{ overflowX: "auto" }}>
                 <table className="table text-sm">
                     <thead>
-                        <tr><th>Cuenta</th>{SELECTS.slice(0, 2).map((s) => <th key={s.key}>{s.label}</th>)}<th>Monetaria</th>{SELECTS.slice(2).map((s) => <th key={s.key}>{s.label}</th>)}<th>Parte relac.</th><th>Falta</th></tr>
+                        <tr><th>Cuenta</th>{SELECTS.slice(0, 2).map((s) => <th key={s.key}>{s.label}</th>)}<th>Monetaria</th>{SELECTS.slice(2).map((s) => <th key={s.key}>{s.label}</th>)}<th>Parte relac.</th><th>Socio (Anexo V)</th><th>Falta</th></tr>
                     </thead>
                     <tbody>
                         {visible.map((a) => {
@@ -120,6 +126,14 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
                                     </td>
                                     {SELECTS.slice(2).map(sel)}
                                     <td><input type="checkbox" aria-label={`Parte relacionada de ${a.code}`} disabled={!props.canEdit || busy} checked={v.relatedParty} onChange={(e) => set(a.id, "relatedParty", e.target.checked)} /></td>
+                                    <td>
+                                        {!v.relatedParty ? <span className="muted">—</span> : props.partners.length === 0 ? <span className="muted">Cargá los socios en los datos de la sociedad</span> : (
+                                            <select aria-label={`Socio de ${a.code}`} disabled={!props.canEdit || busy} value={linkOf(a) ?? ""} onChange={(e) => setLinks((m) => new Map(m).set(a.id, e.target.value === "" ? null : e.target.value))}>
+                                                <option value="">— sin vincular —</option>
+                                                {props.partners.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
+                                            </select>
+                                        )}
+                                    </td>
                                     <td className="muted">{miss.join(", ") || "—"}</td>
                                 </tr>
                             );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { Fragment, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ASSET_GROUPS, ESP_GROUP_LABEL, LIABILITY_GROUPS } from "@/lib/eecc/catalog";
 import type { StatementsView as View } from "@/lib/eecc/statements-service";
@@ -63,23 +63,25 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     const rec = view.comparative.record;
     const edit = canEdit && view.editable;
 
-    async function send(method: string, body: unknown, okText: string) {
-        if (inFlight.current) return;
+    async function send(method: string, body: unknown, okText: string): Promise<boolean> {
+        if (inFlight.current) return false;
         inFlight.current = true; setSending(true); setMsg(null);
         try {
             const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
             const j = await res.json().catch(() => null);
-            if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la operación." }); return; }
+            if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la operación." }); return false; }
             if (j && j.ok === false) {
                 const errs = Array.isArray(j.issues) ? (j.issues as { level: string; message: string }[]).filter((i) => i.level === "ERROR").map((i) => i.message) : [];
                 setMsg({ ok: false, text: errs.join(" ") || "No se pudo leer el PDF." });
-                return;
+                return false;
             }
             setMsg({ ok: true, text: okText });
             setDirty(false);
             startTransition(() => router.refresh());
+            return true;
         } catch {
             setMsg({ ok: false, text: "No se pudo conectar con el servidor." });
+            return false;
         } finally { inFlight.current = false; setSending(false); }
     }
 
@@ -95,11 +97,20 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
 
     const eq = view.equity;
     const ax = view.annexes;
-    const allIssues = [...p.issues, ...eq.issues, ...ax.issues];
+    const cf = view.cashFlow;
+    const rp = view.relatedParties;
+    const nt = view.notes;
+    const allIssues = [...p.issues, ...eq.issues, ...cf.issues, ...ax.issues, ...rp.issues, ...nt.issues];
     const blocks = allIssues.filter((i) => i.level === "BLOCK");
     const warns = allIssues.filter((i) => i.level === "WARN");
-    const allControls = [...p.controls, ...eq.controls, ...ax.controls];
+    const allControls = [...p.controls, ...eq.controls, ...cf.controls, ...ax.controls, ...rp.controls];
     const choiceLabel = Object.fromEntries(eq.choices.map((c) => [c.key, c.label]));
+    const efeChoiceLabel = Object.fromEntries(cf.choices.map((c) => [c.key, c.label]));
+    const efeRow = (r: View["cashFlow"]["opening"], indent = false) => (
+        <tr key={r.key} style={{ fontWeight: r.subtotal ? 600 : undefined }}>
+            <td style={{ paddingLeft: indent ? "1.5rem" : undefined }}>{r.label}</td><td></td>{amountCells(r.current, r.prior, r.subtotal)}
+        </tr>
+    );
     const head = (
         <thead><tr><th></th><th>Ref.</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>{dmy(p.comparative!.endDate)}</th>}</tr></thead>
     );
@@ -293,6 +304,55 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 {prior && !eq.priorBreakdown && <p className="muted">Del ejercicio anterior se muestran el resultado y los saldos al cierre presentados (el PDF no trae el desglose).</p>}
             </section>
 
+            <section className="card">
+                <h2 style={{ marginTop: 0 }}>Estado de flujo de efectivo</h2>
+                <p className="muted">Por el ejercicio finalizado el {dmy(view.fiscalYear.endDate)}. Método directo{cf.synthetic ? "; presentación sintética de las actividades operativas (entidad pequeña)" : ""}. Efectivo: caja, bancos y equivalentes.</p>
+                {cf.classified.length > 0 && (
+                    <div style={{ marginBottom: "1rem" }}>
+                        <h3>Movimientos de efectivo a clasificar</h3>
+                        <p className="muted">Mueven efectivo contra cuentas sin clasificación de flujo: elegí a qué actividad corresponden.</p>
+                        <table className="table">
+                            <thead><tr><th>Asiento</th><th>Fecha</th><th>Concepto</th><th style={num}>Efectivo</th><th>Concepto del EFE</th></tr></thead>
+                            <tbody>
+                                {cf.classified.map((c) => (
+                                    <tr key={c.entryId}>
+                                        <td>N.º {c.number}</td><td>{dmy(c.date)}</td><td>{c.description}</td><td style={num}>{money(c.amount)}</td>
+                                        <td>
+                                            {edit ? (
+                                                <select aria-label={`Concepto del EFE del asiento ${c.number}`} value={c.choice ?? ""} disabled={busy}
+                                                    onChange={(e) => send("POST", { action: "classify", purpose: "EFE", entryId: c.entryId, category: e.target.value || null }, "Clasificación guardada.")}>
+                                                    <option value="">— Elegir —</option>
+                                                    {cf.choices.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                                                </select>
+                                            ) : (c.choice ? efeChoiceLabel[c.choice] : <span style={{ color: "var(--danger, #b00)" }}>Sin clasificar</span>)}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+                <table className="table">
+                    {head}
+                    <tbody>
+                        <tr><td colSpan={prior ? 4 : 3} style={{ fontWeight: 700 }}>VARIACIÓN DEL EFECTIVO</td></tr>
+                        {efeRow(cf.opening, true)}
+                        {efeRow(cf.change, true)}
+                        {efeRow(cf.closing, true)}
+                        <tr><td colSpan={prior ? 4 : 3} style={{ fontWeight: 700, paddingTop: "1rem" }}>CAUSAS DE LA VARIACIÓN DEL EFECTIVO</td></tr>
+                        {cf.sections.map((s) => (
+                            <Fragment key={s.activity}>
+                                {s.rows.length > 0 && <tr><td colSpan={prior ? 4 : 3} style={{ fontStyle: "italic" }}>{s.label}</td></tr>}
+                                {s.rows.map((r) => efeRow(r, true))}
+                                {efeRow(s.total)}
+                            </Fragment>
+                        ))}
+                        {efeRow({ ...cf.change, key: "CHANGE", label: "Aumento (disminución) neta del efectivo" })}
+                    </tbody>
+                </table>
+                {prior && !cf.priorBreakdown && <p className="muted">Del ejercicio anterior se muestra el efectivo al cierre presentado (el PDF no trae el desglose).</p>}
+            </section>
+
             {ax.fixedAssets.map((a) => (
                 <section className="card" key={a.annex}>
                     <h2 style={{ marginTop: 0 }}>{a.title}</h2>
@@ -338,6 +398,40 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 )}
             </section>
 
+            {rp.persons.length > 0 && (
+                <section className="card">
+                    <h2 style={{ marginTop: 0 }}>Anexo V — Partes relacionadas</h2>
+                    <table className="table">
+                        <thead><tr><th>Saldos al cierre</th><th>Rubro</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>{dmy(p.comparative!.endDate)}</th>}</tr></thead>
+                        <tbody>
+                            {rp.persons.map((person) => (
+                                <Fragment key={person.partnerId}>
+                                    <tr style={{ fontWeight: 600 }}><td colSpan={prior ? 4 : 3}>{person.fullName} — CUIT {person.cuit}</td></tr>
+                                    {person.accounts.map((a) => (
+                                        <tr key={a.accountId}><td style={{ paddingLeft: "1.5rem" }}>{a.side === "RECEIVABLE" ? "Crédito" : "Deuda"}: {a.name}</td><td>{a.groupLabel}</td><td style={num}>{money(a.current)}</td>{prior && <td style={num}>{money(a.prior)}</td>}</tr>
+                                    ))}
+                                </Fragment>
+                            ))}
+                            <tr style={{ fontWeight: 600 }}><td colSpan={2}>Total créditos con partes relacionadas</td><td style={num}>{money(rp.totals.receivables)}</td>{prior && <td style={num}>{money(rp.totals.priorReceivables)}</td>}</tr>
+                            <tr style={{ fontWeight: 600 }}><td colSpan={2}>Total deudas con partes relacionadas</td><td style={num}>{money(rp.totals.payables)}</td>{prior && <td style={num}>{money(rp.totals.priorPayables)}</td>}</tr>
+                        </tbody>
+                    </table>
+                    {rp.persons.some((x) => x.transactions.length > 0) && (
+                        <table className="table">
+                            <thead><tr><th>Transacciones del ejercicio (en moneda de cierre)</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th></tr></thead>
+                            <tbody>
+                                {rp.persons.filter((x) => x.transactions.length > 0).map((person) => (
+                                    <Fragment key={person.partnerId}>
+                                        <tr style={{ fontWeight: 600 }}><td colSpan={2}>{person.fullName}</td></tr>
+                                        {person.transactions.map((t) => <tr key={t.kind}><td style={{ paddingLeft: "1.5rem" }}>{t.label}</td><td style={num}>{money(t.amount)}</td></tr>)}
+                                    </Fragment>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
+                </section>
+            )}
+
             {ax.annex6.items.length > 0 && (
                 <section className="card">
                     <h2 style={{ marginTop: 0 }}>Anexo VI — Inversiones</h2>
@@ -357,6 +451,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                     </table>
                 </section>
             )}
+
+            <NotesSection notes={nt} edit={edit} busy={busy} save={(noteKey, body, okText) => send("POST", { action: "note", noteKey, body }, okText)} />
 
             <section className="card">
                 <h2 style={{ marginTop: 0 }}>Nota 4 — Composición de los principales rubros</h2>
@@ -393,5 +489,53 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 {p.comparative && Number(p.equity.priorRounding) !== 0 && <p className="muted">Redondeo de la reexpresión imputado al patrimonio neto anterior: {money(p.equity.priorRounding)}.</p>}
             </section>
         </>
+    );
+}
+
+type NotesData = View["notes"];
+/** Texto con los faltantes resaltados. */
+function NoteBody({ text }: { text: string }) {
+    const parts = text.split(/(\[INFORMACIÓN FALTANTE:[^\]]*\])/g);
+    return <p style={{ whiteSpace: "pre-line", marginTop: 0 }}>{parts.map((t, k) => (t.startsWith("[INFORMACIÓN FALTANTE") ? <mark key={k}>{t}</mark> : <Fragment key={k}>{t}</Fragment>))}</p>;
+}
+
+function NotesSection({ notes, edit, busy, save }: { notes: NotesData; edit: boolean; busy: boolean; save: (noteKey: string, body: string | null, okText: string) => Promise<boolean> }) {
+    const [open, setOpen] = useState<string | null>(null);
+    const [draft, setDraft] = useState("");
+    return (
+        <section className="card">
+            <h2 style={{ marginTop: 0 }}>Notas a los estados contables</h2>
+            <p className="muted">
+                Modelo {notes.model.code} «{notes.model.name}» v{notes.model.version} ({notes.model.status.toLowerCase()}), con las cifras del ejercicio.
+                Lo resaltado es información que la app no tiene: completala ajustando el texto de la nota.
+            </p>
+            {notes.notes.map((n) => (
+                <div key={n.key} style={{ borderTop: "1px solid var(--border, #ddd)", paddingTop: "0.75rem", marginTop: "0.75rem" }}>
+                    <h3 style={{ margin: "0 0 0.5rem" }}>
+                        Nota {n.number} — {n.title}
+                        {n.edited && <span className="muted" style={{ fontWeight: 400 }}> · texto ajustado</span>}
+                        {n.outdated && <span style={{ fontWeight: 400, color: "var(--danger, #b00)" }}> · ajustado sobre otra versión del modelo</span>}
+                    </h3>
+                    {n.table ? <p className="muted">Detalle calculado a continuación.</p> : open === n.key ? (
+                        <div>
+                            <textarea className="input" rows={Math.min(24, Math.max(6, draft.split("\n").length + 2))} value={draft} maxLength={20000}
+                                onChange={(e) => setDraft(e.target.value)} style={{ width: "100%" }} aria-label={`Texto de la nota ${n.number}`} />
+                            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
+                                <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => { if (await save(n.key, draft, `Nota ${n.number} guardada.`)) setOpen(null); }}>Guardar</button>
+                                {n.edited && <button type="button" className="btn btn-secondary" disabled={busy} onClick={async () => { if (await save(n.key, null, `Nota ${n.number}: se volvió al modelo.`)) setOpen(null); }}>Restaurar modelo</button>}
+                                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setOpen(null)}>Cancelar</button>
+                            </div>
+                            {n.edited && n.model && <details style={{ marginTop: "0.5rem" }}><summary>Texto del modelo con las cifras actuales</summary><NoteBody text={n.model} /></details>}
+                        </div>
+                    ) : (
+                        <>
+                            <NoteBody text={n.body ?? ""} />
+                            {n.missing.length > 0 && <p className="muted" style={{ marginTop: 0 }}>Falta: {n.missing.join("; ")}.</p>}
+                            {edit && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setDraft(n.body ?? ""); setOpen(n.key); }}>Ajustar texto</button>}
+                        </>
+                    )}
+                </div>
+            ))}
+        </section>
     );
 }

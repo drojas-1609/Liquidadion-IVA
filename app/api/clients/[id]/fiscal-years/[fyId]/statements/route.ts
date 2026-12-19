@@ -8,7 +8,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { PdfLimitError, looksLikePdf, pdfRows } from "@/lib/bank-statements/pdf-rows";
 import { readComparativePdf } from "@/lib/eecc/comparative-pdf";
 import { readEntityFromPdf } from "@/lib/eecc/entity-pdf";
-import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines } from "@/lib/eecc/statements-service";
+import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
@@ -23,7 +23,7 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const view = await prisma.$transaction((tx) => loadStatements(tx, { organizationId, clientId: id }, fyId), { timeout: 30_000, maxWait: 5_000 });
     if (new URL(request.url).searchParams.get("format") !== "xlsx") return NextResponse.json(view);
     const client = await prisma.client.findFirst({ where: { id, organizationId }, select: { name: true } });
-    const buf = statementsWorkbook(view.paper, { equity: view.equity, annexes: view.annexes }, { client: client?.name ?? "", fiscalYear: view.fiscalYear.name, number: view.fiscalYear.number, startDate: view.fiscalYear.startDate, endDate: view.fiscalYear.endDate });
+    const buf = statementsWorkbook(view.paper, { equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes }, { client: client?.name ?? "", fiscalYear: view.fiscalYear.name, number: view.fiscalYear.number, startDate: view.fiscalYear.startDate, endDate: view.fiscalYear.endDate });
     return new NextResponse(new Uint8Array(buf), {
         headers: {
             "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -49,7 +49,7 @@ async function readPdf(b: Record<string, unknown>) {
     return { name, sha256: createHash("sha256").update(bytes).digest("hex"), reading: readComparativePdf(rows), entity: readEntityFromPdf(rows) };
 }
 
-// POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category }
+// POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category } | { action: "note", noteKey, body | null }
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
@@ -65,6 +65,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         case "save": return NextResponse.json(await prisma.$transaction((tx) => saveComparativeLines(tx, s, fyId, b), { timeout: 30_000, maxWait: 5_000 }));
         case "confirm": return NextResponse.json(await prisma.$transaction((tx) => confirmComparative(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 }));
         case "classify": return NextResponse.json(await prisma.$transaction((tx) => classifyEntry(tx, s, fyId, b), { timeout: 30_000, maxWait: 5_000 }));
+        case "note": return NextResponse.json(await prisma.$transaction((tx) => saveNoteText(tx, s, fyId, b), { timeout: 30_000, maxWait: 5_000 }));
         default: throw new ValidationError("acción inválida", "action");
     }
 });

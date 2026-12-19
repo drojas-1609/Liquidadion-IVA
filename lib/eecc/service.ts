@@ -145,7 +145,7 @@ export async function deleteRecord(tx: Tx, s: Scope, kind: RecordKind, recordId:
         const r = await delegate(tx, kind).deleteMany({ where: { id: recordId, clientId: s.clientId, organizationId: s.organizationId } });
         if (r.count === 0) throw new NotFoundError();
     } catch (e) {
-        if (isFkRestrict(e)) throw new ConflictError(kind === "partners" ? "el socio tiene aportes o préstamos cargados" : "el acta está citada en movimientos de capital o aportes");
+        if (isFkRestrict(e)) throw new ConflictError(kind === "partners" ? "el socio tiene aportes, préstamos o cuentas del plan vinculadas" : "el acta está citada en movimientos de capital o aportes");
         throw e;
     }
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.record_delete", targetType: "Client", targetId: s.clientId, metadata: { kind, recordId } });
@@ -179,22 +179,39 @@ export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
     const items = (raw as { items: unknown[] }).items;
     if (items.length === 0 || items.length > 1000) throw new ValidationError("entre 1 y 1000 cuentas por envío", "items");
     const parsed = items.map((it, i) => {
-        const o = it as { accountId?: unknown; attributes?: unknown; base?: unknown };
+        const o = it as { accountId?: unknown; attributes?: unknown; base?: unknown; partnerId?: unknown; basePartnerId?: unknown };
         if (typeof o?.accountId !== "string") throw new ValidationError(`cuenta ${i + 1}: falta la cuenta`, "accountId");
         const r = validateAttributes(o.attributes);
         if (!r.ok) throw new ValidationError(`cuenta ${i + 1}: ${r.error}`, r.field);
         const base = o.base === undefined ? null : parseBase(o.base);
         if (o.base !== undefined && !base) throw new ValidationError(`cuenta ${i + 1}: datos inválidos`, "base");
-        return { accountId: o.accountId, attributes: r.value, base };
+        // Socio vinculado (Anexo V): opcional; sólo en cuentas de parte relacionada.
+        const optId = (v: unknown, field: string) => {
+            if (v === undefined || v === null) return v as undefined | null;
+            if (typeof v !== "string" || v.length === 0 || v.length > 40) throw new ValidationError(`cuenta ${i + 1}: socio inválido`, field);
+            return v;
+        };
+        const partnerId = optId(o.partnerId, "partnerId");
+        const basePartnerId = optId(o.basePartnerId, "basePartnerId");
+        if (partnerId && !r.value.relatedParty) throw new ValidationError(`cuenta ${i + 1}: sólo se vincula un socio a cuentas de parte relacionada`, "partnerId");
+        return { accountId: o.accountId, attributes: r.value, base, partnerId, basePartnerId };
     });
     const ids = [...new Set(parsed.map((p) => p.accountId))];
     if (ids.length !== parsed.length) throw new ValidationError("una cuenta aparece dos veces", "accountId");
     const own = await tx.chartAccount.findMany({ where: { id: { in: ids }, clientId: s.clientId, organizationId: s.organizationId, imputable: true }, select: { id: true } });
     if (own.length !== ids.length) throw new ValidationError("hay cuentas que no son imputables o no son de este cliente", "accountId");
+    const partnerIds = [...new Set(parsed.map((p) => p.partnerId).filter((x): x is string => typeof x === "string"))];
+    if (partnerIds.length) {
+        const found = await tx.clientPartner.count({ where: { id: { in: partnerIds }, clientId: s.clientId, organizationId: s.organizationId } });
+        if (found !== partnerIds.length) throw new ValidationError("el socio elegido no es de este cliente", "partnerId");
+    }
     // Con `base` (los atributos que el editor leyó) se escribe sólo si la cuenta sigue así:
     // si otra persona la cambió mientras tanto, se rechaza todo el envío en vez de pisar su cambio.
     for (const p of parsed) {
-        const r = await tx.chartAccount.updateMany({ where: { id: p.accountId, ...(p.base ? attributesToColumns(p.base) : {}) }, data: attributesToColumns(p.attributes) });
+        // Una cuenta que deja de ser de parte relacionada pierde el socio vinculado.
+        const partner = !p.attributes.relatedParty ? { eeccPartnerId: null } : p.partnerId !== undefined ? { eeccPartnerId: p.partnerId } : {};
+        const basePartner = p.basePartnerId !== undefined ? { eeccPartnerId: p.basePartnerId } : {};
+        const r = await tx.chartAccount.updateMany({ where: { id: p.accountId, ...(p.base ? attributesToColumns(p.base) : {}), ...basePartner }, data: { ...attributesToColumns(p.attributes), ...partner } });
         if (r.count === 0) throw new ConflictError("otra persona cambió alguna de estas cuentas mientras las editabas; recargá la página y volvé a cargar tus cambios");
     }
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.chart_attributes_save", targetType: "Client", targetId: s.clientId, metadata: { accounts: parsed.length } });

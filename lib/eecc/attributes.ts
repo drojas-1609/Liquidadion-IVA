@@ -1,6 +1,6 @@
 import type { AccountRole } from "@/lib/accounting/chart-models";
 import {
-    ANNEXES, ASSET_GROUPS, CASH_FLOW_CLASSES, EMPTY_ATTRIBUTES, ER_GROUPS, ESP_GROUPS, EXPENSE_FUNCTIONS, EXPENSE_NATURES, LIABILITY_GROUPS, TERM_CLASSES,
+    ANNEXES, ANNEX_V_GROUPS, ASSET_GROUPS, CASH_FLOW_CLASSES, EMPTY_ATTRIBUTES, ER_GROUPS, ESP_GROUPS, EXPENSE_FUNCTIONS, EXPENSE_NATURES, LIABILITY_GROUPS, TERM_CLASSES,
     isEquityGroup,
     type Annex, type CashFlowClass, type EeccAttributes, type ErGroup, type EspGroup, type ExpenseFunction, type ExpenseNature, type TermClass,
 } from "./catalog";
@@ -21,9 +21,6 @@ const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 const has = (text: string, ...words: string[]) => words.some((w) => text.includes(w));
 /** Palabra entera (para términos cortos como «gas» o «luz», que aparecen dentro de otras palabras). */
 const hasWord = (text: string, ...words: string[]) => words.some((w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`).test(text));
-
-/** Rubros que exponen saldos con partes relacionadas en el Anexo V. */
-const ANNEX_V_GROUPS: EspGroup[] = ["TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TRADE_PAYABLES", "OTHER_PAYABLES", "LOANS"];
 
 type Chapter = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
 
@@ -250,7 +247,7 @@ export function validateAttributes(raw: unknown): AttributesResult {
     if (v.annex === "III" && v.espGroup !== "INVENTORIES" && !(v.espGroup === "RESULT" && v.erGroup === "COST")) return { ok: false, field: "annex", error: "el Anexo III es para bienes de cambio y el costo de lo vendido" };
     if (v.annex === "VI" && v.espGroup !== "INVESTMENTS") return { ok: false, field: "annex", error: "el Anexo VI es para inversiones" };
     if (v.annex === "V" && !v.relatedParty) return { ok: false, field: "annex", error: "el Anexo V es para cuentas con partes relacionadas" };
-    if (v.annex === "V" && !(ANNEX_V_GROUPS as (EspGroup | null)[]).includes(v.espGroup)) return { ok: false, field: "annex", error: "el Anexo V es para créditos, deudas y préstamos con partes relacionadas" };
+    if (v.annex === "V" && !(v.espGroup !== null && ANNEX_V_GROUPS.includes(v.espGroup))) return { ok: false, field: "annex", error: "el Anexo V es para créditos, deudas y préstamos con partes relacionadas" };
     return { ok: true, value: v };
 }
 

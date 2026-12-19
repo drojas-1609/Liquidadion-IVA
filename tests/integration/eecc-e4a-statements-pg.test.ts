@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import { createFiscalYear, saveOpening } from "@/lib/accounting/fiscal-years";
 import { saveJournalEntry } from "@/lib/accounting/journal-service";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
-import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines } from "@/lib/eecc/statements-service";
+import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 import type { ComparativeReading } from "@/lib/eecc/comparative-pdf";
 
@@ -140,8 +140,8 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
 
     it("el Excel trae los estados, notas y controles, con importes como número", async () => {
         const v = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
-        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
-        expect(wb.SheetNames).toEqual(["Situación patrimonial", "Resultados", "Evolución del PN", "Anexos", "Notas", "Controles"]);
+        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes, cashFlow: v.cashFlow, relatedParties: v.relatedParties }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
+        expect(wb.SheetNames).toEqual(["Situación patrimonial", "Resultados", "Evolución del PN", "Flujo de efectivo", "Anexos", "Notas", "Controles"]);
         const esp = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Situación patrimonial"], { header: 1 });
         expect(esp.find((r) => r[0] === "TOTAL DEL ACTIVO")?.slice(2)).toEqual([1500, 960]);
     });
@@ -168,11 +168,36 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
         expect(v.equity.issues).toEqual([]);
         expect(v.equity.rows.find((r) => r.key === "DIVIDENDS_CASH")?.cells.RETAINED).toBe("-30.00");
         expect(v.annexes.controls.filter((c) => c.code === "X7").every((c) => c.ok)).toBe(true);
-        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
+        const wb = XLSX.read(statementsWorkbook(v.paper, { equity: v.equity, annexes: v.annexes, cashFlow: v.cashFlow, relatedParties: v.relatedParties }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v.fiscalYear.name, number: 2, startDate: v.fiscalYear.startDate, endDate: v.fiscalYear.endDate }), { type: "buffer" });
         const eepn = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Evolución del PN"], { header: 1 });
         expect(eepn.find((r) => r[0] === "Saldos al cierre del ejercicio")?.slice(-2)).toEqual([1470, 840]);
         const audit = await db.auditLog.findFirstOrThrow({ where: { organizationId: ORG_A, action: "eecc.entry_class" }, select: { targetId: true, metadata: true } });
         expect(audit).toEqual({ targetId: entry.id, metadata: { purpose: "EEPN", category: "DIVIDENDS_CASH" } });
+    });
+
+    it("notas: modelo con cifras del ejercicio; el contador ajusta y restaura el texto (auditado)", async () => {
+        const v0 = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        expect(v0.notes.notes.slice(0, 5).map((n) => n.key)).toEqual(["BASES", "GOING_CONCERN", "CRITERIA", "COMPOSITION", "RFYT"]);
+        const sub0 = v0.notes.notes.find((n) => n.key === "SUBSEQUENT")!;
+        expect(sub0.edited).toBe(false);
+        expect(v0.notes.issues.map((i) => i.code)).toContain("NOTES_MISSING");
+        await expect(db.$transaction((tx) => saveNoteText(tx, scopeA, fyId, { noteKey: "COMPOSITION", body: "x" }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveNoteText(tx, scopeA, fyId, { noteKey: "SUBSEQUENT", body: "  " }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveNoteText(tx, scopeB, fyId, { noteKey: "SUBSEQUENT", body: "x" }))).rejects.toBeInstanceOf(NotFoundError);
+        await db.$transaction((tx) => saveNoteText(tx, scopeA, fyId, { noteKey: "SUBSEQUENT", body: "No existen hechos posteriores al cierre." }));
+        const v1 = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        const sub1 = v1.notes.notes.find((n) => n.key === "SUBSEQUENT")!;
+        expect(sub1).toMatchObject({ body: "No existen hechos posteriores al cierre.", edited: true, outdated: false, missing: [] });
+        const wb = XLSX.read(statementsWorkbook(v1.paper, { equity: v1.equity, annexes: v1.annexes, cashFlow: v1.cashFlow, relatedParties: v1.relatedParties, notes: v1.notes }, { client: "CLIENTE SINTETICO STMT", fiscalYear: v1.fiscalYear.name, number: 2, startDate: v1.fiscalYear.startDate, endDate: v1.fiscalYear.endDate }), { type: "buffer" });
+        const notas = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Notas"], { header: 1 }).map((r) => r[0]);
+        expect(notas).toContain("NOTA 1 — BASES DE PREPARACIÓN DE LOS ESTADOS CONTABLES");
+        expect(notas).toContain("No existen hechos posteriores al cierre.");
+        expect(notas.indexOf("NOTA 3 — CRITERIOS DE MEDICIÓN")).toBeLessThan(notas.indexOf("NOTA 4 — COMPOSICIÓN DE LOS PRINCIPALES RUBROS"));
+        await db.$transaction((tx) => saveNoteText(tx, scopeA, fyId, { noteKey: "SUBSEQUENT", body: null }));
+        const v2 = await db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        expect(v2.notes.notes.find((n) => n.key === "SUBSEQUENT")!.edited).toBe(false);
+        const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: "eecc.note_text" }, select: { metadata: true }, orderBy: { createdAt: "asc" } });
+        expect(audits.map((a) => a.metadata)).toEqual([{ noteKey: "SUBSEQUENT", restored: false }, { noteKey: "SUBSEQUENT", restored: true }]);
     });
 
     it("otra organización no ve el ejercicio; con el ejercicio anterior en la app no se usa el PDF", async () => {

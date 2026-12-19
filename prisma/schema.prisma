@@ -204,7 +204,7 @@ model OrgSetting {
 }
 
 model Client {
-  deroReviews DeroReview[]
+  deroReviews     DeroReview[]
   paymentReceipts PaymentReceipt[]
   billingAccess   BillingAccess[]
   cmPoints        ClientCmPoint[]
@@ -256,6 +256,7 @@ model Client {
   investmentRuns            EeccInvestmentRun[]
   eeccComparatives          EeccComparative[]
   eeccEntryClasses          EeccEntryClass[]
+  eeccNoteTexts             EeccNoteText[]
   fiscalYearReopenings      FiscalYearReopening[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
@@ -1199,6 +1200,8 @@ model ChartAccount {
   eeccAnnex           String?  @db.VarChar(3)
   eeccCashFlow        String?  @db.VarChar(20)
   eeccRelatedParty    Boolean  @default(false)
+  /// Socio al que corresponde la cuenta (Anexo V: saldos y movimientos por persona).
+  eeccPartnerId       String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   createdById         String?  @db.Uuid
@@ -1214,10 +1217,12 @@ model ChartAccount {
   inventoryRunsCmv       EeccInventoryRun[]   @relation("InventoryRunCmv")
   investmentItems        EeccInvestmentItem[] @relation("InvestmentItemAccount")
   investmentRunsResult   EeccInvestmentRun[]  @relation("InvestmentRunResult")
+  eeccPartner            ClientPartner?       @relation("ChartAccountPartner", fields: [eeccPartnerId, clientId, organizationId], references: [id, clientId, organizationId], onDelete: Restrict, onUpdate: Cascade)
 
   @@unique([clientId, code])
   @@unique([clientId, role])
   @@index([clientId, legacyCode])
+  @@index([eeccPartnerId])
   @@index([clientId, organizationId])
   @@index([organizationId])
 }
@@ -1298,6 +1303,7 @@ model FiscalYear {
   investmentItems  EeccInvestmentItem[]
   eeccComparative  EeccComparative?
   eeccEntryClasses EeccEntryClass[]
+  eeccNoteTexts    EeccNoteText[]
   auditor          StudioAuditor?        @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
   reopenings       FiscalYearReopening[]
 
@@ -1988,6 +1994,7 @@ model ClientPartner {
   client        Client               @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   contributions ClientContribution[]
   loans         ClientPartnerLoan[]
+  chartAccounts ChartAccount[]       @relation("ChartAccountPartner")
 
   @@unique([clientId, cuit])
   @@unique([id, clientId, organizationId])
@@ -2599,18 +2606,42 @@ model InvoicePayment {
 }
 
 model DeroReview {
-  id String @id @default(cuid())
+  id             String    @id @default(cuid())
   organizationId String
-  clientId String
-  client Client @relation(fields:[clientId, organizationId],references:[id,organizationId],onDelete:Cascade)
-  fingerprint String @unique
-  date String
-  label String
-  amount String
-  targetId String?
-  approvedBy String? @db.Uuid
-  approvedAt DateTime?
-  invoiceId String?
-  createdAt DateTime @default(now())
-  @@index([organizationId,clientId,invoiceId])
+  clientId       String
+  client         Client    @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  fingerprint    String    @unique
+  date           String
+  label          String
+  amount         String
+  targetId       String?
+  approvedBy     String?   @db.Uuid
+  approvedAt     DateTime?
+  invoiceId      String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId, clientId, invoiceId])
+}
+
+/// Texto de una nota a los estados contables ajustado por el contador para un ejercicio.
+/// Sin fila, la nota usa el texto base del modelo (CENCyA 27 V2025) en su versión vigente.
+model EeccNoteText {
+  id              String   @id @default(cuid())
+  organizationId  String
+  clientId        String
+  fiscalYearId    String
+  /// Clave de la nota en el catálogo de modelos (p. ej. BASES, GOING_CONCERN).
+  noteKey         String   @db.VarChar(40)
+  /// Versión del texto base sobre la que se editó (para avisar si el modelo cambió).
+  templateVersion String   @db.VarChar(20)
+  body            String   @db.VarChar(20000)
+  updatedAt       DateTime @updatedAt
+  updatedById     String   @db.Uuid
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([fiscalYearId, noteKey])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
 }
