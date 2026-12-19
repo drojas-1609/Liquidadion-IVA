@@ -4,10 +4,12 @@ import type { EepnPaper } from "./equity-statement";
 import type { AnnexPaper } from "./annexes";
 import type { EfePaper } from "./cash-flow";
 import type { RelatedPartiesPaper } from "./related-parties";
+import type { NotesView } from "./notes";
 
 /**
  * Estados en Excel (etapas EECC E4a y E4b): situación patrimonial, resultados,
- * evolución del patrimonio neto, flujo de efectivo, anexos I a VI, notas 4 y 5, controles y
+ * evolución del patrimonio neto, flujo de efectivo, anexos I a VI, notas (texto del modelo
+ * MOD-B-01 o ajustado, y las tablas 4 y 5), controles y
  * observaciones. Importes como número con formato
  * contable (negativos entre paréntesis, cero como «-»). El PDF para la firma es E5.
  */
@@ -27,7 +29,7 @@ function sheet(rows: (string | number)[][], widths: number[]) {
 
 export interface StmtExportMeta { client: string; fiscalYear: string; number: number | null; startDate: string; endDate: string }
 
-export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper; cashFlow: EfePaper; relatedParties: RelatedPartiesPaper }, meta: StmtExportMeta): Buffer {
+export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper; cashFlow: EfePaper; relatedParties: RelatedPartiesPaper; notes?: NotesView }, meta: StmtExportMeta): Buffer {
     const wb = XLSX.utils.book_new();
     const prior = p.comparative !== null;
     const head = (title: string, subtitle: string) => [
@@ -132,7 +134,16 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
     }
     XLSX.utils.book_append_sheet(wb, sheet(an, [48, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]), "Anexos");
 
-    const notes: (string | number)[][] = [["NOTAS A LOS ESTADOS CONTABLES"], [], ["", "", fmtDate(meta.endDate), ...(prior ? [fmtDate(p.comparative!.endDate)] : [])], ["NOTA 4 — COMPOSICIÓN DE LOS PRINCIPALES RUBROS"]];
+    const notes: (string | number)[][] = [["NOTAS A LOS ESTADOS CONTABLES"], []];
+    // Notas de texto que van antes de la 4 (1 a 3); las posteriores a la 5 van al final.
+    const textNote = (k: NonNullable<typeof x.notes>["notes"][number]) => {
+        notes.push([`NOTA ${k.number} — ${k.title.toUpperCase()}`]);
+        for (const line of (k.body ?? "").split("\n")) notes.push([line]);
+        notes.push([]);
+    };
+    const textNotes = (x.notes?.notes ?? []).filter((k) => !k.table);
+    for (const k of textNotes.filter((k) => k.number < 4)) textNote(k);
+    notes.push(["", "", fmtDate(meta.endDate), ...(prior ? [fmtDate(p.comparative!.endDate)] : [])], ["NOTA 4 — COMPOSICIÓN DE LOS PRINCIPALES RUBROS"]);
     for (const note of p.compositionNotes) {
         notes.push([], [`${note.number}. ${note.title}`]);
         for (const l of note.lines) notes.push([`  ${l.label}`, "", ...amounts(l.current, l.prior)]);
@@ -142,6 +153,9 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
     for (const l of p.rfytNote.lines) notes.push([`  ${l.label}`, "", ...amounts(l.current, p.rfytNote.priorBreakdown ? l.prior : null)]);
     notes.push(["Total", "", ...amounts(p.rfytNote.total, p.rfytNote.priorTotal)]);
     if (prior && !p.rfytNote.priorBreakdown) notes.push(["  (Comparativo: total según EECC del ejercicio anterior, sin desglose)"]);
+    const later = textNotes.filter((k) => k.number > 5);
+    if (later.length) notes.push([]);
+    for (const k of later) textNote(k);
     XLSX.utils.book_append_sheet(wb, sheet(notes, [70, 4, 18, 18]), "Notas");
 
     XLSX.utils.book_append_sheet(wb, sheet([
@@ -156,7 +170,7 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
         [],
         ["Observaciones"],
         ...(() => {
-            const all = [...p.issues, ...x.equity.issues, ...x.cashFlow.issues, ...x.annexes.issues, ...x.relatedParties.issues];
+            const all = [...p.issues, ...x.equity.issues, ...x.cashFlow.issues, ...x.annexes.issues, ...x.relatedParties.issues, ...(x.notes?.issues ?? [])];
             return all.length ? all.map((i) => [i.level === "BLOCK" ? "Bloquea" : "Revisar", i.message]) : [["—", "Sin observaciones"]];
         })(),
     ], [12, 80, 14, 16]), "Controles");

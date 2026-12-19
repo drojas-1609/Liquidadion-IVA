@@ -63,23 +63,25 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     const rec = view.comparative.record;
     const edit = canEdit && view.editable;
 
-    async function send(method: string, body: unknown, okText: string) {
-        if (inFlight.current) return;
+    async function send(method: string, body: unknown, okText: string): Promise<boolean> {
+        if (inFlight.current) return false;
         inFlight.current = true; setSending(true); setMsg(null);
         try {
             const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
             const j = await res.json().catch(() => null);
-            if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la operación." }); return; }
+            if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la operación." }); return false; }
             if (j && j.ok === false) {
                 const errs = Array.isArray(j.issues) ? (j.issues as { level: string; message: string }[]).filter((i) => i.level === "ERROR").map((i) => i.message) : [];
                 setMsg({ ok: false, text: errs.join(" ") || "No se pudo leer el PDF." });
-                return;
+                return false;
             }
             setMsg({ ok: true, text: okText });
             setDirty(false);
             startTransition(() => router.refresh());
+            return true;
         } catch {
             setMsg({ ok: false, text: "No se pudo conectar con el servidor." });
+            return false;
         } finally { inFlight.current = false; setSending(false); }
     }
 
@@ -97,7 +99,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     const ax = view.annexes;
     const cf = view.cashFlow;
     const rp = view.relatedParties;
-    const allIssues = [...p.issues, ...eq.issues, ...cf.issues, ...ax.issues, ...rp.issues];
+    const nt = view.notes;
+    const allIssues = [...p.issues, ...eq.issues, ...cf.issues, ...ax.issues, ...rp.issues, ...nt.issues];
     const blocks = allIssues.filter((i) => i.level === "BLOCK");
     const warns = allIssues.filter((i) => i.level === "WARN");
     const allControls = [...p.controls, ...eq.controls, ...cf.controls, ...ax.controls, ...rp.controls];
@@ -449,6 +452,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 </section>
             )}
 
+            <NotesSection notes={nt} edit={edit} busy={busy} save={(noteKey, body, okText) => send("POST", { action: "note", noteKey, body }, okText)} />
+
             <section className="card">
                 <h2 style={{ marginTop: 0 }}>Nota 4 — Composición de los principales rubros</h2>
                 {p.compositionNotes.length === 0 && <p className="muted">Sin rubros con saldo.</p>}
@@ -484,5 +489,53 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 {p.comparative && Number(p.equity.priorRounding) !== 0 && <p className="muted">Redondeo de la reexpresión imputado al patrimonio neto anterior: {money(p.equity.priorRounding)}.</p>}
             </section>
         </>
+    );
+}
+
+type NotesData = View["notes"];
+/** Texto con los faltantes resaltados. */
+function NoteBody({ text }: { text: string }) {
+    const parts = text.split(/(\[INFORMACIÓN FALTANTE:[^\]]*\])/g);
+    return <p style={{ whiteSpace: "pre-line", marginTop: 0 }}>{parts.map((t, k) => (t.startsWith("[INFORMACIÓN FALTANTE") ? <mark key={k}>{t}</mark> : <Fragment key={k}>{t}</Fragment>))}</p>;
+}
+
+function NotesSection({ notes, edit, busy, save }: { notes: NotesData; edit: boolean; busy: boolean; save: (noteKey: string, body: string | null, okText: string) => Promise<boolean> }) {
+    const [open, setOpen] = useState<string | null>(null);
+    const [draft, setDraft] = useState("");
+    return (
+        <section className="card">
+            <h2 style={{ marginTop: 0 }}>Notas a los estados contables</h2>
+            <p className="muted">
+                Modelo {notes.model.code} «{notes.model.name}» v{notes.model.version} ({notes.model.status.toLowerCase()}), con las cifras del ejercicio.
+                Lo resaltado es información que la app no tiene: completala ajustando el texto de la nota.
+            </p>
+            {notes.notes.map((n) => (
+                <div key={n.key} style={{ borderTop: "1px solid var(--border, #ddd)", paddingTop: "0.75rem", marginTop: "0.75rem" }}>
+                    <h3 style={{ margin: "0 0 0.5rem" }}>
+                        Nota {n.number} — {n.title}
+                        {n.edited && <span className="muted" style={{ fontWeight: 400 }}> · texto ajustado</span>}
+                        {n.outdated && <span style={{ fontWeight: 400, color: "var(--danger, #b00)" }}> · ajustado sobre otra versión del modelo</span>}
+                    </h3>
+                    {n.table ? <p className="muted">Detalle calculado a continuación.</p> : open === n.key ? (
+                        <div>
+                            <textarea className="input" rows={Math.min(24, Math.max(6, draft.split("\n").length + 2))} value={draft} maxLength={20000}
+                                onChange={(e) => setDraft(e.target.value)} style={{ width: "100%" }} aria-label={`Texto de la nota ${n.number}`} />
+                            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
+                                <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => { if (await save(n.key, draft, `Nota ${n.number} guardada.`)) setOpen(null); }}>Guardar</button>
+                                {n.edited && <button type="button" className="btn btn-secondary" disabled={busy} onClick={async () => { if (await save(n.key, null, `Nota ${n.number}: se volvió al modelo.`)) setOpen(null); }}>Restaurar modelo</button>}
+                                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setOpen(null)}>Cancelar</button>
+                            </div>
+                            {n.edited && n.model && <details style={{ marginTop: "0.5rem" }}><summary>Texto del modelo con las cifras actuales</summary><NoteBody text={n.model} /></details>}
+                        </div>
+                    ) : (
+                        <>
+                            <NoteBody text={n.body ?? ""} />
+                            {n.missing.length > 0 && <p className="muted" style={{ marginTop: 0 }}>Falta: {n.missing.join("; ")}.</p>}
+                            {edit && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setDraft(n.body ?? ""); setOpen(n.key); }}>Ajustar texto</button>}
+                        </>
+                    )}
+                </div>
+            ))}
+        </section>
     );
 }

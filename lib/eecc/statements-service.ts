@@ -13,6 +13,8 @@ import { loadInvestments } from "./investments-service";
 import { computeEquityStatement, eepnTotals, isEepnChoice, serializeEquityStatement, type EepnChoice, type EepnPrior, type EepnResult } from "./equity-statement";
 import { cashFlowTotals, computeCashFlow, isEfeChoice, serializeCashFlow, type EfeChoice, type EfePrior, type EfeResult } from "./cash-flow";
 import { computeRelatedParties, serializeRelatedParties, type RpResult } from "./related-parties";
+import { NOTES_MODEL, computeNotes, isNoteKey, noteBodyInput, serializeNotes, TABLE_NOTES, type NotesResult } from "./notes";
+import { ENTITY_SIZES, type EntitySize } from "./entity";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
@@ -210,7 +212,7 @@ const erAmount = (r: StmtResult, key: string) => {
     return { current: row?.current ?? ZERO, prior: row?.prior ?? null };
 };
 
-interface Extras { eepn: EepnResult; annexes: AnnexResult; cashFlow: EfeResult; relatedParties: RpResult }
+interface Extras { eepn: EepnResult; annexes: AnnexResult; cashFlow: EfeResult; relatedParties: RpResult; notes: NotesResult }
 /** Reexpresión del comparativo (índice del cierre actual ÷ del anterior); null sin comparativo. */
 interface PriorScale { hasPrior: boolean; coefficient: Prisma.Decimal | null }
 interface PriorExtras {
@@ -237,7 +239,7 @@ export function markPriorBlocked(target: { issues: { level: "BLOCK" | "WARN"; co
 /** EEPN y anexos de un ejercicio, dado el comparativo (ya reexpresado). */
 async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, prior: PriorExtras, scale: PriorScale): Promise<Extras> {
     const { fy, accounts } = data;
-    const [entries, indices, choices, fa, inv, invt, partners, loans, contributions] = await Promise.all([
+    const [entries, indices, choices, fa, inv, invt, partners, loans, contributions, capitalEvents, noteTexts] = await Promise.all([
         historicEntries(tx, s, fy),
         indicesFor(tx, fy),
         tx.eeccEntryClass.findMany({ where: { fiscalYearId: fy.id, organizationId: s.organizationId, purpose: { in: ["EEPN", "EFE"] } }, select: { journalEntryId: true, purpose: true, category: true } }),
@@ -246,7 +248,9 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
         loadInvestments(tx, s, fy.id),
         tx.clientPartner.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId }, select: { id: true, fullName: true, cuit: true, relatedParty: true } }),
         tx.clientPartnerLoan.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, date: { gte: fy.startDate, lte: fy.endDate } }, select: { partnerId: true, date: true, amount: true, direction: true } }),
-        tx.clientContribution.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, integratedOn: { gte: fy.startDate, lte: fy.endDate } }, select: { partnerId: true, integratedOn: true, amount: true } }),
+        tx.clientContribution.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, integratedOn: { gte: fy.startDate, lte: fy.endDate } }, select: { partnerId: true, integratedOn: true, amount: true, agreementOn: true, conversionTerms: true }, orderBy: { integratedOn: "asc" } }),
+        tx.clientCapitalEvent.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, date: { lte: fy.endDate } }, select: { kind: true, date: true, shareClass: true, quantity: true, nominalValue: true, subscribedAmount: true, paidInAmount: true }, orderBy: { date: "asc" } }),
+        tx.eeccNoteText.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, fiscalYearId: fy.id }, select: { noteKey: true, templateVersion: true, body: true } }),
     ]);
     const choiceMap = new Map<string, EepnChoice>();
     const efeChoices = new Map<string, EfeChoice>();
@@ -350,7 +354,28 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
         loans: loans.map((l) => ({ partnerId: l.partnerId, date: iso(l.date), amount: D(l.amount), direction: l.direction === "GRANTED" ? "GRANTED" as const : "RECEIVED" as const })),
         contributions: contributions.map((c) => ({ partnerId: c.partnerId, date: iso(c.integratedOn), amount: D(c.amount) })),
     });
-    return { eepn, annexes, cashFlow, relatedParties };
+    // Notas (modelo MOD-B-01 con las cifras del ejercicio y los textos ajustados).
+    const eepnClose = eepn.rows[eepn.rows.length - 1];
+    const rowTotal = (key: string, col?: keyof typeof eepnClose.cells) => {
+        const r = eepn.rows.find((x) => x.key === key);
+        return r ? (col ? r.cells[col] : r.total) : ZERO;
+    };
+    const partnerName = new Map(partners.map((p) => [p.id, p.fullName]));
+    const notes = computeNotes({
+        fiscalYear: { number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), entitySize: (ENTITY_SIZES as readonly string[]).includes(fy.entitySize ?? "") ? fy.entitySize as EntitySize : null },
+        indices,
+        groups: new Set([...result.assets.current.rows, ...result.assets.nonCurrent.rows, ...result.liabilities.current.rows, ...result.liabilities.nonCurrent.rows].filter((r) => !r.current.isZero()).map((r) => r.group)),
+        totals: { currentAssets: result.assets.current.total, currentLiabilities: result.liabilities.current.total, equity: result.equity.current, result: result.result.current },
+        comparativeCoefficient: scale.coefficient,
+        efeSynthetic: cashFlow.synthetic,
+        equityClosing: { capital: eepnClose.cells.CAPITAL, contributions: eepnClose.cells.CONTRIBUTIONS.add(eepnClose.cells.CONTRIBUTIONS_ADJ), retained: eepnClose.cells.RETAINED },
+        equityMoves: { legalReserve: rowTotal("LEGAL_RESERVE", "LEGAL_RESERVE"), openingModified: rowTotal("AREA") },
+        relatedParties: relatedParties.persons.map((p) => ({ fullName: p.fullName, cuit: p.cuit, receivables: p.receivables, payables: p.payables })),
+        contributions: contributions.map((c) => ({ partner: partnerName.get(c.partnerId) ?? "un socio", integratedOn: iso(c.integratedOn), amount: D(c.amount), agreementOn: c.agreementOn ? iso(c.agreementOn) : null, conversionTerms: c.conversionTerms })),
+        capitalEvents: capitalEvents.map((e) => ({ kind: e.kind, date: iso(e.date), shareClass: e.shareClass, quantity: D(e.quantity), nominalValue: D(e.nominalValue), subscribedAmount: D(e.subscribedAmount), paidInAmount: D(e.paidInAmount) })),
+        texts: noteTexts,
+    });
+    return { eepn, annexes, cashFlow, relatedParties, notes };
 }
 
 /** Comparativo del EEPN y de los anexos: del ejercicio anterior en la app, o sólo los totales del PDF. */
@@ -410,6 +435,25 @@ export async function classifyEntry(tx: Tx, s: StmtScope, fiscalYearId: string, 
     return { ok: true };
 }
 
+/** Ajusta el texto de una nota para el ejercicio ({ noteKey, body }); body null vuelve al modelo. */
+export async function saveNoteText(tx: Tx, s: StmtScope, fiscalYearId: string, raw: unknown) {
+    const fy = await findYear(tx, s, fiscalYearId);
+    if (!EDITABLE.includes(fy.status)) throw new ConflictError("el ejercicio ya está cerrado o emitido: no se puede modificar");
+    const b = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+    if (!isNoteKey(b.noteKey) || TABLE_NOTES.includes(b.noteKey)) throw new ValidationError("Nota inválida.", "noteKey");
+    const body = noteBodyInput(b.body);
+    if (!body.ok) throw new ValidationError(body.error, "body");
+    const noteKey = b.noteKey;
+    if (body.value === null) await tx.eeccNoteText.deleteMany({ where: { fiscalYearId, organizationId: s.organizationId, noteKey } });
+    else await tx.eeccNoteText.upsert({
+        where: { fiscalYearId_noteKey: { fiscalYearId, noteKey } },
+        create: { organizationId: s.organizationId, clientId: s.clientId, fiscalYearId, noteKey, templateVersion: NOTES_MODEL.version, body: body.value, updatedById: s.profileId },
+        update: { templateVersion: NOTES_MODEL.version, body: body.value, updatedById: s.profileId },
+    });
+    await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.note_text", targetType: "FiscalYear", targetId: fiscalYearId, metadata: { noteKey, restored: body.value === null } });
+    return { ok: true };
+}
+
 /** Vista de los estados: cálculo al día y estado del comparativo. */
 export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
     const fy = await findYear(tx, s, fiscalYearId);
@@ -444,6 +488,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         annexes: serializeAnnexes(extras.annexes),
         cashFlow: serializeCashFlow(extras.cashFlow),
         relatedParties: serializeRelatedParties(extras.relatedParties),
+        notes: serializeNotes(extras.notes),
         erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
     };
 }
