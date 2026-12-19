@@ -1,5 +1,5 @@
 import {it,expect,vi} from "vitest";
-import {readFileSync} from "node:fs";
+import {readFileSync,readdirSync} from "node:fs";
 import * as XLSX from "xlsx";
 import {D} from "@/lib/decimal";
 import {JOURNAL_KINDS} from "@/lib/accounting/journal";
@@ -21,7 +21,10 @@ it("solo aplica uno a uno, respeta fecha, documento e importe",()=>{
 it("mantiene el catálogo de asientos en Postgres y RLS",()=>{
     const sql=readFileSync("prisma/migrations/20261215140000_invoice_payments/migration.sql","utf8");
     expect(sql).toContain("ENABLE ROW LEVEL SECURITY");
-    expect(sql).toContain(JOURNAL_KINDS.map(k=>"'"+k+"'").join(", "));
+    // El CHECK vigente es el de la última migración que lo redefine.
+    const dirs=readdirSync("prisma/migrations",{withFileTypes:true}).filter(d=>d.isDirectory()).map(d=>d.name).sort();
+    const last=dirs.map(d=>readFileSync("prisma/migrations/"+d+"/migration.sql","utf8")).filter(s=>s.includes('ADD CONSTRAINT "JournalEntry_kind_check"')).at(-1)!;
+    expect(last.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/)?.[1]).toBe(JOURNAL_KINDS.map(k=>"'"+k+"'").join(", "));
 });
 it("genera un libro numérico con identificadores de texto y sin ejecutar fórmulas externas",()=>{
     const sheet=XLSX.read(makeBook({Resumen:[["CUIT","Texto","Importe"],["000005","=1+1",-500.12]]})).Sheets.Resumen;
@@ -46,7 +49,7 @@ function fixture(){
         bankMovement:{findMany:async()=>[{id:"m",amount:D(90),matchSource:"MANUAL",date:new Date(inv.date),description:"Pago",counterparty:{docType:80,docNumber:"20123456786"}}]},
         invoicePayment:{create:payment,findUnique:async()=>null,createMany:auto.mockResolvedValue({count:1})},
         chartAccount:{findMany:async()=>["CASH","CUSTOMERS","SUPPLIERS"].map(role=>({role,id:role,imputable:true,active:true}))},
-        period:{findFirst:async()=>null},clientCounterparty:{findFirst:async()=>null},
+        period:{findFirst:async()=>null},fiscalYear:{findFirst:async()=>null},clientCounterparty:{findFirst:async()=>null},
         journalEntry:{findUnique:async()=>null,aggregate:async()=>({_max:{number:0}}),create:async()=>({id:"entry"})},journalLine:{createMany:lines},auditLog:{create:vi.fn()}};
     return {db:{$transaction:(f:(arg:typeof tx)=>unknown)=>f(tx)} as unknown as PrismaClient,lines,payment,auto,tx};
 }

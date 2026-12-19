@@ -508,6 +508,29 @@ export async function reconcileInvoicePerceptions(
 }
 
 /**
+ * Después de conciliar con una jurisdicción elegida a mano: la percepción de IIBB
+ * tomada del comprobante queda con esa jurisdicción, marcada como elegida y
+ * pendiente de revisión. Con el Period ya bloqueado por el llamador; el updatedAt
+ * leído detecta un cambio concurrente. MISSING: no hay percepción conciliable
+ * (o es una informada por ARCA de otra jurisdicción); STALE: cambió entretanto.
+ */
+export async function markAssignedPerception(
+    tx: Pick<Prisma.TransactionClient, "taxRecord">,
+    scope: { organizationId: string; profileId: string | null },
+    where: { invoiceId: string; periodId: string; organizationId: string; type: string },
+    code: string,
+): Promise<"OK" | "MISSING" | "STALE"> {
+    const local = await tx.taxRecord.findFirst({ where });
+    if (!local || (!local.fromInvoice && local.jurisdictionCode !== code)) return "MISSING";
+    if (!local.fromInvoice) return "OK";
+    const updated = await tx.taxRecord.updateMany({
+        where: { ...where, id: local.id, organizationId: scope.organizationId, fromInvoice: true, importSource: null, updatedAt: local.updatedAt },
+        data: { jurisdictionCode: code, updatedById: scope.profileId, description: MANUAL_IIBB, review: "PENDING", evidence: null, reviewer: null, reviewedAt: null },
+    });
+    return updated.count === 1 ? "OK" : "STALE";
+}
+
+/**
  * Antes de borrar un comprobante (FK RESTRICT) o de vincular a mano otra
  * percepción del mismo tipo: borra las tomadas del comprobante (de ese tipo, si
  * se indica) y, al borrar el comprobante, desvincula las informadas por ARCA,
