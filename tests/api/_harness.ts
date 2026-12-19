@@ -257,6 +257,8 @@ export interface DbMock {
   supplierOtherTaxesRule: { findMany: Fn; upsert: Fn };
   invoiceVatLine: { findMany: Fn; deleteMany: Fn };
   bankMovement: { findMany: Fn };
+  deroReview: { findMany: Fn };
+  supplierPurchaseAccount: { findUnique: Fn };
   taxRecord: { findMany: Fn; findFirst: Fn; create: Fn; createMany: Fn; count: Fn; update: Fn; updateMany: Fn; deleteMany: Fn };
   auditLog: { create: Fn };
   periodVatSettings: { findUnique: Fn; create: Fn; update: Fn };
@@ -291,6 +293,10 @@ export function freshDbMock(): DbMock {
     supplierOtherTaxesRule: { findMany: vi.fn(async () => []), upsert: vi.fn() },
     invoiceVatLine: { findMany: vi.fn(), deleteMany: vi.fn() },
     bankMovement: { findMany: vi.fn().mockResolvedValue([]) },
+    // Revisiones pendientes del tablero (Dero): sin filas en el harness.
+    deroReview: { findMany: vi.fn(async () => []) },
+    // Cuenta de compras por proveedor (CM-01): sin reglas en el harness.
+    supplierPurchaseAccount: { findUnique: vi.fn(async () => null) },
     taxRecord: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), createMany: vi.fn(), count: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     auditLog: { create: vi.fn() },
     periodVatSettings: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -446,7 +452,11 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     const { NOT, ...eq } = where ?? {};
     const hit = (world.invoices ?? []).find(
       (i) =>
-        Object.entries(eq).every(([k, v]) => i[k] === v) &&
+        Object.entries(eq).every(([k, v]) =>
+          // Filtro por relación `period: { ... }` (p. ej. { clientId }): contra la fila del período.
+          k === "period" && v && typeof v === "object"
+            ? Object.entries(v as Record<string, unknown>).every(([pk, pv]) => (world.periods.find((x) => x.id === i.periodId) as Record<string, unknown> | undefined)?.[pk] === pv)
+            : i[k] === v) &&
         (NOT?.id === undefined || i.id !== NOT.id),
     );
     if (!hit) return null;
