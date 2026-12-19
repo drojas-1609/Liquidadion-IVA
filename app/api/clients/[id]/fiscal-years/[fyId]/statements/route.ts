@@ -8,20 +8,36 @@ import { ValidationError } from "@/lib/auth/errors";
 import { PdfLimitError, looksLikePdf, pdfRows } from "@/lib/bank-statements/pdf-rows";
 import { readComparativePdf } from "@/lib/eecc/comparative-pdf";
 import { readEntityFromPdf } from "@/lib/eecc/entity-pdf";
-import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
+import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadPdfMeta, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
+import { statementsPdf } from "@/lib/eecc/statements-pdf";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
 // El PDF viaja en base64 dentro del JSON (+33 %): 4 MB quedan bajo el límite de cuerpo de Netlify (~6 MB).
 const MAX_FILE = 4 * 1024 * 1024;
 
-// GET /api/clients/[id]/fiscal-years/[fyId]/statements — estados básicos, evolución del PN, anexos, notas 4 y 5, controles y comparativo; ?format=xlsx descarga el Excel.
+// GET /api/clients/[id]/fiscal-years/[fyId]/statements — estados básicos, evolución del PN, anexos, notas 4 y 5, controles y comparativo; ?format=xlsx descarga el Excel y ?format=pdf el PDF para la firma (BORRADOR).
 export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
+    const format = new URL(request.url).searchParams.get("format");
+    if (format === "pdf") {
+        const { view, meta } = await prisma.$transaction(async (tx) => {
+            const v = await loadStatements(tx, { organizationId, clientId: id }, fyId);
+            return { view: v, meta: await loadPdfMeta(tx, { organizationId, clientId: id }, v) };
+        }, { timeout: 30_000, maxWait: 5_000 });
+        const pdf = await statementsPdf({ paper: view.paper, equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes }, meta);
+        return new NextResponse(new Uint8Array(pdf), {
+            headers: {
+                "Content-Type": "application/pdf",
+                "Content-Disposition": `attachment; filename="eecc-borrador-${view.fiscalYear.endDate}.pdf"`,
+                "Cache-Control": "no-store",
+            },
+        });
+    }
     const view = await prisma.$transaction((tx) => loadStatements(tx, { organizationId, clientId: id }, fyId), { timeout: 30_000, maxWait: 5_000 });
-    if (new URL(request.url).searchParams.get("format") !== "xlsx") return NextResponse.json(view);
+    if (format !== "xlsx") return NextResponse.json(view);
     const client = await prisma.client.findFirst({ where: { id, organizationId }, select: { name: true } });
     const buf = statementsWorkbook(view.paper, { equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes }, { client: client?.name ?? "", fiscalYear: view.fiscalYear.name, number: view.fiscalYear.number, startDate: view.fiscalYear.startDate, endDate: view.fiscalYear.endDate });
     return new NextResponse(new Uint8Array(buf), {
