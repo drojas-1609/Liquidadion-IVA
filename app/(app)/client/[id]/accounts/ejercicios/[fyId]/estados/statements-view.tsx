@@ -131,7 +131,14 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     return (
         <>
             {msg && <p role="status" style={{ color: msg.ok ? "var(--success, green)" : "var(--danger, #b00)" }}>{msg.text}</p>}
-            <p><a href={`${url}?format=xlsx`}>Descargar en Excel</a></p>
+            <p>
+                <a href={`${url}?format=xlsx`}>Descargar en Excel</a>
+                {" · "}
+                <a href={`${url}?format=pdf`}>Descargar PDF para la firma (borrador)</a>
+            </p>
+            <p style={{ fontSize: "0.85em", color: "var(--muted, #666)" }}>
+                El PDF sale con la marca «BORRADOR – NO APTO PARA PRESENTACIÓN» mientras falten la Memoria aprobada y el informe del auditor con su fecha. Lo que no está cargado figura como «[INFORMACIÓN FALTANTE: …]».
+            </p>
 
             {(blocks.length > 0 || warns.length > 0) && (
                 <section className="card">
