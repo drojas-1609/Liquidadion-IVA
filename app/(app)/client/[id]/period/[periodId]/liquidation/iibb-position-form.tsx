@@ -21,6 +21,7 @@ export interface IibbPositionValues {
     filedDeductionsAmount: string;
     filedBalanceDgr: string;
     filedBalanceTaxpayer: string;
+    filedNote: string;
 }
 
 const GENERIC_ERROR = "No se pudo guardar. Probá de nuevo.";
@@ -73,6 +74,7 @@ export function IibbPositionForm({ suggested, periodId, canEdit, initial }: { su
             filedDeductionsAmount: amount(v.filedDeductionsAmount),
             filedBalanceDgr: amount(v.filedBalanceDgr),
             filedBalanceTaxpayer: amount(v.filedBalanceTaxpayer),
+            filedNote: txt(v.filedNote),
         };
         try {
             const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/iibb-position`, {
@@ -124,6 +126,15 @@ export function IibbPositionForm({ suggested, periodId, canEdit, initial }: { su
                 {row("filedVerifier", "N° verificador")}
                 {row("filedDate", "Fecha de presentación", "date")}
                 {FILED.map(([k, label]) => row(k, label))}
+                <label htmlFor="iibbp-filedNote" style={{ display: "block", marginTop: "var(--spacing-sm)" }}>
+                    Observación sobre la DDJJ presentada (diferencias con el cálculo y su causa)
+                </label>
+                <textarea id="iibbp-filedNote" className="input" rows={3} maxLength={1000} value={v.filedNote} style={{ width: "100%" }}
+                    placeholder="P. ej.: no se incluyeron las FC T 0004-1361 y 1362 del 30/11; no se rectifica."
+                    onChange={(e) => setV((x) => ({ ...x, filedNote: e.target.value }))} />
+                <p style={{ color: "var(--secondary)", fontSize: "0.8125rem" }}>
+                    Con los totales de la DDJJ presentada cargados, el asiento de IIBB del período se registra sobre lo presentado.
+                </p>
                 {canEdit && (
                     <button type="submit" className="btn btn-primary" style={{ marginTop: "var(--spacing-md)" }}>
                         {loading ? "Guardando…" : "Guardar"}

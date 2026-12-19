@@ -15,7 +15,7 @@ import type { PdfRow } from "./pdf-rows";
 const D = (v: string | number) => new Prisma.Decimal(v);
 const ZERO = D(0);
 
-export type StatementFormat = "SANTA_CRUZ" | "HIPOTECARIO" | "BNA" | "GALICIA" | "SANTANDER" | "MERCADOPAGO";
+export type StatementFormat = "SANTA_CRUZ" | "HIPOTECARIO" | "BNA" | "GALICIA" | "SANTANDER" | "MERCADOPAGO" | "PATAGONIA";
 export type FinancialKind = "BANK" | "WALLET";
 
 export interface ParsedMovement {
@@ -60,7 +60,7 @@ export interface ParsedStatement {
 
 export class UnknownStatementFormatError extends Error {
     constructor() {
-        super("No se reconoce el formato del extracto. Formatos admitidos: Banco Nación, Galicia, Santander (cuenta) y Mercado Pago.");
+        super("No se reconoce el formato del extracto. Formatos admitidos: Banco Nación, Galicia, Santander (cuenta), Patagonia (movimientos de cuenta) y Mercado Pago.");
     }
 }
 
@@ -129,6 +129,16 @@ interface FormatSpec {
     openingRow?: RegExp;
     /** Línea sin fecha que empieza la descripción del PRÓXIMO movimiento (Mercado Pago). */
     nextDescription?: RegExp;
+    /**
+     * Descripción centrada en la fila de la fecha (Patagonia): las líneas sin
+     * fecha a no más de `band` puntos —arriba o abajo— son del mismo movimiento.
+     * `splitX` separa la columna de descripción de la de referencia.
+     */
+    band?: { points: number; splitX: number };
+    /** Movimientos del más nuevo al más viejo: se invierten antes de la cadena de saldos. */
+    newestFirst?: boolean;
+    /** Importes que empiezan antes de esta x están en la columna Débito (salen con signo negativo). */
+    debitX?: number;
     header: (rows: PdfRow[]) => HeaderData;
 }
 
@@ -246,6 +256,24 @@ const SPECS: FormatSpec[] = [
             };
         },
     },
+    {
+        // «Movimientos de Cuenta» de la banca electrónica: sin CBU ni saldos de
+        // encabezado, del movimiento más nuevo al más viejo y con la
+        // descripción en dos líneas centradas sobre la fila de la fecha.
+        format: "PATAGONIA",
+        kind: "BANK",
+        institution: "Banco Patagonia",
+        detect: (h) => /Movimientos de Cuenta/.test(h) && /Titularidad:/.test(h) && /Fecha\s+Descripción\s+Referencia\s+Débito\s+Crédito\s+Saldo/.test(h),
+        sectionStart: /^Fecha\s+Descripción\s+Referencia\s+Débito\s+Crédito\s+Saldo/,
+        skip: /^(P\S{0,2}gina\s+\d+|Movimientos de Cuenta|Cuenta:|Titularidad:)/,
+        refX: [240, 380],
+        band: { points: 6, splitX: 240 },
+        newestFirst: true,
+        debitX: 430,
+        header: (rows) => ({
+            accountRef: digits(firstMatch(rows, /^Cuenta:\s+\S+\s+(\d[\d-]{5,})/)?.[1]),
+        }),
+    },
 ];
 
 /** Formato del extracto según el texto de las primeras filas, o null. */
@@ -265,6 +293,37 @@ function cleanRow(row: PdfRow): PdfRow | null {
     return { ...row, cells, text: cells.map((c) => c.text).join("  ") };
 }
 
+/**
+ * Une a cada fila con fecha e importes las líneas sin fecha de la misma página
+ * que están a no más de `band.points` (arriba o abajo). La descripción queda
+ * ordenada por columna (descripción y luego referencia) y de arriba hacia abajo.
+ */
+function mergeBands(rows: readonly PdfRow[], band: { points: number; splitX: number }): PdfRow[] {
+    const isAnchor = (r: PdfRow) => !!leadingDate(r.text) && moneysOf(r).length >= 2;
+    const extra = new Map<PdfRow, PdfRow[]>();
+    const merged = new Set<PdfRow>();
+    for (const r of rows) {
+        if (isAnchor(r) || leadingDate(r.text) || moneysOf(r).length > 0) continue;
+        let best: PdfRow | null = null;
+        for (const a of rows) {
+            if (a.page !== r.page || !isAnchor(a) || Math.abs(a.y - r.y) > band.points) continue;
+            if (!best || Math.abs(a.y - r.y) < Math.abs(best.y - r.y)) best = a;
+        }
+        if (!best) continue;
+        extra.set(best, [...(extra.get(best) ?? []), r]);
+        merged.add(r);
+    }
+    return rows.filter((r) => !merged.has(r)).map((r) => {
+        const lines = extra.get(r);
+        if (!lines) return r;
+        const [date, ...rest] = r.cells;
+        const text = [r, ...lines].flatMap((l) => (l === r ? rest : l.cells).filter((c) => !isMoney(c.text)).map((c) => ({ ...c, y: l.y })));
+        text.sort((a, b) => Number(a.x >= band.splitX) - Number(b.x >= band.splitX) || b.y - a.y || a.x - b.x);
+        const cells = [date, ...text.map(({ x, text: t }) => ({ x, text: t })), ...rest.filter((c) => isMoney(c.text))];
+        return { ...r, cells, text: cells.map((c) => c.text).join("  ") };
+    });
+}
+
 /** Distancia vertical máxima (pt) entre líneas de una misma descripción: los pies de página quedan más lejos. */
 const MAX_LINE_GAP = 14;
 
@@ -281,11 +340,12 @@ interface Draft {
 
 /** Lee un extracto. Lanza UnknownStatementFormatError si no se reconoce el formato. */
 export function parseStatement(input: readonly PdfRow[]): ParsedStatement {
-    const all = input.map(cleanRow).filter((r): r is PdfRow => r !== null);
-    const format = detectFormat(all);
+    const clean = input.map(cleanRow).filter((r): r is PdfRow => r !== null);
+    const format = detectFormat(clean);
     const spec = SPECS.find((s) => s.format === format);
     if (!spec) throw new UnknownStatementFormatError();
-    const head = spec.header(all);
+    const head = spec.header(clean);
+    const all = spec.band ? mergeBands(clean, spec.band) : clean;
 
     const drafts: Draft[] = [];
     let pending: { parts: string[]; page: number; y: number } | null = null; // descripción del próximo movimiento (Mercado Pago)
@@ -299,6 +359,8 @@ export function parseStatement(input: readonly PdfRow[]): ParsedStatement {
         const lead = leadingDate(row.text);
         const moneys = moneysOf(row);
         if (lead && moneys.length >= 2 && !(spec.openingRow && spec.openingRow.test(lead.rest))) {
+            const amountCell = row.cells.filter((c) => isMoney(c.text)).at(-2);
+            const amount = spec.debitX !== undefined && amountCell && amountCell.x < spec.debitX ? moneys[moneys.length - 2].abs().neg() : moneys[moneys.length - 2];
             const ref = spec.refX ? row.cells.find((c) => c.x >= spec.refX![0] && c.x <= spec.refX![1] && /^\d{4,}$/.test(c.text))?.text ?? null : null;
             const desc = row.cells
                 .filter((c) => !isMoney(c.text) && c.text !== ref)
@@ -312,7 +374,7 @@ export function parseStatement(input: readonly PdfRow[]): ParsedStatement {
                 parts: [...(pending && pending.page === row.page && pending.y - row.y <= MAX_LINE_GAP ? pending.parts : []), ...(desc ? [desc] : [])],
                 lastY: row.y,
                 reference: ref,
-                amount: moneys[moneys.length - 2],
+                amount,
                 balance: moneys[moneys.length - 1],
                 page: row.page,
             });
@@ -325,6 +387,11 @@ export function parseStatement(input: readonly PdfRow[]): ParsedStatement {
         pending = null;
         const last = drafts[drafts.length - 1];
         if (last && last.page === row.page && last.lastY - row.y <= MAX_LINE_GAP) { last.parts.push(row.text); last.lastY = row.y; }
+    }
+
+    if (spec.newestFirst) {
+        drafts.reverse();
+        drafts.forEach((d, i) => { d.seq = i + 1; });
     }
 
     const errors: ParseIssue[] = [];

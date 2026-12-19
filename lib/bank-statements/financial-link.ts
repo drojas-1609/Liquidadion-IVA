@@ -1,5 +1,5 @@
 export const institutions:Record<string,string>={
-    GALICIA:"Banco Galicia", HIPOTECARIO:"Banco Hipotecario", SANTA_CRUZ:"Banco Santa Cruz",
+    GALICIA:"Banco Galicia", HIPOTECARIO:"Banco Hipotecario", SANTA_CRUZ:"Banco Santa Cruz", PATAGONIA:"Banco Patagonia",
     BNA:"Banco Nación", SANTANDER:"Santander", OTHER_BANK:"Otro banco",
     MERCADOPAGO:"Mercado Pago", OTHER_WALLET:"Otra billetera"
 };
@@ -22,7 +22,7 @@ export function linkFields(body:Record<string,unknown>){
     if(!validKey(bankKey))throw Error("Revisá los 22 dígitos del CBU o CVU y sus verificadores.");
     if(!chartAccountCode.startsWith("1.01."))throw Error("Seleccioná una cuenta de Caja y Bancos.");
     const short=field("extractRef");
-    if(short&&!["GALICIA","HIPOTECARIO"].includes(format))throw Error("Esta entidad se identifica por CBU o CVU completo.");
+    if(short&&!["GALICIA","HIPOTECARIO","PATAGONIA"].includes(format))throw Error("Esta entidad se identifica por CBU o CVU completo.");
     if(short&&!/^\d{4,21}$/.test(short))throw Error("Revisá el número que identifica el extracto.");
     if(format==="HIPOTECARIO"&&accountType==="CA"&&!/^\d{4}$/.test(short)&&currency==="ARS"&&!field("id"))
         throw Error("Para vincular el Excel de caja de ahorro del Hipotecario indicá los últimos cuatro dígitos del número de cuenta.");

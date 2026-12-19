@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { D } from "@/lib/decimal";
-import { buildIibbEntry, buildTaxPaymentEntry, buildTaxPaymentInput, buildVatEntry, lastDayOfMonth, totals } from "@/lib/accounting/journal";
+import { FiledIibbMismatchError, buildIibbEntry, buildTaxPaymentEntry, buildTaxPaymentInput, buildVatEntry, lastDayOfMonth, totals } from "@/lib/accounting/journal";
 
 const s = (lines: { role?: string; accountId?: string; debit: { toFixed: (n: number) => string }; credit: { toFixed: (n: number) => string } }[]) =>
     lines.map((l) => `${l.role ?? l.accountId}:${l.debit.toFixed(2)}/${l.credit.toFixed(2)}`);
@@ -65,6 +65,33 @@ describe("libro diario — asiento de IIBB", () => {
             balanceDgr: "0", balanceTaxpayer: "50",
         }, 10, 2026);
         expect(s(e.lines)).toEqual(["IIBB_EXPENSE:100.00/0.00", "IIBB_BALANCE:50.00/0.00", "IIBB_RETENTIONS:0.00/150.00"]);
+    });
+
+    // Cálculo del sistema: impuesto 3.000 (dos facturas más que lo presentado);
+    // la DDJJ presentada declaró 2.400 y no se rectifica.
+    const calc = {
+        tax: "3000.00", otherDebits: "0", previousBalance: "500.00", withholdings: "900.00", sirtac: "200.00",
+        perceptions: "300.00", customsPerceptions: "0", bankCollections: "100.00", paymentsOnAccount: "0", otherCredits: "0",
+        balanceDgr: "1200.00", balanceTaxpayer: "0",
+    };
+    it("con la DDJJ presentada cargada, registra el impuesto y el saldo presentados", () => {
+        const e = buildIibbEntry(calc, 11, 2026, { tax: "2400.00", deductions: "1800.00", balanceDgr: "600.00", balanceTaxpayer: null });
+        expect(e.description).toBe("DDJJ de Ingresos Brutos 11/2026 (según DDJJ presentada)");
+        expect(e.lines[0].memo).toBe("Impuesto determinado según DDJJ presentada");
+        expect(s(e.lines)).toEqual([
+            "IIBB_EXPENSE:2400.00/0.00", "IIBB_BALANCE:0.00/500.00", "IIBB_RETENTIONS:0.00/700.00", "IIBB_SIRTAC:0.00/200.00",
+            "IIBB_PERCEPTIONS:0.00/300.00", "IIBB_SIRCREB:0.00/100.00", "IIBB_PAYABLE:0.00/600.00",
+        ]);
+    });
+    it("no genera el asiento si las deducciones del período no son las presentadas", () => {
+        expect(() => buildIibbEntry(calc, 11, 2026, { tax: "2400.00", deductions: "1793.55", balanceDgr: "606.45", balanceTaxpayer: null }))
+            .toThrow(FiledIibbMismatchError);
+        expect(() => buildIibbEntry(calc, 11, 2026, { tax: "2400.00", deductions: "1793.55", balanceDgr: "606.45", balanceTaxpayer: null }))
+            .toThrow(/\$ 1\.800,00.*\$ 1\.793,55/);
+    });
+    it("no genera el asiento si los totales presentados no cierran", () => {
+        expect(() => buildIibbEntry(calc, 11, 2026, { tax: "2400.00", deductions: null, balanceDgr: "650.00", balanceTaxpayer: null }))
+            .toThrow(FiledIibbMismatchError);
     });
 });
 
