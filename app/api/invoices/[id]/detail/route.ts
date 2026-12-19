@@ -26,7 +26,7 @@ import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { isJurisdictionCode } from "@/lib/iibb/jurisdictions";
-import { MANUAL_IIBB, IIBB_PERCEPTION_TYPE, IVA_PERCEPTION_TYPE, reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
+import { IIBB_PERCEPTION_TYPE, IVA_PERCEPTION_TYPE, markAssignedPerception, reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -213,17 +213,9 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
         await reconcileInvoicePerceptions(tx, { organizationId, periodId, clientId, profileId },
             choice ? { assignment: { invoiceId: id, code: choice.code } } : {});
         if (choice) {
-            const local = await tx.taxRecord.findFirst({where:taxScope});
-            if (!local || (!local.fromInvoice && local.jurisdictionCode !== choice.code))
-                throw new ConflictError("No se pudo conciliar la percepción. Revisá Retenciones y Percepciones.");
-            if (local.fromInvoice) {
-                const updated = await tx.taxRecord.updateMany({
-                    where: { ...taxScope, id: local.id, fromInvoice:true, importSource:null, updatedAt:local.updatedAt },
-                    data: { jurisdictionCode:choice.code, updatedById:profileId, description:MANUAL_IIBB,
-                        review:"PENDING", evidence:null, reviewer:null, reviewedAt:null },
-                });
-                if (updated.count !== 1) throw new ConflictError(STALE_MESSAGE);
-            }
+            const marked = await markAssignedPerception(tx, { organizationId, profileId }, taxScope, choice.code);
+            if (marked === "MISSING") throw new ConflictError("No se pudo conciliar la percepción. Revisá Retenciones y Percepciones.");
+            if (marked === "STALE") throw new ConflictError(STALE_MESSAGE);
         }
         return { saved, warnings: built.warnings };
     }, { maxWait: 5000, timeout: 10000 });

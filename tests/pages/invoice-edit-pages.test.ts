@@ -181,7 +181,8 @@ describe.each(EDIT_PAGES)("página de edición (%s)", (_name, Page, direction, o
     const el: any = await call();
     expect(noticeOf(el)).toBeNull();
     expect(el.type).toBe(InvoiceForm);
-    expect(el.key).toBe(T0);
+    // Compras: la key incluye el comprobante porque la página suma la nota y la cuenta de compras (CM-01).
+    expect(el.key).toBe(direction === "PURCHASES" ? `manual-${ownId}-${T0}` : T0);
     expect(el.props).toEqual({
       direction,
       clientId: "c_a",
@@ -644,7 +645,9 @@ describe("fuentes de UI de edición y baja", () => {
     ] as const) {
       expect(p).not.toMatch(/["']use client["']/);
       expect(p).toContain(`guardPage(() => loadInvoiceEditContext(id, periodId, invoiceId, "${dir}"))`);
-      expect(p).toContain(`<InvoiceForm key={edit.form.updatedAt} direction="${dir}"`);
+      expect(p).toContain(dir === "PURCHASES"
+        ? `<InvoiceForm key={\`manual-\${invoiceId}-\${edit.form.updatedAt}\`} direction="${dir}"`
+        : `<InvoiceForm key={edit.form.updatedAt} direction="${dir}"`);
     }
   });
 });

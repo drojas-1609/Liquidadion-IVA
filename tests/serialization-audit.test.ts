@@ -145,6 +145,9 @@ const EXPECTED = {
   "app/api/periods/[id]/iibb-import/route.ts": { models: [], serializer: null },
   // Cierre / reapertura: responden { periodId, status, updatedAt } (sin Decimal ni la fila cruda).
   "app/api/periods/[id]/close/route.ts": { models: [], serializer: null },
+  // Lectura del PDF de la DDJJ presentada: lee Period (sin Decimal) y responde
+  // saldos como strings decimales; no expone modelos.
+  "app/api/periods/[id]/filing-pdf/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/reopen/route.ts": { models: [], serializer: null },
   // Importación del Libro IVA Digital: la vista previa expone importes como
   // strings (serializePreview); la confirmación responde sólo conteos.
