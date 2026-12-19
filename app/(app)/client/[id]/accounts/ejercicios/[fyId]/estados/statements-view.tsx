@@ -96,10 +96,11 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     const eq = view.equity;
     const ax = view.annexes;
     const cf = view.cashFlow;
-    const allIssues = [...p.issues, ...eq.issues, ...cf.issues, ...ax.issues];
+    const rp = view.relatedParties;
+    const allIssues = [...p.issues, ...eq.issues, ...cf.issues, ...ax.issues, ...rp.issues];
     const blocks = allIssues.filter((i) => i.level === "BLOCK");
     const warns = allIssues.filter((i) => i.level === "WARN");
-    const allControls = [...p.controls, ...eq.controls, ...cf.controls, ...ax.controls];
+    const allControls = [...p.controls, ...eq.controls, ...cf.controls, ...ax.controls, ...rp.controls];
     const choiceLabel = Object.fromEntries(eq.choices.map((c) => [c.key, c.label]));
     const efeChoiceLabel = Object.fromEntries(cf.choices.map((c) => [c.key, c.label]));
     const efeRow = (r: View["cashFlow"]["opening"], indent = false) => (
@@ -393,6 +394,40 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                     </table>
                 )}
             </section>
+
+            {rp.persons.length > 0 && (
+                <section className="card">
+                    <h2 style={{ marginTop: 0 }}>Anexo V — Partes relacionadas</h2>
+                    <table className="table">
+                        <thead><tr><th>Saldos al cierre</th><th>Rubro</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>{dmy(p.comparative!.endDate)}</th>}</tr></thead>
+                        <tbody>
+                            {rp.persons.map((person) => (
+                                <Fragment key={person.partnerId}>
+                                    <tr style={{ fontWeight: 600 }}><td colSpan={prior ? 4 : 3}>{person.fullName} — CUIT {person.cuit}</td></tr>
+                                    {person.accounts.map((a) => (
+                                        <tr key={a.accountId}><td style={{ paddingLeft: "1.5rem" }}>{a.side === "RECEIVABLE" ? "Crédito" : "Deuda"}: {a.name}</td><td>{a.groupLabel}</td><td style={num}>{money(a.current)}</td>{prior && <td style={num}>{money(a.prior)}</td>}</tr>
+                                    ))}
+                                </Fragment>
+                            ))}
+                            <tr style={{ fontWeight: 600 }}><td colSpan={2}>Total créditos con partes relacionadas</td><td style={num}>{money(rp.totals.receivables)}</td>{prior && <td style={num}>{money(rp.totals.priorReceivables)}</td>}</tr>
+                            <tr style={{ fontWeight: 600 }}><td colSpan={2}>Total deudas con partes relacionadas</td><td style={num}>{money(rp.totals.payables)}</td>{prior && <td style={num}>{money(rp.totals.priorPayables)}</td>}</tr>
+                        </tbody>
+                    </table>
+                    {rp.persons.some((x) => x.transactions.length > 0) && (
+                        <table className="table">
+                            <thead><tr><th>Transacciones del ejercicio (en moneda de cierre)</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th></tr></thead>
+                            <tbody>
+                                {rp.persons.filter((x) => x.transactions.length > 0).map((person) => (
+                                    <Fragment key={person.partnerId}>
+                                        <tr style={{ fontWeight: 600 }}><td colSpan={2}>{person.fullName}</td></tr>
+                                        {person.transactions.map((t) => <tr key={t.kind}><td style={{ paddingLeft: "1.5rem" }}>{t.label}</td><td style={num}>{money(t.amount)}</td></tr>)}
+                                    </Fragment>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
+                </section>
+            )}
 
             {ax.annex6.items.length > 0 && (
                 <section className="card">

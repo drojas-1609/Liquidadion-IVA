@@ -107,6 +107,23 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: rubro.id, attributes: {} }] }))).rejects.toBeInstanceOf(ValidationError);
     });
 
+    it("socio vinculado a una cuenta (Anexo V): sólo de parte relacionada, sólo del cliente, y se suelta al desmarcarla", async () => {
+        const acc = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, imputable: true, code: { startsWith: "2." } } });
+        const rp = { ...attributesFromRow(acc), espGroup: "LOANS", termClass: "CURRENT", monetary: true, annex: null, cashFlow: "FINANCING", relatedParty: true } as const;
+        await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: acc.id, attributes: { ...rp, relatedParty: false }, partnerId: partner1 }] }))).rejects.toBeInstanceOf(ValidationError);
+        await db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: acc.id, attributes: rp, partnerId: partner1 }] }));
+        expect((await db.chartAccount.findUniqueOrThrow({ where: { id: acc.id } })).eeccPartnerId).toBe(partner1);
+        // Con el socio leído distinto del guardado (otra persona lo cambió), se rechaza.
+        await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: acc.id, attributes: rp, partnerId: null, basePartnerId: "otro" }] }))).rejects.toBeInstanceOf(ConflictError);
+        // El socio de otro cliente no se acepta; borrar un socio con cuentas vinculadas tampoco.
+        const ajeno = await db.clientPartner.findFirst({ where: { clientId: CLIENT_B } });
+        if (ajeno) await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: acc.id, attributes: rp, partnerId: ajeno.id }] }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: acc.id, attributes: rp, partnerId: "no_existe" }] }))).rejects.toBeInstanceOf(ValidationError);
+        // Al dejar de ser parte relacionada, el vínculo se borra.
+        await db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: acc.id, attributes: { ...rp, relatedParty: false }, basePartnerId: partner1 }] }));
+        expect((await db.chartAccount.findUniqueOrThrow({ where: { id: acc.id } })).eeccPartnerId).toBeNull();
+    });
+
     it("la base rechaza valores fuera del catálogo", async () => {
         await expect(db.$executeRawUnsafe(`UPDATE "ChartAccount" SET "eeccEspGroup" = 'OTRO' WHERE "clientId" = '${CLIENT_A}' AND code = '1.01.01.01'`)).rejects.toThrow(/ChartAccount_eecc_check/);
         await expect(db.$executeRawUnsafe(`INSERT INTO "ClientPartner" (id, "organizationId", "clientId", "fullName", cuit, "updatedAt") VALUES ('p_bad', '${ORG_A}', '${CLIENT_A}', 'X', '20123456786', now())`)).rejects.toThrow(/ClientPartner_values_check/);

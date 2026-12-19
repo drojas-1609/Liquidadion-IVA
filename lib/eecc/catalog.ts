@@ -34,6 +34,8 @@ export const ESP_GROUP_LABEL: Record<EspGroup, string> = {
 export const ASSET_GROUPS: readonly EspGroup[] = ["CASH_BANKS", "INVESTMENTS", "TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TAX_CREDITS", "INVENTORIES", "FIXED_ASSETS", "INTANGIBLES"];
 export const LIABILITY_GROUPS: readonly EspGroup[] = ["TRADE_PAYABLES", "TAX_PAYABLES", "PAYROLL_PAYABLES", "LOANS", "OTHER_PAYABLES", "PROVISIONS"];
 export const isEquityGroup = (g: EspGroup) => g.startsWith("EQ_");
+/** Rubros que exponen saldos con partes relacionadas en el Anexo V. */
+export const ANNEX_V_GROUPS: readonly EspGroup[] = ["TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TRADE_PAYABLES", "OTHER_PAYABLES", "LOANS"];
 
 /** Clasificación corriente / no corriente del ESP. «Según plazo» la resuelve el vencimiento de cada saldo. */
 export const TERM_CLASSES = ["CURRENT", "NON_CURRENT", "BY_MATURITY"] as const;

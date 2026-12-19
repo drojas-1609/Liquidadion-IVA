@@ -3,10 +3,11 @@ import type { StmtPaper } from "./statements";
 import type { EepnPaper } from "./equity-statement";
 import type { AnnexPaper } from "./annexes";
 import type { EfePaper } from "./cash-flow";
+import type { RelatedPartiesPaper } from "./related-parties";
 
 /**
  * Estados en Excel (etapas EECC E4a y E4b): situación patrimonial, resultados,
- * evolución del patrimonio neto, anexos I a IV y VI, notas 4 y 5, controles y
+ * evolución del patrimonio neto, flujo de efectivo, anexos I a VI, notas 4 y 5, controles y
  * observaciones. Importes como número con formato
  * contable (negativos entre paréntesis, cero como «-»). El PDF para la firma es E5.
  */
@@ -26,7 +27,7 @@ function sheet(rows: (string | number)[][], widths: number[]) {
 
 export interface StmtExportMeta { client: string; fiscalYear: string; number: number | null; startDate: string; endDate: string }
 
-export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper; cashFlow: EfePaper }, meta: StmtExportMeta): Buffer {
+export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes: AnnexPaper; cashFlow: EfePaper; relatedParties: RelatedPartiesPaper }, meta: StmtExportMeta): Buffer {
     const wb = XLSX.utils.book_new();
     const prior = p.comparative !== null;
     const head = (title: string, subtitle: string) => [
@@ -105,6 +106,23 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
         ["Concepto", ...ax.annex4.columns.map((c) => c.label), `Total al ${fmtDate(meta.endDate)}`, ...(prior ? [`Total al ${fmtDate(p.comparative!.endDate)}`] : [])]);
     for (const r of ax.annex4.rows) an.push([`  ${r.label}`, ...ax.annex4.columns.map((c) => n(r.cells[c.key])), n(r.total), ...(prior ? [n(r.prior)] : [])]);
     an.push(["Totales", ...ax.annex4.columns.map((c) => n(ax.annex4.totals[c.key])), n(ax.annex4.total), ...(prior ? [n(ax.annex4.priorTotal)] : [])]);
+    const rp = x.relatedParties;
+    if (rp.persons.length) {
+        const cols = (cur: string, pri: string | null) => [n(cur), ...(prior ? [n(pri)] : [])];
+        an.push([], ["ANEXO V — PARTES RELACIONADAS"], ["Saldos al cierre", "Rubro", fmtDate(meta.endDate), ...(prior ? [fmtDate(p.comparative!.endDate)] : [])]);
+        for (const person of rp.persons) {
+            an.push([`${person.fullName} (CUIT ${person.cuit})`]);
+            for (const a of person.accounts) an.push([`  ${a.side === "RECEIVABLE" ? "Crédito" : "Deuda"}: ${a.name}`, a.groupLabel, ...cols(a.current, a.prior)]);
+        }
+        an.push(["Total créditos con partes relacionadas", "", ...cols(rp.totals.receivables, rp.totals.priorReceivables)]);
+        an.push(["Total deudas con partes relacionadas", "", ...cols(rp.totals.payables, rp.totals.priorPayables)]);
+        an.push([], ["Transacciones del ejercicio", "", fmtDate(meta.endDate)]);
+        for (const person of rp.persons) {
+            if (!person.transactions.length) continue;
+            an.push([`${person.fullName} (CUIT ${person.cuit})`]);
+            for (const t of person.transactions) an.push([`  ${t.label}`, "", n(t.amount)]);
+        }
+    }
     if (ax.annex6.items.length) {
         an.push([], ["ANEXO VI — INVERSIONES"], ["Características", "Moneda", "Cantidad", "Cotización", "Tipo de cambio", "Valor contable"]);
         for (const i of ax.annex6.items) an.push([`  ${i.kindLabel} — ${i.description}`, i.currency, Number(i.quantity), Number(i.unitPrice), i.exchangeRate ? Number(i.exchangeRate) : "", n(i.value)]);
@@ -129,7 +147,7 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
     XLSX.utils.book_append_sheet(wb, sheet([
         ["Controles"],
         ["Código", "Control", "Resultado", "Diferencia"],
-        ...[...p.controls, ...x.equity.controls, ...x.cashFlow.controls, ...x.annexes.controls].map((c) => [c.code, c.label, c.ok ? "Cumple" : "NO CUMPLE", n(c.difference)]),
+        ...[...p.controls, ...x.equity.controls, ...x.cashFlow.controls, ...x.annexes.controls, ...x.relatedParties.controls].map((c) => [c.code, c.label, c.ok ? "Cumple" : "NO CUMPLE", n(c.difference)]),
         [],
         ["Comparativo"],
         ...(p.comparative
@@ -138,7 +156,7 @@ export function statementsWorkbook(p: StmtPaper, x: { equity: EepnPaper; annexes
         [],
         ["Observaciones"],
         ...(() => {
-            const all = [...p.issues, ...x.equity.issues, ...x.cashFlow.issues, ...x.annexes.issues];
+            const all = [...p.issues, ...x.equity.issues, ...x.cashFlow.issues, ...x.annexes.issues, ...x.relatedParties.issues];
             return all.length ? all.map((i) => [i.level === "BLOCK" ? "Bloquea" : "Revisar", i.message]) : [["—", "Sin observaciones"]];
         })(),
     ], [12, 80, 14, 16]), "Controles");

@@ -12,6 +12,7 @@ import { loadInventory } from "./inventory-service";
 import { loadInvestments } from "./investments-service";
 import { computeEquityStatement, eepnTotals, isEepnChoice, serializeEquityStatement, type EepnChoice, type EepnPrior, type EepnResult } from "./equity-statement";
 import { cashFlowTotals, computeCashFlow, isEfeChoice, serializeCashFlow, type EfeChoice, type EfePrior, type EfeResult } from "./cash-flow";
+import { computeRelatedParties, serializeRelatedParties, type RpResult } from "./related-parties";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
@@ -51,18 +52,18 @@ async function findYear(tx: Tx, s: Read, fiscalYearId: string) {
 }
 type Year = Awaited<ReturnType<typeof findYear>>;
 
-type PlanAccount = StmtAccount & { expenseFunction: ExpenseFunction | null; cashFlow: CashFlowClass | null; relatedParty: boolean };
+type PlanAccount = StmtAccount & { expenseFunction: ExpenseFunction | null; cashFlow: CashFlowClass | null; relatedParty: boolean; partnerId: string | null };
 async function planAccounts(tx: Tx, s: Read): Promise<PlanAccount[]> {
     const plan = await tx.chartAccount.findMany({
         where: { organizationId: s.organizationId, clientId: s.clientId },
-        select: { id: true, code: true, name: true, imputable: true, eeccEspGroup: true, eeccTermClass: true, eeccErGroup: true, eeccExpenseNature: true, eeccExpenseFunction: true, eeccCashFlow: true, eeccRelatedParty: true },
+        select: { id: true, code: true, name: true, imputable: true, eeccEspGroup: true, eeccTermClass: true, eeccErGroup: true, eeccExpenseNature: true, eeccExpenseFunction: true, eeccCashFlow: true, eeccRelatedParty: true, eeccPartnerId: true },
     });
     return plan.map((a) => ({
         id: a.id, code: a.code, name: a.name, imputable: a.imputable,
         espGroup: (a.eeccEspGroup as EspGroup | null) ?? null, termClass: (a.eeccTermClass as TermClass | null) ?? null,
         erGroup: (a.eeccErGroup as ErGroup | null) ?? null, expenseNature: (a.eeccExpenseNature as ExpenseNature | null) ?? null,
         expenseFunction: (a.eeccExpenseFunction as ExpenseFunction | null) ?? null,
-        cashFlow: (a.eeccCashFlow as CashFlowClass | null) ?? null, relatedParty: a.eeccRelatedParty,
+        cashFlow: (a.eeccCashFlow as CashFlowClass | null) ?? null, relatedParty: a.eeccRelatedParty, partnerId: a.eeccPartnerId,
     }));
 }
 
@@ -209,7 +210,9 @@ const erAmount = (r: StmtResult, key: string) => {
     return { current: row?.current ?? ZERO, prior: row?.prior ?? null };
 };
 
-interface Extras { eepn: EepnResult; annexes: AnnexResult; cashFlow: EfeResult }
+interface Extras { eepn: EepnResult; annexes: AnnexResult; cashFlow: EfeResult; relatedParties: RpResult }
+/** Reexpresión del comparativo (índice del cierre actual ÷ del anterior); null sin comparativo. */
+interface PriorScale { hasPrior: boolean; coefficient: Prisma.Decimal | null }
 interface PriorExtras {
     eepn: EepnPrior | null; annexes: AnnexPrior | null; cashFlow: EfePrior | null;
     /** Ejercicio anterior en la app con su EEPN, sus anexos o su EFE bloqueados: el comparativo no es confiable. */
@@ -232,15 +235,18 @@ export function markPriorBlocked(target: { issues: { level: "BLOCK" | "WARN"; co
 }
 
 /** EEPN y anexos de un ejercicio, dado el comparativo (ya reexpresado). */
-async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, prior: PriorExtras): Promise<Extras> {
+async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, prior: PriorExtras, scale: PriorScale): Promise<Extras> {
     const { fy, accounts } = data;
-    const [entries, indices, choices, fa, inv, invt] = await Promise.all([
+    const [entries, indices, choices, fa, inv, invt, partners, loans, contributions] = await Promise.all([
         historicEntries(tx, s, fy),
         indicesFor(tx, fy),
         tx.eeccEntryClass.findMany({ where: { fiscalYearId: fy.id, organizationId: s.organizationId, purpose: { in: ["EEPN", "EFE"] } }, select: { journalEntryId: true, purpose: true, category: true } }),
         loadDepreciation(tx, s, fy.id),
         loadInventory(tx, s, fy.id),
         loadInvestments(tx, s, fy.id),
+        tx.clientPartner.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId }, select: { id: true, fullName: true, cuit: true, relatedParty: true } }),
+        tx.clientPartnerLoan.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, date: { gte: fy.startDate, lte: fy.endDate } }, select: { partnerId: true, date: true, amount: true, direction: true } }),
+        tx.clientContribution.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId, integratedOn: { gte: fy.startDate, lte: fy.endDate } }, select: { partnerId: true, integratedOn: true, amount: true } }),
     ]);
     const choiceMap = new Map<string, EepnChoice>();
     const efeChoices = new Map<string, EfeChoice>();
@@ -330,7 +336,21 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
     }
     if (prior.blocked?.cashFlow) markPriorBlocked(cashFlow, prior.blocked.name, "El estado de flujo de efectivo");
     cashFlow.blocked = cashFlow.blocked || cashFlow.issues.some((i) => i.level === "BLOCK");
-    return { eepn, annexes, cashFlow };
+
+    // Anexo V: partes relacionadas por persona (control X11).
+    const relatedParties = computeRelatedParties({
+        fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
+        accounts: accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, espGroup: a.espGroup, relatedParty: a.relatedParty, partnerId: a.partnerId })),
+        partners,
+        closing: new Map(data.input.balances.map((b) => [b.accountId, b.amount])),
+        opening: data.opening,
+        priorCoefficient: scale.coefficient,
+        hasPrior: scale.hasPrior,
+        indices, entries,
+        loans: loans.map((l) => ({ partnerId: l.partnerId, date: iso(l.date), amount: D(l.amount), direction: l.direction === "GRANTED" ? "GRANTED" as const : "RECEIVED" as const })),
+        contributions: contributions.map((c) => ({ partnerId: c.partnerId, date: iso(c.integratedOn), amount: D(c.amount) })),
+    });
+    return { eepn, annexes, cashFlow, relatedParties };
 }
 
 /** Comparativo del EEPN y de los anexos: del ejercicio anterior en la app, o sólo los totales del PDF. */
@@ -338,7 +358,7 @@ async function priorExtras(tx: Tx, s: Read, comp: Awaited<ReturnType<typeof comp
     const coefficient = comp.figures?.coefficient ?? null;
     if (!coefficient) return { eepn: null, annexes: null, cashFlow: null };
     if (comp.priorYear) {
-        const p = await extrasFor(tx, s, comp.priorYear.data, comp.priorYear.result, { eepn: null, annexes: null, cashFlow: null });
+        const p = await extrasFor(tx, s, comp.priorYear.data, comp.priorYear.result, { eepn: null, annexes: null, cashFlow: null }, { hasPrior: false, coefficient: null });
         const k = (d: Prisma.Decimal) => roundMoney(d.mul(coefficient));
         const rows = Object.fromEntries(Object.entries(eepnTotals(p.eepn)).map(([key, v]) => [key, k(v as Prisma.Decimal)]));
         const t = annexTotals(p.annexes);
@@ -403,7 +423,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
     }
     if (fy.number === null) result.issues.push({ level: "WARN", code: "NO_FY_NUMBER", message: "Falta el número de ejercicio económico (datos de la entidad): sin él se supone que no es el primero y se exige comparativo." });
     const priorEnd = iso(dayBefore(fy.startDate));
-    const extras = await extrasFor(tx, s, data, result, await priorExtras(tx, s, comp, result));
+    const extras = await extrasFor(tx, s, data, result, await priorExtras(tx, s, comp, result), { hasPrior: fy.number !== 1, coefficient: comp.figures?.coefficient ?? null });
     return {
         fiscalYear: { id: fy.id, name: fy.name, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), status: fy.status },
         editable: EDITABLE.includes(fy.status),
@@ -423,6 +443,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         equity: serializeEquityStatement(extras.eepn),
         annexes: serializeAnnexes(extras.annexes),
         cashFlow: serializeCashFlow(extras.cashFlow),
+        relatedParties: serializeRelatedParties(extras.relatedParties),
         erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
     };
 }
