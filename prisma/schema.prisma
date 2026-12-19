@@ -257,6 +257,7 @@ model Client {
   eeccComparatives          EeccComparative[]
   eeccEntryClasses          EeccEntryClass[]
   eeccNoteTexts             EeccNoteText[]
+  eeccMemorias              EeccMemoria[]
   fiscalYearReopenings      FiscalYearReopening[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
@@ -1304,6 +1305,7 @@ model FiscalYear {
   eeccComparative  EeccComparative?
   eeccEntryClasses EeccEntryClass[]
   eeccNoteTexts    EeccNoteText[]
+  eeccMemoria      EeccMemoria?
   auditor          StudioAuditor?        @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
   reopenings       FiscalYearReopening[]
 
@@ -2642,6 +2644,42 @@ model EeccNoteText {
   fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([fiscalYearId, noteKey])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// Memoria del órgano de administración (EECC E5b): textos que completa la
+/// administración sobre el borrador que arma el sistema, decisión del contador
+/// sobre los arts. 94 inc. 5 y 206 de la Ley 19.550 y aprobación de la
+/// administración. `approvedHash` es la huella del texto aprobado: si las cifras
+/// o los textos cambian después, la aprobación deja de valer.
+model EeccMemoria {
+  fiscalYearId       String    @id
+  organizationId     String
+  clientId           String
+  activityContext    String?   @db.VarChar(4000)
+  situationComments  String?   @db.VarChar(4000)
+  debtRegularization String?   @db.VarChar(2000)
+  outlook            String?   @db.VarChar(4000)
+  lgsPosition        String?   @db.VarChar(2000)
+  /// Decisión del contador ante la alerta de los arts. 94/206: si los EECC llevan nota.
+  lgsNoteInEecc      Boolean?
+  resultProposal     String?   @db.VarChar(2000)
+  feesProposal       String?   @db.VarChar(1000)
+  closingText        String?   @db.VarChar(1000)
+  place              String?   @db.VarChar(150)
+  templateVersion    String    @db.VarChar(20)
+  approvedOn         DateTime? @db.Date
+  approvedAt         DateTime?
+  approvedById       String?   @db.Uuid
+  approvedHash       String?   @db.VarChar(64)
+  updatedAt          DateTime  @updatedAt
+  updatedById        String    @db.Uuid
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([fiscalYearId, organizationId])
   @@index([clientId, organizationId])
   @@index([organizationId])
 }

@@ -10,6 +10,7 @@ import { readComparativePdf } from "@/lib/eecc/comparative-pdf";
 import { readEntityFromPdf } from "@/lib/eecc/entity-pdf";
 import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadPdfMeta, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
 import { statementsPdf } from "@/lib/eecc/statements-pdf";
+import { approveMemoria, saveMemoria, unapproveMemoria } from "@/lib/eecc/memoria-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
@@ -27,7 +28,7 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
             const v = await loadStatements(tx, { organizationId, clientId: id }, fyId);
             return { view: v, meta: await loadPdfMeta(tx, { organizationId, clientId: id }, v) };
         }, { timeout: 30_000, maxWait: 5_000 });
-        const pdf = await statementsPdf({ paper: view.paper, equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes }, meta);
+        const pdf = await statementsPdf({ paper: view.paper, equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes, memoria: view.memoria }, meta);
         return new NextResponse(new Uint8Array(pdf), {
             headers: {
                 "Content-Type": "application/pdf",
@@ -65,7 +66,7 @@ async function readPdf(b: Record<string, unknown>) {
     return { name, sha256: createHash("sha256").update(bytes).digest("hex"), reading: readComparativePdf(rows), entity: readEntityFromPdf(rows) };
 }
 
-// POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category } | { action: "note", noteKey, body | null }
+// POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category } | { action: "note", noteKey, body | null } | { action: "memoria", texts } | { action: "memoria_approve", approvedOn } | { action: "memoria_unapprove" }
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
@@ -82,6 +83,13 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         case "confirm": return NextResponse.json(await prisma.$transaction((tx) => confirmComparative(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 }));
         case "classify": return NextResponse.json(await prisma.$transaction((tx) => classifyEntry(tx, s, fyId, b), { timeout: 30_000, maxWait: 5_000 }));
         case "note": return NextResponse.json(await prisma.$transaction((tx) => saveNoteText(tx, s, fyId, b), { timeout: 30_000, maxWait: 5_000 }));
+        case "memoria": return NextResponse.json(await prisma.$transaction((tx) => saveMemoria(tx, s, fyId, b.texts), { timeout: 30_000, maxWait: 5_000 }));
+        case "memoria_approve": return NextResponse.json(await prisma.$transaction(async (tx) => {
+            // La huella se calcula con las cifras y los textos al momento de aprobar.
+            const view = await loadStatements(tx, { organizationId, clientId: id }, fyId);
+            return approveMemoria(tx, s, fyId, b, view.memoria);
+        }, { timeout: 30_000, maxWait: 5_000 }));
+        case "memoria_unapprove": return NextResponse.json(await prisma.$transaction((tx) => unapproveMemoria(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 }));
         default: throw new ValidationError("acción inválida", "action");
     }
 });

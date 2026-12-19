@@ -17,6 +17,7 @@ import { NOTES_MODEL, computeNotes, isNoteKey, noteBodyInput, serializeNotes, TA
 import { ENTITY_SIZES, ENTITY_SIZE_LABEL, LEGAL_FORMS, LEGAL_FORM_LABEL, type EntitySize, type LegalForm } from "./entity";
 import { JURISDICTIONS, JURISDICTION_NORMS_V1, type Jurisdiction } from "./jurisdictions-v1";
 import type { StatementsPdfMeta } from "./statements-pdf";
+import { loadMemoria } from "./memoria-service";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
@@ -470,6 +471,19 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
     if (fy.number === null) result.issues.push({ level: "WARN", code: "NO_FY_NUMBER", message: "Falta el número de ejercicio económico (datos de la entidad): sin él se supone que no es el primero y se exige comparativo." });
     const priorEnd = iso(dayBefore(fy.startDate));
     const extras = await extrasFor(tx, s, data, result, await priorExtras(tx, s, comp, result), { hasPrior: fy.number !== 1, coefficient: comp.figures?.coefficient ?? null });
+    const papers = {
+        paper: serializeStatements(result),
+        equity: serializeEquityStatement(extras.eepn),
+        annexes: serializeAnnexes(extras.annexes),
+        cashFlow: serializeCashFlow(extras.cashFlow),
+        relatedParties: serializeRelatedParties(extras.relatedParties),
+        notes: serializeNotes(extras.notes),
+    };
+    const memoria = await loadMemoria(tx, s, {
+        ...papers,
+        fiscalYear: { id: fy.id, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
+        priorFiscalYearId: comp.prior?.id ?? null,
+    });
     return {
         fiscalYear: { id: fy.id, name: fy.name, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), status: fy.status },
         editable: EDITABLE.includes(fy.status),
@@ -485,12 +499,8 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
                 importedAt: comp.record.importedAt.toISOString(), confirmedAt: comp.record.confirmedAt?.toISOString() ?? null,
             } : null,
         },
-        paper: serializeStatements(result),
-        equity: serializeEquityStatement(extras.eepn),
-        annexes: serializeAnnexes(extras.annexes),
-        cashFlow: serializeCashFlow(extras.cashFlow),
-        relatedParties: serializeRelatedParties(extras.relatedParties),
-        notes: serializeNotes(extras.notes),
+        ...papers,
+        memoria,
         erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
     };
 }
