@@ -42,7 +42,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             where,
             select: {
                 previousBalance: true, paymentsOnAccount: true, otherCredits: true, otherDebits: true, reference: true,
-                filedVerifier: true, filedDate: true, filedTaxAmount: true, filedDeductionsAmount: true, filedBalanceDgr: true, filedBalanceTaxpayer: true,
+                filedVerifier: true, filedDate: true, filedTaxAmount: true, filedDeductionsAmount: true, filedBalanceDgr: true, filedBalanceTaxpayer: true, filedNote: true,
             },
         });
         const fields = iibbPositionChangedFields(current, next);

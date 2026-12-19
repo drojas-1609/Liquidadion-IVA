@@ -7,7 +7,7 @@ import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { MissingGlobalProrationCoefficientError } from "@/lib/invoice-model";
-import { UnbalancedEntryError } from "@/lib/accounting/journal";
+import { FiledIibbMismatchError, UnbalancedEntryError } from "@/lib/accounting/journal";
 import { resolveLines, JournalAccountError, buildPeriodEntry, periodSourceKey, saveJournalEntry } from "@/lib/accounting/journal-service";
 import { buildBookEntry } from "@/lib/accounting/journal-books-service";
 
@@ -72,7 +72,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             draft = await buildPeriodEntry(tx, { organizationId, periodId: id }, kind as "VAT_POSITION" | "IIBB_POSITION", period);
         } catch (e) {
             if (e instanceof MissingGlobalProrationCoefficientError) throw new ValidationError("Falta el coeficiente de prorrateo del crédito fiscal en la liquidación.", "kind");
-            if (e instanceof UnbalancedEntryError) throw new ValidationError(e.message, "kind");
+            if (e instanceof UnbalancedEntryError || e instanceof FiledIibbMismatchError) throw new ValidationError(e.message, "kind");
             throw e;
         }
         if (!draft) throw new NotFoundError();

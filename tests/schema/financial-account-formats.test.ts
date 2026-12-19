@@ -6,7 +6,7 @@ import type { StatementFormat } from "@/lib/bank-statements/parse";
 it("la última restricción de cuentas admite todos los formatos de los lectores", () => {
     const formats: Record<StatementFormat, true> = {
         BNA: true, GALICIA: true, SANTANDER: true, MERCADOPAGO: true,
-        HIPOTECARIO: true, SANTA_CRUZ: true,
+        HIPOTECARIO: true, SANTA_CRUZ: true, PATAGONIA: true,
     };
     const dir = "prisma/migrations";
     const check = /ADD CONSTRAINT "FinancialAccount_format_check" CHECK\s*\("format" IN\s*\(([^)]+)\)\)/;

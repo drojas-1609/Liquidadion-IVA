@@ -948,6 +948,10 @@ model PeriodIibbPosition {
   filedDeductionsAmount Decimal?  @db.Decimal(18, 2)
   filedBalanceDgr       Decimal?  @db.Decimal(18, 2)
   filedBalanceTaxpayer  Decimal?  @db.Decimal(18, 2)
+  /// Observación sobre la DDJJ presentada: diferencias con la liquidación del
+  /// sistema y su causa (respaldo ante una inspección). El asiento del período
+  /// se registra sobre la DDJJ presentada.
+  filedNote             String?   @db.VarChar(1000)
 
   period Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
 
@@ -1780,7 +1784,7 @@ model FinancialAccount {
   clientId         String
   /// BANK | WALLET | CARD
   kind             String   @db.VarChar(10)
-  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA | CARD_BH_VISA | CARD_MP | HIPOTECARIO | SANTA_CRUZ
+  /// Formato del extracto: BNA | GALICIA | SANTANDER | MERCADOPAGO | CARD_SANTANDER | CARD_GALICIA | CARD_BNA_MC | CARD_BNA_VISA | CARD_BH_VISA | CARD_MP | HIPOTECARIO | SANTA_CRUZ | PATAGONIA
   format           String   @db.VarChar(20)
   label            String   @db.VarChar(80)
   /// CBU/CVU o número de cuenta (sólo dígitos) para reconocer el extracto.

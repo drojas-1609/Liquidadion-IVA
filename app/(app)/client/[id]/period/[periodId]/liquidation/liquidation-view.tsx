@@ -64,7 +64,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             f5680: iibbJurisdiction === "920",
             activities: (found.client.activities ?? []).map((a) => `${a.code} ${a.description}`),
             iibbFiled: pos && (pos.filedTaxAmount || pos.filedDeductionsAmount || pos.filedBalanceDgr || pos.filedBalanceTaxpayer)
-                ? { verifier: pos.filedVerifier, tax: pos.filedTaxAmount, deductions: pos.filedDeductionsAmount, balanceDgr: pos.filedBalanceDgr, balanceTaxpayer: pos.filedBalanceTaxpayer }
+                ? { verifier: pos.filedVerifier, note: pos.filedNote, tax: pos.filedTaxAmount, deductions: pos.filedDeductionsAmount, balanceDgr: pos.filedBalanceDgr, balanceTaxpayer: pos.filedBalanceTaxpayer }
                 : null,
             iibbPositionValues: {
                 previousBalance: pos ? s2(pos.previousBalance) : "", paymentsOnAccount: s2(pos?.paymentsOnAccount),
@@ -72,6 +72,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 filedVerifier: pos?.filedVerifier ?? "", filedDate: pos?.filedDate ? pos.filedDate.toISOString().slice(0, 10) : "",
                 filedTaxAmount: s2(pos?.filedTaxAmount), filedDeductionsAmount: s2(pos?.filedDeductionsAmount),
                 filedBalanceDgr: s2(pos?.filedBalanceDgr), filedBalanceTaxpayer: s2(pos?.filedBalanceTaxpayer),
+                filedNote: pos?.filedNote ?? "",
             },
         };
     });
@@ -404,6 +405,14 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                                 })}
                             </tbody>
                         </table>
+                        {period.iibbFiled.note && (
+                            <p style={{ marginTop: "var(--spacing-sm)", whiteSpace: "pre-line" }}>
+                                <strong>Observación:</strong> {period.iibbFiled.note}
+                            </p>
+                        )}
+                        <p style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginTop: "var(--spacing-xs)" }}>
+                            El asiento de IIBB del período se registra sobre la DDJJ presentada.
+                        </p>
                     </div>
                 )}
 

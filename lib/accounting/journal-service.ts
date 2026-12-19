@@ -104,7 +104,16 @@ export async function buildPeriodEntry(tx: Tx, scope: { organizationId: string; 
     // SIRTAC por separado, con el mismo filtro de jurisdicción que la liquidación.
     const jur = input.client.iibbJurisdiction ?? null;
     const sirtac = sum(input.taxRecords.filter((t) => t.type === "SIRTAC" && (jur === null || t.jurisdictionCode == null || t.jurisdictionCode === jur)).map((t) => t.amount));
-    return buildIibbEntry({ ...liq.iibb, sirtac }, period.month, period.year);
+    // DDJJ presentada: el asiento se registra sobre lo presentado (la diferencia
+    // con el cálculo queda en la observación de la posición).
+    const pos = await tx.periodIibbPosition.findFirst({
+        where: { periodId: scope.periodId, organizationId: scope.organizationId },
+        select: { filedTaxAmount: true, filedDeductionsAmount: true, filedBalanceDgr: true, filedBalanceTaxpayer: true },
+    });
+    const filed = pos?.filedTaxAmount != null && (pos.filedBalanceDgr != null || pos.filedBalanceTaxpayer != null)
+        ? { tax: pos.filedTaxAmount, deductions: pos.filedDeductionsAmount, balanceDgr: pos.filedBalanceDgr, balanceTaxpayer: pos.filedBalanceTaxpayer }
+        : null;
+    return buildIibbEntry({ ...liq.iibb, sirtac }, period.month, period.year, filed);
 }
 
 export const periodSourceKey = (kind: "VAT_POSITION" | "IIBB_POSITION", periodId: string) => `${kind === "VAT_POSITION" ? "VAT" : "IIBB"}:${periodId}`;
