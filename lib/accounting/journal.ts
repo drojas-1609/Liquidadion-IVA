@@ -9,10 +9,10 @@ import type { AccountRole } from "./chart-models";
  * importe cero no se graban. Todo asiento debe cuadrar (Debe = Haber).
  */
 
-export const JOURNAL_KINDS = ["CASH_INVOICE", "VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT", "BANK_STATEMENT", "PURCHASES_BOOK", "SALES_BOOK", "CARD_STATEMENT", "OPENING", "AXI", "DEPRECIATION", "INVENTORY", "INVESTMENT", "MANUAL"] as const;
+export const JOURNAL_KINDS = ["CASH_INVOICE", "VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT", "BANK_STATEMENT", "PURCHASES_BOOK", "SALES_BOOK", "CARD_STATEMENT", "OPENING", "AXI", "DEPRECIATION", "INVENTORY", "INVESTMENT", "MANUAL", "AUDIT_ADJUSTMENT"] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
 /** Asientos que arma un papel de trabajo del EECC: se corrigen en su papel, no en el libro diario. */
-export const EECC_ENTRY_KINDS: readonly JournalKind[] = ["OPENING", "AXI", "DEPRECIATION", "INVENTORY", "INVESTMENT"];
+export const EECC_ENTRY_KINDS: readonly JournalKind[] = ["OPENING", "AXI", "DEPRECIATION", "INVENTORY", "INVESTMENT", "AUDIT_ADJUSTMENT"];
 export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
     CASH_INVOICE: "Cobro o pago en efectivo",
     VAT_POSITION: "Liquidación de IVA",
@@ -31,6 +31,7 @@ export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
     PURCHASES_BOOK: "Libro de compras",
     SALES_BOOK: "Libro de ventas",
     MANUAL: "Asiento manual",
+    AUDIT_ADJUSTMENT: "Corrección del auditor",
 };
 
 /** Línea por rol (asientos automáticos) o por cuenta elegida (cuenta de pago). */
