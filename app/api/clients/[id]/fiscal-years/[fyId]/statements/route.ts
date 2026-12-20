@@ -11,6 +11,7 @@ import { readEntityFromPdf } from "@/lib/eecc/entity-pdf";
 import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadPdfMeta, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
 import { statementsPdf } from "@/lib/eecc/statements-pdf";
 import { approveMemoria, saveMemoria, unapproveMemoria } from "@/lib/eecc/memoria-service";
+import { issueAuditReport, revokeAuditReportDate, saveAuditReport } from "@/lib/eecc/audit-report-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
@@ -28,7 +29,7 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
             const v = await loadStatements(tx, { organizationId, clientId: id }, fyId);
             return { view: v, meta: await loadPdfMeta(tx, { organizationId, clientId: id }, v) };
         }, { timeout: 30_000, maxWait: 5_000 });
-        const pdf = await statementsPdf({ paper: view.paper, equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes, memoria: view.memoria }, meta);
+        const pdf = await statementsPdf({ paper: view.paper, equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes, memoria: view.memoria, auditReport: view.auditReport }, meta);
         return new NextResponse(new Uint8Array(pdf), {
             headers: {
                 "Content-Type": "application/pdf",
@@ -66,7 +67,7 @@ async function readPdf(b: Record<string, unknown>) {
     return { name, sha256: createHash("sha256").update(bytes).digest("hex"), reading: readComparativePdf(rows), entity: readEntityFromPdf(rows) };
 }
 
-// POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category } | { action: "note", noteKey, body | null } | { action: "memoria", texts } | { action: "memoria_approve", approvedOn } | { action: "memoria_unapprove" }
+// POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category } | { action: "note", noteKey, body | null } | { action: "memoria", texts } | { action: "memoria_approve", approvedOn } | { action: "memoria_unapprove" } | { action: "audit_report", decisions } | { action: "audit_report_date", reportDate } | { action: "audit_report_revoke" }
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
@@ -90,6 +91,16 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             return approveMemoria(tx, s, fyId, b, view.memoria);
         }, { timeout: 30_000, maxWait: 5_000 }));
         case "memoria_unapprove": return NextResponse.json(await prisma.$transaction((tx) => unapproveMemoria(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 }));
+        case "audit_report": return NextResponse.json(await prisma.$transaction(async (tx) => {
+            const view = await loadStatements(tx, { organizationId, clientId: id }, fyId);
+            return saveAuditReport(tx, s, fyId, b.decisions, view.auditReport);
+        }, { timeout: 30_000, maxWait: 5_000 }));
+        case "audit_report_date": return NextResponse.json(await prisma.$transaction(async (tx) => {
+            // La huella y la fecha mínima se calculan con las cifras y los textos al momento de fechar.
+            const view = await loadStatements(tx, { organizationId, clientId: id }, fyId);
+            return issueAuditReport(tx, s, fyId, b, view.auditReport);
+        }, { timeout: 30_000, maxWait: 5_000 }));
+        case "audit_report_revoke": return NextResponse.json(await prisma.$transaction((tx) => revokeAuditReportDate(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 }));
         default: throw new ValidationError("acción inválida", "action");
     }
 });

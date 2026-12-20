@@ -7,7 +7,9 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors
 import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 import type { ComparativeReading } from "@/lib/eecc/comparative-pdf";
-import { approveMemoria, saveMemoria, unapproveMemoria } from "@/lib/eecc/memoria-service";
+import { approveMemoria, saveMemoria, todayAr, unapproveMemoria } from "@/lib/eecc/memoria-service";
+import { issueAuditReport, revokeAuditReportDate, saveAuditReport } from "@/lib/eecc/audit-report-service";
+import { loadPdfMeta } from "@/lib/eecc/statements-service";
 
 /**
  * EECC · etapas E4a (estados básicos y comparativo) y E4b (evolución del
@@ -60,6 +62,7 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
             await db.journalEntry.deleteMany({ where: { organizationId: org } });
             await db.client.deleteMany({ where: { organizationId: org } });
             await db.auditLog.deleteMany({ where: { organizationId: org } });
+            await db.studioAuditor.deleteMany({ where: { organizationId: org } });
             await db.organization.deleteMany({ where: { id: org } });
         }
         await db.facpceIndex.deleteMany({ where: { importId: IMPORT } });
@@ -233,6 +236,56 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
         expect(audits.map((a) => a.action)).toEqual(["eecc.memoria_save", "eecc.memoria_approve", "eecc.memoria_save", "eecc.memoria_approve"]);
         expect(audits[1].metadata).toEqual({ approvedOn: "1995-04-10", revoked: false });
         expect(audits[3].metadata).toEqual({ approvedOn: null, revoked: true });
+    });
+
+    it("informe del auditor: SIPA desde el libro, decisiones del auditor, fecha validada y propagada a las firmas", async () => {
+        const load = () => db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        const ss = await db.chartAccount.create({ data: { organizationId: ORG_A, clientId: CLIENT_A, code: "2.03.01.01", name: "Aportes y contribuciones SS a pagar", imputable: true, eeccEspGroup: "PAYROLL_PAYABLES", eeccTermClass: "CURRENT", eeccMonetary: true } });
+        const caja = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "1.01.01.01" }, select: { id: true } });
+        for (const [date, amount] of [["1995-02-15", "200"], ["1995-03-15", "300"]] as const) {
+            await db.$transaction((tx) => saveJournalEntry(tx, scopeA, {
+                kind: "BANK_STATEMENT", date, description: "cargas sociales sintéticas",
+                lines: [{ accountId: caja.id, debit: D(amount), credit: D(0), memo: "" }, { accountId: ss.id, debit: D(0), credit: D(amount), memo: "" }],
+            }, { periodId: null, sourceKey: null }));
+        }
+        const r0 = (await load()).auditReport;
+        expect(r0.candidates).toEqual([expect.objectContaining({ id: ss.id, balance: "-500.00", closeMonthCredits: "300.00" })]);
+        expect(r0.status).toBe("DRAFT");
+        expect(r0.missing).toEqual(expect.arrayContaining(["tipo de opinión (la decide el auditor)", "auditor asignado al ejercicio", expect.stringContaining("aprobación de la Memoria")]));
+        // Sólo cuentas candidatas; el exigible no supera el total; otra organización no escribe.
+        await expect(db.$transaction((tx) => saveAuditReport(tx, scopeA, fyId, { sipaAccountIds: [caja.id] }, r0))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveAuditReport(tx, scopeA, fyId, { sipaAccountIds: [ss.id], sipaExigible: "600" }, r0))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveAuditReport(tx, scopeB, fyId, { opinion: "FAVORABLE" }, r0))).rejects.toBeInstanceOf(NotFoundError);
+        // Datos que faltaban: jurisdicción, domicilio, auditor y Memoria aprobada.
+        await db.clientCorporate.update({ where: { clientId: CLIENT_A }, data: { jurisdiction: "SANTA_CRUZ", legalAddress: "Calle Sintética 1", legalLocality: "Ciudad Sintética", legalProvince: "Santa Cruz" } });
+        const aud = await db.studioAuditor.create({ data: { organizationId: ORG_A, fullName: "Auditora Sintética", title: "Contadora Pública", registration: "Mat. sintética", cuit: "27-70000013-6" } });
+        await db.fiscalYear.update({ where: { id: fyId }, data: { auditorId: aud.id } });
+        const m = (await load()).memoria;
+        await db.$transaction((tx) => approveMemoria(tx, scopeA, fyId, { approvedOn: "1995-04-10" }, m));
+        await db.$transaction((tx) => saveAuditReport(tx, scopeA, fyId, { opinion: "FAVORABLE", booksTranscribed: true, sipaAccountIds: [ss.id], amlNormText: "la norma profesional sintética", place: "Ciudad Sintética" }, r0));
+        const r1 = (await load()).auditReport;
+        expect(r1.missing).toEqual([]);
+        expect(r1.sipa).toMatchObject({ total: "500.00", exigible: "200.00", notDue: "300.00" });
+        // La fecha no puede ser anterior al último asiento modificado (hoy) ni futura.
+        const today = todayAr();
+        expect(r1.minDate).toBe(today);
+        await expect(db.$transaction((tx) => issueAuditReport(tx, scopeA, fyId, { reportDate: "1995-04-20" }, r1))).rejects.toBeInstanceOf(ValidationError);
+        await db.$transaction((tx) => issueAuditReport(tx, scopeA, fyId, { reportDate: today }, r1));
+        const v2 = await load();
+        expect(v2.auditReport).toMatchObject({ status: "ISSUED", reportDate: today });
+        const meta = await db.$transaction((tx) => loadPdfMeta(tx, scopeA, v2));
+        expect(meta.reportDate).toBe(today);
+        // Cambiar una decisión deja la fecha sin efecto y las firmas vuelven a «faltante».
+        await db.$transaction((tx) => saveAuditReport(tx, scopeA, fyId, { otherMattersText: "Otra cuestión sintética." }, v2.auditReport));
+        const v3 = await load();
+        expect(v3.auditReport.status).toBe("OUTDATED");
+        expect((await db.$transaction((tx) => loadPdfMeta(tx, scopeA, v3))).reportDate).toBeNull();
+        await db.$transaction((tx) => revokeAuditReportDate(tx, scopeA, fyId));
+        await expect(db.$transaction((tx) => revokeAuditReportDate(tx, scopeA, fyId))).rejects.toBeInstanceOf(ConflictError);
+        const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: { startsWith: "eecc.audit_report" } }, select: { action: true, metadata: true }, orderBy: { createdAt: "asc" } });
+        expect(audits.map((a) => a.action)).toEqual(["eecc.audit_report_save", "eecc.audit_report_date", "eecc.audit_report_save", "eecc.audit_report_date"]);
+        expect(audits[1].metadata).toEqual({ reportDate: today, opinion: "FAVORABLE", revoked: false });
+        expect(audits[3].metadata).toEqual({ reportDate: null, opinion: null, revoked: true });
     });
 
     it("otra organización no ve el ejercicio; con el ejercicio anterior en la app no se usa el PDF", async () => {

@@ -18,6 +18,7 @@ import { ENTITY_SIZES, ENTITY_SIZE_LABEL, LEGAL_FORMS, LEGAL_FORM_LABEL, type En
 import { JURISDICTIONS, JURISDICTION_NORMS_V1, type Jurisdiction } from "./jurisdictions-v1";
 import type { StatementsPdfMeta } from "./statements-pdf";
 import { loadMemoria } from "./memoria-service";
+import { loadAuditReport } from "./audit-report-service";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
@@ -484,6 +485,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         fiscalYear: { id: fy.id, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
         priorFiscalYearId: comp.prior?.id ?? null,
     });
+    const auditReport = await loadAuditReport(tx, s, { ...papers, fiscalYear: { id: fy.id, startDate: iso(fy.startDate), endDate: iso(fy.endDate) }, memoria });
     return {
         fiscalYear: { id: fy.id, name: fy.name, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), status: fy.status },
         editable: EDITABLE.includes(fy.status),
@@ -501,6 +503,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         },
         ...papers,
         memoria,
+        auditReport,
         erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
     };
 }
@@ -552,7 +555,8 @@ export async function loadPdfMeta(tx: Tx, s: Read, view: StatementsView): Promis
         comparative,
         officer,
         auditor,
-        reportDate: null,
+        // La fecha del informe registrada (vigente) se propaga a todas las leyendas de firma.
+        reportDate: view.auditReport.reportDate,
         capitalEvents: capital.map((e) => ({ kind: e.kind, date: iso(e.date), shareClass: e.shareClass, quantity: e.quantity.toString(), nominalValue: e.nominalValue.toString(), subscribedAmount: e.subscribedAmount.toString(), paidInAmount: e.paidInAmount.toString() })),
     };
 }
