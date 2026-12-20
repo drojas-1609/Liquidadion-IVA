@@ -167,6 +167,8 @@ export const AUDIT_ACTIONS = [
   "eecc.note_text",
   "eecc.memoria_save",
   "eecc.memoria_approve",
+  "eecc.audit_report_save",
+  "eecc.audit_report_date",
   "eecc.auditor_create",
   "eecc.auditor_update",
   "eecc.index_import",
@@ -408,6 +410,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "eecc.note_text": ["noteKey", "restored"],
   "eecc.memoria_save": ["fields"],
   "eecc.memoria_approve": ["approvedOn", "revoked"],
+  "eecc.audit_report_save": ["fields"],
+  "eecc.audit_report_date": ["reportDate", "opinion", "revoked"],
   // Usuarios del estudio. targetType "OrganizationInvitation" o "Membership";
   // el actor es quien hace la acción (en la aceptación, la persona invitada).
   // NUNCA correo, nombre, ids de clientes ni datos de la sesión.

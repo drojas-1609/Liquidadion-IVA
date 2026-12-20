@@ -461,6 +461,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
 
             <MemoriaSection memo={view.memoria} endDate={view.fiscalYear.endDate} edit={edit} busy={busy} send={(body, okText) => send("POST", body, okText)} />
 
+            <AuditReportSection report={view.auditReport} edit={edit} busy={busy} send={(body, okText) => send("POST", body, okText)} />
+
             <NotesSection notes={nt} edit={edit} busy={busy} save={(noteKey, body, okText) => send("POST", { action: "note", noteKey, body }, okText)} />
 
             <section className="card">
@@ -658,6 +660,141 @@ function MemoriaSection({ memo, endDate, edit, busy, send }: { memo: MemoriaData
                             ) : (
                                 <button type="button" className="btn btn-secondary" disabled={busy}
                                     onClick={() => send({ action: "memoria_unapprove" }, "Aprobación de la Memoria dejada sin efecto.")}>Dejar sin efecto la aprobación</button>
+                            )}
+                        </div>
+                    )}
+                </>
+            )}
+        </section>
+    );
+}
+
+
+// ——— Informe del auditor (E5c) ———
+type AuditData = View["auditReport"];
+type AuditText = "opinionText" | "basisText" | "emphasisText" | "otherMattersText" | "otherInfoText" | "booksText" | "amlNormText" | "otherLegalText";
+/** Copia de lib/eecc/audit-report.ts (el componente de cliente sólo importa tipos). */
+const OPINION_OPTIONS = [
+    { value: "FAVORABLE", label: "Favorable (no modificada)" }, { value: "QUALIFIED", label: "Con salvedades" },
+    { value: "ADVERSE", label: "Adversa" }, { value: "DISCLAIMER", label: "Abstención de opinión" },
+] as const;
+const AUDIT_STATUS = { DRAFT: "Sin fecha", ISSUED: "Fechado por el auditor", OUTDATED: "Fecha sin efecto: cambió el texto, la Memoria o un asiento" } as const;
+const triState = (v: boolean | null) => (v === null ? "" : v ? "yes" : "no");
+const fromTri = (v: string) => (v === "" ? null : v === "yes");
+
+function AuditReportSection({ report, edit, busy, send }: { report: AuditData; edit: boolean; busy: boolean; send: (body: unknown, okText: string) => Promise<boolean> }) {
+    const d = report.decisions;
+    const [open, setOpen] = useState(false);
+    const [f, setF] = useState<Record<string, string>>({});
+    const [sipa, setSipa] = useState<string[]>([]);
+    const [reportDate, setReportDate] = useState("");
+    const start = () => {
+        setF({
+            opinion: d.opinion ?? "", goingConcern: triState(d.goingConcern), booksTranscribed: triState(d.booksTranscribed),
+            opinionText: d.opinionText ?? "", basisText: d.basisText ?? "", emphasisText: d.emphasisText ?? "", otherMattersText: d.otherMattersText ?? "",
+            otherInfoText: d.otherInfoText ?? "", booksText: d.booksText ?? "", amlNormText: d.amlNormText ?? "", otherLegalText: d.otherLegalText ?? "",
+            sipaExigible: d.sipaExigible ?? "", place: d.place ?? "",
+        });
+        setSipa(d.sipaAccountIds);
+        setOpen(true);
+    };
+    const set = (k: string) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+    const save = async () => {
+        const decisions: Record<string, unknown> = {
+            opinion: f.opinion || null, goingConcern: fromTri(f.goingConcern), booksTranscribed: fromTri(f.booksTranscribed),
+            sipaAccountIds: sipa, sipaExigible: f.sipaExigible.trim() || null, place: f.place,
+        };
+        for (const k of ["opinionText", "basisText", "emphasisText", "otherMattersText", "otherInfoText", "booksText", "amlNormText", "otherLegalText"] as AuditText[]) decisions[k] = f[k];
+        if (await send({ action: "audit_report", decisions }, "Informe guardado.")) setOpen(false);
+    };
+    const area = (k: AuditText, label: string, max: number, rows = 3) => (
+        <label style={{ display: "grid", gap: "0.25rem" }}><span>{label}</span><textarea className="input" rows={rows} maxLength={max} value={f[k] ?? ""} onChange={set(k)} /></label>
+    );
+    const modified = f.opinion && f.opinion !== "FAVORABLE";
+    return (
+        <section className="card">
+            <h2 style={{ marginTop: 0 }}>Informe del auditor independiente</h2>
+            <p className="muted">
+                El tipo de opinión, los párrafos adicionales y la fecha los decide el auditor; el sistema arma el resto (modelo {report.model.code} v{report.model.version}).
+                La fecha no puede ser anterior al cierre, a la aprobación de la Memoria ni al último asiento modificado del ejercicio, y se copia en todas las leyendas de firma.
+                Estado: <strong>{AUDIT_STATUS[report.status]}</strong>{report.reportDate && <> el {dmy(report.reportDate)}</>}.
+            </p>
+            {report.warnings.map((w) => <p key={w} role="status" style={{ color: "var(--danger, #b00)" }}>{w}</p>)}
+            {report.missing.length > 0 && <p className="muted">Falta para fechar: {report.missing.join("; ")}.</p>}
+            <p className="muted">
+                Pasivo SIPA al cierre: {money(report.sipa.total)} (exigible {money(report.sipa.exigible)}, no exigible {money(report.sipa.notDue)}).
+                Lo no exigible propuesto es lo devengado en el mes de cierre.
+            </p>
+            {open ? (
+                <div style={{ display: "grid", gap: "0.75rem" }}>
+                    <label style={{ display: "grid", gap: "0.25rem" }}>
+                        <span>Tipo de opinión</span>
+                        <select className="input" value={f.opinion} onChange={set("opinion")}>
+                            <option value="">Sin decidir</option>
+                            {OPINION_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                    </label>
+                    {modified && area("opinionText", "Párrafo de opinión (lo redacta el auditor)", 4000, 5)}
+                    {modified && area("basisText", "Fundamento de la opinión modificada (lo redacta el auditor)", 4000, 5)}
+                    {report.goingConcern.uncertainty && (
+                        <label style={{ display: "grid", gap: "0.25rem" }}>
+                            <span>La nota de empresa en funcionamiento está activa: ¿incluir el párrafo de incertidumbre significativa?</span>
+                            <select className="input" value={f.goingConcern} onChange={set("goingConcern")}>
+                                <option value="">Sin decidir</option><option value="yes">Sí, incluirlo</option><option value="no">No incluirlo</option>
+                            </select>
+                        </label>
+                    )}
+                    {area("emphasisText", "Párrafo de énfasis (opcional; empieza con «Sin modificar mi opinión…»)", 4000)}
+                    {area("otherMattersText", "Otras cuestiones (opcional)", 4000)}
+                    {area("otherInfoText", "Otra información: incongruencia detectada en la Memoria (vacío = «No tengo nada que informar al respecto»)", 2000)}
+                    <label style={{ display: "grid", gap: "0.25rem" }}>
+                        <span>a) ¿Los estados contables están transcriptos en el libro Inventarios y Balances?</span>
+                        <select className="input" value={f.booksTranscribed} onChange={set("booksTranscribed")}>
+                            <option value="">Sin confirmar</option><option value="yes">Sí</option><option value="no">No (describir la situación)</option>
+                        </select>
+                    </label>
+                    {f.booksTranscribed === "no" && area("booksText", "Situación de los libros y registros", 1000)}
+                    <fieldset style={{ display: "grid", gap: "0.25rem" }}>
+                        <legend>b) Cuentas que integran el pasivo SIPA (Deudas laborales y previsionales)</legend>
+                        {report.candidates.length === 0 && <span className="muted">No hay cuentas imputables en «Deudas laborales y previsionales».</span>}
+                        {report.candidates.map((c) => (
+                            <label key={c.id} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                                <input type="checkbox" checked={sipa.includes(c.id)} onChange={(e) => setSipa(e.target.checked ? [...sipa, c.id] : sipa.filter((x) => x !== c.id))} />
+                                <span>{c.code} {c.name} — saldo {money(String(-Number(c.balance)))}; devengado en el mes de cierre {money(c.closeMonthCredits)}</span>
+                            </label>
+                        ))}
+                    </fieldset>
+                    <label style={{ display: "grid", gap: "0.25rem" }}>
+                        <span>Exigible SIPA corregido por el auditor (vacío = propuesto {money(report.sipa.proposedExigible)})</span>
+                        <input className="input" inputMode="decimal" placeholder="0.00" value={f.sipaExigible} onChange={set("sipaExigible")} />
+                    </label>
+                    {area("amlNormText", "c) Norma profesional vigente de prevención del lavado de activos (cita del auditor)", 500, 2)}
+                    {area("otherLegalText", "d) Otros requerimientos de la jurisdicción (opcional)", 2000)}
+                    <label style={{ display: "grid", gap: "0.25rem" }}>
+                        <span>Lugar</span><input className="input" maxLength={150} value={f.place} onChange={set("place")} />
+                    </label>
+                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>Guardar</button>
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
+                    </div>
+                </div>
+            ) : (
+                <>
+                    <MemoriaBlocks blocks={report.blocks} />
+                    {edit && (
+                        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.75rem" }}>
+                            <button type="button" className="btn btn-secondary" disabled={busy} onClick={start}>Completar decisiones del auditor</button>
+                            {report.status !== "ISSUED" ? (
+                                <>
+                                    <label>Fecha del informe{" "}
+                                        <input className="input" type="date" min={report.minDate ?? undefined} value={reportDate} onChange={(e) => setReportDate(e.target.value)} />
+                                    </label>
+                                    <button type="button" className="btn btn-primary" disabled={busy || !reportDate || report.missing.length > 0}
+                                        onClick={() => send({ action: "audit_report_date", reportDate }, "Fecha del informe registrada.")}>Registrar fecha</button>
+                                </>
+                            ) : (
+                                <button type="button" className="btn btn-secondary" disabled={busy}
+                                    onClick={() => send({ action: "audit_report_revoke" }, "Fecha del informe dejada sin efecto.")}>Dejar sin efecto la fecha</button>
                             )}
                         </div>
                     )}

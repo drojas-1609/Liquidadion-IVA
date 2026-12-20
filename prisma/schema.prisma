@@ -258,6 +258,7 @@ model Client {
   eeccEntryClasses          EeccEntryClass[]
   eeccNoteTexts             EeccNoteText[]
   eeccMemorias              EeccMemoria[]
+  eeccAuditReports          EeccAuditReport[]
   fiscalYearReopenings      FiscalYearReopening[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
@@ -1306,6 +1307,7 @@ model FiscalYear {
   eeccEntryClasses EeccEntryClass[]
   eeccNoteTexts    EeccNoteText[]
   eeccMemoria      EeccMemoria?
+  eeccAuditReport  EeccAuditReport?
   auditor          StudioAuditor?        @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
   reopenings       FiscalYearReopening[]
 
@@ -2675,6 +2677,52 @@ model EeccMemoria {
   approvedHash       String?   @db.VarChar(64)
   updatedAt          DateTime  @updatedAt
   updatedById        String    @db.Uuid
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// EECC E5c: informe del auditor independiente (especificación 11). Lo que
+/// decide el auditor (opinión, párrafos, fecha) se guarda acá; el resto lo arma
+/// el sistema. La fecha se registra con la huella del texto: si cambia, caduca.
+model EeccAuditReport {
+  fiscalYearId     String    @id
+  organizationId   String
+  clientId         String
+  /// FAVORABLE | QUALIFIED | ADVERSE | DISCLAIMER. null = sin decidir.
+  opinion          String?   @db.VarChar(20)
+  /// Opinión modificada: párrafo de opinión y su fundamento, redactados por el auditor.
+  opinionText      String?   @db.VarChar(4000)
+  basisText        String?   @db.VarChar(4000)
+  /// Párrafo de incertidumbre sobre empresa en funcionamiento (lo decide el auditor).
+  goingConcern     Boolean?
+  emphasisText     String?   @db.VarChar(4000)
+  otherMattersText String?   @db.VarChar(4000)
+  /// Incongruencia con la otra información (Memoria). null = nada que informar.
+  otherInfoText    String?   @db.VarChar(2000)
+  /// a) true = transcriptos en Inventarios y Balances; false = describe la situación en booksText.
+  booksTranscribed Boolean?
+  booksText        String?   @db.VarChar(1000)
+  /// b) cuentas de «Deudas laborales y previsionales» que integran el pasivo SIPA.
+  sipaAccountIds   Json      @default("[]")
+  /// b) exigible corregido por el auditor; null = el propuesto por el sistema.
+  sipaExigible     Decimal?  @db.Decimal(18, 2)
+  /// c) norma profesional vigente de prevención del lavado de activos (cita del auditor).
+  amlNormText      String?   @db.VarChar(500)
+  /// d) otros requerimientos de la jurisdicción.
+  otherLegalText   String?   @db.VarChar(2000)
+  place            String?   @db.VarChar(150)
+  templateVersion  String    @db.VarChar(20)
+  reportDate       DateTime? @db.Date
+  issuedAt         DateTime?
+  issuedById       String?   @db.Uuid
+  issuedHash       String?   @db.VarChar(64)
+  updatedAt        DateTime  @updatedAt
+  updatedById      String    @db.Uuid
 
   client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)

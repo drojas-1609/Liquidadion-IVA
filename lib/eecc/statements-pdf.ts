@@ -7,6 +7,7 @@ import type { EfePaper } from "./cash-flow";
 import type { RelatedPartiesPaper } from "./related-parties";
 import type { NotesView } from "./notes";
 import type { MemoriaView } from "./memoria";
+import type { AuditReportView } from "./audit-report";
 
 /**
  * EECC E5a: PDF de los estados contables para la firma, en el orden del estudio
@@ -78,6 +79,8 @@ export interface StatementsPdfInput {
     notes: NotesView;
     /** Memoria (E5b); sin ella la hoja queda como INFORMACIÓN FALTANTE. */
     memoria?: MemoriaView | null;
+    /** Informe del auditor (E5c); sin él la hoja queda como INFORMACIÓN FALTANTE. */
+    auditReport?: AuditReportView | null;
 }
 
 /** Última nota y rango de anexos presentes (leyenda, índice y Memoria). */
@@ -420,7 +423,7 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
     // 16. Informe del auditor (E5c).
     sheets.push({
         key: "report", indexLabel: "Informe del auditor independiente", title: "INFORME DE AUDITORÍA EMITIDO POR EL AUDITOR INDEPENDIENTE", subtitle: null, landscape: false, footer: "AUDITOR_END", legend: null,
-        blocks: [{ kind: "paragraph", text: missingText("informe del auditor: el tipo de opinión, los párrafos y la fecha los decide el auditor (etapa E5c)") }],
+        blocks: x.auditReport ? x.auditReport.blocks : [{ kind: "paragraph", text: missingText("informe del auditor: el tipo de opinión, los párrafos y la fecha los decide el auditor") }],
     });
     return sheets;
 }

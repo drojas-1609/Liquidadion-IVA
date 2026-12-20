@@ -7,6 +7,7 @@ import {
     type StatementsPdfInput, type StatementsPdfMeta,
 } from "@/lib/eecc/statements-pdf";
 import { computeMemoria, emptyMemoriaTexts } from "@/lib/eecc/memoria";
+import { computeAuditReport, emptyAuditDecisions } from "@/lib/eecc/audit-report";
 
 // Datos sintéticos: ninguna cifra ni nombre corresponde a un cliente real.
 const row = (label: string, current: string, prior: string | null, ref = "") => ({ key: label, label, ref, current, prior, subtotal: false });
@@ -211,5 +212,22 @@ describe("hoja de la Memoria (E5b)", () => {
         const s = buildStatementsSheets({ ...input(), memoria: memo }, meta()).find((x) => x.key === "memoria")!;
         expect(s).toMatchObject({ footer: "ADMIN_END", subtitle: "Ejercicio económico N° 3, iniciado el 01/01/2025 y finalizado el 31/12/2025" });
         expect(s.blocks).toBe(memo.blocks);
+    });
+});
+
+describe("hoja del informe del auditor (E5c)", () => {
+    it("usa el informe con la firma del auditor al final; sin él, queda como faltante", () => {
+        const empty = buildStatementsSheets(input(), meta()).find((x) => x.key === "report")!;
+        expect(empty.blocks[0]).toMatchObject({ text: expect.stringContaining("[INFORMACIÓN FALTANTE: informe del auditor") });
+        const report = computeAuditReport({
+            entity: { name: "SOCIEDAD SINTÉTICA SRL", legalForm: "SRL", cuit: "30-00000000-0", address: null, locality: null, province: null },
+            fiscalYear: { startDate: "2025-01-01", endDate: "2025-12-31" }, norms: { standard: null, council: null },
+            documents: { lastNote: 9, annexRange: "I a IV" }, figures: { result: "1", equity: "1", currentAssets: "1", currentLiabilities: "0" },
+            goingConcernNote: 2, sipaCandidates: [], memoria: { status: "DRAFT", approvedOn: null }, lastEntryChange: null,
+            decisions: emptyAuditDecisions(), issue: { reportDate: null, issuedHash: null }, auditor: null,
+        });
+        const s = buildStatementsSheets({ ...input(), auditReport: report }, meta()).find((x) => x.key === "report")!;
+        expect(s.footer).toBe("AUDITOR_END");
+        expect(s.blocks).toBe(report.blocks);
     });
 });

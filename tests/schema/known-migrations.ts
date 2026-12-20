@@ -64,4 +64,5 @@ export const KNOWN_LATE_MIGRATIONS: readonly string[] = [
     "20261218231411_eecc_partner_account_note_texts",
     "20261219010826_iibb_ddjj_note_patagonia",
     "20261219204408_eecc_memoria",
+    "20261220131526_eecc_audit_report",
 ];
