@@ -345,7 +345,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "account_rule.save": ["category", "activityPrefix", "field", "accountCode"],
   "account_rule.delete": ["category", "activityPrefix", "field"],
   // Sin CBU/CVU, importes, descripciones ni nombres: sólo formato, fechas y conteos.
-  "bank.invoice_payment": ["count", "kind"],
+  "bank.invoice_payment": ["count", "kind", "scope", "total"],
   "bank.workbook": ["count", "kind"],
   "bank.account_save": ["format", "kind", "chartAccountCode", "created"],
   "bank.statement_import": ["format", "dateFrom", "dateTo", "movements", "inserted"],

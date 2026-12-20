@@ -6,6 +6,7 @@ import {AccessNotice} from "@/app/_components/access-notice";
 import {ledger} from "@/lib/bank-statements/collections";
 import {formatMoney} from "@/lib/format";
 import {Action} from "../extractos/actions";
+import {MatchReview} from "./match-review";
 import {sum} from "@/lib/decimal";
 export async function Register({id,sales,query}:{id:string;sales:boolean;query:string}){
     const guard=await guardPage(async()=>{
@@ -22,8 +23,8 @@ export async function Register({id,sales,query}:{id:string;sales:boolean;query:s
         <p>{name} · Facturas individuales en pesos A, B, C, M y de crédito electrónica. El saldo refleja las aplicaciones de este módulo. Los remanentes bancarios quedan a cuenta de la ficha. Verificá cancelaciones anteriores antes de aplicar.</p>
         <section className="card stack"><h2>{sales?"Por cobrar":"Por pagar"} · $ {formatMoney(sum(filtered.map(i=>i.due)).toFixed(2))}</h2>
             <form><input aria-label="Buscar" name="q" defaultValue={query} placeholder="Nombre, CUIT o factura"/> <button className="btn btn-secondary">Filtrar</button></form>
-            <p className="muted">El cruce automático toma todas las fichas con coincidencia única de CUIT, fecha compatible e importe exacto. Los pagos parciales se aplican por factura. Generá el asiento bancario desde conciliación.</p>
-            {edit&&<Action clientId={id} sales={sales}><button className="btn btn-primary" value="matchInvoices">Cruzar extractos anteriores</button></Action>}
+            <p className="muted">La revisión del cruce muestra, antes de aplicar, qué facturas se cancelarán, con qué movimientos y qué queda sin aplicar. Sólo se aplican las coincidencias únicas de CUIT, fecha compatible e importe exacto que elijas. Los pagos parciales se distribuyen por factura. Generá el asiento bancario desde conciliación.</p>
+            {edit&&<MatchReview clientId={id} sales={sales} query={query}/>}
             <Link href={"/client/"+id+"/conciliacion"}>Imputar o revisar movimientos en conciliación</Link>
             <details><summary>Movimientos con ficha sin aplicar · {moves.length}</summary>
             {moves.map(m=><p key={m.id}>{m.date} · {m.financialAccount.label} · {m.description} · $ {formatMoney(m.amount.abs().toFixed(2))}</p>)}</details>
