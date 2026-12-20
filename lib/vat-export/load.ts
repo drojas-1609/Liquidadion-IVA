@@ -1,3 +1,4 @@
+import { effectiveVatPrevious } from "@/lib/closed-balances";
 import "server-only";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -86,7 +87,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
         cursor = batch[batch.length - 1].id;
     }
 
-    const s = p.vatSettings;
+    const s = await effectiveVatPrevious(db, { organizationId: scope.organizationId, clientId: p.clientId, year: p.year, month: p.month, status: p.status }, p.vatSettings);
     const settings: PeriodExportData["settings"] = {
         creditProrationMode: s?.creditProrationMode ?? "NONE",
         globalCoefficient: s?.globalCoefficient ?? null,

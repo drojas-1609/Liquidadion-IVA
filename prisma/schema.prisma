@@ -782,7 +782,8 @@ model PeriodVatSettings {
   /// "Incluido en el Régimen TurIVA".
   turivaIncluded                    Boolean             @default(false)
   /// F.2051 "Saldo técnico a favor del contribuyente del período anterior".
-  /// Lo carga el estudio desde la DJ anterior (no se deduce de otro período).
+  /// Lo carga el estudio; sin carga (ni importe ni referencia) y con el período
+  /// abierto, se usa el del cierre del mes anterior (lib/closed-balances.ts).
   /// CHECK en la base: >= 0.
   previousTechnicalBalance          Decimal             @default(0) @db.Decimal(18, 2)
   /// Referencia del origen (p. ej. "DJ F.2051 08/2026, transacción ...").

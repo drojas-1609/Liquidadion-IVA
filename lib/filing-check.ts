@@ -15,10 +15,11 @@ export function balancesFromClose(summary:unknown, cm?:Workpaper["balances"],loc
     }
     if(s?.filing){
         for(const [key,value] of Object.entries(s.filing.values))
-            if(key==="IVA libre"||/^\d{3} a favor$/.test(key)) add(key,value);
+            if(key==="IVA libre"||key==="IVA técnico a favor"||/^\d{3} a favor$/.test(key)) add(key,value);
         return result;
     }
     add("IVA libre",s?.liquidation?.iva?.freeBalanceInFavor);
+    add("IVA técnico a favor",s?.liquidation?.iva?.technicalBalanceInFavor);
     for(const row of cm??[]) add(row.code+" a favor",cents(row.favor));
     if(local&&!cm) add(local+" a favor",s?.liquidation?.iibb?.balanceTaxpayer);
     return result;
