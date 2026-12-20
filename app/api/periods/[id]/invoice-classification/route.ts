@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
+import { autoClassifyPeriodSales } from "@/lib/vat-export/auto-classification";
 import { needsZeroRateRecord } from "@/lib/vat-export/classification";
 import { parseClassificationInput, PURCHASES_ONLY_FIELDS, SALES_ONLY_FIELDS } from "@/lib/vat-export/classification-input";
 import type { ExportInvoice } from "@/lib/vat-export/types";
@@ -37,15 +38,22 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
     await requireOrganizationRole(profileId, organizationId, ROLES_UPDATE);
 
     const body = await parseJsonBody(request);
-    const parsed = parseClassificationInput(body);
-    if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
-    const { invoiceIds, changes, changedFields } = parsed.data;
+    // { auto: true }: completa las ventas sin clasificar con fundamento (lib/vat-export/auto-classification).
+    const auto = typeof body === "object" && body !== null && !Array.isArray(body) && Object.keys(body).length === 1 && (body as { auto?: unknown }).auto === true;
+    const parsed = auto ? null : parseClassificationInput(body);
+    if (parsed && !parsed.ok) throw new ValidationError(parsed.error, parsed.field);
 
     const access = await requirePeriodAccess(profileId, id, ROLES_UPDATE);
     if (access.organizationId !== organizationId) throw new NotFoundError();
 
     const result = await prisma.$transaction(async (tx) => {
         await lockPeriodForWrite(tx, id, organizationId);
+        if (!parsed) {
+            const count = await autoClassifyPeriodSales(tx, { organizationId, periodId: id, profileId });
+            if (count > 0) await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "invoice.classification_change", targetType: "Period", targetId: id, metadata: { periodId: id, category: "SALES", count, changedFields: "auto" } });
+            return { count };
+        }
+        const { invoiceIds, changes, changedFields } = parsed.data;
         const rows = await tx.invoice.findMany({
             where: { id: { in: invoiceIds }, periodId: id, organizationId },
             select: { id: true, category: true, voucherCode: true, vatLines: { select: { vatRateCode: true } } },

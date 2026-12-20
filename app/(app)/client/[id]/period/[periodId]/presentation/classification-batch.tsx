@@ -117,6 +117,34 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
         }
     }
 
+    async function autoComplete() {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
+        setMessage(null);
+        try {
+            const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/invoice-classification`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ auto: true }),
+            });
+            const json: unknown = await res.json().catch(() => null);
+            if (!res.ok) {
+                const err = (json as { error?: { message?: unknown } } | null)?.error?.message;
+                setMessage({ tone: "alert", text: typeof err === "string" && err.length < 300 ? err : GENERIC_ERROR });
+                return;
+            }
+            const n = (json as { updated?: number } | null)?.updated ?? 0;
+            setMessage({ tone: "status", text: n > 0 ? `Se completaron ${n} ventas. Revisá las que siguen pendientes.` : "No hay ventas que se puedan completar con los datos del cliente y de clasificaciones anteriores." });
+            if (n > 0) router.refresh();
+        } catch {
+            setMessage({ tone: "alert", text: GENERIC_ERROR });
+        } finally {
+            inFlight.current = false;
+            setBusy(false);
+        }
+    }
+
     const sel = (label: string, value: string, set: (v: string) => void, options: [string, string][]) => (
         <label style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)", minWidth: "220px", flex: "1 1 220px" }}>
             <span style={{ fontSize: "0.875rem" }}>{label}</span>
@@ -143,6 +171,10 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
                     {tab === "SALES" && (
                         <>
+                            <p role="note" style={{ flex: "1 1 100%", display: "flex", gap: "var(--spacing-sm)", alignItems: "center", flexWrap: "wrap" }}>
+                                <button type="button" className="btn btn-secondary" disabled={busy} onClick={autoComplete}>Completar automáticamente</button>
+                                <span style={{ fontSize: "0.875rem", color: "var(--secondary)" }}>Completa sólo lo vacío: la actividad (única de la ficha, del punto de venta o de la contraparte), el tipo de operación y el sujeto según clasificaciones anteriores, la ficha de la contraparte o el DNI. Al importar se aplica solo.</span>
+                            </p>
                             {activities.length === 0 ? (
                                 <p role="note" style={{ flex: "1 1 100%", color: "var(--error)" }}>La ficha del cliente no tiene actividades con nomenclador ARCA: cargalas en la ficha para poder asignarlas.</p>
                             ) : sel("Actividad (ARCA)", activity, setActivity, activities.map((a) => [a.code, `${a.code} · ${a.description}`]))}
