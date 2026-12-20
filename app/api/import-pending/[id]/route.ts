@@ -1,4 +1,5 @@
 import {checkPendingMonth,lockDestination} from "@/lib/libro-iva-import/months";
+import { autoClassifyPeriodSales } from "@/lib/vat-export/auto-classification";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -106,6 +107,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         await tx.invoice.createMany({ data: [invoice] });
         if (lines.length > 0) await tx.invoiceVatLine.createMany({ data: lines });
         if (stored.category === "PURCHASES") await reconcileInvoicePerceptions(tx, { organizationId, periodId: target.periodId, clientId: scope.clientId, profileId });
+        if (stored.category === "SALES") await autoClassifyPeriodSales(tx, { organizationId, periodId: target.periodId, profileId });
         const updated = await tx.importPendingRow.update({
             where: { id },
             data: { resolution: "IMPORTED", resolvedAt: now, resolvedById: profileId, invoiceId },

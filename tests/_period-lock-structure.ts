@@ -176,6 +176,8 @@ export const CONTENT_WRITE_HELPERS: Readonly<Record<string, { fns: readonly stri
   "lib/invoice-perceptions.ts": { fns: ["reconcileInvoicePerceptions", "releaseInvoicePerceptions", "markAssignedPerception"], models: ["taxRecord", "invoice"] },
   // Tributos de compras llevados a lo declarado en el Libro IVA Digital (sólo esos importes; el total no cambia).
   "lib/libro-iva-import/tribute-sync-service.ts": { fns: ["applyTributeSync"], models: ["invoice"] },
+  // Clasificación automática de las ventas (sólo completa actividad, tipo de operación y sujeto vacíos).
+  "lib/vat-export/auto-classification.ts": { fns: ["autoClassifyPeriodSales"], models: ["invoice"] },
 };
 
 // ── SQL inventariado ───────────────────────────────────────────────────────
