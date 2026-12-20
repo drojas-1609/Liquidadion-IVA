@@ -124,8 +124,24 @@ function idRef(r: Raw, field: string, required = false): string | null {
     return v;
 }
 
+/**
+ * Entidades sin fines de lucro: cómo se presenta la evolución del patrimonio
+ * neto (CENCyA 28). COMBINED = estado combinado de evolución del PN y de
+ * recursos y gastos (RT 54, párr. 733, cuando no hay capital ni aportes
+ * similares); SEPARATE = estados separados. Sin elegir, se propone el
+ * combinado cuando la entidad no tiene cuentas de capital.
+ */
+export const ESFL_EEPN_MODES = ["COMBINED", "SEPARATE"] as const;
+export type EsflEepnMode = (typeof ESFL_EEPN_MODES)[number];
+export const ESFL_EEPN_MODE_LABEL: Record<EsflEepnMode, string> = {
+    COMBINED: "Estado combinado de evolución del PN y de recursos y gastos", SEPARATE: "Estados separados (evolución del PN y recursos y gastos)",
+};
+
 export interface CorporateInput {
     legalForm: LegalForm | null; nonProfit: boolean; legalName: string | null;
+    /** Sólo entidades sin fines de lucro: exenta del impuesto a las ganancias (CENCyA 28, nota 6). */
+    incomeTaxExempt: boolean;
+    esflEepnMode: EsflEepnMode | null;
     legalAddress: string | null; legalLocality: string | null; legalProvince: string | null;
     mainActivity: string | null; secondaryActivities: string | null;
     statuteRegisteredOn: string | null; registryReference: string | null; registryCorrelative: string | null;
@@ -134,15 +150,19 @@ export interface CorporateInput {
     fiscalCloseDay: number | null; fiscalCloseMonth: number | null;
 }
 
-const CORPORATE_FIELDS = ["legalForm", "nonProfit", "legalName", "legalAddress", "legalLocality", "legalProvince", "mainActivity", "secondaryActivities",
+const CORPORATE_FIELDS = ["legalForm", "nonProfit", "incomeTaxExempt", "esflEepnMode", "legalName", "legalAddress", "legalLocality", "legalProvince", "mainActivity", "secondaryActivities",
     "statuteRegisteredOn", "registryReference", "registryCorrelative", "noAmendments", "lastAmendmentOn", "lastAmendmentReference", "duration", "controlBody",
     "jurisdiction", "fiscalCloseDay", "fiscalCloseMonth"] as const;
 
 export function validateCorporate(raw: unknown): CorporateInput {
     const r = asObject(raw, CORPORATE_FIELDS);
     const legalForm = oneOf(r, "legalForm", LEGAL_FORMS);
+    const nonProfit = bool(r, "nonProfit") || legalForm === "CIVIL_ASSOCIATION" || legalForm === "FOUNDATION";
+    // Son datos del modelo CENCyA 28: en una entidad con fines de lucro no se guardan (al desmarcarla se limpian).
+    const incomeTaxExempt = bool(r, "incomeTaxExempt") && nonProfit;
+    const esflEepnMode = nonProfit ? oneOf(r, "esflEepnMode", ESFL_EEPN_MODES) : null;
     const out: CorporateInput = {
-        legalForm, nonProfit: bool(r, "nonProfit") || legalForm === "CIVIL_ASSOCIATION" || legalForm === "FOUNDATION",
+        legalForm, nonProfit, incomeTaxExempt, esflEepnMode,
         legalName: text(r, "legalName", 200), legalAddress: text(r, "legalAddress", 200), legalLocality: text(r, "legalLocality", 100), legalProvince: text(r, "legalProvince", 100),
         mainActivity: text(r, "mainActivity", 300), secondaryActivities: longText(r, "secondaryActivities", 600),
         statuteRegisteredOn: isoDate(r, "statuteRegisteredOn"), registryReference: text(r, "registryReference", 200), registryCorrelative: text(r, "registryCorrelative", 100),

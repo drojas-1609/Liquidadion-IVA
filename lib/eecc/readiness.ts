@@ -1,4 +1,4 @@
-import { missingAttributes } from "./attributes";
+import { missingAttributes, validateAttributes } from "./attributes";
 import type { EeccAttributes } from "./catalog";
 import { JURISDICTION_NORMS_V1, type Jurisdiction } from "./jurisdictions-v1";
 
@@ -16,6 +16,7 @@ export interface ReadinessInput {
         mainActivity: string | null; statuteRegisteredOn: string | null; registryReference: string | null;
         noAmendments: boolean; lastAmendmentOn: string | null; duration: string | null; controlBody: string | null;
         jurisdiction: Jurisdiction | null; fiscalCloseDay: number | null; fiscalCloseMonth: number | null;
+        nonProfit?: boolean;
     } | null;
     cuit: string | null;
     partners: { sharePercent: string | null }[];
@@ -52,7 +53,10 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
             if (norm.status !== "CONFIRMED") for (const m of norm.missing) out.push({ area: "NORMS", message: `${norm.name}: ${m}` });
         }
     }
-    if (i.partners.length === 0) out.push({ area: "PARTNERS", message: "socios o accionistas" });
+    // Una entidad sin fines de lucro no tiene socios con participación ni capital suscripto (asociados y patrimonio social).
+    const esfl = c?.nonProfit ?? false;
+    if (esfl) { /* sin socios ni capital que controlar */ }
+    else if (i.partners.length === 0) out.push({ area: "PARTNERS", message: "socios o accionistas" });
     else {
         const blank = (p: { sharePercent: unknown }) => p.sharePercent === null || String(p.sharePercent).trim() === "";
         const shares = i.partners.map((p) => (blank(p) ? NaN : Number(String(p.sharePercent).replace(",", "."))));
@@ -67,7 +71,7 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
             if (total !== 100) out.push({ area: "PARTNERS", message: `las participaciones suman ${total.toLocaleString("es-AR", { maximumFractionDigits: 6 })} % (deben sumar 100 %)` });
         }
     }
-    if (i.capitalEvents === 0) out.push({ area: "PARTNERS", message: "composición del capital (suscripción e integración)" });
+    if (!esfl && i.capitalEvents === 0) out.push({ area: "PARTNERS", message: "composición del capital (suscripción e integración)" });
     if (!i.officers.some((o) => o.signsStatements)) out.push({ area: "PARTNERS", message: "quién firma los EECC por la administración" });
     if (!i.fiscalYear) out.push({ area: "FISCAL_YEAR", message: "ejercicio contable" });
     else {
@@ -81,9 +85,14 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
         }
     }
     if (i.activeAuditors === 0) out.push({ area: "AUDITOR", message: "contador del estudio que firma el informe (Configuración)" });
+    const nonProfit = esfl;
     for (const a of i.accounts) {
-        const miss = missingAttributes(a.attributes);
+        // Un rubro o renglón de otro modelo (p. ej., la entidad cambió de tipo) también bloquea.
+        const check = validateAttributes(a.attributes, { nonProfit });
+        const miss = check.ok ? missingAttributes(a.attributes, nonProfit) : [check.error];
         if (miss.length) out.push({ area: "CHART", message: `cuenta ${a.code} ${a.name}: ${miss.join(", ")}` });
     }
+    // E6a: los datos y el plan de cuentas ya admiten el modelo CENCyA 28; los estados de ese modelo llegan en la E6b.
+    if (nonProfit) out.push({ area: "NORMS", message: "estados del modelo CENCyA 28 (entidades sin fines de lucro): la app todavía no los arma" });
     return out;
 }

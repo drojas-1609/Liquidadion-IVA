@@ -10,7 +10,7 @@ import {
     CAPITAL_KINDS, CAPITAL_KIND_LABEL, ENTITY_SIZES, ENTITY_SIZE_LABEL, FY_STATUS_LABEL, LEGAL_FORMS, LEGAL_FORM_LABEL, LOAN_DIRECTIONS, LOAN_DIRECTION_LABEL,
     MEDIUMS, MEDIUM_LABEL, MINUTE_KINDS, MINUTE_KIND_LABEL, type FyStatus,
 } from "@/lib/eecc/entity";
-import { minuteOptions } from "@/lib/eecc/entity";
+import { ESFL_EEPN_MODES, ESFL_EEPN_MODE_LABEL, minuteOptions } from "@/lib/eecc/entity";
 import { suggestCorporate } from "@/lib/eecc/corporate-suggest";
 import type { EntityReading } from "@/lib/eecc/entity-pdf";
 import { RecordList, SingleForm, type Field, type Values } from "./eecc-forms";
@@ -70,7 +70,9 @@ export default async function EeccPage({ params, searchParams }: { params: Promi
     const corporateFields: Field[] = [
         { name: "legalForm", label: "Tipo societario", type: "select", options: opts(LEGAL_FORMS, LEGAL_FORM_LABEL) },
         { name: "legalName", label: "Denominación según estatuto", type: "text", width: 320 },
-        { name: "nonProfit", label: "Entidad sin fines de lucro", type: "checkbox" },
+        { name: "nonProfit", label: "Entidad sin fines de lucro (modelo CENCyA 28)", type: "checkbox" },
+        { name: "incomeTaxExempt", label: "Exenta del impuesto a las ganancias (sólo sin fines de lucro)", type: "checkbox" },
+        { name: "esflEepnMode", label: "Evolución del PN (sólo sin fines de lucro; vacío = combinado si no tiene capital)", type: "select", options: opts(ESFL_EEPN_MODES, ESFL_EEPN_MODE_LABEL), width: 320 },
         { name: "legalAddress", label: "Domicilio legal", type: "text", width: 320 },
         { name: "legalLocality", label: "Localidad", type: "text" },
         { name: "legalProvince", label: "Provincia", type: "text" },

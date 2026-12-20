@@ -348,7 +348,7 @@ describe("EECC E1 · octava ronda de revisión", () => {
         expect(m).toEqual(expect.arrayContaining(["CUIT de la sociedad", "fecha de la última modificación del estatuto (o marcar que no tiene)", "clasificación del ente (EP / EM) con su fundamento"]));
     });
     it("gastos de financiación: piden la naturaleza (Anexo IV)", () => {
-        expect(missingAttributes({ espGroup: "RESULT", termClass: null, monetary: null, erGroup: "FINANCING", expenseFunction: null, expenseNature: null, annex: null, cashFlow: null, relatedParty: false })).toContain("naturaleza del gasto (Anexo IV)");
+        expect(missingAttributes({ espGroup: "RESULT", termClass: null, monetary: null, erGroup: "FINANCING", expenseFunction: null, expenseNature: null, annex: null, cashFlow: null, relatedParty: false, resourceType: null, expenseDestination: null })).toContain("naturaleza del gasto (Anexo IV)");
     });
     it("cierre del ejercicio: un booleano se rechaza", () => {
         expect(() => validateCorporate({ fiscalCloseDay: true, fiscalCloseMonth: true })).toThrow(/cierre inválido/);
@@ -376,7 +376,7 @@ describe("EECC E1 · décima ronda de revisión", () => {
         expect(s?.expenseNature).toBe("OTHER_TAXES");
     });
     it("gastos de administración: piden también la función (Anexo IV)", () => {
-        expect(missingAttributes({ espGroup: "RESULT", termClass: null, monetary: null, erGroup: "ADMIN", expenseFunction: null, expenseNature: "RENT", annex: null, cashFlow: null, relatedParty: false })).toEqual(["función del gasto (Anexo IV)"]);
+        expect(missingAttributes({ espGroup: "RESULT", termClass: null, monetary: null, erGroup: "ADMIN", expenseFunction: null, expenseNature: "RENT", annex: null, cashFlow: null, relatedParty: false, resourceType: null, expenseDestination: null })).toEqual(["función del gasto (Anexo IV)"]);
     });
     it("formularios: un número que llegó como número no se borra al guardar", () => {
         expect(toBody([{ name: "n", label: "N", type: "number" }], { n: 25 as unknown as string })).toEqual({ n: 25 });

@@ -107,6 +107,30 @@ describe.skipIf(!raw)("EECC E1 en PostgreSQL", () => {
         await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeA, { items: [{ accountId: rubro.id, attributes: {} }] }))).rejects.toBeInstanceOf(ValidationError);
     });
 
+    it("E6a: los atributos de CENCyA 28 se guardan sólo en una entidad sin fines de lucro", async () => {
+        const before = await db.clientCorporate.findFirst({ where: { clientId: CLIENT_B } });
+        const acc = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_B, imputable: true, code: { startsWith: "4." } }, orderBy: { code: "asc" } });
+        const recurso = { ...attributesFromRow(acc), espGroup: "RESULT", termClass: null, monetary: false, erGroup: "SALES", expenseFunction: null, expenseNature: null, annex: null, cashFlow: "OPERATING", relatedParty: false, resourceType: "SPECIFIC", expenseDestination: null };
+        try {
+            await db.$transaction((tx) => saveCorporate(tx, scopeB, { legalForm: "SRL" }));
+            await expect(db.$transaction((tx) => saveChartAttributes(tx, scopeB, { items: [{ accountId: acc.id, attributes: recurso }] }))).rejects.toBeInstanceOf(ValidationError);
+            await db.$transaction((tx) => saveCorporate(tx, scopeB, { legalForm: "CIVIL_ASSOCIATION", incomeTaxExempt: true, esflEepnMode: "COMBINED" }));
+            const corp = await db.clientCorporate.findFirstOrThrow({ where: { clientId: CLIENT_B } });
+            expect([corp.nonProfit, corp.incomeTaxExempt, corp.esflEepnMode]).toEqual([true, true, "COMBINED"]);
+            await db.$transaction((tx) => saveChartAttributes(tx, scopeB, { items: [{ accountId: acc.id, attributes: recurso }] }));
+            const saved = await db.chartAccount.findUniqueOrThrow({ where: { id: acc.id } });
+            expect([saved.eeccErGroup, saved.eeccResourceType]).toEqual(["SALES", "SPECIFIC"]);
+            // La base admite el renglón y los rubros de CENCyA 28 y rechaza valores fuera del catálogo.
+            await db.$transaction((tx) => saveChartAttributes(tx, scopeB, { items: [{ accountId: acc.id, attributes: { ...recurso, erGroup: "ORDINARY", resourceType: null, expenseDestination: "GENERAL", expenseNature: "SALARIES" } }] }));
+            await expect(db.$executeRawUnsafe(`UPDATE "ChartAccount" SET "eeccResourceType" = 'OTRO' WHERE id = '${acc.id}'`)).rejects.toThrow(/ChartAccount_eecc_check/);
+            await expect(db.$executeRawUnsafe(`UPDATE "ClientCorporate" SET "nonProfit" = false WHERE "clientId" = '${CLIENT_B}'`)).rejects.toThrow(/ClientCorporate_esfl_check/);
+        } finally {
+            await db.chartAccount.update({ where: { id: acc.id }, data: { eeccEspGroup: acc.eeccEspGroup, eeccTermClass: acc.eeccTermClass, eeccMonetary: acc.eeccMonetary, eeccErGroup: acc.eeccErGroup, eeccExpenseFunction: acc.eeccExpenseFunction, eeccExpenseNature: acc.eeccExpenseNature, eeccAnnex: acc.eeccAnnex, eeccCashFlow: acc.eeccCashFlow, eeccRelatedParty: acc.eeccRelatedParty, eeccResourceType: null, eeccExpenseDestination: null } });
+            if (!before) await db.clientCorporate.deleteMany({ where: { clientId: CLIENT_B } });
+            else await db.clientCorporate.update({ where: { clientId: CLIENT_B }, data: { legalForm: before.legalForm, nonProfit: before.nonProfit, incomeTaxExempt: before.incomeTaxExempt, esflEepnMode: before.esflEepnMode } });
+        }
+    });
+
     it("socio vinculado a una cuenta (Anexo V): sólo de parte relacionada, sólo del cliente, y se suelta al desmarcarla", async () => {
         const acc = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, imputable: true, code: { startsWith: "2." } } });
         const rp = { ...attributesFromRow(acc), espGroup: "LOANS", termClass: "CURRENT", monetary: true, annex: null, cashFlow: "FINANCING", relatedParty: true } as const;
