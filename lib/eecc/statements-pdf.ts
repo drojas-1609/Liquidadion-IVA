@@ -86,6 +86,11 @@ export interface StatementsPdfInput {
 /** Última nota y rango de anexos presentes (leyenda, índice y Memoria). */
 export function documentRefs(x: Pick<StatementsPdfInput, "notes" | "annexes" | "relatedParties">): { lastNote: number; annexRange: string } {
     const lastNote = Math.max(5, ...x.notes.notes.map((k) => k.number));
+    // CENCyA 28: bienes de uso III, intangibles V, VII, VIII y IX; partes relacionadas e inversiones van en notas.
+    if (x.annexes.model === "ESFL") {
+        const esfl = [...x.annexes.fixedAssets.map((a) => (a.annex === "I" ? "III" : "V")), "VII", "VIII", "IX"];
+        return { lastNote, annexRange: `${esfl[0]} a ${esfl[esfl.length - 1]}` };
+    }
     const romans: string[] = [
         ...x.annexes.fixedAssets.map((a) => a.annex as string),
         "III", "IV",
@@ -191,6 +196,7 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
     const legend = `Las notas 1 a ${lastNote} y los anexos ${annexRange} que se acompañan forman parte integrante de estos estados contables.`;
 
     const e = meta.entity;
+    const esflModel = x.paper.model === "ESFL";
     const domicile = [e.address, e.locality, e.province ? `Provincia de ${e.province}` : null].filter(Boolean).join(", ");
     const sheets: Sheet[] = [];
 
@@ -229,14 +235,14 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
     const amendment = e.noAmendments ? "no registra" : e.lastAmendmentOn ? `${fmtDate(e.lastAmendmentOn)}${e.lastAmendmentReference ? ` (${e.lastAmendmentReference})` : ""}` : missingText("fecha de la última modificación del estatuto o «no registra»");
     const comp = meta.comparative;
     sheets.push({
-        key: "entity", indexLabel: "Datos de la entidad y composición del capital", title: `ESTADOS CONTABLES AL ${fmtDate(end)}`, subtitle: null, landscape: false, footer: "EECC", legend: null,
+        key: "entity", indexLabel: esflModel ? "Datos de la entidad" : "Datos de la entidad y composición del capital", title: `ESTADOS CONTABLES AL ${fmtDate(end)}`, subtitle: null, landscape: false, footer: "EECC", legend: null,
         blocks: [
             { kind: "fields", rows: [
                 ["Actividad principal", e.mainActivity ?? missingText("actividad principal")],
                 ["CUIT", e.cuit],
                 ["Domicilio legal", domicile || missingText("domicilio legal")],
-                ...(e.legalFormLabel ? [["Tipo societario", e.legalFormLabel] as [string, string]] : []),
-                ["Duración", e.duration ?? missingText("duración de la sociedad")],
+                ...(e.legalFormLabel ? [[esflModel ? "Tipo de entidad" : "Tipo societario", e.legalFormLabel] as [string, string]] : []),
+                ["Duración", e.duration ?? missingText(esflModel ? "duración de la entidad" : "duración de la sociedad")],
                 ["Inscripción del estatuto", e.statuteRegisteredOn ? fmtDate(e.statuteRegisteredOn) : missingText("fecha de inscripción del estatuto")],
                 ["Última modificación del estatuto", amendment],
                 ["Organismo de control", e.controlBody ?? missingText("organismo de control")],
@@ -246,14 +252,13 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
                 ...(comp ? [["Ejercicio comparativo", `${comp.number ? `N° ${comp.number}, ` : ""}${comp.startDate ? `iniciado el ${fmtDate(comp.startDate)} y ` : ""}finalizado el ${fmtDate(comp.endDate)}`] as [string, string]] : []),
                 ["Unidad de medida", `Moneda homogénea del ${fmtDate(end)} (Nota 1)`],
             ] },
-            { kind: "spacer" },
-            { kind: "heading", text: `Composición del capital al ${fmtDate(end)}` },
-            capital.length
+            // Una entidad sin fines de lucro no tiene capital accionario.
+            ...(esflModel ? [] : [{ kind: "spacer" as const }, { kind: "heading" as const, text: `Composición del capital al ${fmtDate(end)}` }, capital.length
                 ? { kind: "table", columns: [
                     { header: "Clase", width: 150 }, { header: "Cantidad", width: 80, align: "right" }, { header: "V. N. unitario $", width: 80, align: "right" },
                     { header: "Suscripto $", width: 90, align: "right" }, { header: "Integrado $", width: 90, align: "right" },
                 ], rows: capital.map((c) => ({ cells: [c.shareClass, plainNumber(c.quantity, 0), plainNumber(c.nominalValue, 2), pdfAmount(c.subscribed), pdfAmount(c.paidIn)] })) }
-                : { kind: "paragraph", text: missingText("movimientos del capital (suscripción e integración) en los datos de la entidad") },
+                : { kind: "paragraph", text: missingText("movimientos del capital (suscripción e integración) en los datos de la entidad") }] as Block[]),
         ],
     });
 
@@ -276,22 +281,42 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
     espRows.push({ cells: ["TOTAL DEL PASIVO Y PATRIMONIO NETO", "", ...amounts(p.liabilitiesAndEquity.current, p.liabilitiesAndEquity.prior)], bold: true, rule: true });
     sheets.push({ key: "esp", indexLabel: "Estado de situación patrimonial", title: "ESTADO DE SITUACIÓN PATRIMONIAL", subtitle: atClose, landscape: false, footer: "EECC", legend, blocks: [{ kind: "table", columns: dateCols(260), rows: espRows }] });
 
-    // 6. Estado de resultados.
-    sheets.push({
-        key: "er", indexLabel: "Estado de resultados", title: "ESTADO DE RESULTADOS", subtitle: period, landscape: false, footer: "EECC", legend,
-        blocks: [{ kind: "table", columns: dateCols(260), rows: p.er.map((r) => ({ cells: [r.label, r.ref, ...amounts(r.current, r.prior)], bold: r.subtotal, indent: r.subtotal ? 0 : 10, rule: r.subtotal })) }],
-    });
-
-    // 7. Evolución del patrimonio neto (apaisada).
+    // 6. Estado de resultados (CENCyA 28: de recursos y gastos).
+    const esfl = esflModel;
     const eq = x.equity;
+    const erRows: TableRow[] = p.er.map((r) => ({ cells: [r.label, r.ref, ...amounts(r.current, r.prior)], bold: r.subtotal, indent: r.subtotal ? 0 : 10, rule: r.subtotal }));
+    if (eq.combined) {
+        // Estado combinado (RT 54, párr. 733): superávits acumulados al inicio, renglones de recursos y gastos, otros movimientos y saldo al cierre.
+        const row = (key: string) => eq.rows.find((r) => r.key === key);
+        const opening = row("OPENING_MODIFIED") ?? row("OPENING");
+        const others = eq.rows.filter((r) => !["OPENING", "OPENING_MODIFIED", "RESULT", "CLOSING"].includes(r.key) && !r.subtotal);
+        const closing = row("CLOSING");
+        const eqRow = (label: string, r: (typeof eq.rows)[number] | undefined, strong: boolean): TableRow => ({ cells: [label, "", ...amounts(r?.total ?? null, r?.prior ?? null)], bold: strong, rule: strong });
+        sheets.push({
+            key: "er", indexLabel: "Estado de evolución del patrimonio neto y de recursos y gastos", title: "ESTADO DE EVOLUCIÓN DEL PATRIMONIO NETO Y DE RECURSOS Y GASTOS", subtitle: period, landscape: false, footer: "EECC", legend,
+            blocks: [{ kind: "table", columns: dateCols(260), rows: [
+                eqRow("Superávits (déficits) acumulados al inicio del ejercicio", opening, true),
+                ...erRows,
+                ...others.map((r) => ({ ...eqRow(r.label, r, false), indent: 10 })),
+                eqRow("Superávits (déficits) acumulados al cierre del ejercicio", closing, true),
+            ] }],
+        });
+    } else {
+        sheets.push({
+            key: "er", indexLabel: esfl ? "Estado de recursos y gastos" : "Estado de resultados", title: esfl ? "ESTADO DE RECURSOS Y GASTOS" : "ESTADO DE RESULTADOS", subtitle: period, landscape: false, footer: "EECC", legend,
+            blocks: [{ kind: "table", columns: dateCols(260), rows: erRows }],
+        });
+    }
+
+    // 7. Evolución del patrimonio neto (apaisada); en el estado combinado ya está en la hoja anterior.
     const eqCols: TableColumn[] = [
         { header: "Rubros", width: 170 },
         ...eq.columns.map((c) => ({ header: c.label, width: 70, align: "right" as const })),
-        { header: "Total aportes de los propietarios", width: 70, align: "right" }, { header: "Total resultados acumulados", width: 70, align: "right" },
+        { header: esfl ? "Total aportes de los asociados" : "Total aportes de los propietarios", width: 70, align: "right" }, { header: esfl ? "Total superávits acumulados" : "Total resultados acumulados", width: 70, align: "right" },
         { header: `Total al ${fmtDate(end)}`, width: 70, align: "right" },
         ...(priorEnd ? [{ header: `Total al ${fmtDate(priorEnd)}`, width: 70, align: "right" as const }] : []),
     ];
-    sheets.push({
+    if (!eq.combined) sheets.push({
         key: "eepn", indexLabel: "Estado de evolución del patrimonio neto", title: "ESTADO DE EVOLUCIÓN DEL PATRIMONIO NETO", subtitle: period, landscape: true, footer: "EECC", legend,
         blocks: [
             { kind: "table", columns: eqCols, rows: eq.rows.map((r) => ({
@@ -336,13 +361,14 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
             blocks: [{ kind: "table", columns: cols, rows: [...a.rows.map((r) => row(r.category, r.figures)), row("Totales", a.total, true)] }],
         });
     }
+    const a3Title = esfl ? "Anexo VII — Gastos por productos consumidos o vendidos o servicios prestados" : "Anexo III — Costo de los bienes vendidos y servicios prestados";
     sheets.push({
-        key: "annex-III", indexLabel: "Anexo III — Costo de los bienes vendidos y servicios prestados", title: "ANEXO III — COSTO DE LOS BIENES VENDIDOS Y SERVICIOS PRESTADOS", subtitle: period, landscape: false, footer: "EECC", legend: null,
+        key: "annex-III", indexLabel: a3Title, title: a3Title.toUpperCase(), subtitle: period, landscape: false, footer: "EECC", legend: null,
         blocks: [{ kind: "table", columns: dateCols(300, false), rows: ax.annex3.rows.map((r) => ({ cells: [r.label, ...amounts(r.current, r.prior)], bold: r.subtotal, indent: r.subtotal ? 0 : 10, rule: r.subtotal })) }],
     });
     const a4 = ax.annex4;
     sheets.push({
-        key: "annex-IV", indexLabel: "Anexo IV — Información requerida por el art. 64 inc. b) de la Ley 19.550", title: "ANEXO IV — INFORMACIÓN REQUERIDA POR EL ART. 64 INC. B) DE LA LEY 19.550", subtitle: period, landscape: true, footer: "EECC", legend: null,
+        key: "annex-IV", indexLabel: esfl ? a4.title : "Anexo IV — Información requerida por el art. 64 inc. b) de la Ley 19.550", title: esfl ? a4.title.toUpperCase() : "ANEXO IV — INFORMACIÓN REQUERIDA POR EL ART. 64 INC. B) DE LA LEY 19.550", subtitle: period, landscape: true, footer: "EECC", legend: null,
         blocks: [{ kind: "table", columns: [
             { header: "Concepto", width: 170 }, ...a4.columns.map((c) => ({ header: c.label, width: 75, align: "right" as const })),
             { header: `Total al ${fmtDate(end)}`, width: 75, align: "right" }, ...(priorEnd ? [{ header: `Total al ${fmtDate(priorEnd)}`, width: 75, align: "right" as const }] : []),
@@ -351,6 +377,20 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
             { cells: ["Totales", ...a4.columns.map((c) => pdfAmount(a4.totals[c.key])), pdfAmount(a4.total), ...(prior ? [pdfAmount(a4.priorTotal)] : [])], bold: true, rule: true },
         ] }],
     });
+    const a9 = ax.annex9;
+    if (a9) {
+        sheets.push({
+            key: "annex-IX", indexLabel: a9.title, title: a9.title.toUpperCase(), subtitle: period, landscape: true, footer: "EECC", legend: null,
+            blocks: [{ kind: "table", columns: [
+                { header: "Concepto", width: 170 }, ...a9.columns.map((c) => ({ header: c.label, width: 80, align: "right" as const })),
+                { header: `Total al ${fmtDate(end)}`, width: 80, align: "right" },
+            ], rows: [
+                ...a9.rows.map((r) => ({ cells: [r.label, ...a9.columns.map((c) => pdfAmount(r.cells[c.key])), pdfAmount(r.total)], indent: 8 })),
+                { cells: ["Totales", ...a9.columns.map((c) => pdfAmount(a9.totals[c.key])), pdfAmount(a9.total)], bold: true, rule: true },
+                ...(prior && a9.priorTotals ? [{ cells: [`Totales al ${fmtDate(priorEnd!)}`, ...a9.columns.map((c) => pdfAmount(a9.priorTotals![c.key])), pdfAmount(a9.priorTotal)] }] : []),
+            ] }],
+        });
+    }
     const rp = x.relatedParties;
     if (rp.persons.length) {
         const bal: TableRow[] = [];
@@ -366,7 +406,7 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
             for (const t of person.transactions) moves.push({ cells: [t.label, pdfAmount(t.amount)], indent: 10 });
         }
         sheets.push({
-            key: "annex-V", indexLabel: "Anexo V — Partes relacionadas", title: "ANEXO V — PARTES RELACIONADAS", subtitle: atClose, landscape: false, footer: "EECC", legend: null,
+            key: "annex-V", indexLabel: esfl ? "Partes relacionadas" : "Anexo V — Partes relacionadas", title: esfl ? "PARTES RELACIONADAS" : "ANEXO V — PARTES RELACIONADAS", subtitle: atClose, landscape: false, footer: "EECC", legend: null,
             blocks: [
                 { kind: "heading", text: "Saldos al cierre" },
                 { kind: "table", columns: [{ header: "", width: 200 }, { header: "Rubro", width: 110 }, { header: `${fmtDate(end)} $`, width: 90, align: "right" }, ...(priorEnd ? [{ header: `${fmtDate(priorEnd)} $`, width: 90, align: "right" as const }] : [])], rows: bal },
@@ -380,7 +420,7 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
     if (ax.annex6.items.length) {
         const a6 = ax.annex6;
         sheets.push({
-            key: "annex-VI", indexLabel: "Anexo VI — Inversiones", title: "ANEXO VI — INVERSIONES", subtitle: atClose, landscape: false, footer: "EECC", legend: null,
+            key: "annex-VI", indexLabel: esfl ? "Inversiones" : "Anexo VI — Inversiones", title: esfl ? "INVERSIONES" : "ANEXO VI — INVERSIONES", subtitle: atClose, landscape: false, footer: "EECC", legend: null,
             blocks: [
                 { kind: "table", columns: [
                     { header: "Características", width: 170 }, { header: "Moneda", width: 45 }, { header: "Cantidad", width: 60, align: "right" },

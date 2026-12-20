@@ -51,7 +51,9 @@ export const emptyAuditDecisions = (): AuditReportDecisions => ({
 export interface SipaAccount { id: string; code: string; name: string; balance: string; closeMonthCredits: string }
 
 export interface AuditReportInput {
-    entity: { name: string; legalForm: string | null; cuit: string | null; address: string | null; locality: string | null; province: string | null };
+    entity: { name: string; legalForm: string | null; cuit: string | null; address: string | null; locality: string | null; province: string | null; nonProfit?: boolean };
+    /** CENCyA 28: estado de evolución del patrimonio neto y de recursos y gastos combinado (RT 54, párr. 733). */
+    combinedStatement?: boolean;
     fiscalYear: { startDate: string; endDate: string };
     /** Norma contable adoptada y Consejo de la jurisdicción (null = sin confirmar). */
     norms: { standard: string | null; council: string | null };
@@ -97,7 +99,18 @@ const paragraphs = (t: string): Block[] => t.split(/\n+/).map((x) => x.trim()).f
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const maxDate = (...d: (string | null)[]) => d.filter((x): x is string => !!x).sort().at(-1) ?? null;
 
-function bodies(legalForm: string | null) {
+function bodies(legalForm: string | null, nonProfit: boolean) {
+    if (nonProfit) {
+        // Entidades sin fines de lucro: el informe se dirige al presidente y a los miembros del órgano de administración.
+        const organ = legalForm === "FOUNDATION" ? "Consejo de Administración" : legalForm === "CIVIL_ASSOCIATION" ? "Comisión Directiva" : "órgano de administración";
+        const art = organ === "Comisión Directiva" ? "la" : "el";
+        const de = art === "la" ? "de la" : "del";
+        return {
+            addressees: `Presidente y miembros ${de} ${organ}`,
+            Organ: `${art === "la" ? "La" : "El"} ${organ}`, organ: `${art} ${organ}`, ofOrgan: `${de} ${organ}`,
+            memoria: `la Memoria ${de} ${organ}`,
+        };
+    }
     const sa = legalForm === "SA" || legalForm === "SAU";
     return {
         addressees: sa ? "Accionistas y Directores" : "Socios y Administrador",
@@ -126,7 +139,9 @@ export function sipaFigures(candidates: SipaAccount[], chosen: string[], overrid
 }
 
 export function computeAuditReport(i: AuditReportInput): AuditReportView {
-    const b = bodies(i.entity.legalForm);
+    const np = i.entity.nonProfit ?? false;
+    const b = bodies(i.entity.legalForm, np);
+    const soc = np ? "la Entidad" : "la Sociedad";
     const d = i.decisions;
     const end = i.fiscalYear.endDate;
     const name = i.entity.name;
@@ -145,7 +160,9 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
     blocks.push({ kind: "heading", text: "Informe sobre la auditoría de los estados contables" });
     const opinion = d.opinion;
     const standard = i.norms.standard && i.norms.council ? `${i.norms.standard}, adoptada por el ${i.norms.council}` : need("norma contable adoptada por la jurisdicción (datos de la entidad)");
-    const scope = `los estados contables de ${name} (en adelante, "la Sociedad"), que comprenden el estado de situación patrimonial al ${longDate(end)}, el estado de resultados, el estado de evolución del patrimonio neto y el estado de flujo de efectivo correspondientes al ejercicio económico finalizado en dicha fecha, así como las notas explicativas 1 a ${i.documents.lastNote} y los anexos ${i.documents.annexRange}, que incluyen un resumen de las políticas contables significativas`;
+    const statementsList = !np ? "el estado de resultados, el estado de evolución del patrimonio neto"
+        : i.combinedStatement ? "el estado de evolución del patrimonio neto y de recursos y gastos" : "el estado de recursos y gastos, el estado de evolución del patrimonio neto";
+    const scope = `los estados contables de ${name} (en adelante, "${soc}"), que comprenden el estado de situación patrimonial al ${longDate(end)}, ${statementsList} y el estado de flujo de efectivo correspondientes al ejercicio económico finalizado en dicha fecha, así como las notas explicativas 1 a ${i.documents.lastNote} y los anexos ${i.documents.annexRange}, que incluyen un resumen de las políticas contables significativas`;
     const opinionHeading: Record<Opinion, string> = { FAVORABLE: "Opinión", QUALIFIED: "Opinión con salvedades", ADVERSE: "Opinión adversa", DISCLAIMER: "Abstención de opinión" };
     blocks.push({ kind: "heading", text: opinion ? opinionHeading[opinion] : "Opinión" });
     if (!opinion) {
@@ -153,7 +170,7 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
     } else {
         blocks.push({ kind: "paragraph", text: `${opinion === "DISCLAIMER" ? "Fui contratado para auditar" : "He auditado"} ${scope}.` });
         if (opinion === "FAVORABLE") {
-            blocks.push({ kind: "paragraph", text: `En mi opinión, los estados contables adjuntos presentan razonablemente, en todos los aspectos significativos, la situación patrimonial de ${name} al ${longDate(end)}, así como sus resultados, la evolución de su patrimonio neto y el flujo de su efectivo correspondientes al ejercicio económico finalizado en esa fecha, de conformidad con las normas contables profesionales argentinas (${standard}).` });
+            blocks.push({ kind: "paragraph", text: `En mi opinión, los estados contables adjuntos presentan razonablemente, en todos los aspectos significativos, la situación patrimonial de ${name} al ${longDate(end)}, así como ${np ? "sus recursos y gastos" : "sus resultados"}, la evolución de su patrimonio neto y el flujo de su efectivo correspondientes al ejercicio económico finalizado en esa fecha, de conformidad con las normas contables profesionales argentinas (${standard}).` });
         } else {
             blocks.push(...(textOf(d.opinionText) ? paragraphs(d.opinionText!) : [{ kind: "paragraph" as const, text: need("párrafo de opinión modificada (lo redacta el auditor)") }]));
         }
@@ -166,7 +183,7 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
     if (opinion !== "DISCLAIMER") {
         const ethics = i.norms.council ? `del Código de Ética del ${i.norms.council}` : `del Código de Ética del ${need("Consejo Profesional de la jurisdicción")}`;
         const suffix = opinion === "QUALIFIED" ? " con salvedades" : opinion === "ADVERSE" ? " adversa" : "";
-        blocks.push({ kind: "paragraph", text: `He llevado a cabo mi examen de conformidad con las normas de auditoría establecidas en la sección III.A de la Resolución Técnica N° 37 de la FACPCE, modificada por la Resolución Técnica N° 53. Mis responsabilidades de acuerdo con dichas normas se describen más adelante en la sección "Responsabilidades del auditor en relación con la auditoría de los estados contables". Soy independiente de la Sociedad y he cumplido las demás responsabilidades de ética de conformidad con los requerimientos ${ethics} y de la Resolución Técnica N° 37. Considero que los elementos de juicio que he obtenido proporcionan una base suficiente y adecuada para mi opinión${suffix}.` });
+        blocks.push({ kind: "paragraph", text: `He llevado a cabo mi examen de conformidad con las normas de auditoría establecidas en la sección III.A de la Resolución Técnica N° 37 de la FACPCE, modificada por la Resolución Técnica N° 53. Mis responsabilidades de acuerdo con dichas normas se describen más adelante en la sección "Responsabilidades del auditor en relación con la auditoría de los estados contables". Soy independiente de ${soc} y he cumplido las demás responsabilidades de ética de conformidad con los requerimientos ${ethics} y de la Resolución Técnica N° 37. Considero que los elementos de juicio que he obtenido proporcionan una base suficiente y adecuada para mi opinión${suffix}.` });
     }
 
     // Empresa en funcionamiento (propuesta del sistema; decide el auditor).
@@ -177,12 +194,12 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
     if (uncertainty && d.goingConcern !== false && opinion !== "DISCLAIMER") {
         const n = i.goingConcernNote!;
         const facts: string[] = [];
-        if (result.isNegative()) facts.push(`la Sociedad incurrió en una pérdida neta de ${ars(result.abs())} durante el ejercicio finalizado el ${longDate(end)}`);
+        if (result.isNegative()) facts.push(`${soc} incurrió en ${np ? "un déficit" : "una pérdida neta"} de ${ars(result.abs())} durante el ejercicio finalizado el ${longDate(end)}`);
         facts.push(`su patrimonio neto a esa fecha ${equity.isNegative() ? `es negativo en ${ars(equity.abs())}` : `asciende a ${ars(equity)}`}`);
         if (cl.gt(ca)) facts.push(`su pasivo corriente supera a su activo corriente en ${ars(cl.sub(ca))}`);
         const list = facts.length > 1 ? `${facts.slice(0, -1).join(", ")} y ${facts.at(-1)}` : facts[0];
         blocks.push({ kind: "heading", text: "Incertidumbre significativa relacionada con empresa en funcionamiento" });
-        blocks.push({ kind: "paragraph", text: `Llamo la atención sobre la información contenida en la nota ${n} a los estados contables adjuntos, que indica que ${list}. Estos hechos o condiciones, junto con otras cuestiones expuestas en la nota ${n}, indican la existencia de una incertidumbre significativa que puede generar dudas importantes sobre la capacidad de la Sociedad para continuar como empresa en funcionamiento. Mi opinión no ha sido modificada en relación con esta cuestión.` });
+        blocks.push({ kind: "paragraph", text: `Llamo la atención sobre la información contenida en la nota ${n} a los estados contables adjuntos, que indica que ${list}. Estos hechos o condiciones, junto con otras cuestiones expuestas en la nota ${n}, indican la existencia de una incertidumbre significativa que puede generar dudas importantes sobre la capacidad de ${soc} para continuar como empresa en funcionamiento. Mi opinión no ha sido modificada en relación con esta cuestión.` });
     }
     if (textOf(d.emphasisText)) {
         blocks.push({ kind: "heading", text: "Párrafo de énfasis" });
@@ -201,9 +218,9 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
     }
 
     // Responsabilidades.
-    blocks.push({ kind: "heading", text: `Responsabilidades ${b.ofOrgan} de la Sociedad en relación con los estados contables` });
+    blocks.push({ kind: "heading", text: `Responsabilidades ${b.ofOrgan} de ${soc} en relación con los estados contables` });
     blocks.push({ kind: "paragraph", text: `${b.Organ} de ${name} es responsable de la preparación y presentación razonable de los estados contables adjuntos de conformidad con las normas contables profesionales argentinas, y del control interno que considere necesario para permitir la preparación de estados contables libres de incorrecciones significativas, debidas a fraude o error.` });
-    blocks.push({ kind: "paragraph", text: `En la preparación de los estados contables, ${b.organ} es responsable de evaluar la capacidad de la Sociedad para continuar como empresa en funcionamiento, revelando, en caso de corresponder, las cuestiones relacionadas con esta y utilizando el principio contable de empresa en funcionamiento, excepto si tuviera intención de liquidar la Sociedad o de cesar sus operaciones, o bien no existiera otra alternativa realista.` });
+    blocks.push({ kind: "paragraph", text: `En la preparación de los estados contables, ${b.organ} es responsable de evaluar la capacidad de ${soc} para continuar como empresa en funcionamiento, revelando, en caso de corresponder, las cuestiones relacionadas con esta y utilizando el principio contable de empresa en funcionamiento, excepto si tuviera intención de liquidar ${soc} o de cesar sus operaciones, o bien no existiera otra alternativa realista.` });
     blocks.push({ kind: "heading", text: "Responsabilidades del auditor en relación con la auditoría de los estados contables" });
     if (opinion === "DISCLAIMER") {
         blocks.push({ kind: "paragraph", text: "Mi responsabilidad es llevar a cabo una auditoría de los estados contables de conformidad con la Resolución Técnica N° 37 de la FACPCE, modificada por la Resolución Técnica N° 53, y emitir un informe de auditoría. Sin embargo, debido a la cuestión descripta en la sección «Fundamento de la abstención de opinión» de mi informe, no he podido obtener elementos de juicio suficientes y adecuados para proporcionar una base para expresar una opinión de auditoría sobre estos estados contables." });
@@ -212,11 +229,11 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
         blocks.push({ kind: "paragraph", text: "Como parte de una auditoría de conformidad con la Resolución Técnica N° 37, aplico mi juicio profesional y mantengo una actitud de escepticismo profesional durante toda la auditoría. También:" });
         for (const t of [
             "Identifico y evalúo los riesgos de incorrección significativa en los estados contables, debida a fraude o error, diseño y aplico procedimientos de auditoría para responder a dichos riesgos y obtengo elementos de juicio suficientes y adecuados para proporcionar una base para mi opinión. El riesgo de no detectar una incorrección significativa debida a fraude es más elevado que en el caso de una debida a error, ya que el fraude puede implicar colusión, falsificación, omisiones deliberadas, manifestaciones intencionadamente erróneas o la elusión del control interno.",
-            "Obtengo conocimiento del control interno relevante para la auditoría con el fin de diseñar procedimientos de auditoría que sean apropiados en función de las circunstancias y no con la finalidad de expresar una opinión sobre la eficacia del control interno de la Sociedad.",
+            `Obtengo conocimiento del control interno relevante para la auditoría con el fin de diseñar procedimientos de auditoría que sean apropiados en función de las circunstancias y no con la finalidad de expresar una opinión sobre la eficacia del control interno de ${soc}.`,
             `Evalúo si las políticas contables aplicadas son apropiadas, así como la razonabilidad de las estimaciones contables y la correspondiente información revelada por ${b.organ}.`,
-            `Concluyo sobre lo apropiado de la utilización por ${b.organ} del principio contable de empresa en funcionamiento y, basándome en los elementos de juicio obtenidos, concluyo sobre si existe o no una incertidumbre significativa relacionada con hechos o con condiciones que pueden generar dudas importantes sobre la capacidad de la Sociedad para continuar como empresa en funcionamiento. Si concluyo que existe una incertidumbre significativa, debo llamar la atención en mi informe sobre la correspondiente información revelada en los estados contables o, si dichas revelaciones no son adecuadas, debo expresar una opinión modificada. Mis conclusiones se basan en los elementos de juicio obtenidos hasta la fecha de mi informe. Sin embargo, hechos o condiciones futuros pueden ser causa de que la Sociedad deje de ser una empresa en funcionamiento.`,
+            `Concluyo sobre lo apropiado de la utilización por ${b.organ} del principio contable de empresa en funcionamiento y, basándome en los elementos de juicio obtenidos, concluyo sobre si existe o no una incertidumbre significativa relacionada con hechos o con condiciones que pueden generar dudas importantes sobre la capacidad de ${soc} para continuar como empresa en funcionamiento. Si concluyo que existe una incertidumbre significativa, debo llamar la atención en mi informe sobre la correspondiente información revelada en los estados contables o, si dichas revelaciones no son adecuadas, debo expresar una opinión modificada. Mis conclusiones se basan en los elementos de juicio obtenidos hasta la fecha de mi informe. Sin embargo, hechos o condiciones futuros pueden ser causa de que ${soc} deje de ser una empresa en funcionamiento.`,
             "Evalúo la presentación general, la estructura y el contenido de los estados contables, incluida la información revelada, y si los estados contables representan las transacciones y hechos subyacentes de un modo que logren una presentación razonable.",
-            `Me comunico con ${b.organ} de la Sociedad en relación con, entre otras cuestiones, el alcance y el momento de realización de la auditoría planificados y los hallazgos significativos de la auditoría, así como cualquier deficiencia significativa del control interno que identifique en el transcurso de la auditoría.`,
+            `Me comunico con ${b.organ} de ${soc} en relación con, entre otras cuestiones, el alcance y el momento de realización de la auditoría planificados y los hallazgos significativos de la auditoría, así como cualquier deficiencia significativa del control interno que identifique en el transcurso de la auditoría.`,
         ]) blocks.push({ kind: "paragraph", text: `• ${t}` });
     }
 
@@ -231,7 +248,7 @@ export function computeAuditReport(i: AuditReportInput): AuditReportView {
     const sipa = sipaFigures(i.sipaCandidates, d.sipaAccountIds, d.sipaExigible);
     if (!d.sipaAccountIds.length) req.push("cuentas del pasivo SIPA (las elige el auditor)");
     if (D(sipa.exigible).isNegative() || D(sipa.notDue).isNegative()) req.push("exigible SIPA corregido: no puede ser negativo ni superar el total");
-    blocks.push({ kind: "paragraph", text: `b) Según surge de los registros contables de la Sociedad, el pasivo devengado al ${longDate(end)} a favor del Sistema Integrado Previsional Argentino en concepto de aportes y contribuciones previsionales ${D(sipa.total).isZero() ? "era nulo" : `ascendía a ${ars(D(sipa.total))}, de los cuales ${ars(D(sipa.exigible))} eran exigibles y ${ars(D(sipa.notDue))} no exigibles a dicha fecha`}.` });
+    blocks.push({ kind: "paragraph", text: `b) Según surge de los registros contables de ${soc}, el pasivo devengado al ${longDate(end)} a favor del Sistema Integrado Previsional Argentino en concepto de aportes y contribuciones previsionales ${D(sipa.total).isZero() ? "era nulo" : `ascendía a ${ars(D(sipa.total))}, de los cuales ${ars(D(sipa.exigible))} eran exigibles y ${ars(D(sipa.notDue))} no exigibles a dicha fecha`}.` });
     blocks.push({ kind: "paragraph", text: `c) He aplicado los procedimientos sobre prevención del lavado de activos de origen delictivo y financiación del terrorismo previstos en ${textOf(d.amlNormText) ?? need("norma profesional vigente de prevención del lavado de activos (la cita el auditor)")}.` });
     if (textOf(d.otherLegalText)) blocks.push({ kind: "paragraph", text: `d) ${d.otherLegalText!.trim()}` });
 

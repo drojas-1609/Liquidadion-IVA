@@ -66,6 +66,8 @@ export interface NotesInput {
     capitalEvents: { kind: string; date: string; shareClass: string; quantity: Dec; nominalValue: Dec; subscribedAmount: Dec; paidInAmount: Dec }[];
     /** Textos ajustados por el contador para el ejercicio. */
     texts: { noteKey: string; templateVersion: string; body: string }[];
+    /** Entidad sin fines de lucro (CENCyA 28): leyendas del modelo y exención de ganancias. */
+    esfl?: { incomeTaxExempt: boolean } | null;
 }
 
 export interface Note {
@@ -144,7 +146,7 @@ function bases(i: NotesInput): string {
         const parts: string[] = [];
         if (i.efeSynthetic) parts.push("El estado de flujo de efectivo se presenta por el método directo en forma sintética (RT 54, párr. 666). Esta simplificación limita la información disponible para analizar la capacidad de la entidad de generar fondos y la forma en que los aplica (RT 54, párr. 667 c).");
         parts.push("Los resultados financieros y por tenencia, incluido el RECPAM, se presentan en una sola línea del estado de resultados y su composición se informa en la Nota 5.");
-        parts.push(missing("método de reconocimiento del impuesto a las ganancias (impuesto corriente o diferido)"));
+        if (!i.esfl?.incomeTaxExempt) parts.push(missing("método de reconocimiento del impuesto a las ganancias (impuesto corriente o diferido)"));
         parts.push("Estos estados contables deben leerse considerando las limitaciones que estas dispensas pueden provocar en la información.");
         out.push(`1.4 Simplificaciones utilizadas por la entidad pequeña. ${parts.join(" ")}`);
     }
@@ -185,12 +187,15 @@ function criteria(i: NotesInput): string {
     if (has("TAX_CREDITS")) items.push(`Créditos impositivos. Se miden por su valor nominal, neto de desvalorizaciones si correspondiera. ${missing("recuperabilidad de los saldos a favor y de los pagos a cuenta computables en ejercicios futuros")}`);
     if (has("INVENTORIES")) items.push(`Bienes de cambio. ${missing("criterio de medición (costo de reposición o de la última compra) y comparación con su valor recuperable")} El costo de las mercaderías vendidas se expone en el Anexo III.`);
     if (has("INVESTMENTS")) items.push(`Inversiones. ${missing("tipo de inversión y criterio de medición (valor razonable o costo)")} La diferencia entre su medición al cierre y su costo reexpresado se imputa a resultados financieros y por tenencia (Nota 5).`);
-    if (has("FIXED_ASSETS")) items.push(`Bienes de uso. Se miden al costo de adquisición reexpresado según la Nota 1.3, neto de depreciaciones acumuladas (Anexo I). ${missing("método y tasas anuales de depreciación por clase, criterio para el año de alta y comparación con su valor recuperable")}`);
-    if (has("INTANGIBLES")) items.push(`Activos intangibles. Se miden al costo reexpresado según la Nota 1.3, neto de amortizaciones acumuladas (Anexo II). ${missing("naturaleza, método y tasa de amortización")}`);
+    if (has("FIXED_ASSETS")) items.push(`Bienes de uso. Se miden al costo de adquisición reexpresado según la Nota 1.3, neto de depreciaciones acumuladas (Anexo ${i.esfl ? "III" : "I"}). ${missing("método y tasas anuales de depreciación por clase, criterio para el año de alta y comparación con su valor recuperable")}`);
+    if (has("INTANGIBLES")) items.push(`Activos intangibles. Se miden al costo reexpresado según la Nota 1.3, neto de amortizaciones acumuladas (Anexo ${i.esfl ? "V" : "II"}). ${missing("naturaleza, método y tasa de amortización")}`);
     if (has("TRADE_PAYABLES", "TAX_PAYABLES", "PAYROLL_PAYABLES", "LOANS", "OTHER_PAYABLES")) items.push("Deudas. Se miden por su valor nominal, que no difiere significativamente de su valor descontado.");
     if (has("PROVISIONS")) items.push(`Previsiones. ${missing("naturaleza de las previsiones y criterio de estimación")}`);
-    items.push(`Impuesto a las ganancias. ${missing("método de reconocimiento (impuesto corriente o diferido) y origen del cargo del ejercicio")}`);
-    items.push(`Patrimonio neto. Las cuentas se reexpresan según la Nota 1.3. ${i.equityClosing.contributions.isZero()
+    items.push(i.esfl?.incomeTaxExempt
+        ? `Impuesto a las ganancias. La Entidad está exenta del impuesto a las ganancias y no registra cargo por ese impuesto. ${missing("norma de la exención y certificado o resolución que la acredita (número y vigencia)")}`
+        : `Impuesto a las ganancias. ${missing("método de reconocimiento (impuesto corriente o diferido) y origen del cargo del ejercicio")}`);
+    if (i.esfl && i.equityClosing.capital.isZero() && i.equityClosing.contributions.isZero()) items.push("Patrimonio neto. Las cuentas se reexpresan según la Nota 1.3.");
+    else items.push(`Patrimonio neto. Las cuentas se reexpresan según la Nota 1.3. ${i.equityClosing.contributions.isZero()
         ? "El capital se mantiene a su valor nominal y su reexpresión se expone en «Ajuste de capital»."
         : "El capital y los aportes irrevocables se mantienen a su valor nominal y su reexpresión se expone en «Ajuste de capital» y «Ajuste de aportes irrevocables», respectivamente."}`);
     items.push(`Estado de flujo de efectivo. Se considera efectivo a caja y bancos.${has("INVESTMENTS") ? ` ${missing("indicar si alguna inversión se considera equivalente de efectivo")}` : ""}`);
@@ -276,6 +281,15 @@ function distribution(i: NotesInput): string | null {
 
 // ── Armado ──────────────────────────────────────────────────────────────────
 
+/** Leyendas de CENCyA 28 sobre el texto del modelo (entidad, recursos y gastos, superávits, asociados). */
+export function esflWording(t: string): string {
+    return t
+        .replace(/la Sociedad/g, "la Entidad").replace(/La Sociedad/g, "La Entidad")
+        .replace(/estado de resultados/g, "estado de recursos y gastos")
+        .replace(/resultados no asignados/g, "superávits no asignados").replace(/Resultados no asignados/g, "Superávits no asignados")
+        .replace(/la reunión de socios/g, "la Asamblea").replace(/los socios/g, "los asociados");
+}
+
 export function computeNotes(i: NotesInput): NotesResult {
     const drafts: [NoteKey, string | null][] = [
         ["BASES", bases(i)],
@@ -285,11 +299,12 @@ export function computeNotes(i: NotesInput): NotesResult {
         ["RFYT", null],
         ["RELATED_PARTIES", relatedParties(i)],
         ["CONTRIBUTIONS", contributions(i)],
-        ["CAPITAL", capital(i)],
+        // Una entidad sin fines de lucro no tiene capital social ni distribuye resultados.
+        ["CAPITAL", i.esfl ? null : capital(i)],
         ["AREA", area(i)],
         ["SUBSEQUENT", subsequent()],
-        ["DISTRIBUTION", distribution(i)],
-    ];
+        ["DISTRIBUTION", i.esfl ? null : distribution(i)],
+    ].map(([k, body]) => [k, body !== null && i.esfl ? esflWording(body) : body] as [NoteKey, string | null]);
     const included = drafts.filter(([k, body]) => body !== null || TABLE_NOTES.includes(k));
     const numbers = new Map(included.map(([k], n) => [k, n + 1]));
     const ref = (text: string) => text.replace(/\{([A-Z_]+)\}/g, (_, k: string) => String(numbers.get(k as NoteKey) ?? "—"));

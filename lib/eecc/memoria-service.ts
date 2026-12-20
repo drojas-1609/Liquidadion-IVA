@@ -34,7 +34,7 @@ export async function loadMemoria(tx: Tx, s: Read, base: MemoriaBase): Promise<M
     const fy = base.fiscalYear;
     const [client, corp, row, partners, minutes, contributions, loans, capital, prior] = await Promise.all([
         tx.client.findFirst({ where: { id: s.clientId, organizationId: s.organizationId }, select: { name: true } }),
-        tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { legalName: true, legalForm: true, mainActivity: true } }),
+        tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { legalName: true, legalForm: true, mainActivity: true, nonProfit: true } }),
         tx.eeccMemoria.findFirst({ where: { fiscalYearId: fy.id, organizationId: s.organizationId, clientId: s.clientId } }),
         tx.clientPartner.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { id: true, fullName: true } }),
         tx.clientMinute.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId, heldOn: { gte: new Date(`${fy.startDate}T00:00:00Z`) } }, orderBy: { heldOn: "asc" } }),
@@ -81,7 +81,7 @@ export async function loadMemoria(tx: Tx, s: Read, base: MemoriaBase): Promise<M
         equity: (prior ? p.equity.prior : p.equity.current) ?? "0",
     });
     return computeMemoria({
-        entity: { name: corp?.legalName?.trim() || client.name, legalForm: corp?.legalForm ?? null, mainActivity: corp?.mainActivity ?? null },
+        entity: { name: corp?.legalName?.trim() || client.name, legalForm: corp?.legalForm ?? null, mainActivity: corp?.mainActivity ?? null, nonProfit: corp?.nonProfit ?? false },
         fiscalYear: { number: fy.number, startDate: fy.startDate, endDate: end },
         comparative: p.comparative ? { startDate: prior ? iso(prior.startDate) : null, endDate: p.comparative.endDate } : null,
         figures: { ...figures(false), prior: p.comparative ? figures(true) : null },

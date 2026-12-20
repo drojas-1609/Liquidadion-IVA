@@ -109,6 +109,7 @@ interface YearData {
     fy: Year; input: StmtInput; accounts: PlanAccount[]; opening: Map<string, Prisma.Decimal>; axi: AxiView;
     /** CENCyA 28: estado combinado o separado elegido en los datos de la entidad (null: lo decide la app). */
     esflMode: "COMBINED" | "SEPARATE" | null;
+    incomeTaxExempt: boolean;
 }
 /** Datos del ejercicio sin el comparativo (el motor también los usa para el ejercicio anterior). */
 async function yearData(tx: Tx, s: Read, fy: Year): Promise<YearData> {
@@ -117,7 +118,7 @@ async function yearData(tx: Tx, s: Read, fy: Year): Promise<YearData> {
         adjustedBalances(tx, s, fy),
         loadAxi(tx, s, fy.id),
         tx.eeccInvestmentRun.findFirst({ where: { fiscalYearId: fy.id, organizationId: s.organizationId }, select: { resultAccountId: true } }),
-        tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { nonProfit: true, esflEepnMode: true } }),
+        tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { nonProfit: true, esflEepnMode: true, incomeTaxExempt: true } }),
     ]);
     const input: StmtInput = {
         fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
@@ -129,7 +130,7 @@ async function yearData(tx: Tx, s: Read, fy: Year): Promise<YearData> {
         nonProfit: corporate?.nonProfit ?? false,
     };
     const esflMode = corporate?.esflEepnMode === "COMBINED" || corporate?.esflEepnMode === "SEPARATE" ? corporate.esflEepnMode : null;
-    return { fy, input, accounts, opening: ledger.opening, axi: axiView, esflMode };
+    return { fy, input, accounts, opening: ledger.opening, axi: axiView, esflMode, incomeTaxExempt: corporate?.incomeTaxExempt ?? false };
 }
 
 /** Al ejercicio anterior no se le exige su propio comparativo: sólo se usan sus cifras del año. */
@@ -401,6 +402,7 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
         contributions: contributions.map((c) => ({ partner: partnerName.get(c.partnerId) ?? "un socio", integratedOn: iso(c.integratedOn), amount: D(c.amount), agreementOn: c.agreementOn ? iso(c.agreementOn) : null, conversionTerms: c.conversionTerms })),
         capitalEvents: capitalEvents.map((e) => ({ kind: e.kind, date: iso(e.date), shareClass: e.shareClass, quantity: D(e.quantity), nominalValue: D(e.nominalValue), subscribedAmount: D(e.subscribedAmount), paidInAmount: D(e.paidInAmount) })),
         texts: noteTexts,
+        esfl: data.input.nonProfit ? { incomeTaxExempt: data.incomeTaxExempt } : null,
     });
     return { eepn, annexes, cashFlow, relatedParties, notes };
 }
