@@ -54,7 +54,9 @@ export const ER_LINE_LABEL: Record<ErLine, string> = {
     FIN_HOLDING: "Resultados financieros y por tenencia, incluido el RECPAM",
     INCOME_TAX: "Impuesto a las ganancias",
 };
-export const erLineOf = (g: ErGroup): ErLine => (g === "FINANCING" ? "FIN_HOLDING" : g);
+// ORDINARY es del modelo CENCyA 28: en una entidad con fines de lucro lo rechaza la validación y la información faltante;
+// si igual llegara, se suma a los gastos operativos para no perder el saldo.
+export const erLineOf = (g: ErGroup): ErLine => (g === "FINANCING" ? "FIN_HOLDING" : g === "ORDINARY" ? "SELLING" : g);
 
 /** Componentes de la nota de resultados financieros y por tenencia. */
 export const RFYT_COMPONENTS = ["INTEREST", "HOLDING", "RECPAM", "OTHER"] as const;

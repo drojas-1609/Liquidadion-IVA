@@ -1185,32 +1185,35 @@ enum ActivityNomenclator {
 /// los asientos automáticos (a lo sumo una por rol y cliente). Una cuenta con
 /// movimientos no se borra: se desactiva.
 model ChartAccount {
-  id                  String   @id @default(cuid())
-  organizationId      String
-  clientId            String
-  code                String   @db.VarChar(20)
-  name                String   @db.VarChar(120)
-  imputable           Boolean
-  active              Boolean  @default(true)
-  role                String?  @db.VarChar(40)
+  id                     String   @id @default(cuid())
+  organizationId         String
+  clientId               String
+  code                   String   @db.VarChar(20)
+  name                   String   @db.VarChar(120)
+  imputable              Boolean
+  active                 Boolean  @default(true)
+  role                   String?  @db.VarChar(40)
   /// Código de la cuenta en el sistema o estudio anterior (plan importado).
-  legacyCode          String?  @db.VarChar(40)
+  legacyCode             String?  @db.VarChar(40)
   /// Atributos de exposición para armar los EECC (lib/eecc/catalog.ts). NULL = sin definir.
-  eeccEspGroup        String?  @db.VarChar(30)
-  eeccTermClass       String?  @db.VarChar(15)
-  eeccMonetary        Boolean?
-  eeccErGroup         String?  @db.VarChar(30)
-  eeccExpenseFunction String?  @db.VarChar(15)
-  eeccExpenseNature   String?  @db.VarChar(20)
-  eeccAnnex           String?  @db.VarChar(3)
-  eeccCashFlow        String?  @db.VarChar(20)
-  eeccRelatedParty    Boolean  @default(false)
+  eeccEspGroup           String?  @db.VarChar(30)
+  eeccTermClass          String?  @db.VarChar(15)
+  eeccMonetary           Boolean?
+  eeccErGroup            String?  @db.VarChar(30)
+  eeccExpenseFunction    String?  @db.VarChar(15)
+  eeccExpenseNature      String?  @db.VarChar(20)
+  eeccAnnex              String?  @db.VarChar(3)
+  eeccCashFlow           String?  @db.VarChar(20)
+  eeccRelatedParty       Boolean  @default(false)
+  /// Entidades sin fines de lucro (CENCyA 28): tipo de recurso y destino del gasto ordinario (lib/eecc/catalog.ts).
+  eeccResourceType       String?  @db.VarChar(10)
+  eeccExpenseDestination String?  @db.VarChar(10)
   /// Socio al que corresponde la cuenta (Anexo V: saldos y movimientos por persona).
-  eeccPartnerId       String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
-  createdById         String?  @db.Uuid
-  updatedById         String?  @db.Uuid
+  eeccPartnerId          String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  createdById            String?  @db.Uuid
+  updatedById            String?  @db.Uuid
 
   client                 Client               @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   journalLines           JournalLine[]
@@ -1277,28 +1280,28 @@ model JournalEntry {
 
 /// Ejercicio contable del cliente (el primero puede ser irregular). Contabilidad → Ejercicios contables.
 model FiscalYear {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   organizationId  String
   clientId        String
-  name            String   @db.VarChar(80)
-  startDate       DateTime @db.Date
-  endDate         DateTime @db.Date
+  name            String    @db.VarChar(80)
+  startDate       DateTime  @db.Date
+  endDate         DateTime  @db.Date
   /// N° de ejercicio económico (carátula y datos de la entidad).
   number          Int?
   /// Clasificación del ente en el ejercicio (Interp. FACPCE 18): SMALL (EP), MEDIUM (EM) u OTHER.
-  entitySize      String?  @db.VarChar(10)
-  entitySizeBasis String?  @db.VarChar(1000)
+  entitySize      String?   @db.VarChar(10)
+  entitySizeBasis String?   @db.VarChar(1000)
   /// OPEN → CLOSING → CLOSED → ISSUED (especificación EECC 2.4).
-  status          String   @default("OPEN") @db.VarChar(10)
+  status          String    @default("OPEN") @db.VarChar(10)
   /// Tolerancia del RECPAM (residual vs. partidas monetarias), en pesos. Superarla bloquea la emisión salvo justificación.
-  recpamTolerance Decimal  @default(1) @db.Decimal(15, 2)
+  recpamTolerance Decimal   @default(1) @db.Decimal(15, 2)
   /// Contador del estudio que firma el informe de este ejercicio (recibe el aviso de reapertura).
   auditorId       String?
   /// EECC E5d: momento de la emisión vigente. Mientras tenga valor, las fechas del ejercicio no admiten asientos ni cambios (independiente del cierre contable).
   eeccIssuedAt    DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  createdById     String?  @db.Uuid
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  createdById     String?   @db.Uuid
 
   client           Client                @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
   entries          JournalEntry[]
@@ -1956,6 +1959,10 @@ model ClientCorporate {
   legalForm              String?   @db.VarChar(20)
   /// true = entidad sin fines de lucro (modelo CENCyA 28).
   nonProfit              Boolean   @default(false)
+  /// Sólo entidades sin fines de lucro: exenta del impuesto a las ganancias (CENCyA 28, nota 6).
+  incomeTaxExempt        Boolean   @default(false)
+  /// Sólo entidades sin fines de lucro: COMBINED / SEPARATE (lib/eecc/entity.ts); NULL = se propone según tenga capital.
+  esflEepnMode           String?   @db.VarChar(10)
   /// Denominación exacta tal como figura en el estatuto.
   legalName              String?   @db.VarChar(200)
   legalAddress           String?   @db.VarChar(200)

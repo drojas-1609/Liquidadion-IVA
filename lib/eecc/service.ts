@@ -153,9 +153,16 @@ export async function deleteRecord(tx: Tx, s: Scope, kind: RecordKind, recordId:
 
 // ── Atributos EECC del plan de cuentas ────────────────────────────────────────
 
+/** Entidad sin fines de lucro (modelo CENCyA 28) según sus datos societarios. */
+export async function isNonProfit(tx: Tx, s: Pick<Scope, "clientId" | "organizationId">): Promise<boolean> {
+    const c = await tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { nonProfit: true } });
+    return c?.nonProfit ?? false;
+}
+
 const COLUMN: Record<(typeof ATTRIBUTE_KEYS)[number], string> = {
     espGroup: "eeccEspGroup", termClass: "eeccTermClass", monetary: "eeccMonetary", erGroup: "eeccErGroup", expenseFunction: "eeccExpenseFunction",
     expenseNature: "eeccExpenseNature", annex: "eeccAnnex", cashFlow: "eeccCashFlow", relatedParty: "eeccRelatedParty",
+    resourceType: "eeccResourceType", expenseDestination: "eeccExpenseDestination",
 };
 export function attributesToColumns(a: EeccAttributes): Record<string, unknown> {
     return Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [COLUMN[k], a[k]]));
@@ -178,10 +185,11 @@ export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
     if (typeof raw !== "object" || raw === null || !Array.isArray((raw as { items?: unknown }).items)) throw new ValidationError("datos inválidos", "items");
     const items = (raw as { items: unknown[] }).items;
     if (items.length === 0 || items.length > 1000) throw new ValidationError("entre 1 y 1000 cuentas por envío", "items");
+    const entity = { nonProfit: await isNonProfit(tx, s) };
     const parsed = items.map((it, i) => {
         const o = it as { accountId?: unknown; attributes?: unknown; base?: unknown; partnerId?: unknown; basePartnerId?: unknown };
         if (typeof o?.accountId !== "string") throw new ValidationError(`cuenta ${i + 1}: falta la cuenta`, "accountId");
-        const r = validateAttributes(o.attributes);
+        const r = validateAttributes(o.attributes, entity);
         if (!r.ok) throw new ValidationError(`cuenta ${i + 1}: ${r.error}`, r.field);
         const base = o.base === undefined ? null : parseBase(o.base);
         if (o.base !== undefined && !base) throw new ValidationError(`cuenta ${i + 1}: datos inválidos`, "base");
@@ -229,6 +237,7 @@ export async function saveChartAttributes(tx: Tx, s: Scope, raw: unknown) {
  * la sugerencia puede encenderla (socios o accionistas), nunca apagarla.
  */
 export async function applySuggestedAttributes(tx: Tx, s: Scope) {
+    const entity = { nonProfit: await isNonProfit(tx, s) };
     const accounts = await tx.chartAccount.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId } });
     const names = new Map(accounts.map((a) => [a.code, a.name]));
     let applied = 0;
@@ -236,9 +245,11 @@ export async function applySuggestedAttributes(tx: Tx, s: Scope) {
         if (!a.imputable || a.eeccEspGroup !== null) continue;
         const sug = suggestAttributes(a, names);
         if (!sug || !sug.espGroup) continue;
+        // Una entidad sin fines de lucro no tiene reserva legal: se propone «otros superávits reservados».
+        if (entity.nonProfit && sug.espGroup === "EQ_LEGAL_RESERVE") sug.espGroup = "EQ_OTHER_RESERVES";
         const current = attributesFromRow(a);
         const merged = Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [k, k === "relatedParty" ? current.relatedParty || sug.relatedParty : current[k] ?? sug[k]])) as unknown as EeccAttributes;
-        const check = validateAttributes(merged);
+        const check = validateAttributes(merged, entity);
         if (!check.ok) continue; // lo cargado no es compatible con la sugerencia: queda para revisar a mano
         const r = await tx.chartAccount.updateMany({ where: { id: a.id, name: a.name, role: a.role, ...attributesToColumns(current) }, data: attributesToColumns(check.value) });
         applied += r.count;
