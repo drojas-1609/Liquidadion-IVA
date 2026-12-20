@@ -1,12 +1,12 @@
 # Dero Company Gestión · Guía de diseño y continuidad
 
-Actualización del 16/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `b56fba5` (#147). El estado de producción se verifica por separado.
+Actualización del 20/12/2026 · Repositorio drojas-1609/Liquidadion-IVA · Base revisada en GitHub `main` en `acce3bb` (#178). El estado de producción se verifica por separado.
 
 ## Retomar en cinco minutos
 
 1. Leer esta guía, el README y la sección pertinente de APRENDIZAJES.md. Las notas históricas pueden describir decisiones reemplazadas. Rige la regla actual del estudio sobre Portal IVA.
 2. Revisar `git status --short --branch`, `git log -5 --oneline`, diferencias locales y PR abiertos. Conservar trabajo ajeno. Comparar con el último registro de esta guía antes de tocar código.
-3. **Próxima tarea**. Control visual de Ventas completado. Revisar con el estudio la clasificación de conceptos ambiguos y distinguir en pantalla la actividad por PDV de la confirmada por detalle. Revisar el lector en el próximo cierre real.
+3. **Próxima tarea**. PRE-01, presentación automática de IVA en ARCA (plan aprobado el 20/12/2026). Esperar la grabación del titular de la presentación manual del 11/2026 en `~/Downloads`. Relevar de ella las pantallas de carga y de presentación del Portal IVA y empezar la etapa 1, carga en el borrador sin presentar. Ver la sección «P1 · Presentación automática de IVA en ARCA».
 4. Al cambiar de herramienta, subir el avance a una rama compartida, registrar el último commit funcional y pasar el nombre de la rama. Los cambios locales sin subir no viajan entre equipos. Si el editor no abre esta guía automáticamente, pedirle «Leé GUIA_PROYECTO.md, revisá el estado de Git y retomá la primera tarea pendiente sin pisar cambios».
 5. Al iniciar y después de cada avance, actualizar la bitácora del final y la sección afectada. Incluir la guía en el mismo commit. Separar diseñado, implementado, probado, fusionado y verificado en producción. Una captura, un test local o un PR abierto no acreditan despliegue.
 
@@ -33,7 +33,7 @@ Mantener el estilo oscuro de Dero y la navegación lateral. En cada pantalla mos
 |---|---|---|
 | Estudio y clientes | Dashboard, clientes, ficha con varios teléfonos y correos (CLI-159), usuarios y auditores | Calendario por responsable, vencimientos, tareas y fallos por cliente. Evaluar alertas fiscales, planes y domicilio electrónico según fuentes disponibles |
 | Ventas y compras | Comprobantes, importación, contrapartes, reglas de cuentas | Buscar por documento y comprobante, sugerir cuenta y actividad, explicar conflictos, volver a procesar una sola fila |
-| IVA | Libros, liquidación, presentación, datos iniciales | Ver origen del crédito, saldos anteriores, diferencias y acuse. Evitar doble cómputo entre fuentes |
+| IVA | Libros, liquidación, presentación, datos iniciales. Arrastre de saldos a favor (#174). Clasificación automática de ventas (#175) y del concepto del crédito de compras (#178) | Ver origen del crédito, saldos anteriores, diferencias y acuse. Evitar doble cómputo entre fuentes. Presentar en ARCA desde la app (PRE-01) |
 | IIBB local y CM | Liquidación, actividades, ventas CM, deducciones | Resumen por jurisdicción, detalle expandible, validación país y asistencia SIFERE. Mantener liquidación guardada al navegar |
 | Tesorería | Extractos, conciliación, cobranzas y pagos. BAN-158 local incorpora tarjeta de crédito Mercado Pago separada de la billetera. BAN-FISCAL en producción computa retenciones y percepciones identificadas en pesos con respaldo de extracto y cruce posterior con el organismo | Rastrear original y Excel, moneda, cotización, comisiones e impuestos. Probar parciales, varias facturas, anticipos, NC y efectivo sin duplicar asientos |
 | Contabilidad | Plan, diario, saldos, ejercicios, bienes, inversiones, ajuste por inflación y estados | Navegar desde saldo a asiento y respaldo, validar balance y cierre |
@@ -103,6 +103,7 @@ Grabación de 30 min 27 s sin audio. Revisión visual por muestras a lo largo de
 | EST-01 | Propuesto | Roles y bandeja transversal por responsable antes de automatizar comunicaciones o integrar asistentes |
 | CON-01 | Asiento sugerido fusionado | Trazabilidad contable, centros, apertura y cierre. Integrar catálogo y abonos según demanda |
 | SUE-01 | Propuesto | Legajos y liquidación por etapas antes de LSD, recibos y conciliación con F.931 |
+| PRE-01 | Plan aprobado el 20/12/2026. Bloqueado hasta recibir la grabación de la presentación manual del 11/2026 | Etapa 1: carga del período cerrado en el borrador del Portal IVA y cotejo de la determinación, sin presentar. Etapa 2: presentación del Libro IVA y del F.2051 con confirmación explícita y acuse. Etapa 3: período marcado presentado con acuse |
 
 Los IDs sirven para rastrear entregas. Si el código ya satisface parte de un criterio, registrar la evidencia y limitar el cambio a la brecha. El orden posterior al importador queda sujeto a las prioridades del estudio.
 
@@ -146,6 +147,40 @@ El historial expone hasta 12 tareas anteriores del mismo cliente y período, con
 - Mostrar cola, apertura, espera de ARCA, descarga, validación, vista previa y confirmación. Al volver a la pantalla recuperar el avance. Reintentar lecturas transitorias con pausas propuestas de 10, 30 y 60 segundos dentro del presupuesto del proceso. Reanudar solo fuentes fallidas. Separar error, vacío confirmado, no aplicable y permiso pendiente.
 - Comparar Dero Gestión, portal propio, archivos y ARCA por organización, cliente, libro, emisor, tipo, PDV y número. Si hay diferencias de importes, revisar. Conservar detalle del emisor para sugerir actividad según ficha IIBB y PDV, con excepción manual auditada. Ver `lib/dero-detail.ts`.
 - Historial por origen con descargados, nuevos, existentes, pendientes y rechazados. Comprobar que cada fila tenga un destino, que los totales cierren y que repetir una corrida no duplique comprobantes ni asientos.
+
+## P1 · Presentación automática de IVA en ARCA
+
+**Decisión del 20/12/2026.** El titular reemplaza la regla anterior: la app sólo generaba el paquete y no presentaba (ver `docs/presentacion-iva/AUTOMATIZACION.md`). Ahora la app debe presentar las declaraciones de IVA en ARCA, con un flujo guiado y confirmación previa, en la línea del bot de presentación de IVA de Aconpy. De Aconpy se toman sólo ideas del flujo, nunca código.
+
+**Base existente.**
+- `lib/arca-sync/browser.ts` ya entra a ARCA con la clave fiscal del cliente, guardada cifrada con `lib/arca-sync/credential-crypto.ts`.
+- Abre Portal IVA, también para representados, y descarga libros, retenciones y datos iniciales.
+- Ante CAPTCHA o verificación se detiene (`VERIFICATION_REQUIRED`).
+- Corre en `netlify/functions/arca-download-background.mts`.
+
+**Lo que no existe.** ARCA no publica un web service para cargar el Libro IVA ni para presentar el F.2051 del Portal IVA (relevamiento de `AUTOMATIZACION.md`). La vía es el navegador.
+
+**Etapas aprobadas**, cada una en su PR:
+1. **Carga sin presentar.**
+   - Requiere el período cerrado en la app, con el paquete final y su sha256.
+   - Carga en el borrador del Portal IVA: libros de ventas y compras (y TurIVA si existe), la apertura de otros conceptos, los saldos y ajustes de `CONCEPTOS_A_CARGAR_EN_ARCA.txt`, y las retenciones y percepciones sólo si no están precargadas.
+   - Lee la determinación de ARCA y la coteja renglón por renglón con la de la app. Guarda el resultado y capturas.
+2. **Presentación.**
+   - Una pantalla muestra ARCA y la app lado a lado. Si no coinciden al centavo, bloquea.
+   - Una persona OWNER o ADMIN confirma cada presentación.
+   - Se presenta primero el Libro IVA y después el F.2051. Se guardan el acuse y la DDJJ en PDF junto a la versión cerrada.
+   - Nunca se genera VEP ni se paga.
+3. **Registro.** El período queda presentado, con el acuse. El arrastre de saldos usa lo presentado.
+
+**Resguardos.**
+- Antes de presentar, verificar en ARCA si el período ya figura presentado; si figura, sólo bajar el acuse.
+- Sin reintentos automáticos de una presentación interrumpida: verificar el estado en el portal antes de cualquier acción.
+- CAPTCHA o verificación: detenerse y avisar, nunca eludirlos.
+- Habilitación por cliente.
+- Auditoría de cada paso.
+- Nunca registrar claves, cookies ni importes en los logs.
+
+**Pantallas.** Faltan las de carga y presentación del Portal IVA. El titular graba su presentación manual del 11/2026 y la deja en `~/Downloads`. Las herramientas de desarrollo no entran a ARCA con la clave de ningún cliente. La primera corrida real la lanza el titular, sobre un período no presentado.
 
 ## P1 · Asistente de Convenio Multilateral
 
@@ -277,3 +312,5 @@ Usar una fila por hito con fecha DD/MM/AAAA e ID como IMP-01. Indicar si las pru
 | 18/12/2026 | CLI-159 | Codex · fix/contactos-multiples | Alta y edición admiten coma, punto y coma y salto de línea. Validación por posición sin migración | 387 controles específicos OK, tipos y lint OK, suite 4275 OK y mismas 23 fallas previas | Publicar con autorización y verificar formulario nuevo sin tocar el alta en curso |
 | 20/12/2026 | TES-02 | Claude Code · feat/tes-02-revision-cruces | Inicio desde main 6427182 en worktree limpio. Alcance: revisión previa del cruce masivo en Cobranzas y Pagos, sin cambio de esquema | Circuito relevado: ledger, uniquePairs, applyPayment y conciliación acotada | Caracterizar y extraer un cálculo compartido |
 | 20/12/2026 | TES-02 | Claude Code · feat/tes-02-revision-cruces | Implementado local. Cálculo único en lib/bank-statements/match-review.ts para la conciliación acotada, la vista previa y la confirmación. Estados: única, ambigua, parcial y sin coincidencia, con razón. El filtro sólo limita lo visible y avisa candidatos fuera. Confirmación de pares elegidos recalculada en transacción serializable, rechazo completo si algo cambió, reintento idempotente y auditoría con alcance y total. El cruce masivo sin selección queda cerrado para la solicitud pública. Sin asientos ni efecto fiscal. Sin push ni despliegue | 11 pruebas unitarias y 8 en PostgreSQL local (aceptación, parcial, concurrencia, lote vencido, período cerrado, acceso y conciliación interna). Tipos, lint y build OK. Suite 4446 OK, 0 fallas, 322 omitidas | Revisión de Diego, recorrido visual en ambos libros con datos ficticios y autorización para publicar |
+| 20/12/2026 | IVA-174 | Claude · #174, #175 y #178 · main acce3bb | Fusionados: arrastre de saldos a favor; clasificación automática de ventas; concepto del crédito de compras por proveedor o cuenta imputada (tabla aprobada por el titular) | Suite local y pruebas de integración en PostgreSQL local. Previews de Netlify OK. Sin migraciones | Usar en el próximo cierre real |
+| 20/12/2026 | PRE-01 | Claude · docs/pre-01-presentacion-automatica | Plan de presentación automática aprobado por el titular. Reemplaza la regla «la app no presenta». Relevado lo existente: robot de descarga y credencial cifrada, sin código de presentación | Sin código ni pruebas. Bloqueado hasta la grabación del 11/2026 | Relevar la grabación y abrir la etapa 1 (carga sin presentar) |
