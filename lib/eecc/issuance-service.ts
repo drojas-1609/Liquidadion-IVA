@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { pendingAdjustmentsMessage } from "./adjustments";
 import { Prisma } from "@prisma/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { recordAudit } from "@/lib/auth/audit";
@@ -114,7 +115,7 @@ export interface IssuanceBase extends ReviewedPapers {
 
 export async function loadIssuance(tx: Tx, s: Read, base: IssuanceBase) {
     const fyId = base.fiscalYear.id;
-    const [preClose, review, issues] = await Promise.all([
+    const [preClose, review, issues, pendingAdjustments] = await Promise.all([
         loadPreClose(tx, s, fyId),
         tx.eeccReview.findFirst({ where: { fiscalYearId: fyId, organizationId: s.organizationId, clientId: s.clientId } }),
         tx.eeccIssue.findMany({
@@ -122,11 +123,16 @@ export async function loadIssuance(tx: Tx, s: Read, base: IssuanceBase) {
             select: { version: true, contentHash: true, pdfSha256: true, issuedAt: true, revokedAt: true, revokeReason: true },
             orderBy: { version: "desc" },
         }),
+        tx.eeccAdjustment.count({ where: { fiscalYearId: fyId, organizationId: s.organizationId, clientId: s.clientId, status: "PROPOSED" } }),
     ]);
+    const adjustmentsBlock = pendingAdjustmentsMessage(pendingAdjustments);
     const contentHash = reviewHash(base);
     const active = issues.find((i) => !i.revokedAt) ?? null;
     const doc: DocStatusView = computeDocStatus({
-        blockingIssues: blockingIssues({ paper: base.paper as Paper, equity: base.equity as Paper, annexes: base.annexes as Paper, cashFlow: base.cashFlow as Paper, relatedParties: base.relatedParties as Paper, notes: base.notes as Paper }),
+        blockingIssues: [
+            ...blockingIssues({ paper: base.paper as Paper, equity: base.equity as Paper, annexes: base.annexes as Paper, cashFlow: base.cashFlow as Paper, relatedParties: base.relatedParties as Paper, notes: base.notes as Paper }),
+            ...(adjustmentsBlock ? [`Correcciones del auditor: ${adjustmentsBlock}`] : []),
+        ],
         missingData: base.missingData.map((m) => m.message),
         preClose,
         contentHash,

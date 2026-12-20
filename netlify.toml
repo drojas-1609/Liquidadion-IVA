@@ -2,8 +2,12 @@
 # dentro del caché de Turbopack que el plugin de Next.js restaura y guarda entre
 # builds (.netlify/.next/cache). Ese caché no se publica, así que se excluye sólo
 # esa carpeta; el escaneo sigue activo para todo lo que se despliega.
+#
+# El chequeo de tipos de `next build` ya roza el límite de memoria por defecto de
+# Node (~2 GB) en la máquina de build: con la E7a se cortó por «heap out of memory».
 [build.environment]
   SECRETS_SCAN_OMIT_PATHS = ".netlify/.next/cache/**"
+  NODE_OPTIONS = "--max-old-space-size=6144"
 
 [functions."arca-download-background"]
   node_bundler = "esbuild"

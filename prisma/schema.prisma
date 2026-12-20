@@ -260,6 +260,7 @@ model Client {
   eeccMemorias              EeccMemoria[]
   eeccAuditReports          EeccAuditReport[]
   eeccPreCloseItems         EeccPreCloseItem[]
+  eeccAdjustments           EeccAdjustment[]
   eeccReviews               EeccReview[]
   eeccIssues                EeccIssue[]
   fiscalYearReopenings      FiscalYearReopening[]
@@ -1318,6 +1319,7 @@ model FiscalYear {
   eeccMemoria      EeccMemoria?
   eeccAuditReport  EeccAuditReport?
   eeccPreClose     EeccPreCloseItem[]
+  eeccAdjustments  EeccAdjustment[]
   eeccReview       EeccReview?
   eeccIssues       EeccIssue[]
   auditor          StudioAuditor?        @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
@@ -2744,6 +2746,39 @@ model EeccAuditReport {
   fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// EECC E7a: hoja de correcciones del auditor. Cada corrección propone un asiento
+/// de ajuste a la fecha de cierre; al aceptarla se registra en el libro diario
+/// (kind AUDIT_ADJUSTMENT, sourceKey AUD:<id>). Las propuestas sin resolver
+/// bloquean la revisión y la emisión de los estados.
+model EeccAdjustment {
+  id             String    @id @default(cuid())
+  fiscalYearId   String
+  organizationId String
+  clientId       String
+  /// Correlativo dentro del ejercicio.
+  number         Int
+  description    String    @db.VarChar(300)
+  /// [{ accountId, debit, credit, memo }] con importes en texto (2 decimales). Debe = Haber.
+  lines          Json
+  /// PROPOSED | ACCEPTED | REJECTED (CHECK en la base).
+  status         String    @db.VarChar(10)
+  /// Motivo del rechazo (obligatorio al rechazar).
+  decisionNote   String?   @db.VarChar(1000)
+  journalEntryId String?
+  createdAt      DateTime  @default(now())
+  createdById    String    @db.Uuid
+  updatedAt      DateTime  @updatedAt
+  decidedAt      DateTime?
+  decidedById    String?   @db.Uuid
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([fiscalYearId, number])
   @@index([clientId, organizationId])
   @@index([organizationId])
 }

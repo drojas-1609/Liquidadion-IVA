@@ -16,7 +16,7 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
     it("la lista coincide con JOURNAL_KINDS: incluye CASH_INVOICE (main) y MANUAL (E4b)", () => {
         const m = code.match(/"JournalEntry_kind_check" CHECK \("kind" IN \(([^)]*)\)\)/);
         const kinds = m![1].split(",").map((s) => s.trim().replace(/'/g, ""));
-        expect(kinds).toEqual([...JOURNAL_KINDS]);
+        expect(kinds).toEqual(JOURNAL_KINDS.filter((k) => k !== "AUDIT_ADJUSTMENT")); // AUDIT_ADJUSTMENT llega en la 79 (E7a)
         expect(kinds).toContain("CASH_INVOICE");
         expect(kinds).toContain("MANUAL");
     });

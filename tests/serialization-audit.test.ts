@@ -63,6 +63,7 @@ const EXPECTED = {
   "app/api/clients/[id]/fiscal-years/[fyId]/axi/route.ts": { models: [], serializer: null },
   // Bienes de uso: el papel (serializeFixedAssets) y el registro (assetView) salen con importes en texto (toFixed); GET ?format=xlsx devuelve el Excel.
   "app/api/clients/[id]/fiscal-years/[fyId]/fixed-assets/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/adjustments/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/inventory/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/investments/route.ts": { models: [], serializer: null },
   // Estados básicos: el papel (serializeStatements) sale con importes en texto (toFixed); los renglones del comparativo se guardan como texto. GET ?format=xlsx devuelve el Excel.
