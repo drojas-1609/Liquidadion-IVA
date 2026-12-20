@@ -59,6 +59,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
     const [dirty, setDirty] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
     const p = view.paper;
+    // Entidad sin fines de lucro: estado de recursos y gastos y anexos de CENCyA 28.
+    const esfl = p.model === "ESFL";
     const prior = p.comparative !== null;
     const rec = view.comparative.record;
     const edit = canEdit && view.editable;
@@ -252,7 +254,7 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
             </section>
 
             <section className="card">
-                <h2 style={{ marginTop: 0 }}>Estado de resultados</h2>
+                <h2 style={{ marginTop: 0 }}>{esfl ? "Estado de recursos y gastos" : "Estado de resultados"}</h2>
                 <p className="muted">Por el ejercicio finalizado el {dmy(view.fiscalYear.endDate)}{prior ? `, comparativo con el ejercicio anterior` : ""}.</p>
                 <table className="table">
                     {head}
@@ -263,8 +265,10 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
             </section>
 
             <section className="card">
-                <h2 style={{ marginTop: 0 }}>Estado de evolución del patrimonio neto</h2>
-                <p className="muted">Por el ejercicio finalizado el {dmy(view.fiscalYear.endDate)}. Capital y aportes a valor nominal; su reexpresión, en las columnas de ajuste.</p>
+                <h2 style={{ marginTop: 0 }}>{eq.combined ? "Estado de evolución del patrimonio neto y de recursos y gastos (combinado)" : "Estado de evolución del patrimonio neto"}</h2>
+                <p className="muted">Por el ejercicio finalizado el {dmy(view.fiscalYear.endDate)}. {eq.combined
+                    ? "La entidad no tiene capital ni aportes: el patrimonio son los superávits (déficits) acumulados (RT 54, párr. 733)."
+                    : "Capital y aportes a valor nominal; su reexpresión, en las columnas de ajuste."}</p>
                 {eq.classified.length > 0 && (
                     <div style={{ marginBottom: "1rem" }}>
                         <h3>Movimientos del patrimonio a clasificar</h3>
@@ -295,7 +299,7 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                         <thead><tr>
                             <th>Rubros</th>
                             {eq.columns.map((c) => <th key={c.key} style={num}>{c.label}</th>)}
-                            <th style={num}>Total aportes</th><th style={num}>Total resultados acumulados</th>
+                            {!eq.combined && <><th style={num}>Total aportes</th><th style={num}>{esfl ? "Total superávits acumulados" : "Total resultados acumulados"}</th></>}
                             <th style={num}>Total {dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>Total {dmy(p.comparative!.endDate)}</th>}
                         </tr></thead>
                         <tbody>
@@ -303,7 +307,7 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                                 <tr key={r.key} style={{ fontWeight: r.subtotal ? 600 : undefined }}>
                                     <td style={{ paddingLeft: r.subtotal ? undefined : "1.5rem" }}>{r.label}</td>
                                     {eq.columns.map((c) => <td key={c.key} style={num}>{money(r.cells[c.key])}</td>)}
-                                    <td style={num}>{money(r.contributions)}</td><td style={num}>{money(r.accumulated)}</td><td style={num}>{money(r.total)}</td>
+                                    {!eq.combined && <><td style={num}>{money(r.contributions)}</td><td style={num}>{money(r.accumulated)}</td></>}<td style={num}>{money(r.total)}</td>
                                     {prior && <td style={num}>{money(r.prior)}</td>}
                                 </tr>
                             ))}
@@ -385,7 +389,7 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
             ))}
 
             <section className="card">
-                <h2 style={{ marginTop: 0 }}>Anexo III — Costo de los bienes vendidos y servicios prestados</h2>
+                <h2 style={{ marginTop: 0 }}>{esfl ? "Anexo VII — Gastos por productos consumidos o vendidos o servicios prestados" : "Anexo III — Costo de los bienes vendidos y servicios prestados"}</h2>
                 <table className="table">
                     <thead><tr><th></th><th style={num}>{dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>{dmy(p.comparative!.endDate)}</th>}</tr></thead>
                     <tbody>
@@ -395,8 +399,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
             </section>
 
             <section className="card">
-                <h2 style={{ marginTop: 0 }}>Anexo IV — Gastos por naturaleza y función (art. 64 inc. b, Ley 19.550)</h2>
-                {ax.annex4.rows.length === 0 ? <p className="muted">Sin gastos de costo, comercialización o administración.</p> : (
+                <h2 style={{ marginTop: 0 }}>{esfl ? "Anexo VIII — Gastos" : "Anexo IV — Gastos por naturaleza y función (art. 64 inc. b, Ley 19.550)"}</h2>
+                {ax.annex4.rows.length === 0 ? <p className="muted">{esfl ? "Sin gastos ordinarios, de administración ni otros gastos operativos." : "Sin gastos de costo, comercialización o administración."}</p> : (
                     <table className="table">
                         <thead><tr><th>Concepto</th>{ax.annex4.columns.map((c) => <th key={c.key} style={num}>{c.label}</th>)}<th style={num}>Total {dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>Total {dmy(p.comparative!.endDate)}</th>}</tr></thead>
                         <tbody>
@@ -407,9 +411,25 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 )}
             </section>
 
+            {ax.annex9 && (
+                <section className="card">
+                    <h2 style={{ marginTop: 0 }}>{ax.annex9.title}</h2>
+                    {ax.annex9.rows.length === 0 ? <p className="muted">Sin recursos en el ejercicio.</p> : (
+                        <table className="table">
+                            <thead><tr><th>Concepto</th>{ax.annex9.columns.map((c) => <th key={c.key} style={num}>{c.label}</th>)}<th style={num}>Total {dmy(view.fiscalYear.endDate)}</th></tr></thead>
+                            <tbody>
+                                {ax.annex9.rows.map((r) => <tr key={r.accountId}><td>{r.label}</td>{ax.annex9!.columns.map((c) => <td key={c.key} style={num}>{money(r.cells[c.key])}</td>)}<td style={num}>{money(r.total)}</td></tr>)}
+                                <tr style={{ fontWeight: 600 }}><td>Totales</td>{ax.annex9.columns.map((c) => <td key={c.key} style={num}>{money(ax.annex9!.totals[c.key])}</td>)}<td style={num}>{money(ax.annex9.total)}</td></tr>
+                                {prior && ax.annex9.priorTotals && <tr className="muted"><td>Totales {dmy(p.comparative!.endDate)}</td>{ax.annex9.columns.map((c) => <td key={c.key} style={num}>{money(ax.annex9!.priorTotals![c.key])}</td>)}<td style={num}>{money(ax.annex9.priorTotal)}</td></tr>}
+                            </tbody>
+                        </table>
+                    )}
+                </section>
+            )}
+
             {rp.persons.length > 0 && (
                 <section className="card">
-                    <h2 style={{ marginTop: 0 }}>Anexo V — Partes relacionadas</h2>
+                    <h2 style={{ marginTop: 0 }}>{esfl ? "Partes relacionadas" : "Anexo V — Partes relacionadas"}</h2>
                     <table className="table">
                         <thead><tr><th>Saldos al cierre</th><th>Rubro</th><th style={num}>{dmy(view.fiscalYear.endDate)}</th>{prior && <th style={num}>{dmy(p.comparative!.endDate)}</th>}</tr></thead>
                         <tbody>
@@ -443,7 +463,7 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
 
             {ax.annex6.items.length > 0 && (
                 <section className="card">
-                    <h2 style={{ marginTop: 0 }}>Anexo VI — Inversiones</h2>
+                    <h2 style={{ marginTop: 0 }}>{esfl ? "Inversiones" : "Anexo VI — Inversiones"}</h2>
                     <table className="table">
                         <thead><tr><th>Características</th><th>Moneda</th><th style={num}>Cantidad</th><th style={num}>Cotización</th><th style={num}>Valor contable</th></tr></thead>
                         <tbody>

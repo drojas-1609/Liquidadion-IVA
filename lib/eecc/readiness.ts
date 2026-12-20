@@ -93,6 +93,6 @@ export function eeccReadiness(i: ReadinessInput): MissingItem[] {
         if (miss.length) out.push({ area: "CHART", message: `cuenta ${a.code} ${a.name}: ${miss.join(", ")}` });
     }
     // E6a: los datos y el plan de cuentas ya admiten el modelo CENCyA 28; los estados de ese modelo llegan en la E6b.
-    if (nonProfit) out.push({ area: "NORMS", message: "estados del modelo CENCyA 28 (entidades sin fines de lucro): la app todavía no los arma" });
+    if (nonProfit) out.push({ area: "NORMS", message: "modelo CENCyA 28 (entidades sin fines de lucro): la app ya arma los estados y anexos en pantalla, pero todavía no el PDF, la memoria ni el informe" });
     return out;
 }

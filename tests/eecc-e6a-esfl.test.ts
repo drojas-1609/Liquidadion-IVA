@@ -75,7 +75,7 @@ describe("E6a · información faltante de una entidad sin fines de lucro", () =>
     it("no pide socios ni capital, y avisa que los estados CENCyA 28 llegan en la próxima etapa", () => {
         const m = eeccReadiness(base);
         expect(m.map((x) => x.area)).not.toContain("PARTNERS");
-        expect(m).toEqual([{ area: "NORMS", message: "estados del modelo CENCyA 28 (entidades sin fines de lucro): la app todavía no los arma" }]);
+        expect(m).toEqual([{ area: "NORMS", message: "modelo CENCyA 28 (entidades sin fines de lucro): la app ya arma los estados y anexos en pantalla, pero todavía no el PDF, la memoria ni el informe" }]);
     });
     it("una cuenta con atributos del otro modelo bloquea (la entidad cambió de tipo)", () => {
         const m = eeccReadiness({ ...base, corporate: { ...base.corporate!, nonProfit: false }, partners: [{ sharePercent: "100" }], capitalEvents: 1 });
