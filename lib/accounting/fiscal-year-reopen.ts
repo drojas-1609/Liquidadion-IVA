@@ -33,10 +33,10 @@ export async function reopenFiscalYear(tx: Tx, scope: ReopenScope, fiscalYearId:
     const reason = parseReopenReason(raw);
     const fy = await tx.fiscalYear.findFirst({
         where: { id: fiscalYearId, organizationId: scope.organizationId, clientId: scope.clientId },
-        select: { id: true, name: true, endDate: true, status: true, auditor: { select: { id: true, fullName: true, email: true, active: true } } },
+        select: { id: true, name: true, endDate: true, status: true, eeccIssuedAt: true, auditor: { select: { id: true, fullName: true, email: true, active: true } } },
     });
     if (!fy) throw new NotFoundError();
-    if (fy.status === "ISSUED") throw new ConflictError(`los EECC de «${fy.name}» ya se emitieron: el ejercicio no se reabre`);
+    if (fy.status === "ISSUED" || fy.eeccIssuedAt) throw new ConflictError(`los EECC de «${fy.name}» ya se emitieron: el ejercicio no se reabre`);
     if (fy.status !== "CLOSED") throw new ConflictError(`el ejercicio «${fy.name}» no está cerrado`);
     if (!fy.auditor) throw new ConflictError("antes de reabrir, asigná el contador firmante del ejercicio (Datos para EECC → Ejercicio)");
     if (!fy.auditor.email) throw new ConflictError(`cargá el correo de ${fy.auditor.fullName} en Configuración → Contadores que firman: recibe el aviso de la reapertura`);

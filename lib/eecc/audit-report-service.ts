@@ -61,13 +61,20 @@ async function sipaCandidates(tx: Tx, s: Read, fy: AuditReportBase["fiscalYear"]
     return accounts.map((a) => ({ ...a, balance: D(bal.get(a.id) ?? 0).toFixed(2), closeMonthCredits: D(cred.get(a.id) ?? 0).toFixed(2) }));
 }
 
-/** Fecha (Argentina) de la última modificación de un asiento del ejercicio. */
+/**
+ * Fecha (Argentina) de la última modificación de un asiento del ejercicio o de la
+ * última evidencia cargada en el checklist de pre-cierre (§11.4 y control X15).
+ */
 async function lastEntryChange(tx: Tx, s: Read, fy: AuditReportBase["fiscalYear"]): Promise<string | null> {
-    const r = await tx.journalEntry.aggregate({
-        where: { organizationId: s.organizationId, clientId: s.clientId, OR: [{ fiscalYearId: fy.id }, { date: { gte: at(fy.startDate), lte: at(fy.endDate) } }] },
-        _max: { updatedAt: true },
-    });
-    return r._max.updatedAt ? todayAr(r._max.updatedAt) : null;
+    const [r, ev] = await Promise.all([
+        tx.journalEntry.aggregate({
+            where: { organizationId: s.organizationId, clientId: s.clientId, OR: [{ fiscalYearId: fy.id }, { date: { gte: at(fy.startDate), lte: at(fy.endDate) } }] },
+            _max: { updatedAt: true },
+        }),
+        tx.eeccPreCloseItem.aggregate({ where: { fiscalYearId: fy.id, organizationId: s.organizationId, clientId: s.clientId }, _max: { updatedAt: true } }),
+    ]);
+    const last = [r._max.updatedAt, ev._max.updatedAt].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime()).at(-1);
+    return last ? todayAr(last) : null;
 }
 
 const asDecisions = (row: NonNullable<Awaited<ReturnType<Tx["eeccAuditReport"]["findFirst"]>>>): AuditReportDecisions => ({

@@ -19,6 +19,8 @@ import { JURISDICTIONS, JURISDICTION_NORMS_V1, type Jurisdiction } from "./juris
 import type { StatementsPdfMeta } from "./statements-pdf";
 import { loadMemoria } from "./memoria-service";
 import { loadAuditReport } from "./audit-report-service";
+import { loadIssuance } from "./issuance-service";
+import { loadEeccData, readinessFor } from "./service";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
@@ -51,7 +53,7 @@ const fmtDate = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 
 async function findYear(tx: Tx, s: Read, fiscalYearId: string) {
     const fy = await tx.fiscalYear.findFirst({
         where: { id: fiscalYearId, organizationId: s.organizationId, clientId: s.clientId },
-        select: { id: true, name: true, startDate: true, endDate: true, status: true, number: true, entitySize: true },
+        select: { id: true, name: true, startDate: true, endDate: true, status: true, number: true, entitySize: true, eeccIssuedAt: true },
     });
     if (!fy) throw new NotFoundError();
     return fy;
@@ -140,7 +142,7 @@ async function comparativeFor(tx: Tx, s: Read, fy: Year) {
     const [prior, record, closeIndex] = await Promise.all([
         tx.fiscalYear.findFirst({
             where: { organizationId: s.organizationId, clientId: s.clientId, endDate: priorEnd },
-            select: { id: true, name: true, startDate: true, endDate: true, status: true, number: true, entitySize: true },
+            select: { id: true, name: true, startDate: true, endDate: true, status: true, number: true, entitySize: true, eeccIssuedAt: true },
         }),
         tx.eeccComparative.findFirst({ where: { fiscalYearId: fy.id, organizationId: s.organizationId }, select: RECORD_SELECT }),
         indexOf(tx, monthOf(iso(fy.endDate))),
@@ -486,9 +488,12 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         priorFiscalYearId: comp.prior?.id ?? null,
     });
     const auditReport = await loadAuditReport(tx, s, { ...papers, fiscalYear: { id: fy.id, startDate: iso(fy.startDate), endDate: iso(fy.endDate) }, memoria });
+    const missingData = await readinessFor(tx, await loadEeccData(tx, s.organizationId, s.clientId), s.organizationId, s.clientId, fy.id);
+    const issuance = await loadIssuance(tx, s, { ...papers, fiscalYear: { id: fy.id }, memoria, auditReport, missingData });
     return {
-        fiscalYear: { id: fy.id, name: fy.name, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), status: fy.status },
-        editable: EDITABLE.includes(fy.status),
+        fiscalYear: { id: fy.id, name: fy.name, number: fy.number, startDate: iso(fy.startDate), endDate: iso(fy.endDate), status: fy.status, issued: !!fy.eeccIssuedAt },
+        // Con una emisión vigente los papeles no se tocan: primero se anula (E5d).
+        editable: EDITABLE.includes(fy.status) && !fy.eeccIssuedAt,
         comparative: {
             mode: comp.prior ? "APP" as const : fy.number === 1 ? "FIRST" as const : "PDF" as const,
             priorEndDate: priorEnd,
@@ -504,6 +509,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         ...papers,
         memoria,
         auditReport,
+        issuance,
         erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
     };
 }

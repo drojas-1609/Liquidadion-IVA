@@ -10,6 +10,7 @@ import type { ComparativeReading } from "@/lib/eecc/comparative-pdf";
 import { approveMemoria, saveMemoria, todayAr, unapproveMemoria } from "@/lib/eecc/memoria-service";
 import { issueAuditReport, revokeAuditReportDate, saveAuditReport } from "@/lib/eecc/audit-report-service";
 import { loadPdfMeta } from "@/lib/eecc/statements-service";
+import { assertNotIssued, issueStatements, issuedPdf, markReviewed, revokeIssue, savePreCloseItem } from "@/lib/eecc/issuance-service";
 
 /**
  * EECC · etapas E4a (estados básicos y comparativo) y E4b (evolución del
@@ -305,5 +306,74 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
         const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: { startsWith: "eecc.comparative_" } }, select: { action: true, metadata: true }, orderBy: { createdAt: "asc" } });
         expect(audits.map((a) => a.action)).toEqual(["eecc.comparative_import", "eecc.comparative_save", "eecc.comparative_confirm"]);
         expect(audits[0].metadata).toEqual({ lines: 7 });
+    });
+
+    it("E5d: checklist, revisión bloqueada por faltantes, emisión versionada que bloquea el ejercicio, copia a Drive y anulación con motivo", async () => {
+        const load = () => db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        const v0 = await load();
+        const row = (v: typeof v0, c: string) => v.issuance.preClose.rows.find((r) => r.code === c)!;
+        // Propuesta automática: índice del mes de cierre cargado. C13 queda pendiente: el ejercicio
+        // anterior está en la app (de ahí sale el comparativo) y no está emitido; el PDF ya no cuenta.
+        expect(row(v0, "C12")).toMatchObject({ state: "DONE", source: "AUTO" });
+        expect(row(v0, "C13")).toMatchObject({ state: null, source: null, pending: true });
+        expect(v0.issuance.status).toBe("DRAFT");
+        expect(v0.issuance.canReview).toBe(false);
+        expect(v0.issuance.blockers.review.some((b) => b.startsWith("Estados básicos:"))).toBe(true);
+        await expect(db.$transaction((tx) => savePreCloseItem(tx, scopeA, fyId, { code: "C2", state: "NA" }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => savePreCloseItem(tx, scopeB, fyId, { code: "C2", state: "DONE" }))).rejects.toBeInstanceOf(NotFoundError);
+        await db.$transaction((tx) => savePreCloseItem(tx, scopeA, fyId, { code: "C3", state: "NA", justification: "Sin bienes de cambio (sintético)." }));
+        await db.$transaction((tx) => savePreCloseItem(tx, scopeA, fyId, { code: "C12", state: "NOT_DONE" }));
+        const v1 = await load();
+        expect(row(v1, "C3")).toMatchObject({ state: "NA", source: "MANUAL", pending: false });
+        expect(row(v1, "C12")).toMatchObject({ state: "NOT_DONE", source: "MANUAL", pending: true });
+        // La última evidencia del pre-cierre también fija la fecha mínima del informe (X15).
+        expect(v1.auditReport.minDate).toBe(todayAr());
+        await db.$transaction((tx) => savePreCloseItem(tx, scopeA, fyId, { code: "C12", state: null }));
+        expect(row(await load(), "C12").source).toBe("AUTO");
+        await expect(db.$transaction(async (tx) => markReviewed(tx, scopeA, fyId, (await loadStatements(tx, scopeA, fyId)).issuance))).rejects.toBeInstanceOf(ConflictError);
+
+        // Sin el estado APROBADO no se emite.
+        const v2 = await load();
+        const papers = { paper: v2.paper, equity: v2.equity, annexes: v2.annexes, cashFlow: v2.cashFlow, relatedParties: v2.relatedParties, notes: v2.notes };
+        const snap = { papers, memoria: v2.memoria, auditReport: v2.auditReport, meta: { sintetico: true } };
+        const pdf1 = new TextEncoder().encode("%PDF-1.4 sintetico v1");
+        await expect(db.$transaction((tx) => issueStatements(tx, scopeA, fyId, v2.issuance, snap, pdf1))).rejects.toBeInstanceOf(ConflictError);
+        // Con los requisitos dados por cumplidos, la emisión guarda la versión, marca el ejercicio y encola la copia.
+        const ready = { ...v2.issuance, canIssue: true };
+        expect(await db.$transaction((tx) => issueStatements(tx, scopeA, fyId, ready, snap, pdf1))).toMatchObject({ ok: true, version: 1 });
+        expect((await db.fiscalYear.findUniqueOrThrow({ where: { id: fyId } })).eeccIssuedAt).not.toBeNull();
+        const backup = await db.documentBackup.findFirst({ where: { organizationId: ORG_A, source: "eecc-emision" } });
+        expect(backup).toMatchObject({ category: "CONTABILIDAD", fileName: expect.stringContaining(".pdf") });
+        const v3 = await load();
+        expect(v3.editable).toBe(false);
+        expect(v3.fiscalYear.issued).toBe(true);
+        expect(v3.issuance).toMatchObject({ status: "ISSUED", issuedOutdated: false });
+        expect(Buffer.from((await db.$transaction((tx) => issuedPdf(tx, scopeA, fyId, null)))!.bytes).toString()).toBe("%PDF-1.4 sintetico v1");
+        // El ejercicio emitido no admite asientos ni cambios en sus papeles, aunque el cierre contable siga abierto.
+        const caja = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "1.01.01.01" }, select: { id: true } });
+        const ventas = await db.chartAccount.findFirstOrThrow({ where: { clientId: CLIENT_A, code: "4.01.01.01" }, select: { id: true } });
+        await expect(db.$transaction((tx) => saveJournalEntry(tx, scopeA, {
+            kind: "BANK_STATEMENT", date: "1995-03-20", description: "posterior a la emisión",
+            lines: [{ accountId: caja.id, debit: D(1), credit: D(0), memo: "" }, { accountId: ventas.id, debit: D(0), credit: D(1), memo: "" }],
+        }, { periodId: null, sourceKey: null }))).rejects.toBeInstanceOf(ConflictError);
+        await expect(db.$transaction((tx) => assertNotIssued(tx, scopeA, fyId))).rejects.toBeInstanceOf(ConflictError);
+        await expect(db.$transaction((tx) => savePreCloseItem(tx, scopeA, fyId, { code: "C2", state: "DONE" }))).rejects.toBeInstanceOf(ConflictError);
+        await expect(db.$transaction((tx) => issueStatements(tx, scopeA, fyId, ready, snap, pdf1))).rejects.toBeInstanceOf(ConflictError);
+        expect((await db.fiscalYear.findUniqueOrThrow({ where: { id: fyId } })).status).toBe("OPEN");
+
+        // Anular exige motivo; el PDF queda guardado y la siguiente emisión es otra versión.
+        await expect(db.$transaction((tx) => revokeIssue(tx, scopeA, fyId, "no"))).rejects.toBeInstanceOf(ValidationError);
+        await db.$transaction((tx) => revokeIssue(tx, scopeA, fyId, "Corrección sintética de la nota 3"));
+        await expect(db.$transaction((tx) => revokeIssue(tx, scopeA, fyId, "otra vez sin emisión"))).rejects.toBeInstanceOf(ConflictError);
+        expect((await db.fiscalYear.findUniqueOrThrow({ where: { id: fyId } })).eeccIssuedAt).toBeNull();
+        const pdf2 = new TextEncoder().encode("%PDF-1.4 sintetico v2");
+        expect(await db.$transaction(async (tx) => issueStatements(tx, scopeA, fyId, { ...(await loadStatements(tx, scopeA, fyId)).issuance, canIssue: true }, snap, pdf2))).toMatchObject({ version: 2 });
+        expect(await db.$transaction((tx) => issuedPdf(tx, scopeA, fyId, 1))).toMatchObject({ version: 1, revoked: true });
+        expect(await db.$transaction((tx) => issuedPdf(tx, scopeB, fyId, 1))).toBeNull();
+        const v4 = await load();
+        expect(v4.issuance.issues.map((i) => [i.version, i.active, i.revokeReason])).toEqual([[2, true, null], [1, false, "Corrección sintética de la nota 3"]]);
+        await db.$transaction((tx) => revokeIssue(tx, scopeA, fyId, "Fin de la prueba sintética"));
+        const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: "eecc.issue" }, select: { metadata: true }, orderBy: { createdAt: "asc" } });
+        expect(audits.map((a) => [(a.metadata as { version: number }).version, (a.metadata as { revoked: boolean }).revoked])).toEqual([[1, false], [1, true], [2, false], [2, true]]);
     });
 });
