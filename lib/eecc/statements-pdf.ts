@@ -501,9 +501,10 @@ const PORTRAIT: [number, number] = [595.28, 841.89];
 const LANDSCAPE: [number, number] = [841.89, 595.28];
 const MARGIN = 50, TOP = 40, FOOTER_H = 92, BODY = 8, LINE = 11;
 
-export async function renderStatementsPdf(sheets: Sheet[], meta: StatementsPdfMeta, opts: { draft: boolean }): Promise<Uint8Array> {
+/** folioFrom: numera todas las hojas como «Folio N» desde ese número (libro rubricado, E7b); title: título del documento. */
+export async function renderStatementsPdf(sheets: Sheet[], meta: StatementsPdfMeta, opts: { draft: boolean; folioFrom?: number; title?: string }): Promise<Uint8Array> {
     const doc = await PDFDocument.create();
-    doc.setTitle(`Estados contables al ${fmtDate(meta.fiscalYear.endDate)} — ${meta.entity.name}`);
+    doc.setTitle(opts.title ?? `Estados contables al ${fmtDate(meta.fiscalYear.endDate)} — ${meta.entity.name}`);
     doc.setCreator("Dero Company Gestión");
     doc.setProducer("Dero Company Gestión");
     const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -683,8 +684,8 @@ export async function renderStatementsPdf(sheets: Sheet[], meta: StatementsPdfMe
         if (s.footer === "EECC") { signLeft(p, y0); signRight(p, y0); }
         else if (s.footer === "ADMIN_END" && lastOfSheet) signLeft(p, y0);
         else if (s.footer === "AUDITOR_END" && lastOfSheet) signRight(p, y0);
-        if (s.key !== "cover") {
-            const n = `Hoja ${i + 1}`;
+        if (opts.folioFrom !== undefined || s.key !== "cover") {
+            const n = opts.folioFrom !== undefined ? `Folio ${i + opts.folioFrom}` : `Hoja ${i + 1}`;
             p.drawText(n, { x: Wp - MARGIN - font.widthOfTextAtSize(n, 7), y: MARGIN - 22, size: 7, font, color: grey });
         }
         if (opts.draft) {

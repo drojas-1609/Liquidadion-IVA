@@ -14,6 +14,7 @@ import { assertNotIssued, issueStatements, issuedPdf, markReviewed, revokeIssue,
 import { approveMemoria, saveMemoria, unapproveMemoria } from "@/lib/eecc/memoria-service";
 import { issueAuditReport, revokeAuditReportDate, saveAuditReport } from "@/lib/eecc/audit-report-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
+import { inventoryBookPdf } from "@/lib/eecc/inventory-book-service";
 
 type Ctx = { params: Promise<{ id: string; fyId: string }> };
 // El PDF viaja en base64 dentro del JSON (+33 %): 4 MB quedan bajo el límite de cuerpo de Netlify (~6 MB).
@@ -26,6 +27,19 @@ export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
     const params = new URL(request.url).searchParams;
     const format = params.get("format");
+    if (format === "libro") {
+        // Libro Inventarios y Balances (E7b); &folio=N: primer folio libre del libro rubricado.
+        const raw = params.get("folio") ?? "1";
+        if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1) throw new ValidationError("folio inválido", "folio");
+        const book = await inventoryBookPdf(prisma, { organizationId, clientId: id }, fyId, Number(raw));
+        return new NextResponse(new Uint8Array(book.pdf), {
+            headers: {
+                "Content-Type": "application/pdf",
+                "Content-Disposition": `attachment; filename="inventarios-y-balances-${book.endDate}${book.issued ? "" : "-borrador"}.pdf"`,
+                "Cache-Control": "no-store",
+            },
+        });
+    }
     if (format === "pdf" && params.get("draft") !== "1") {
         const raw = params.get("version");
         const version = raw && /^\d{1,4}$/.test(raw) ? Number(raw) : null;
