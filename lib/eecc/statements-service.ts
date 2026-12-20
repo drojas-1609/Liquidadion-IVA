@@ -100,6 +100,13 @@ async function adjustedBalances(tx: Tx, s: Read, fy: Year) {
     return { balances: [...out].map(([accountId, amount]) => ({ accountId, amount })), opening: openingMap };
 }
 
+/** Saldos al cierre del libro ajustado por cuenta del plan (libro Inventarios y Balances, E7b). */
+export async function closingBalances(tx: Tx, s: Read, fiscalYearId: string) {
+    const fy = await findYear(tx, s, fiscalYearId);
+    const [accounts, ledger] = await Promise.all([planAccounts(tx, s), adjustedBalances(tx, s, fy)]);
+    return { fy, accounts, balances: ledger.balances };
+}
+
 async function indexOf(tx: Tx, month: string) {
     const r = await tx.facpceIndex.findUnique({ where: { month }, select: { value: true } });
     return r ? D(r.value) : null;

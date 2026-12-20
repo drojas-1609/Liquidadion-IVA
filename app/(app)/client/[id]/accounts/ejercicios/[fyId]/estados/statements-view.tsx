@@ -140,6 +140,12 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                     ? <><a href={`${url}?format=pdf`}>Descargar PDF emitido (versión {view.issuance.issues.find((i) => i.active)?.version})</a>{" · "}<a href={`${url}?format=pdf&draft=1`}>borrador con las cifras actuales</a></>
                     : <a href={`${url}?format=pdf`}>Descargar PDF para la firma (borrador)</a>}
             </p>
+            <form method="get" action={url} style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                <input type="hidden" name="format" value="libro" />
+                <span>Libro Inventarios y Balances (inventario detallado al cierre y transcripción de los estados){view.fiscalYear.issued ? "" : ", en borrador hasta la emisión"}:</span>
+                <label>primer folio libre <input name="folio" type="number" min={1} max={99999} defaultValue={1} style={{ width: "6em" }} /></label>
+                <button type="submit" className="btn">Descargar PDF</button>
+            </form>
             <p style={{ fontSize: "0.85em", color: "var(--muted, #666)" }}>
                 El PDF sale con la marca «BORRADOR – NO APTO PARA PRESENTACIÓN» mientras falten la Memoria aprobada y el informe del auditor con su fecha. Lo que no está cargado figura como «[INFORMACIÓN FALTANTE: …]».
             </p>
