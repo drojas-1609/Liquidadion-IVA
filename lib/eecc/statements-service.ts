@@ -5,7 +5,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors
 import { recordAudit } from "@/lib/auth/audit";
 import { D, roundMoney, ZERO } from "../decimal";
 import { openingSourceKey } from "../accounting/opening";
-import type { CashFlowClass, ErGroup, EspGroup, ExpenseFunction, ExpenseNature, TermClass } from "./catalog";
+import type { CashFlowClass, ErGroup, EspGroup, ExpenseDestination, ExpenseFunction, ExpenseNature, ResourceType, TermClass } from "./catalog";
 import { axiSourceKey, loadAxi, type AxiView } from "./axi-service";
 import { loadDepreciation } from "./fixed-assets-service";
 import { loadInventory } from "./inventory-service";
@@ -22,7 +22,7 @@ import { loadAuditReport } from "./audit-report-service";
 import { loadIssuance } from "./issuance-service";
 import { loadEeccData, readinessFor } from "./service";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
-import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
+import { ALL_ER_LINES, computeStatements, erLineLabel, erLinesFor, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
 
 /**
@@ -64,7 +64,7 @@ type PlanAccount = StmtAccount & { expenseFunction: ExpenseFunction | null; cash
 async function planAccounts(tx: Tx, s: Read): Promise<PlanAccount[]> {
     const plan = await tx.chartAccount.findMany({
         where: { organizationId: s.organizationId, clientId: s.clientId },
-        select: { id: true, code: true, name: true, imputable: true, eeccEspGroup: true, eeccTermClass: true, eeccErGroup: true, eeccExpenseNature: true, eeccExpenseFunction: true, eeccCashFlow: true, eeccRelatedParty: true, eeccPartnerId: true },
+        select: { id: true, code: true, name: true, imputable: true, eeccEspGroup: true, eeccTermClass: true, eeccErGroup: true, eeccExpenseNature: true, eeccExpenseFunction: true, eeccCashFlow: true, eeccRelatedParty: true, eeccPartnerId: true, eeccResourceType: true, eeccExpenseDestination: true },
     });
     return plan.map((a) => ({
         id: a.id, code: a.code, name: a.name, imputable: a.imputable,
@@ -72,6 +72,7 @@ async function planAccounts(tx: Tx, s: Read): Promise<PlanAccount[]> {
         erGroup: (a.eeccErGroup as ErGroup | null) ?? null, expenseNature: (a.eeccExpenseNature as ExpenseNature | null) ?? null,
         expenseFunction: (a.eeccExpenseFunction as ExpenseFunction | null) ?? null,
         cashFlow: (a.eeccCashFlow as CashFlowClass | null) ?? null, relatedParty: a.eeccRelatedParty, partnerId: a.eeccPartnerId,
+        resourceType: (a.eeccResourceType as ResourceType | null) ?? null, expenseDestination: (a.eeccExpenseDestination as ExpenseDestination | null) ?? null,
     }));
 }
 
@@ -104,14 +105,19 @@ async function indexOf(tx: Tx, month: string) {
     return r ? D(r.value) : null;
 }
 
-interface YearData { fy: Year; input: StmtInput; accounts: PlanAccount[]; opening: Map<string, Prisma.Decimal>; axi: AxiView }
+interface YearData {
+    fy: Year; input: StmtInput; accounts: PlanAccount[]; opening: Map<string, Prisma.Decimal>; axi: AxiView;
+    /** CENCyA 28: estado combinado o separado elegido en los datos de la entidad (null: lo decide la app). */
+    esflMode: "COMBINED" | "SEPARATE" | null;
+}
 /** Datos del ejercicio sin el comparativo (el motor también los usa para el ejercicio anterior). */
 async function yearData(tx: Tx, s: Read, fy: Year): Promise<YearData> {
-    const [accounts, ledger, axiView, invt] = await Promise.all([
+    const [accounts, ledger, axiView, invt, corporate] = await Promise.all([
         planAccounts(tx, s),
         adjustedBalances(tx, s, fy),
         loadAxi(tx, s, fy.id),
         tx.eeccInvestmentRun.findFirst({ where: { fiscalYearId: fy.id, organizationId: s.organizationId }, select: { resultAccountId: true } }),
+        tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId }, select: { nonProfit: true, esflEepnMode: true } }),
     ]);
     const input: StmtInput = {
         fiscalYear: { startDate: iso(fy.startDate), endDate: iso(fy.endDate) },
@@ -120,8 +126,10 @@ async function yearData(tx: Tx, s: Read, fy: Year): Promise<YearData> {
         holdingAccountIds: invt?.resultAccountId ? [invt.resultAccountId] : [],
         comparative: null,
         comparativeRequired: fy.number !== 1,
+        nonProfit: corporate?.nonProfit ?? false,
     };
-    return { fy, input, accounts, opening: ledger.opening, axi: axiView };
+    const esflMode = corporate?.esflEepnMode === "COMBINED" || corporate?.esflEepnMode === "SEPARATE" ? corporate.esflEepnMode : null;
+    return { fy, input, accounts, opening: ledger.opening, axi: axiView, esflMode };
 }
 
 /** Al ejercicio anterior no se le exige su propio comparativo: sólo se usan sus cifras del año. */
@@ -178,7 +186,7 @@ function appFigures(r: StmtResult): Omit<ComparativeFigures, "source" | "endDate
     return {
         esp: rows.map((x) => ({ group: x.group, term: x.term, amount: x.current })),
         equity: r.equity.current,
-        er: r.er.filter((x): x is typeof x & { key: ErLine } => (ER_LINES as readonly string[]).includes(x.key)).map((x) => ({ line: x.key, amount: x.current })),
+        er: r.er.filter((x): x is typeof x & { key: ErLine } => (ALL_ER_LINES as readonly string[]).includes(x.key)).map((x) => ({ line: x.key, amount: x.current })),
         composition: r.compositionNotes.flatMap((n) => n.lines.filter((l) => l.accountId).map((l) => ({ group: n.group, term: n.term, accountId: l.accountId, label: l.label, amount: l.current }))),
         rfyt: r.rfytNote.lines.map((l) => ({ component: l.component, amount: l.current })),
     };
@@ -215,7 +223,12 @@ const espAmount = (r: StmtResult, group: string) => {
 };
 const erAmount = (r: StmtResult, key: string) => {
     const row = r.er.find((x) => x.key === key);
-    return { current: row?.current ?? ZERO, prior: row?.prior ?? null };
+    // Un renglón que no se expone (sin importe) vale cero; con comparativo, también en el anterior.
+    return { current: row?.current ?? ZERO, prior: row?.prior ?? (r.comparative ? ZERO : null) };
+};
+const erSum = (r: StmtResult, keys: string[]) => {
+    const xs = keys.map((k) => erAmount(r, k));
+    return { current: xs.reduce((t, x) => t.add(x.current), ZERO), prior: xs.some((x) => x.prior === null) ? null : xs.reduce((t, x) => t.add(x.prior!), ZERO) };
 };
 
 interface Extras { eepn: EepnResult; annexes: AnnexResult; cashFlow: EfeResult; relatedParties: RpResult; notes: NotesResult }
@@ -276,6 +289,7 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
         choices: choiceMap,
         axiPosted: data.input.axi.posted && !data.input.axi.stale,
         prior: prior.eepn,
+        esfl: data.input.nonProfit ? { mode: data.esflMode } : null,
     });
     // X4: patrimonio neto al cierre del EEPN = patrimonio neto del ESP (y lo mismo para el comparativo).
     const closingRow = eepn.rows[eepn.rows.length - 1];
@@ -303,10 +317,17 @@ async function extrasFor(tx: Tx, s: Read, data: YearData, result: StmtResult, pr
     const statements: StatementAmounts = {
         esp: { FIXED_ASSETS: espAmount(result, "FIXED_ASSETS"), INTANGIBLES: espAmount(result, "INTANGIBLES"), INVENTORIES: espAmount(result, "INVENTORIES"), INVESTMENTS: espAmount(result, "INVESTMENTS") },
         er: { COST: erAmount(result, "COST"), SELLING: erAmount(result, "SELLING"), ADMIN: erAmount(result, "ADMIN") },
+        ...(result.model === "ESFL" ? {
+            esfl: {
+                ordinary: erSum(result, ["ORD_GENERAL", "ORD_SPECIFIC", "ORD_SUNDRY"]), depreciation: erAmount(result, "DEPRECIATION"),
+                resources: { GENERAL: erAmount(result, "RES_GENERAL"), SPECIFIC: erAmount(result, "RES_SPECIFIC"), SUNDRY: erAmount(result, "RES_SUNDRY"), SUBSIDY: erAmount(result, "RES_SUBSIDY") },
+            },
+        } : {}),
     };
     const annexes = computeAnnexes({
-        accounts: accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, espGroup: a.espGroup, erGroup: a.erGroup, expenseFunction: a.expenseFunction, expenseNature: a.expenseNature })),
+        accounts: accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, espGroup: a.espGroup, erGroup: a.erGroup, expenseFunction: a.expenseFunction, expenseNature: a.expenseNature, resourceType: a.resourceType })),
         balances: new Map(data.input.balances.map((b) => [b.accountId, b.amount])),
+        nonProfit: result.model === "ESFL",
         fixedAssets: {
             status: statusOf(fa.saved), stale: fa.saved?.stale ?? false,
             rows: (fa.saved?.paper.rows ?? []).map((r) => ({ annex: r.annex as "I" | "II", category: r.category, figures: r.restated ? faFig(r.restated) : null })),
@@ -510,7 +531,7 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
         memoria,
         auditReport,
         issuance,
-        erLineOptions: ER_LINES.map((key) => ({ key, label: ER_LINE_LABEL[key] })),
+        erLineOptions: erLinesFor(data.input.nonProfit ?? false).map((key) => ({ key, label: erLineLabel(key, data.input.nonProfit ?? false) })),
     };
 }
 export type StatementsView = Awaited<ReturnType<typeof loadStatements>>;

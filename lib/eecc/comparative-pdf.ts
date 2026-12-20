@@ -26,7 +26,7 @@ import { parseAmount } from "../accounting/opening";
 import type { PdfRow } from "../bank-statements/pdf-rows";
 import { D, sum, ZERO } from "../decimal";
 import { ASSET_GROUPS, LIABILITY_GROUPS, type EspGroup } from "./catalog";
-import type { ErLine, Term } from "./statements";
+import { ALL_ER_LINES, type ErLine, type Term } from "./statements";
 
 type Dec = Prisma.Decimal;
 
@@ -111,6 +111,20 @@ const ER_RULES: [RegExp, { line: ErLine } | { total: ErTotalKey }][] = [
     [/antes del impuesto/, { total: "PRE_TAX" }],
     [/^(ganancia|perdida|resultado)( \(perdida\)| \(ganancia\))? bruta?o?\b/, { total: "GROSS" }],
     [/^(ganancia|perdida|resultado)( \(perdida\)| \(ganancia\))? (neta? )?del ejercicio/, { total: "RESULT" }],
+    // Estado de recursos y gastos (CENCyA 28).
+    [/^(superavit|deficit)( \((deficit|superavit)\))? bruto/, { total: "GROSS" }],
+    [/^(superavit|deficit)( \((deficit|superavit)\))? (neto )?del ejercicio/, { total: "RESULT" }],
+    [/^recursos (ordinarios )?para fines generales/, { line: "RES_GENERAL" }],
+    [/^recursos (ordinarios )?para fines especificos/, { line: "RES_SPECIFIC" }],
+    [/^recursos diversos/, { line: "RES_SUNDRY" }],
+    [/^subsidios recibidos/, { line: "RES_SUBSIDY" }],
+    [/^gastos (ordinarios )?para fines generales/, { line: "ORD_GENERAL" }],
+    [/^gastos (ordinarios )?para fines especificos/, { line: "ORD_SPECIFIC" }],
+    [/^gastos diversos/, { line: "ORD_SUNDRY" }],
+    [/^gastos por (los )?productos consumidos|^gastos de (los )?bienes consumidos/, { line: "COST" }],
+    [/^otros gastos operativos/, { line: "SELLING" }],
+    [/^depreciaciones de bienes de uso|^amortizaciones de bienes de uso/, { line: "DEPRECIATION" }],
+    [/^otros resultados financieros/, { line: "FIN_HOLDING" }],
     [/^costo/, { line: "COST" }],
     [/^gastos de comercializacion/, { line: "SELLING" }],
     [/^gastos de administracion/, { line: "ADMIN" }],
@@ -323,7 +337,8 @@ export function storedFromReading(r: ComparativeReading): StoredLine[] {
 
 const ESP_TOTAL_KEYS: readonly EspTotalKey[] = ["ASSET_CURRENT", "ASSET_NON_CURRENT", "ASSETS", "LIAB_CURRENT", "LIAB_NON_CURRENT", "LIABILITIES", "LIAB_EQUITY"];
 const ER_TOTAL_KEYS: readonly ErTotalKey[] = ["GROSS", "PRE_TAX", "RESULT"];
-const ER_LINE_KEYS: readonly ErLine[] = ["SALES", "COST", "SELLING", "ADMIN", "OTHER_INCOME_EXPENSE", "FIN_HOLDING", "INCOME_TAX"];
+// Renglones de ambos modelos: si no corresponden al de la entidad, el motor lo marca al armar el comparativo.
+const ER_LINE_KEYS: readonly ErLine[] = ALL_ER_LINES;
 
 /** Valida los renglones que manda la pantalla de revisión. Devuelve null si algo no es válido. */
 export function parseStoredLines(raw: unknown): StoredLine[] | null {

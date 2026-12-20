@@ -30,18 +30,31 @@ import type { EspGroup } from "./catalog";
 
 type Dec = Prisma.Decimal;
 
-export const EEPN_COLUMNS = ["CAPITAL", "CAPITAL_ADJ", "CONTRIBUTIONS", "CONTRIBUTIONS_ADJ", "LEGAL_RESERVE", "OTHER_RESERVES", "RETAINED"] as const;
+export const EEPN_COLUMNS = [
+    "CAPITAL", "CAPITAL_ADJ", "CONTRIBUTIONS", "CONTRIBUTIONS_ADJ", "SPECIFIC_FUNDS", "LEGAL_RESERVE", "SPECIFIC_RESERVE", "OTHER_RESERVES", "RETAINED",
+] as const;
 export type EepnColumn = (typeof EEPN_COLUMNS)[number];
+/** Columnas que se exponen según el modelo: CENCyA 27 no tiene fondos ni superávits para fines específicos; CENCyA 28 no tiene reserva legal. */
+const FL_COLUMNS: readonly EepnColumn[] = ["CAPITAL", "CAPITAL_ADJ", "CONTRIBUTIONS", "CONTRIBUTIONS_ADJ", "LEGAL_RESERVE", "OTHER_RESERVES", "RETAINED"];
+const ESFL_COLUMNS: readonly EepnColumn[] = ["CAPITAL", "CAPITAL_ADJ", "CONTRIBUTIONS", "CONTRIBUTIONS_ADJ", "SPECIFIC_FUNDS", "SPECIFIC_RESERVE", "OTHER_RESERVES", "RETAINED"];
+export const eepnColumnsFor = (nonProfit: boolean) => (nonProfit ? ESFL_COLUMNS : FL_COLUMNS);
 export const EEPN_COLUMN_LABEL: Record<EepnColumn, string> = {
     CAPITAL: "Capital suscripto", CAPITAL_ADJ: "Ajuste de capital", CONTRIBUTIONS: "Aportes irrevocables", CONTRIBUTIONS_ADJ: "Ajuste de aportes irrevocables",
-    LEGAL_RESERVE: "Reserva legal", OTHER_RESERVES: "Otras reservas", RETAINED: "Resultados no asignados",
+    SPECIFIC_FUNDS: "Fondos para fines específicos", LEGAL_RESERVE: "Reserva legal", SPECIFIC_RESERVE: "Superávits reservados para fines específicos",
+    OTHER_RESERVES: "Otras reservas", RETAINED: "Resultados no asignados",
 };
+const EEPN_COLUMN_LABEL_ESFL: Partial<Record<EepnColumn, string>> = {
+    CAPITAL_ADJ: "Ajuste del capital", CONTRIBUTIONS: "Otros aportes de los asociados", CONTRIBUTIONS_ADJ: "Ajuste de otros aportes",
+    OTHER_RESERVES: "Otros superávits reservados", RETAINED: "Superávits (déficits) no asignados",
+};
+export const eepnColumnLabel = (k: EepnColumn, nonProfit: boolean) => (nonProfit ? EEPN_COLUMN_LABEL_ESFL[k] : undefined) ?? EEPN_COLUMN_LABEL[k];
 const COLUMN_OF: Partial<Record<EspGroup, EepnColumn>> = {
     EQ_CAPITAL: "CAPITAL", EQ_CAPITAL_ADJ: "CAPITAL_ADJ", EQ_CONTRIBUTIONS: "CONTRIBUTIONS", EQ_CONTRIBUTIONS_ADJ: "CONTRIBUTIONS_ADJ",
-    EQ_LEGAL_RESERVE: "LEGAL_RESERVE", EQ_OTHER_RESERVES: "OTHER_RESERVES", EQ_RETAINED: "RETAINED",
+    EQ_SPECIFIC_FUNDS: "SPECIFIC_FUNDS", EQ_LEGAL_RESERVE: "LEGAL_RESERVE", EQ_SPECIFIC_RESERVE: "SPECIFIC_RESERVE", EQ_OTHER_RESERVES: "OTHER_RESERVES",
+    EQ_RETAINED: "RETAINED",
 };
-const CONTRIBUTION_COLUMNS: readonly EepnColumn[] = ["CAPITAL", "CAPITAL_ADJ", "CONTRIBUTIONS", "CONTRIBUTIONS_ADJ"];
-const ACCUMULATED_COLUMNS: readonly EepnColumn[] = ["LEGAL_RESERVE", "OTHER_RESERVES", "RETAINED"];
+const CONTRIBUTION_COLUMNS: readonly EepnColumn[] = ["CAPITAL", "CAPITAL_ADJ", "CONTRIBUTIONS", "CONTRIBUTIONS_ADJ", "SPECIFIC_FUNDS"];
+const ACCUMULATED_COLUMNS: readonly EepnColumn[] = ["LEGAL_RESERVE", "SPECIFIC_RESERVE", "OTHER_RESERVES", "RETAINED"];
 /** Columna donde va la reexpresión de una columna que queda nominal. */
 const ADJUSTMENT_OF: Partial<Record<EepnColumn, EepnColumn>> = { CAPITAL: "CAPITAL_ADJ", CONTRIBUTIONS: "CONTRIBUTIONS_ADJ" };
 
@@ -99,6 +112,13 @@ export interface EepnInput {
     /** Con el AXI sin registrar, los saldos al cierre no están en moneda de cierre: no se controla la apertura. */
     axiPosted: boolean;
     prior: EepnPrior | null;
+    /**
+     * Entidades sin fines de lucro (CENCyA 28): columnas y leyendas del modelo y,
+     * si corresponde, estado combinado de evolución del PN y de recursos y gastos
+     * (RT 54 párr. 733). mode null: combinado si la entidad no tiene capital,
+     * aportes, fondos ni reservas.
+     */
+    esfl?: { mode: "COMBINED" | "SEPARATE" | null } | null;
 }
 
 export interface EepnRow {
@@ -109,6 +129,9 @@ export interface EepnClassified { entryId: string; number: number; date: string;
 export interface EepnIssue { level: "BLOCK" | "WARN"; code: string; message: string; entryId?: string; accountId?: string }
 export interface EepnControl { code: string; label: string; ok: boolean; difference: Dec; detail: string }
 export interface EepnResult {
+    model: "FL" | "ESFL";
+    /** CENCyA 28: se presenta el estado combinado (sólo superávits no asignados). */
+    combined: boolean;
     rows: EepnRow[];
     /** Movimientos que eligió (o tiene que elegir) el contador. */
     classified: EepnClassified[];
@@ -131,13 +154,14 @@ const fmtDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.s
 function driverCategory(col: EepnColumn, amount: Dec): EepnCategory {
     if (amount.isPositive()) return "RESERVE_RELEASE"; // débito a reservas o capital contra RNA
     if (col === "LEGAL_RESERVE") return "LEGAL_RESERVE";
-    if (col === "OTHER_RESERVES") return "OTHER_RESERVES";
+    if (col === "OTHER_RESERVES" || col === "SPECIFIC_RESERVE") return "OTHER_RESERVES";
     if (col === "CAPITAL" || col === "CAPITAL_ADJ") return "DIVIDENDS_SHARES";
     return "OTHER";
 }
 
 export function computeEquityStatement(input: EepnInput): EepnResult {
     const issues: EepnIssue[] = [];
+    const np = !!input.esfl;
     const block = (code: string, message: string, extra: Partial<EepnIssue> = {}) => issues.push({ level: "BLOCK", code, message, ...extra });
     const byId = new Map(input.accounts.map((a) => [a.id, a]));
     const colOf = (accountId: string): EepnColumn | null => {
@@ -266,7 +290,8 @@ export function computeEquityStatement(input: EepnInput): EepnResult {
         const contributions = sum(CONTRIBUTION_COLUMNS.map((k) => cells[k]));
         const accumulated = sum(ACCUMULATED_COLUMNS.map((k) => cells[k]));
         const label = key === "OPENING" ? "Saldos al inicio del ejercicio" : key === "OPENING_MODIFIED" ? "Saldos al inicio modificados"
-            : key === "RESULT" ? "Resultado del ejercicio" : key === "CLOSING" ? "Saldos al cierre del ejercicio" : EEPN_CATEGORY_LABEL[key];
+            : key === "RESULT" ? (np ? "Superávit (déficit) del ejercicio" : "Resultado del ejercicio") : key === "CLOSING" ? "Saldos al cierre del ejercicio"
+                : np ? EEPN_CATEGORY_LABEL[key].replace("Reunión de socios", "Asamblea") : EEPN_CATEGORY_LABEL[key];
         return { key, label, subtotal, cells, contributions, accumulated, total: contributions.add(accumulated), prior: prior?.rows[key] ?? null };
     };
     const rows: EepnRow[] = [mk("OPENING", opening, true)];
@@ -293,8 +318,18 @@ export function computeEquityStatement(input: EepnInput): EepnResult {
         const diff = openingTotal.sub(priorClosing);
         controls.push({ code: "X4", label: "Saldos al inicio = saldos al cierre del ejercicio anterior", ok: diff.abs().lte(tolerance), difference: diff, detail: `${openingTotal.toFixed(2)} vs ${priorClosing.toFixed(2)}` });
     }
+    // CENCyA 28: estado combinado sólo si todo el patrimonio son superávits (déficits) no asignados.
+    let combined = false;
+    if (np) {
+        const onlyRetained = rows.every((r) => EEPN_COLUMNS.every((k) => k === "RETAINED" || r.cells[k].isZero()));
+        const mode = input.esfl!.mode;
+        if (mode === "COMBINED" && !onlyRetained) {
+            block("EEPN_COMBINED_NOT_ALLOWED", "Elegiste el estado combinado de evolución del patrimonio neto y de recursos y gastos, pero la entidad tiene capital, aportes, fondos o superávits reservados: el estado combinado es para entidades sin capital ni aportes similares (RT 54, párr. 733). Presentá los estados separados (Datos de la entidad).");
+        }
+        combined = onlyRetained && mode !== "SEPARATE";
+    }
     const blocked = issues.some((i) => i.level === "BLOCK") || controls.some((c) => !c.ok);
-    return { rows, classified, priorBreakdown: prior?.breakdown ?? false, controls, issues, blocked };
+    return { model: np ? "ESFL" : "FL", combined, rows, classified, priorBreakdown: prior?.breakdown ?? false, controls, issues, blocked };
 }
 
 /** Totales por renglón, para el comparativo del ejercicio siguiente (en la moneda de cierre de este ejercicio). */
@@ -304,11 +339,16 @@ export function eepnTotals(r: EepnResult): Partial<Record<EepnRowKey, Dec>> {
 
 const s2 = (d: Dec | null) => (d === null ? null : d.toFixed(2));
 export function serializeEquityStatement(r: EepnResult) {
+    const np = r.model === "ESFL";
+    // Estado combinado: sólo la columna de superávits (déficits) no asignados.
+    const cols: readonly EepnColumn[] = r.combined ? ["RETAINED"] : eepnColumnsFor(np);
     return {
-        columns: EEPN_COLUMNS.map((key) => ({ key, label: EEPN_COLUMN_LABEL[key] })),
+        model: r.model,
+        combined: r.combined,
+        columns: cols.map((key) => ({ key, label: eepnColumnLabel(key, np) })),
         rows: r.rows.map((x) => ({
             key: x.key, label: x.label, subtotal: x.subtotal,
-            cells: Object.fromEntries(EEPN_COLUMNS.map((k) => [k, x.cells[k].toFixed(2)])) as Record<EepnColumn, string>,
+            cells: Object.fromEntries(cols.map((k) => [k, x.cells[k].toFixed(2)])) as Record<EepnColumn, string>,
             contributions: x.contributions.toFixed(2), accumulated: x.accumulated.toFixed(2), total: x.total.toFixed(2), prior: s2(x.prior),
         })),
         classified: r.classified.map((p) => ({ ...p, amount: p.amount.toFixed(2) })),
