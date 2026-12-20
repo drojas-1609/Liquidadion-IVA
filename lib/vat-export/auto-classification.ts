@@ -1,4 +1,5 @@
-import type { BuyerType, Prisma, SaleOperationType } from "@prisma/client";
+import type { BuyerType, Prisma, PurchaseCreditConcept, SaleOperationType } from "@prisma/client";
+import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { buyerTypeFromVatCondition, isExportVoucher } from "./classification";
 
 /**
@@ -142,6 +143,115 @@ export async function autoClassifyPeriodSales(tx: Prisma.TransactionClient, scop
     let count = 0;
     for (const { changes, ids } of groups.values()) {
         const r = await tx.invoice.updateMany({ where: { id: { in: ids }, periodId, organizationId }, data: { ...changes, updatedById: profileId } });
+        count += r.count;
+    }
+    return count;
+}
+
+/**
+ * Concepto del crédito fiscal de las compras. Sólo completa lo vacío, con este
+ * fundamento, en orden:
+ *  - el concepto que tuvo el mismo proveedor en compras anteriores del cliente;
+ *  - la cuenta imputada (la del comprobante o la cuenta de compras de la ficha
+ *    del proveedor), cuando su atributo de exposición no deja dudas: bienes de
+ *    uso, bienes de cambio o una naturaleza de gasto de la tabla de abajo.
+ */
+export interface PurchaseToClassify {
+    voucherCode: number | null;
+    counterpartyDocType: number | null;
+    counterpartyDocNumber: string | null;
+    purchaseCreditConcept: PurchaseCreditConcept | null;
+    purchaseAccount: string | null;
+}
+
+export interface PurchaseAutoContext {
+    /** Clave `${tipo}:${número}`: último concepto de la contraparte. */
+    conceptByCounterparty: Map<string, PurchaseCreditConcept>;
+    /** CUIT sin guiones → cuenta de compras de la ficha del proveedor (texto "código nombre"). */
+    supplierAccount: Map<string, string>;
+    /** Código de cuenta del plan del cliente → concepto que se desprende de su exposición. */
+    conceptByAccountCode: Map<string, PurchaseCreditConcept>;
+}
+
+/** Naturalezas de gasto (lib/eecc/catalog.ts) cuyo concepto es inequívoco; las genéricas no están. */
+const CONCEPT_BY_NATURE: Readonly<Record<string, PurchaseCreditConcept>> = {
+    RENT: "LEASES",
+    FEES: "SERVICES", SUBCONTRACTS: "SERVICES", BANK_EXPENSES: "SERVICES", ADVERTISING: "SERVICES",
+    INSURANCE: "SERVICES", PAYMENT_FEES: "SERVICES", FREIGHT: "SERVICES",
+    FUEL: "GOODS", STATIONERY: "GOODS", CLEANING: "GOODS", MATERIALS: "GOODS",
+};
+
+export function accountConcept(a: { eeccEspGroup: string | null; eeccExpenseNature: string | null }): PurchaseCreditConcept | undefined {
+    if (a.eeccEspGroup === "FIXED_ASSETS") return "CAPITAL_GOODS";
+    if (a.eeccEspGroup === "INVENTORIES") return "GOODS";
+    return a.eeccExpenseNature ? CONCEPT_BY_NATURE[a.eeccExpenseNature] : undefined;
+}
+
+/** "5.2.01 Alquileres" → "5.2.01" (formato de purchaseAccountText). */
+const accountCodeOf = (text: string | null | undefined) => text?.trim().split(/\s+/)[0] || null;
+
+export function autoPurchaseConcept(p: PurchaseToClassify, c: PurchaseAutoContext): PurchaseCreditConcept | undefined {
+    if (p.voucherCode === null || p.purchaseCreditConcept !== null) return undefined;
+    const key = keyOf(p.counterpartyDocType, p.counterpartyDocNumber);
+    const hist = key ? c.conceptByCounterparty.get(key) : undefined;
+    if (hist) return hist;
+    const cuit = supplierAccountCuit(p.counterpartyDocType, p.counterpartyDocNumber);
+    const code = accountCodeOf(p.purchaseAccount) ?? accountCodeOf(cuit ? c.supplierAccount.get(cuit) : null);
+    return code ? c.conceptByAccountCode.get(code) : undefined;
+}
+
+/**
+ * Completa el concepto del crédito de las compras sin clasificar de un período.
+ * Se llama dentro de una transacción que YA tomó lockPeriodForWrite del período.
+ */
+export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, scope: { organizationId: string; periodId: string; profileId: string }): Promise<number> {
+    const { organizationId, periodId, profileId } = scope;
+    const period = await tx.period.findFirst({ where: { id: periodId, organizationId }, select: { clientId: true } });
+    if (!period) return 0;
+    const purchases = await tx.invoice.findMany({
+        where: { periodId, organizationId, category: "PURCHASES", voucherCode: { not: null }, purchaseCreditConcept: null },
+        select: { id: true, voucherCode: true, counterpartyDocType: true, counterpartyDocNumber: true, purchaseCreditConcept: true, purchaseAccount: true },
+    });
+    if (purchases.length === 0) return 0;
+
+    const { clientId } = period;
+    const docNumbers = [...new Set(purchases.map((p) => p.counterpartyDocNumber).filter((d): d is string => !!d))];
+    const cuits = [...new Set(purchases.map((p) => supplierAccountCuit(p.counterpartyDocType, p.counterpartyDocNumber)).filter((c): c is string => !!c))];
+    const [history, rules, accounts] = await Promise.all([
+        docNumbers.length === 0 ? [] : tx.invoice.findMany({
+            where: { organizationId, category: "PURCHASES", period: { clientId }, counterpartyDocNumber: { in: docNumbers }, purchaseCreditConcept: { not: null } },
+            orderBy: [{ voucherDate: "desc" }, { id: "desc" }],
+            take: HISTORY_LIMIT,
+            select: { counterpartyDocType: true, counterpartyDocNumber: true, purchaseCreditConcept: true },
+        }),
+        cuits.length === 0 ? [] : tx.supplierPurchaseAccount.findMany({ where: { organizationId, clientId, supplierCuit: { in: cuits } }, select: { supplierCuit: true, account: true } }),
+        tx.chartAccount.findMany({
+            where: { organizationId, clientId, OR: [{ eeccEspGroup: { in: ["FIXED_ASSETS", "INVENTORIES"] } }, { eeccExpenseNature: { in: Object.keys(CONCEPT_BY_NATURE) } }] },
+            select: { code: true, eeccEspGroup: true, eeccExpenseNature: true },
+        }),
+    ]);
+
+    const conceptByCounterparty = new Map<string, PurchaseCreditConcept>();
+    for (const h of history) {
+        const key = keyOf(h.counterpartyDocType, h.counterpartyDocNumber);
+        // Orden descendente: el primero es el más reciente.
+        if (key && h.purchaseCreditConcept && !conceptByCounterparty.has(key)) conceptByCounterparty.set(key, h.purchaseCreditConcept);
+    }
+    const conceptByAccountCode = new Map<string, PurchaseCreditConcept>();
+    for (const a of accounts) {
+        const concept = accountConcept(a);
+        if (concept) conceptByAccountCode.set(a.code, concept);
+    }
+    const ctx: PurchaseAutoContext = { conceptByCounterparty, supplierAccount: new Map(rules.map((r) => [r.supplierCuit, r.account])), conceptByAccountCode };
+
+    const groups = new Map<PurchaseCreditConcept, string[]>();
+    for (const p of purchases) {
+        const concept = autoPurchaseConcept(p, ctx);
+        if (concept) groups.set(concept, [...(groups.get(concept) ?? []), p.id]);
+    }
+    let count = 0;
+    for (const [purchaseCreditConcept, ids] of groups) {
+        const r = await tx.invoice.updateMany({ where: { id: { in: ids }, periodId, organizationId, purchaseCreditConcept: null }, data: { purchaseCreditConcept, updatedById: profileId } });
         count += r.count;
     }
     return count;

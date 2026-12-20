@@ -135,7 +135,7 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                 return;
             }
             const n = (json as { updated?: number } | null)?.updated ?? 0;
-            setMessage({ tone: "status", text: n > 0 ? `Se completaron ${n} ventas. Revisá las que siguen pendientes.` : "No hay ventas que se puedan completar con los datos del cliente y de clasificaciones anteriores." });
+            setMessage({ tone: "status", text: n > 0 ? `Se completaron ${n} comprobantes. Revisá los que siguen pendientes.` : "No hay comprobantes que se puedan completar con los datos del cliente y de clasificaciones anteriores." });
             if (n > 0) router.refresh();
         } catch {
             setMessage({ tone: "alert", text: GENERIC_ERROR });
@@ -189,6 +189,12 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                                 </select>
                             </label>
                         </>
+                    )}
+                    {tab === "PURCHASES" && (
+                        <p role="note" style={{ flex: "1 1 100%", display: "flex", gap: "var(--spacing-sm)", alignItems: "center", flexWrap: "wrap" }}>
+                            <button type="button" className="btn btn-secondary" disabled={busy} onClick={autoComplete}>Completar automáticamente</button>
+                            <span style={{ fontSize: "0.875rem", color: "var(--secondary)" }}>Completa sólo lo vacío: el concepto que tuvo el proveedor en compras anteriores o, si no hay, el de la cuenta imputada (bienes de uso, bienes de cambio o la naturaleza del gasto en el plan de cuentas). Al importar se aplica solo.</span>
+                        </p>
                     )}
                     {tab === "PURCHASES" && sel("Concepto del crédito fiscal", concept, setConcept, PURCHASE_CREDIT_CONCEPTS.map((v) => [v, PURCHASE_CREDIT_CONCEPT_LABELS[v]]))}
                     {sel("Código de operación (sólo al 0 % o sin IVA)", opCode, setOpCode, CLASSIFIABLE_OPERATION_CODES.map((v) => [v, OPERATION_CODE_LABELS[v]]))}
