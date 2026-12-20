@@ -7,6 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors
 import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
 import type { ComparativeReading } from "@/lib/eecc/comparative-pdf";
+import { approveMemoria, saveMemoria, unapproveMemoria } from "@/lib/eecc/memoria-service";
 
 /**
  * EECC · etapas E4a (estados básicos y comparativo) y E4b (evolución del
@@ -198,6 +199,40 @@ describe.skipIf(!raw)("EECC E4a · estados básicos en PostgreSQL", () => {
         expect(v2.notes.notes.find((n) => n.key === "SUBSEQUENT")!.edited).toBe(false);
         const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: "eecc.note_text" }, select: { metadata: true }, orderBy: { createdAt: "asc" } });
         expect(audits.map((a) => a.metadata)).toEqual([{ noteKey: "SUBSEQUENT", restored: false }, { noteKey: "SUBSEQUENT", restored: true }]);
+    });
+
+    it("Memoria: borrador con faltantes; la administración completa, aprueba con fecha real y un cambio la deja sin efecto", async () => {
+        const load = () => db.$transaction((tx) => loadStatements(tx, scopeA, fyId));
+        const m0 = (await load()).memoria;
+        expect(m0.status).toBe("DRAFT");
+        expect(m0.missing).toEqual(expect.arrayContaining([expect.stringContaining("perspectivas"), "lugar de la Memoria", expect.stringContaining("actividad principal")]));
+        expect(m0.blocks[0]).toMatchObject({ kind: "paragraph", text: "Señores Socios de CLIENTE SINTETICO STMT:" });
+        // Con faltantes no se aprueba; tampoco antes del cierre ni con fecha futura.
+        await expect(db.$transaction((tx) => approveMemoria(tx, scopeA, fyId, { approvedOn: "1995-04-10" }, m0))).rejects.toBeInstanceOf(ConflictError);
+        await expect(db.$transaction((tx) => approveMemoria(tx, scopeA, fyId, { approvedOn: "1995-03-31" }, m0))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => approveMemoria(tx, scopeA, fyId, { approvedOn: "2999-01-01" }, m0))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveMemoria(tx, scopeA, fyId, { outlook: "x".repeat(4001) }))).rejects.toBeInstanceOf(ValidationError);
+        await expect(db.$transaction((tx) => saveMemoria(tx, scopeB, fyId, { outlook: "x" }))).rejects.toBeInstanceOf(NotFoundError);
+        await db.clientCorporate.create({ data: { organizationId: ORG_A, clientId: CLIENT_A, legalForm: "SRL", mainActivity: "la prestación de servicios sintéticos" } });
+        await db.$transaction((tx) => saveMemoria(tx, scopeA, fyId, { outlook: "Sostener el nivel de actividad.", resultProposal: "Mantener el saldo en resultados no asignados.", place: "Ciudad Sintética" }));
+        const m1 = (await load()).memoria;
+        expect(m1.missing).toEqual([]);
+        await db.$transaction((tx) => approveMemoria(tx, scopeA, fyId, { approvedOn: "1995-04-10" }, m1));
+        const m2 = (await load()).memoria;
+        expect(m2).toMatchObject({ status: "APPROVED", approvedOn: "1995-04-10" });
+        expect(m2.blocks.at(-1)).toMatchObject({ text: "Ciudad Sintética, 10 de abril de 1995." });
+        // Editar un texto deja la aprobación sin efecto (la huella ya no coincide).
+        await db.$transaction((tx) => saveMemoria(tx, scopeA, fyId, { closingText: "Agradecemos al personal." }));
+        const m3 = (await load()).memoria;
+        expect(m3.status).toBe("OUTDATED");
+        expect(m3.blocks.at(-1)!).toMatchObject({ text: expect.stringContaining("[INFORMACIÓN FALTANTE: fecha de aprobación") });
+        await db.$transaction((tx) => unapproveMemoria(tx, scopeA, fyId));
+        expect((await load()).memoria.status).toBe("DRAFT");
+        await expect(db.$transaction((tx) => unapproveMemoria(tx, scopeA, fyId))).rejects.toBeInstanceOf(ConflictError);
+        const audits = await db.auditLog.findMany({ where: { organizationId: ORG_A, action: { startsWith: "eecc.memoria" } }, select: { action: true, metadata: true }, orderBy: { createdAt: "asc" } });
+        expect(audits.map((a) => a.action)).toEqual(["eecc.memoria_save", "eecc.memoria_approve", "eecc.memoria_save", "eecc.memoria_approve"]);
+        expect(audits[1].metadata).toEqual({ approvedOn: "1995-04-10", revoked: false });
+        expect(audits[3].metadata).toEqual({ approvedOn: null, revoked: true });
     });
 
     it("otra organización no ve el ejercicio; con el ejercicio anterior en la app no se usa el PDF", async () => {

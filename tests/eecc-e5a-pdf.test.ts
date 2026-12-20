@@ -6,6 +6,7 @@ import {
     DRAFT_WATERMARK, buildStatementsSheets, capitalComposition, pdfAmount, renderStatementsPdf, statementsPdf,
     type StatementsPdfInput, type StatementsPdfMeta,
 } from "@/lib/eecc/statements-pdf";
+import { computeMemoria, emptyMemoriaTexts } from "@/lib/eecc/memoria";
 
 // Datos sintéticos: ninguna cifra ni nombre corresponde a un cliente real.
 const row = (label: string, current: string, prior: string | null, ref = "") => ({ key: label, label, ref, current, prior, subtotal: false });
@@ -192,5 +193,23 @@ describe("PDF", () => {
         const pages = (await extractText(pdf, { mergePages: false })).text as string[];
         expect(pages.some((t) => t.includes("NOTAS A LOS ESTADOS CONTABLES (continuación)"))).toBe(true);
         expect(pages.some((t) => t.includes("Párrafo sintético número 120"))).toBe(true);
+    });
+});
+
+describe("hoja de la Memoria (E5b)", () => {
+    it("usa el borrador de la Memoria con la firma de la administración al final; sin él, queda como faltante", () => {
+        const empty = buildStatementsSheets(input(), meta()).find((x) => x.key === "memoria")!;
+        expect(empty.blocks[0]).toMatchObject({ text: expect.stringContaining("[INFORMACIÓN FALTANTE: borrador de la Memoria") });
+        const memo = computeMemoria({
+            entity: { name: "SOCIEDAD SINTÉTICA SRL", legalForm: "SRL", mainActivity: "servicios" },
+            fiscalYear: { number: 3, startDate: "2025-01-01", endDate: "2025-12-31" }, comparative: null,
+            figures: { currentAssets: "1", nonCurrentAssets: "0", assets: "1", currentLiabilities: "0", nonCurrentLiabilities: "0", liabilities: "0", equity: "1", prior: null },
+            er: [], expenses: [], equityClose: { capital: "1", capitalAdj: "0", legalReserve: "0", otherReserves: "0", retained: "0" }, retainedOpening: "0",
+            documents: { lastNote: 9, annexRange: "I a IV", synthetic: false }, goingConcernNote: 2, contributionsNote: null,
+            facts: [], subsequent: [], pendingCapitalization: [], texts: emptyMemoriaTexts(), approval: { approvedOn: null, approvedHash: null },
+        });
+        const s = buildStatementsSheets({ ...input(), memoria: memo }, meta()).find((x) => x.key === "memoria")!;
+        expect(s).toMatchObject({ footer: "ADMIN_END", subtitle: "Ejercicio económico N° 3, iniciado el 01/01/2025 y finalizado el 31/12/2025" });
+        expect(s.blocks).toBe(memo.blocks);
     });
 });

@@ -6,6 +6,7 @@ import type { AnnexPaper } from "./annexes";
 import type { EfePaper } from "./cash-flow";
 import type { RelatedPartiesPaper } from "./related-parties";
 import type { NotesView } from "./notes";
+import type { MemoriaView } from "./memoria";
 
 /**
  * EECC E5a: PDF de los estados contables para la firma, en el orden del estudio
@@ -75,6 +76,20 @@ export interface StatementsPdfInput {
     cashFlow: EfePaper;
     relatedParties: RelatedPartiesPaper;
     notes: NotesView;
+    /** Memoria (E5b); sin ella la hoja queda como INFORMACIÓN FALTANTE. */
+    memoria?: MemoriaView | null;
+}
+
+/** Última nota y rango de anexos presentes (leyenda, índice y Memoria). */
+export function documentRefs(x: Pick<StatementsPdfInput, "notes" | "annexes" | "relatedParties">): { lastNote: number; annexRange: string } {
+    const lastNote = Math.max(5, ...x.notes.notes.map((k) => k.number));
+    const romans: string[] = [
+        ...x.annexes.fixedAssets.map((a) => a.annex as string),
+        "III", "IV",
+        ...(x.relatedParties.persons.length ? ["V"] : []),
+        ...(x.annexes.annex6.items.length ? ["VI"] : []),
+    ];
+    return { lastNote, annexRange: romans.length > 1 ? `${romans[0]} a ${romans[romans.length - 1]}` : romans[0] };
 }
 
 // ——— Formato ———
@@ -169,14 +184,8 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
 
     // Notas y anexos presentes (leyenda e índice).
     const textNotes = x.notes.notes.filter((k) => !k.table);
-    const lastNote = Math.max(5, ...x.notes.notes.map((k) => k.number));
-    const annexRomans = [
-        ...x.annexes.fixedAssets.map((a) => a.annex),
-        "III", "IV",
-        ...(x.relatedParties.persons.length ? ["V"] : []),
-        ...(x.annexes.annex6.items.length ? ["VI"] : []),
-    ];
-    const legend = `Las notas 1 a ${lastNote} y los anexos ${annexRomans.length > 1 ? `${annexRomans[0]} a ${annexRomans[annexRomans.length - 1]}` : annexRomans[0]} que se acompañan forman parte integrante de estos estados contables.`;
+    const { lastNote, annexRange } = documentRefs(x);
+    const legend = `Las notas 1 a ${lastNote} y los anexos ${annexRange} que se acompañan forman parte integrante de estos estados contables.`;
 
     const e = meta.entity;
     const domicile = [e.address, e.locality, e.province ? `Provincia de ${e.province}` : null].filter(Boolean).join(", ");
@@ -205,10 +214,11 @@ export function buildStatementsSheets(x: StatementsPdfInput, meta: StatementsPdf
     // 2. Índice (los números de hoja se completan al dibujar).
     sheets.push({ key: "index", indexLabel: null, title: "ÍNDICE", subtitle: `Estados contables al ${fmtDate(end)}${fyNumber ? ` — Ejercicio económico N° ${fyNumber}` : ""}`, landscape: false, footer: "EECC", legend: null, blocks: [] });
 
-    // 3. Memoria (E5b).
+    // 3. Memoria (E5b): borrador del sistema con los textos de la administración.
+    const memo = x.memoria;
     sheets.push({
-        key: "memoria", indexLabel: "Memoria del órgano de administración", title: "MEMORIA DEL ÓRGANO DE ADMINISTRACIÓN", subtitle: null, landscape: false, footer: "ADMIN_END", legend: null,
-        blocks: [{ kind: "paragraph", text: missingText("borrador de la Memoria: lo genera el sistema y lo aprueba la administración (etapa E5b)") }],
+        key: "memoria", indexLabel: "Memoria del órgano de administración", title: "MEMORIA DEL ÓRGANO DE ADMINISTRACIÓN", subtitle: memo?.subtitle ?? null, landscape: false, footer: "ADMIN_END", legend: null,
+        blocks: memo ? memo.blocks : [{ kind: "paragraph", text: missingText("borrador de la Memoria (datos de la entidad y estados del ejercicio)") }],
     });
 
     // 4. Datos de la entidad y composición del capital.

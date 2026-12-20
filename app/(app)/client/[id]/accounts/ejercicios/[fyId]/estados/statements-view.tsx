@@ -459,6 +459,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
                 </section>
             )}
 
+            <MemoriaSection memo={view.memoria} endDate={view.fiscalYear.endDate} edit={edit} busy={busy} send={(body, okText) => send("POST", body, okText)} />
+
             <NotesSection notes={nt} edit={edit} busy={busy} save={(noteKey, body, okText) => send("POST", { action: "note", noteKey, body }, okText)} />
 
             <section className="card">
@@ -543,6 +545,124 @@ function NotesSection({ notes, edit, busy, save }: { notes: NotesData; edit: boo
                     )}
                 </div>
             ))}
+        </section>
+    );
+}
+
+// ——— Memoria (E5b) ———
+type MemoriaData = View["memoria"];
+type MemoriaKey = "activityContext" | "situationComments" | "debtRegularization" | "outlook" | "lgsPosition" | "resultProposal" | "feesProposal" | "closingText";
+/** Rótulos (copia de lib/eecc/memoria.ts: el componente de cliente sólo importa tipos). */
+const MEMORIA_FIELDS: { key: MemoriaKey; label: string; max: number }[] = [
+    { key: "activityContext", label: "1. Contexto de la actividad (mercado, estacionalidad, personal, cambios)", max: 4000 },
+    { key: "situationComments", label: "2. Comentarios adicionales sobre la situación patrimonial y los resultados", max: 4000 },
+    { key: "debtRegularization", label: "3. Estado de regularización de deudas vencidas", max: 2000 },
+    { key: "outlook", label: "4. Medidas y plan para el próximo ejercicio (perspectivas) — obligatorio", max: 4000 },
+    { key: "lgsPosition", label: "4. Posición frente a los arts. 94 inc. 5 y 206 de la Ley 19.550", max: 2000 },
+    { key: "resultProposal", label: "5. Destino del resultado propuesto por la administración", max: 2000 },
+    { key: "feesProposal", label: "5. Honorarios y retribución de la administración", max: 1000 },
+    { key: "closingText", label: "Cierre (agradecimientos u otras consideraciones)", max: 1000 },
+];
+const STATUS_LABEL = { DRAFT: "Borrador", APPROVED: "Aprobada por la administración", OUTDATED: "Aprobación sin efecto: el texto o las cifras cambiaron" } as const;
+
+function MemoriaBlocks({ blocks }: { blocks: MemoriaData["blocks"] }) {
+    return (
+        <div>
+            {blocks.map((b, k) => {
+                if (b.kind === "heading") return <h3 key={k} style={{ margin: "1rem 0 0.5rem" }}>{b.text}</h3>;
+                if (b.kind === "paragraph") return <div key={k} style={b.bold ? { fontWeight: 600 } : undefined}><NoteBody text={b.text} /></div>;
+                if (b.kind === "spacer") return <div key={k} style={{ height: "0.5rem" }} />;
+                if (b.kind === "table") return (
+                    <table key={k} className="table" style={{ marginBottom: "0.75rem" }}>
+                        <thead><tr>{b.columns.map((c, j) => <th key={j} style={c.align === "right" ? num : undefined}>{c.header}</th>)}</tr></thead>
+                        <tbody>{b.rows.map((r, j) => <tr key={j} style={r.bold ? { fontWeight: 600 } : undefined}>{r.cells.map((c, m) => <td key={m} style={b.columns[m]?.align === "right" ? num : undefined}>{c}</td>)}</tr>)}</tbody>
+                    </table>
+                );
+                return null;
+            })}
+        </div>
+    );
+}
+
+function MemoriaSection({ memo, endDate, edit, busy, send }: { memo: MemoriaData; endDate: string; edit: boolean; busy: boolean; send: (body: unknown, okText: string) => Promise<boolean> }) {
+    const [open, setOpen] = useState(false);
+    const [draft, setDraft] = useState<Record<string, string>>({});
+    const [place, setPlace] = useState("");
+    const [lgs, setLgs] = useState<"" | "yes" | "no">("");
+    const [approvedOn, setApprovedOn] = useState("");
+    const start = () => {
+        setDraft(Object.fromEntries(MEMORIA_FIELDS.map((f) => [f.key, memo.texts[f.key] ?? ""])));
+        setPlace(memo.texts.place ?? "");
+        setLgs(memo.texts.lgsNoteInEecc === null ? "" : memo.texts.lgsNoteInEecc ? "yes" : "no");
+        setOpen(true);
+    };
+    const save = async () => {
+        const texts: Record<string, unknown> = { ...draft, place, lgsNoteInEecc: lgs === "" ? null : lgs === "yes" };
+        if (await send({ action: "memoria", texts }, "Memoria guardada.")) setOpen(false);
+    };
+    return (
+        <section className="card">
+            <h2 style={{ marginTop: 0 }}>Memoria del órgano de administración</h2>
+            <p className="muted">
+                Borrador armado por el sistema (modelo {memo.model.code} v{memo.model.version}). La administración completa lo suyo y la aprueba con la fecha real;
+                si después cambian las cifras o los textos, la aprobación deja de valer. Estado: <strong>{STATUS_LABEL[memo.status]}</strong>
+                {memo.approvedOn && <> el {dmy(memo.approvedOn)}</>}.
+            </p>
+            {memo.alert.active && (
+                <p role="alert" style={{ color: "var(--danger, #b00)" }}>
+                    {memo.alert.message} El contador tiene que registrar si los estados contables llevan una nota al respecto, y la administración su posición en la Memoria.
+                </p>
+            )}
+            {memo.missing.length > 0 && <p className="muted">Falta para aprobar: {memo.missing.join("; ")}.</p>}
+            {open ? (
+                <div style={{ display: "grid", gap: "0.75rem" }}>
+                    {MEMORIA_FIELDS.map((f) => (
+                        <label key={f.key} style={{ display: "grid", gap: "0.25rem" }}>
+                            <span>{f.label}</span>
+                            <textarea className="input" rows={4} maxLength={f.max} value={draft[f.key] ?? ""} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
+                        </label>
+                    ))}
+                    <label style={{ display: "grid", gap: "0.25rem" }}>
+                        <span>Lugar (por ejemplo, ciudad y provincia)</span>
+                        <input className="input" maxLength={150} value={place} onChange={(e) => setPlace(e.target.value)} />
+                    </label>
+                    {memo.alert.active && (
+                        <label style={{ display: "grid", gap: "0.25rem" }}>
+                            <span>Decisión del contador: ¿los estados contables incluyen una nota sobre los arts. 94/206?</span>
+                            <select className="input" value={lgs} onChange={(e) => setLgs(e.target.value as "" | "yes" | "no")}>
+                                <option value="">Sin decidir</option>
+                                <option value="yes">Sí, con nota</option>
+                                <option value="no">No</option>
+                            </select>
+                        </label>
+                    )}
+                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>Guardar</button>
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
+                    </div>
+                </div>
+            ) : (
+                <>
+                    <MemoriaBlocks blocks={memo.blocks} />
+                    {edit && (
+                        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.75rem" }}>
+                            <button type="button" className="btn btn-secondary" disabled={busy} onClick={start}>Completar textos de la administración</button>
+                            {memo.status !== "APPROVED" ? (
+                                <>
+                                    <label>Fecha de aprobación por la administración{" "}
+                                        <input className="input" type="date" min={endDate} value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} />
+                                    </label>
+                                    <button type="button" className="btn btn-primary" disabled={busy || !approvedOn || memo.missing.length > 0}
+                                        onClick={() => send({ action: "memoria_approve", approvedOn }, "Aprobación de la Memoria registrada.")}>Registrar aprobación</button>
+                                </>
+                            ) : (
+                                <button type="button" className="btn btn-secondary" disabled={busy}
+                                    onClick={() => send({ action: "memoria_unapprove" }, "Aprobación de la Memoria dejada sin efecto.")}>Dejar sin efecto la aprobación</button>
+                            )}
+                        </div>
+                    )}
+                </>
+            )}
         </section>
     );
 }
