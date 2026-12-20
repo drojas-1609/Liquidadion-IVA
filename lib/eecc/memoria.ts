@@ -45,7 +45,7 @@ export const emptyMemoriaTexts = (): MemoriaTexts => ({
 export interface MemoriaFact { date: string; text: string; amount: string | null; nominal: boolean }
 
 export interface MemoriaInput {
-    entity: { name: string; legalForm: string | null; mainActivity: string | null };
+    entity: { name: string; legalForm: string | null; mainActivity: string | null; nonProfit?: boolean };
     fiscalYear: { number: number | null; startDate: string; endDate: string };
     /** Ejercicio comparativo: el inicio sólo si se conoce (para el promedio mensual). */
     comparative: { startDate: string | null; endDate: string } | null;
@@ -84,6 +84,8 @@ export interface MemoriaView {
     status: "DRAFT" | "APPROVED" | "OUTDATED";
     approvedOn: string | null;
     texts: MemoriaTexts;
+    /** Entidad sin fines de lucro: el texto es una adaptación del modelo y el usuario debe revisarlo. */
+    reviewNotice: string | null;
 }
 
 // ——— Formato ———
@@ -118,21 +120,40 @@ export function monthsBetween(start: string, end: string): number {
 }
 
 /** Socios o accionistas, y órgano y reunión que corresponden al tipo societario. */
-function bodies(legalForm: string | null) {
+function bodies(legalForm: string | null, nonProfit: boolean) {
+    if (nonProfit) {
+        // En una fundación el Consejo de Administración decide el destino: no lo propone a otro órgano.
+        if (legalForm === "FOUNDATION") return { addressees: "miembros del Consejo de Administración", organ: "el Consejo de Administración", Organ: "El Consejo de Administración", meeting: "el Consejo de Administración", proposes: "dispone" };
+        return {
+            addressees: "Asociados", organ: legalForm === "CIVIL_ASSOCIATION" ? "la Comisión Directiva" : "el órgano de administración",
+            Organ: legalForm === "CIVIL_ASSOCIATION" ? "La Comisión Directiva" : "El órgano de administración", meeting: "la Asamblea", proposes: "propone a la Asamblea",
+        };
+    }
     const sa = legalForm === "SA" || legalForm === "SAU";
     return {
         addressees: sa ? "Accionistas" : "Socios",
         organ: sa ? "el Directorio" : "la Administración",
         Organ: sa ? "El Directorio" : "La Administración",
         meeting: sa ? "la Asamblea de Accionistas" : "la reunión de socios",
+        proposes: `propone a ${sa ? "la Asamblea de Accionistas" : "la reunión de socios"}`,
     };
 }
+
+/**
+ * CENCyA 28 no trae un modelo de Memoria: para una entidad sin fines de lucro el
+ * texto adapta el del modelo (recursos en vez de ingresos, superávit en vez de
+ * ganancia, sin reserva legal ni Ley 19.550) y queda marcado para revisión.
+ */
+export const ESFL_MEMORIA_NOTICE = "Entidad sin fines de lucro: CENCyA 28 no trae un modelo de Memoria. Este texto adapta el modelo del estudio y debe revisarse antes de aprobarlo.";
 
 const textOf = (t: string | null | undefined) => (t && t.trim() ? t.trim() : null);
 const paragraphs = (t: string): Block[] => t.split(/\n+/).map((x) => x.trim()).filter(Boolean).map((text) => ({ kind: "paragraph" as const, text }));
 
 export function computeMemoria(i: MemoriaInput): MemoriaView {
-    const b = bodies(i.entity.legalForm);
+    const np = i.entity.nonProfit ?? false;
+    const b = bodies(i.entity.legalForm, np);
+    const ent = np ? "la Entidad" : "la Sociedad";
+    const Ent = np ? "La Entidad" : "La Sociedad";
     const end = i.fiscalYear.endDate;
     const fy = i.fiscalYear.number;
     const prior = i.figures.prior;
@@ -143,21 +164,26 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
 
     // Encabezado.
     blocks.push({ kind: "paragraph", bold: true, text: `Señores ${b.addressees} de ${i.entity.name}:` });
-    const docs = `el estado de situación patrimonial, el estado de resultados, el estado de evolución del patrimonio neto, el estado de flujo de efectivo${i.documents.synthetic ? " (presentación sintética)" : ""}, las notas 1 a ${i.documents.lastNote}, los anexos ${i.documents.annexRange} y el informe del auditor independiente`;
+    const docs = `el estado de situación patrimonial, ${np ? "el estado de recursos y gastos" : "el estado de resultados"}, el estado de evolución del patrimonio neto, el estado de flujo de efectivo${i.documents.synthetic ? " (presentación sintética)" : ""}, las notas 1 a ${i.documents.lastNote}, los anexos ${i.documents.annexRange} y el informe del auditor independiente`;
     blocks.push({ kind: "paragraph", text: `En cumplimiento de las disposiciones legales y estatutarias, ${b.organ} somete a su consideración la presente Memoria, junto con ${docs}, correspondientes al ejercicio económico${fy ? ` N° ${fy}` : ""} iniciado el ${longDate(i.fiscalYear.startDate)} y finalizado el ${longDate(end)}.` });
     blocks.push({ kind: "paragraph", text: `Todas las cifras están expresadas en moneda homogénea del ${fmtDate(end)}, como los estados contables.` });
 
     // 1. Actividad.
     const er = new Map(i.er.map((r) => [r.key, r]));
-    const sales = er.get("SALES");
+    // Ingresos: ventas (CENCyA 27) o la suma de los recursos (CENCyA 28).
+    const resRows = i.er.filter((r) => r.key.startsWith("RES_"));
+    const sales = np
+        ? (resRows.length ? { current: resRows.reduce((t, r) => t.add(D(r.current)), ZERO).toFixed(2), prior: resRows.some((r) => r.prior === null) ? null : resRows.reduce((t, r) => t.add(D(r.prior!)), ZERO).toFixed(2) } : undefined)
+        : er.get("SALES");
     const salesCur = sales ? D(sales.current) : ZERO;
-    blocks.push({ kind: "heading", text: "1. Actividad de la Sociedad" });
-    const act: string[] = [i.entity.mainActivity ? `La Sociedad se dedica a ${i.entity.mainActivity.trim().replace(/\.$/, "")}.` : need("actividad principal (datos de la entidad)")];
+    const income = np ? "recursos" : "ingresos";
+    blocks.push({ kind: "heading", text: `1. Actividad de ${ent}` });
+    const act: string[] = [i.entity.mainActivity ? `${Ent} se dedica a ${i.entity.mainActivity.trim().replace(/\.$/, "")}.` : need("actividad principal (datos de la entidad)")];
     const months = monthsBetween(i.fiscalYear.startDate, end);
     if (months !== 12) act.push(`El ejercicio fue irregular, de ${months} meses.`);
     if (sales) {
         const avg = salesCur.div(months);
-        let line = `Los ingresos del ejercicio fueron de ${ars(salesCur)}. El promedio mensual de ingresos fue de ${ars(avg.toDecimalPlaces(2))}`;
+        let line = `Los ${income} del ejercicio fueron de ${ars(salesCur)}. El promedio mensual de ${income} fue de ${ars(avg.toDecimalPlaces(2))}`;
         if (i.comparative?.startDate && sales.prior !== null) {
             const pm = monthsBetween(i.comparative.startDate, i.comparative.endDate);
             const pavg = D(sales.prior).div(pm);
@@ -176,8 +202,11 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
     const result = er.get("RESULT");
     const res = result ? D(result.current) : ZERO;
     const equity = D(f.equity);
-    blocks.push({ kind: "heading", text: "2. Situación patrimonial y resultados" });
-    blocks.push({ kind: "paragraph", text: `El ejercicio cerró con ${res.isNegative() ? `una pérdida de ${ars(res.abs())}` : res.isZero() ? "un resultado nulo" : `una ganancia de ${ars(res)}`}. El patrimonio neto al cierre es de ${ars(equity)}.` });
+    blocks.push({ kind: "heading", text: np ? "2. Situación patrimonial, recursos y gastos" : "2. Situación patrimonial y resultados" });
+    const outcome = np
+        ? (res.isNegative() ? `un déficit de ${ars(res.abs())}` : res.isZero() ? "recursos iguales a los gastos" : `un superávit de ${ars(res)}`)
+        : (res.isNegative() ? `una pérdida de ${ars(res.abs())}` : res.isZero() ? "un resultado nulo" : `una ganancia de ${ars(res)}`);
+    blocks.push({ kind: "paragraph", text: `El ejercicio cerró con ${outcome}. El patrimonio neto al cierre es de ${ars(equity)}.` });
     const withPrior = prior !== null && i.comparative !== null;
     const cols = [{ header: "Concepto", width: 260 }, { header: `${fmtDate(end)} $`, width: 100, align: "right" as const }, ...(withPrior ? [{ header: `${fmtDate(i.comparative!.endDate)} $`, width: 100, align: "right" as const }] : [])];
     const pr = (k: keyof MemoriaFigures) => (withPrior ? [amount(prior![k])] : []);
@@ -191,15 +220,17 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
         { cells: ["Total del pasivo", amount(f.liabilities), ...pr("liabilities")], bold: true, rule: true },
         { cells: ["Patrimonio neto", amount(f.equity), ...pr("equity")], bold: true, rule: true },
     ] });
-    blocks.push({ kind: "heading", text: "2.2 Resultados" });
+    blocks.push({ kind: "heading", text: np ? "2.2 Recursos y gastos" : "2.2 Resultados" });
     blocks.push({ kind: "table", columns: cols, rows: i.er.map((r): TableRow => ({ cells: [r.label, amount(r.current), ...(withPrior ? [amount(r.prior)] : [])], bold: r.subtotal, rule: r.subtotal })) });
     // Gastos principales y su peso sobre los ingresos.
     const top = [...i.expenses].filter((e) => !D(e.total).isZero()).sort((a, c) => D(c.total).abs().cmp(D(a.total).abs())).slice(0, 3);
     const selling = er.get("SELLING"), admin = er.get("ADMIN");
     const opex = (selling ? D(selling.current) : ZERO).add(admin ? D(admin.current) : ZERO).abs();
     const expl: string[] = [];
-    if (top.length && !salesCur.isZero()) expl.push(`Los principales gastos del ejercicio fueron: ${top.map((e) => `${e.label.toLowerCase()}, ${ars(D(e.total).abs())} (${ratio(D(e.total).abs(), salesCur, true)} de los ingresos)`).join("; ")}.`);
-    if (!opex.isZero() && !salesCur.isZero()) expl.push(`Los gastos de comercialización y administración representaron el ${ratio(opex, salesCur, true)} de los ingresos.`);
+    if (top.length && !salesCur.isZero()) expl.push(`Los principales gastos del ejercicio fueron: ${top.map((e) => `${e.label.toLowerCase()}, ${ars(D(e.total).abs())} (${ratio(D(e.total).abs(), salesCur, true)} de los ${income})`).join("; ")}.`);
+    if (!opex.isZero() && !salesCur.isZero()) expl.push(np
+        ? `Los gastos de administración y otros gastos operativos representaron el ${ratio(opex, salesCur, true)} de los recursos.`
+        : `Los gastos de comercialización y administración representaron el ${ratio(opex, salesCur, true)} de los ingresos.`);
     if (expl.length) blocks.push({ kind: "paragraph", text: expl.join(" ") });
     // Indicadores (sección 9 de la especificación).
     const gross = er.get("GROSS");
@@ -217,9 +248,14 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
         row("Solvencia (patrimonio neto / pasivo)", [equity, D(f.liabilities)], [pd("equity"), pd("liabilities")]),
         row("Endeudamiento (pasivo / patrimonio neto)", [D(f.liabilities), equity], [pd("liabilities"), pd("equity")]),
         row("Inmovilización (activo no corriente / activo)", [D(f.nonCurrentAssets), D(f.assets)], [pd("nonCurrentAssets"), pd("assets")], true),
-        row("Rentabilidad sobre ventas (resultado / ingresos)", [res, salesCur], [resP, salesP], true),
-        row("Margen bruto (ganancia bruta / ingresos)", [gross ? D(gross.current) : ZERO, salesCur], [grossP, salesP], true),
-        row("Gastos de comercialización y administración / ingresos", [opex, salesCur], [opexP, salesP], true),
+        ...(np ? [
+            row("Superávit (déficit) / recursos", [res, salesCur], [resP, salesP], true),
+            row("Gastos de administración y otros gastos operativos / recursos", [opex, salesCur], [opexP, salesP], true),
+        ] : [
+            row("Rentabilidad sobre ventas (resultado / ingresos)", [res, salesCur], [resP, salesP], true),
+            row("Margen bruto (ganancia bruta / ingresos)", [gross ? D(gross.current) : ZERO, salesCur], [grossP, salesP], true),
+            row("Gastos de comercialización y administración / ingresos", [opex, salesCur], [opexP, salesP], true),
+        ]),
     ] });
     if (textOf(t.situationComments)) blocks.push(...paragraphs(t.situationComments!));
 
@@ -228,7 +264,7 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
     const factRows = (list: MemoriaFact[]): TableRow[] => list.map((x) => ({ cells: [fmtDate(x.date), x.text, x.amount === null ? "" : `${ars(D(x.amount))}${x.nominal ? " nominales" : ""}`] }));
     const factCols = [{ header: "Fecha", width: 60 }, { header: "Hecho", width: 300 }, { header: "Importe", width: 110, align: "right" as const }];
     if (i.facts.length) blocks.push({ kind: "table", columns: factCols, rows: factRows(i.facts) });
-    else blocks.push({ kind: "paragraph", text: "No hay actas, aportes, préstamos de socios ni movimientos de capital registrados en el ejercicio." });
+    else blocks.push({ kind: "paragraph", text: np ? "No hay actas ni otros hechos registrados en el ejercicio." : "No hay actas, aportes, préstamos de socios ni movimientos de capital registrados en el ejercicio." });
     if (i.subsequent.length) {
         blocks.push({ kind: "paragraph", bold: true, text: "Hechos posteriores al cierre." });
         blocks.push({ kind: "table", columns: factCols, rows: factRows(i.subsequent) });
@@ -239,14 +275,15 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
     const close = i.equityClose;
     const retained = D(close.retained);
     const threshold = D(close.legalReserve).add(D(close.otherReserves)).add(D(close.capital).add(D(close.capitalAdj)).div(2));
-    const alertActive = retained.isNegative() && retained.abs().gt(threshold);
+    // Arts. 94 inc. 5 y 206 de la Ley 19.550: sólo sociedades.
+    const alertActive = !np && retained.isNegative() && retained.abs().gt(threshold);
     const alertMessage = alertActive
         ? `Posible encuadre arts. 206 / 94 inc. 5 LGS: los resultados no asignados negativos (${ars(retained.abs())}) superan las reservas más el 50 % del capital con su ajuste (${ars(threshold)}).`
         : null;
-    blocks.push({ kind: "heading", text: "4. Continuidad de la Sociedad y perspectivas" });
+    blocks.push({ kind: "heading", text: `4. Continuidad de ${ent} y perspectivas` });
     const uncertainty = res.isNegative() || !equity.isPositive() || D(f.currentLiabilities).gt(D(f.currentAssets));
     if (i.goingConcernNote !== null && uncertainty)
-        blocks.push({ kind: "paragraph", text: `Al cierre existen circunstancias que pueden generar dudas importantes sobre la capacidad de la Sociedad para continuar como empresa en funcionamiento, tal como se informa en la Nota ${i.goingConcernNote} y en el informe del auditor.` });
+        blocks.push({ kind: "paragraph", text: `Al cierre existen circunstancias que pueden generar dudas importantes sobre la capacidad de ${ent} para continuar como empresa en funcionamiento, tal como se informa en la Nota ${i.goingConcernNote} y en el informe del auditor.` });
     blocks.push(...(textOf(t.outlook) ? paragraphs(t.outlook!) : [{ kind: "paragraph" as const, text: need("medidas y plan de la administración para el próximo ejercicio (perspectivas)") }]));
     for (const c of i.pendingCapitalization)
         blocks.push({ kind: "paragraph", text: `Capitalización de los aportes. Los aportes irrevocables integrados el ${fmtDate(c.date)} por ${ars(D(c.amount))} nominales${i.contributionsNote ? ` (Nota ${i.contributionsNote})` : ""} prevén: ${c.terms.trim().replace(/\.$/, "")}.` });
@@ -256,6 +293,14 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
     } else if (textOf(t.lgsPosition)) blocks.push({ kind: "paragraph", text: `Situación frente a la Ley 19.550. ${t.lgsPosition!.trim()}` });
 
     // 5. Propuesta sobre el resultado.
+    if (np) {
+        // CENCyA 28: sin reserva legal ni dividendos; el superávit queda no asignado o se reserva para fines específicos.
+        blocks.push({ kind: "heading", text: "5. Propuesta sobre el superávit (déficit) del ejercicio" });
+        if (res.isZero()) blocks.push({ kind: "paragraph", text: `${b.Organ} informa que el ejercicio no arrojó superávit ni déficit.` });
+        else if (res.isNegative()) blocks.push({ kind: "paragraph", text: `${b.Organ} ${b.proposes} que el déficit del ejercicio de ${ars(res.abs())} se mantenga en superávits (déficits) no asignados. Con esa imputación, los superávits no asignados al ${fmtDate(end)} ${retained.isNegative() ? `quedan negativos en ${ars(retained.abs())}` : `ascienden a ${ars(retained)}`}.` });
+        else blocks.push({ kind: "paragraph", text: `${b.Organ} ${b.proposes} el siguiente destino para el superávit del ejercicio de ${ars(res)}: ${textOf(t.resultProposal) ?? need("destino del superávit (superávits no asignados o reservados para fines específicos)")}` });
+        if (res.isNegative() && textOf(t.resultProposal)) blocks.push(...paragraphs(t.resultProposal!));
+    } else {
     blocks.push({ kind: "heading", text: "5. Propuesta sobre el resultado del ejercicio" });
     if (!res.isPositive()) {
         blocks.push({ kind: "paragraph", text: res.isZero()
@@ -275,6 +320,7 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
         const balance = base.isPositive() ? base.sub(reserve) : ZERO;
         if (balance.isPositive()) parts.push(`Sobre el saldo de ${ars(balance)}: ${textOf(t.resultProposal) ?? need("destino del saldo del resultado (dividendos, otras reservas o resultados no asignados)")}`);
         blocks.push({ kind: "paragraph", text: parts.join(" ") });
+    }
     }
     if (textOf(t.feesProposal)) blocks.push(...paragraphs(t.feesProposal!));
     if (textOf(t.closingText)) blocks.push(...paragraphs(t.closingText!));
@@ -298,6 +344,7 @@ export function computeMemoria(i: MemoriaInput): MemoriaView {
         status,
         approvedOn,
         texts: t,
+        reviewNotice: np ? ESFL_MEMORIA_NOTICE : null,
     };
 }
 

@@ -109,7 +109,9 @@ export async function loadAuditReport(tx: Tx, s: Read, base: AuditReportBase): P
         entity: {
             name: corp?.legalName?.trim() || client.name, legalForm: corp?.legalForm ?? null, cuit: client.cuit,
             address: corp?.legalAddress ?? null, locality: corp?.legalLocality ?? null, province: corp?.legalProvince ?? null,
+            nonProfit: base.paper.model === "ESFL",
         },
+        combinedStatement: base.equity.combined,
         fiscalYear: { startDate: fy.startDate, endDate: fy.endDate },
         norms: { standard: norm?.adoptionResolution ? norm.adoptedStandard : null, council: norm?.adoptionResolution ? norm.council : null },
         documents: documentRefs(base),

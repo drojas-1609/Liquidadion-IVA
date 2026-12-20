@@ -639,6 +639,7 @@ function MemoriaSection({ memo, endDate, edit, busy, send }: { memo: MemoriaData
                     {memo.alert.message} El contador tiene que registrar si los estados contables llevan una nota al respecto, y la administración su posición en la Memoria.
                 </p>
             )}
+            {memo.reviewNotice && <p role="note" style={{ color: "var(--warning, #8a5a00)" }}>{memo.reviewNotice}</p>}
             {memo.missing.length > 0 && <p className="muted">Falta para aprobar: {memo.missing.join("; ")}.</p>}
             {open ? (
                 <div style={{ display: "grid", gap: "0.75rem" }}>
