@@ -14,7 +14,9 @@ import { computeEquityStatement, eepnTotals, isEepnChoice, serializeEquityStatem
 import { cashFlowTotals, computeCashFlow, isEfeChoice, serializeCashFlow, type EfeChoice, type EfePrior, type EfeResult } from "./cash-flow";
 import { computeRelatedParties, serializeRelatedParties, type RpResult } from "./related-parties";
 import { NOTES_MODEL, computeNotes, isNoteKey, noteBodyInput, serializeNotes, TABLE_NOTES, type NotesResult } from "./notes";
-import { ENTITY_SIZES, type EntitySize } from "./entity";
+import { ENTITY_SIZES, ENTITY_SIZE_LABEL, LEGAL_FORMS, LEGAL_FORM_LABEL, type EntitySize, type LegalForm } from "./entity";
+import { JURISDICTIONS, JURISDICTION_NORMS_V1, type Jurisdiction } from "./jurisdictions-v1";
+import type { StatementsPdfMeta } from "./statements-pdf";
 import { annexTotals, computeAnnexes, serializeAnnexes, type AnnexPrior, type AnnexResult, type FaFiguresIn, type ModuleStatus, type StatementAmounts } from "./annexes";
 import { ER_LINES, ER_LINE_LABEL, computeStatements, serializeStatements, type ComparativeFigures, type ErLine, type StmtAccount, type StmtInput, type StmtIssue, type StmtResult } from "./statements";
 import { checkStoredLines, figuresFromStored, parseStoredLines, storedFromReading, type ComparativeReading, type ReadIssue, type StoredLine } from "./comparative-pdf";
@@ -493,6 +495,57 @@ export async function loadStatements(tx: Tx, s: Read, fiscalYearId: string) {
     };
 }
 export type StatementsView = Awaited<ReturnType<typeof loadStatements>>;
+
+/**
+ * Datos de la entidad, firmantes y capital para el PDF (E5a). Sólo lee: lo que no
+ * está cargado queda en null y el PDF lo marca como INFORMACIÓN FALTANTE.
+ */
+export async function loadPdfMeta(tx: Tx, s: Read, view: StatementsView): Promise<StatementsPdfMeta> {
+    const fy = view.fiscalYear;
+    const [client, corp, officer, year, capital, prior] = await Promise.all([
+        tx.client.findFirst({ where: { id: s.clientId, organizationId: s.organizationId }, select: { name: true, cuit: true } }),
+        tx.clientCorporate.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId } }),
+        tx.clientOfficer.findFirst({ where: { clientId: s.clientId, organizationId: s.organizationId, signsStatements: true }, orderBy: { fullName: "asc" }, select: { fullName: true, position: true, cuit: true } }),
+        tx.fiscalYear.findFirst({ where: { id: fy.id, organizationId: s.organizationId, clientId: s.clientId }, select: { auditorId: true, entitySize: true } }),
+        tx.clientCapitalEvent.findMany({ where: { clientId: s.clientId, organizationId: s.organizationId }, orderBy: { date: "asc" } }),
+        view.comparative.priorFiscalYear
+            ? tx.fiscalYear.findFirst({ where: { id: view.comparative.priorFiscalYear.id, organizationId: s.organizationId, clientId: s.clientId }, select: { number: true, startDate: true, endDate: true } })
+            : Promise.resolve(null),
+    ]);
+    if (!client || !year) throw new NotFoundError();
+    const auditor = year.auditorId
+        ? await tx.studioAuditor.findFirst({ where: { id: year.auditorId, organizationId: s.organizationId }, select: { fullName: true, title: true, registration: true, cuit: true } })
+        : null;
+    const norm = corp?.jurisdiction && (JURISDICTIONS as readonly string[]).includes(corp.jurisdiction) ? JURISDICTION_NORMS_V1[corp.jurisdiction as Jurisdiction] : null;
+    const entitySize = year.entitySize && (ENTITY_SIZES as readonly string[]).includes(year.entitySize) ? ENTITY_SIZE_LABEL[year.entitySize as EntitySize] : null;
+    const comparative = view.paper.comparative
+        ? prior
+            ? { number: prior.number, startDate: iso(prior.startDate), endDate: iso(prior.endDate) }
+            : { number: fy.number && fy.number > 1 ? fy.number - 1 : null, startDate: null, endDate: view.paper.comparative.endDate }
+        : null;
+    return {
+        entity: {
+            name: corp?.legalName?.trim() || client.name,
+            cuit: client.cuit,
+            legalFormLabel: corp?.legalForm && (LEGAL_FORMS as readonly string[]).includes(corp.legalForm) ? LEGAL_FORM_LABEL[corp.legalForm as LegalForm] : null,
+            address: corp?.legalAddress ?? null, locality: corp?.legalLocality ?? null, province: corp?.legalProvince ?? null,
+            mainActivity: corp?.mainActivity ?? null, duration: corp?.duration ?? null,
+            statuteRegisteredOn: corp?.statuteRegisteredOn ? iso(corp.statuteRegisteredOn) : null,
+            noAmendments: corp?.noAmendments ?? false,
+            lastAmendmentOn: corp?.lastAmendmentOn ? iso(corp.lastAmendmentOn) : null, lastAmendmentReference: corp?.lastAmendmentReference ?? null,
+            registryReference: corp?.registryReference ?? null, registryCorrelative: corp?.registryCorrelative ?? null, controlBody: corp?.controlBody ?? null,
+            entitySizeLabel: entitySize,
+            standard: norm?.adoptedStandard ?? null,
+            adoptionResolution: norm?.adoptionResolution ?? null,
+        },
+        fiscalYear: { number: fy.number, startDate: fy.startDate, endDate: fy.endDate },
+        comparative,
+        officer,
+        auditor,
+        reportDate: null,
+        capitalEvents: capital.map((e) => ({ kind: e.kind, date: iso(e.date), shareClass: e.shareClass, quantity: e.quantity.toString(), nominalValue: e.nominalValue.toString(), subscribedAmount: e.subscribedAmount.toString(), paidInAmount: e.paidInAmount.toString() })),
+    };
+}
 
 // ——— Comparativo desde el PDF del EECC anterior ———
 
