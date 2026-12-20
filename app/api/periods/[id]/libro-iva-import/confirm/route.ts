@@ -1,5 +1,5 @@
 import {routeMonths} from "@/lib/libro-iva-import/months";
-import { autoClassifyPeriodSales } from "@/lib/vat-export/auto-classification";
+import { autoClassifyPeriodPurchases, autoClassifyPeriodSales } from "@/lib/vat-export/auto-classification";
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { ensureImportCounterparties, refreshArcaActivities, type RefreshResult } from "@/lib/counterparty-sync";
 import { arcaActivityLookup, canLookupArcaPadron } from "@/lib/arca-padron/activity-lookup";
@@ -127,6 +127,8 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if (files.category === "PURCHASES") for(const periodId of destinations) await reconcileInvoicePerceptions(tx, { organizationId, periodId, clientId: scope.clientId, profileId });
             // Ventas: actividad, tipo de operación y sujeto completados con fundamento (lib/vat-export/auto-classification).
             if (files.category === "SALES") for (const periodId of destinations) await autoClassifyPeriodSales(tx, { organizationId, periodId, profileId });
+            // Compras: concepto del crédito fiscal con fundamento (proveedor o cuenta imputada).
+            if (files.category === "PURCHASES") for (const periodId of destinations) await autoClassifyPeriodPurchases(tx, { organizationId, periodId, profileId });
             timing.mark("write");
             await recordAudit(tx, {
                 organizationId,

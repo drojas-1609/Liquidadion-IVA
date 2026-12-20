@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { autoSaleClassification, type AutoContext, type SaleToClassify } from "@/lib/vat-export/auto-classification";
+import { accountConcept, autoPurchaseConcept, autoSaleClassification, type AutoContext, type PurchaseAutoContext, type PurchaseToClassify, type SaleToClassify } from "@/lib/vat-export/auto-classification";
 
 // Datos sintéticos: ninguna contraparte ni actividad corresponde a un cliente real.
 const sale = (over: Partial<SaleToClassify> = {}): SaleToClassify => ({
@@ -45,5 +45,40 @@ describe("clasificación automática de ventas", () => {
     it("exportaciones y comprobantes del modelo anterior no se clasifican", () => {
         expect(autoSaleClassification(sale({ voucherCode: 19 }), ctx())).toEqual({});
         expect(autoSaleClassification(sale({ voucherCode: null }), ctx())).toEqual({});
+    });
+});
+
+describe("concepto del crédito fiscal automático (compras)", () => {
+    // Datos sintéticos: CUIT de ejemplo y cuentas inventadas.
+    const buy = (over: Partial<PurchaseToClassify> = {}): PurchaseToClassify => ({
+        voucherCode: 1, counterpartyDocType: 80, counterpartyDocNumber: "30000000007", purchaseCreditConcept: null, purchaseAccount: null, ...over,
+    });
+    const pctx = (over: Partial<PurchaseAutoContext> = {}): PurchaseAutoContext => ({
+        conceptByCounterparty: new Map(), supplierAccount: new Map(), conceptByAccountCode: new Map([["5.1", "LEASES"], ["1.4", "CAPITAL_GOODS"]]), ...over,
+    });
+
+    it("el concepto anterior del proveedor manda sobre la cuenta", () => {
+        const c = pctx({ conceptByCounterparty: new Map([["80:30000000007", "SERVICES"]]) });
+        expect(autoPurchaseConcept(buy({ purchaseAccount: "5.1 Alquileres" }), c)).toBe("SERVICES");
+    });
+
+    it("sin historial: la cuenta del comprobante y, si no tiene, la de la ficha del proveedor", () => {
+        expect(autoPurchaseConcept(buy({ purchaseAccount: "1.4 Rodados" }), pctx())).toBe("CAPITAL_GOODS");
+        expect(autoPurchaseConcept(buy(), pctx({ supplierAccount: new Map([["30000000007", "5.1 Alquileres"]]) }))).toBe("LEASES");
+        expect(autoPurchaseConcept(buy({ purchaseAccount: "9.9 Gastos generales" }), pctx())).toBeUndefined();
+    });
+
+    it("lo clasificado a mano y los comprobantes del modelo anterior no se tocan", () => {
+        const c = pctx({ conceptByCounterparty: new Map([["80:30000000007", "SERVICES"]]) });
+        expect(autoPurchaseConcept(buy({ purchaseCreditConcept: "GOODS" }), c)).toBeUndefined();
+        expect(autoPurchaseConcept(buy({ voucherCode: null }), c)).toBeUndefined();
+    });
+
+    it("la exposición de la cuenta: bienes de uso, bienes de cambio y sólo naturalezas inequívocas", () => {
+        expect(accountConcept({ eeccEspGroup: "FIXED_ASSETS", eeccExpenseNature: null })).toBe("CAPITAL_GOODS");
+        expect(accountConcept({ eeccEspGroup: "INVENTORIES", eeccExpenseNature: null })).toBe("GOODS");
+        expect(accountConcept({ eeccEspGroup: null, eeccExpenseNature: "RENT" })).toBe("LEASES");
+        expect(accountConcept({ eeccEspGroup: null, eeccExpenseNature: "FEES" })).toBe("SERVICES");
+        expect(accountConcept({ eeccEspGroup: null, eeccExpenseNature: "GENERAL" })).toBeUndefined();
     });
 });
