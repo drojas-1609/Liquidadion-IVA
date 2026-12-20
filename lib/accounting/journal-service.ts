@@ -25,7 +25,7 @@ const dmy = (iso: string) => iso.split("-").reverse().join("/");
 export async function fiscalYearAt(tx: Tx, scope: { organizationId: string; clientId: string }, date: Date) {
     return tx.fiscalYear.findFirst({
         where: { organizationId: scope.organizationId, clientId: scope.clientId, startDate: { lte: date }, endDate: { gte: date } },
-        select: { id: true, name: true, status: true },
+        select: { id: true, name: true, status: true, eeccIssuedAt: true },
     });
 }
 
@@ -34,6 +34,10 @@ export async function assertDateOpen(tx: Tx, scope: { organizationId: string; cl
     const fy = await fiscalYearAt(tx, scope, date);
     if (fy && (LOCKED_FY_STATUSES as readonly string[]).includes(fy.status)) {
         throw new ConflictError(`el ${dmy(isoDate(date))} pertenece al ejercicio «${fy.name}», que está cerrado: no admite asientos nuevos ni cambios`);
+    }
+    // EECC emitidos (E5d): bloquea aunque el cierre contable siga abierto.
+    if (fy?.eeccIssuedAt) {
+        throw new ConflictError(`el ${dmy(isoDate(date))} pertenece al ejercicio «${fy.name}», cuyos EECC están emitidos: para registrar cambios, anulá la emisión con el motivo`);
     }
     return fy;
 }

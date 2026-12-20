@@ -134,7 +134,9 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
             <p>
                 <a href={`${url}?format=xlsx`}>Descargar en Excel</a>
                 {" · "}
-                <a href={`${url}?format=pdf`}>Descargar PDF para la firma (borrador)</a>
+                {view.fiscalYear.issued
+                    ? <><a href={`${url}?format=pdf`}>Descargar PDF emitido (versión {view.issuance.issues.find((i) => i.active)?.version})</a>{" · "}<a href={`${url}?format=pdf&draft=1`}>borrador con las cifras actuales</a></>
+                    : <a href={`${url}?format=pdf`}>Descargar PDF para la firma (borrador)</a>}
             </p>
             <p style={{ fontSize: "0.85em", color: "var(--muted, #666)" }}>
                 El PDF sale con la marca «BORRADOR – NO APTO PARA PRESENTACIÓN» mientras falten la Memoria aprobada y el informe del auditor con su fecha. Lo que no está cargado figura como «[INFORMACIÓN FALTANTE: …]».
@@ -462,6 +464,8 @@ export function StatementsView({ clientId, view, canEdit }: { clientId: string; 
             <MemoriaSection memo={view.memoria} endDate={view.fiscalYear.endDate} edit={edit} busy={busy} send={(body, okText) => send("POST", body, okText)} />
 
             <AuditReportSection report={view.auditReport} edit={edit} busy={busy} send={(body, okText) => send("POST", body, okText)} />
+
+            <IssuanceSection iss={view.issuance} url={url} edit={edit} canEdit={canEdit} busy={busy} send={(body, okText) => send("POST", body, okText)} />
 
             <NotesSection notes={nt} edit={edit} busy={busy} save={(noteKey, body, okText) => send("POST", { action: "note", noteKey, body }, okText)} />
 
@@ -799,6 +803,128 @@ function AuditReportSection({ report, edit, busy, send }: { report: AuditData; e
                         </div>
                     )}
                 </>
+            )}
+        </section>
+    );
+}
+
+type IssuanceData = View["issuance"];
+const DOC_LABEL = { DRAFT: "BORRADOR", REVIEWED: "REVISADO", APPROVED: "APROBADO", ISSUED: "EMITIDO" } as const;
+const PC_LABEL = { DONE: "Cumplido", NOT_DONE: "No cumplido", NA: "No aplica" } as const;
+const dmyTime = (iso: string) => new Date(iso).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", dateStyle: "short", timeStyle: "short" });
+
+function Blockers({ title, items }: { title: string; items: string[] }) {
+    if (!items.length) return null;
+    return (
+        <div style={{ marginTop: "0.5rem" }}>
+            <strong>{title}</strong>
+            <ul style={{ margin: "0.25rem 0 0 1.1rem" }}>{items.slice(0, 12).map((t, k) => <li key={k}>{t}</li>)}{items.length > 12 && <li>… y {items.length - 12} más</li>}</ul>
+        </div>
+    );
+}
+
+/** E5d: checklist de pre-cierre (§6), estados del documento (§12) y emisión versionada. */
+function IssuanceSection({ iss, url, edit, canEdit, busy, send }: { iss: IssuanceData; url: string; edit: boolean; canEdit: boolean; busy: boolean; send: (body: unknown, okText: string) => Promise<boolean> }) {
+    const [row, setRow] = useState<{ code: string; state: string; justification: string } | null>(null);
+    const [reason, setReason] = useState("");
+    const active = iss.issues.find((i) => i.active) ?? null;
+    const steps = (["DRAFT", "REVIEWED", "APPROVED", "ISSUED"] as const);
+    const reached = steps.indexOf(iss.status);
+    return (
+        <section className="card">
+            <h2 style={{ marginTop: 0 }}>Pre-cierre y emisión</h2>
+            <p style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                {steps.map((st, k) => (
+                    <Fragment key={st}>
+                        {k > 0 && <span className="muted">→</span>}
+                        <span style={{ fontWeight: k === reached ? 700 : 400, opacity: k <= reached ? 1 : 0.5 }}>{DOC_LABEL[st]}</span>
+                    </Fragment>
+                ))}
+            </p>
+            {iss.reviewOutdated && <p className="hint">La revisión del Contador quedó sin efecto: las cifras o las notas cambiaron después de revisar.</p>}
+            {iss.issuedOutdated && <p className="hint">Las cifras actuales difieren de las emitidas. Para corregir, anulá la emisión con el motivo y emití una nueva versión.</p>}
+
+            <h3>Checklist de pre-cierre</h3>
+            <p className="muted">Cada ítem queda Cumplido, No cumplido o No aplica (con justificación). Los marcados «automático» los propone el sistema con lo que ya está cargado; lo que marques vos manda.</p>
+            <table className="table">
+                <thead><tr><th>#</th><th>Control</th><th>Estado</th><th>Justificación / origen</th>{edit && <th></th>}</tr></thead>
+                <tbody>
+                    {iss.preClose.rows.map((r) => (
+                        <tr key={r.code}>
+                            <td>{r.code}</td>
+                            <td>{r.label}{r.when ? <span className="muted"> ({r.when})</span> : null}</td>
+                            <td style={{ whiteSpace: "nowrap", fontWeight: r.pending ? 600 : 400 }}>{r.state ? PC_LABEL[r.state] : "Pendiente"}{r.source === "AUTO" ? " · automático" : ""}</td>
+                            <td>{r.justification ?? (r.source === "AUTO" ? r.proposal?.reason : r.proposal ? <span className="muted">Propuesta: {PC_LABEL[r.proposal.state]} — {r.proposal.reason}</span> : "")}</td>
+                            {edit && <td><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setRow({ code: r.code, state: r.source === "MANUAL" && r.state ? r.state : "DONE", justification: r.source === "MANUAL" ? r.justification ?? "" : "" })}>Marcar</button></td>}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {row && (
+                <div style={{ display: "grid", gap: "0.5rem", maxWidth: "40rem" }}>
+                    <strong>{row.code} — {iss.preClose.rows.find((r) => r.code === row.code)?.label}</strong>
+                    <select className="input" value={row.state} onChange={(e) => setRow({ ...row, state: e.target.value })}>
+                        <option value="DONE">Cumplido</option><option value="NOT_DONE">No cumplido</option><option value="NA">No aplica</option>
+                    </select>
+                    <textarea className="input" rows={2} maxLength={1000} placeholder={row.state === "NA" ? "Justificación del Contador (obligatoria)" : "Observación (opcional)"} value={row.justification} onChange={(e) => setRow({ ...row, justification: e.target.value })} />
+                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => { if (await send({ action: "pre_close", code: row.code, state: row.state, justification: row.justification }, `${row.code} guardado.`)) setRow(null); }}>Guardar</button>
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={async () => { if (await send({ action: "pre_close", code: row.code, state: null }, `${row.code}: vuelve a la propuesta del sistema.`)) setRow(null); }}>Quitar marca</button>
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setRow(null)}>Cancelar</button>
+                    </div>
+                </div>
+            )}
+
+            <h3>Revisión del Contador</h3>
+            {iss.review?.current && !iss.reviewOutdated
+                ? <p>Revisado el {dmyTime(iss.review.reviewedAt)}.</p>
+                : <Blockers title="Para marcar REVISADO falta:" items={iss.blockers.review} />}
+            {edit && (
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <button type="button" className="btn btn-primary" disabled={busy || !iss.canReview} onClick={() => send({ action: "review" }, "EECC marcados como REVISADOS.")}>Marcar revisado</button>
+                    {iss.review && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => send({ action: "unreview" }, "Revisión quitada.")}>Quitar revisión</button>}
+                </div>
+            )}
+            {iss.status !== "ISSUED" && <Blockers title="Para el estado APROBADO falta:" items={iss.blockers.approve} />}
+
+            <h3>Emisión</h3>
+            {active ? (
+                <p>Emitidos el {dmyTime(active.issuedAt)} (versión {active.version}). Las fechas del ejercicio no admiten asientos nuevos ni cambios.
+                    {" "}<a href={`${url}?format=pdf&version=${active.version}`}>Descargar PDF emitido</a>
+                    <br /><span className="muted">Huella SHA-256 del PDF: {active.pdfSha256}</span>
+                </p>
+            ) : (
+                <>
+                    <Blockers title="Para emitir falta:" items={iss.blockers.issue} />
+                    {edit && (
+                        <button type="button" className="btn btn-primary" disabled={busy || !iss.canIssue}
+                            onClick={() => { if (window.confirm("¿Emitir los EECC? Se guarda el PDF definitivo y el ejercicio deja de admitir asientos y cambios hasta anular la emisión.")) void send({ action: "issue" }, "EECC emitidos."); }}>Emitir EECC</button>
+                    )}
+                </>
+            )}
+            {active && canEdit && (
+                <div style={{ display: "grid", gap: "0.5rem", maxWidth: "40rem", marginTop: "0.5rem" }}>
+                    <textarea className="input" rows={2} maxLength={1000} placeholder="Motivo de la anulación (obligatorio)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                    <div>
+                        <button type="button" className="btn btn-secondary" disabled={busy || reason.trim().length < 5}
+                            onClick={async () => { if (window.confirm(`¿Anular la emisión versión ${active.version}? El PDF queda guardado y el ejercicio vuelve a admitir cambios.`) && await send({ action: "revoke_issue", reason }, "Emisión anulada.")) setReason(""); }}>Anular emisión</button>
+                    </div>
+                </div>
+            )}
+            {iss.issues.length > 0 && (
+                <table className="table" style={{ marginTop: "0.75rem" }}>
+                    <thead><tr><th>Versión</th><th>Emitida</th><th>Estado</th><th></th></tr></thead>
+                    <tbody>
+                        {iss.issues.map((i) => (
+                            <tr key={i.version}>
+                                <td>{i.version}</td>
+                                <td>{dmyTime(i.issuedAt)}</td>
+                                <td>{i.active ? "Vigente" : `Anulada el ${i.revokedAt ? dmyTime(i.revokedAt) : "—"}: ${i.revokeReason ?? ""}`}</td>
+                                <td><a href={`${url}?format=pdf&version=${i.version}`}>PDF</a></td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
             )}
         </section>
     );

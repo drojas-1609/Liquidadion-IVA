@@ -9,7 +9,8 @@ import { PdfLimitError, looksLikePdf, pdfRows } from "@/lib/bank-statements/pdf-
 import { readComparativePdf } from "@/lib/eecc/comparative-pdf";
 import { readEntityFromPdf } from "@/lib/eecc/entity-pdf";
 import { classifyEntry, confirmComparative, deleteComparative, importComparativePdf, loadPdfMeta, loadStatements, saveComparativeLines, saveNoteText } from "@/lib/eecc/statements-service";
-import { statementsPdf } from "@/lib/eecc/statements-pdf";
+import { statementsPdf, statementsPdfFinal } from "@/lib/eecc/statements-pdf";
+import { assertNotIssued, issueStatements, issuedPdf, markReviewed, revokeIssue, savePreCloseItem, unmarkReviewed } from "@/lib/eecc/issuance-service";
 import { approveMemoria, saveMemoria, unapproveMemoria } from "@/lib/eecc/memoria-service";
 import { issueAuditReport, revokeAuditReportDate, saveAuditReport } from "@/lib/eecc/audit-report-service";
 import { statementsWorkbook } from "@/lib/eecc/statements-export";
@@ -18,12 +19,29 @@ type Ctx = { params: Promise<{ id: string; fyId: string }> };
 // El PDF viaja en base64 dentro del JSON (+33 %): 4 MB quedan bajo el límite de cuerpo de Netlify (~6 MB).
 const MAX_FILE = 4 * 1024 * 1024;
 
-// GET /api/clients/[id]/fiscal-years/[fyId]/statements — estados básicos, evolución del PN, anexos, notas 4 y 5, controles y comparativo; ?format=xlsx descarga el Excel y ?format=pdf el PDF para la firma (BORRADOR).
+// GET /api/clients/[id]/fiscal-years/[fyId]/statements — estados básicos, evolución del PN, anexos, notas 4 y 5, controles y comparativo; ?format=xlsx descarga el Excel y ?format=pdf el PDF para la firma: el EMITIDO vigente si lo hay, si no el BORRADOR (&draft=1 fuerza el borrador, &version=N baja una versión emitida).
 export const GET = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
-    const format = new URL(request.url).searchParams.get("format");
+    const params = new URL(request.url).searchParams;
+    const format = params.get("format");
+    if (format === "pdf" && params.get("draft") !== "1") {
+        const raw = params.get("version");
+        const version = raw && /^\d{1,4}$/.test(raw) ? Number(raw) : null;
+        if (raw && version === null) throw new ValidationError("versión inválida", "version");
+        const issued = await prisma.$transaction((tx) => issuedPdf(tx, { organizationId, clientId: id }, fyId, version), { timeout: 30_000, maxWait: 5_000 });
+        if (issued) {
+            return new NextResponse(new Uint8Array(issued.bytes), {
+                headers: {
+                    "Content-Type": "application/pdf",
+                    "Content-Disposition": `attachment; filename="eecc-${issued.endDate}-v${issued.version}${issued.revoked ? "-anulada" : ""}.pdf"`,
+                    "Cache-Control": "no-store",
+                },
+            });
+        }
+        if (version !== null) throw new ValidationError("esa versión no existe", "version");
+    }
     if (format === "pdf") {
         const { view, meta } = await prisma.$transaction(async (tx) => {
             const v = await loadStatements(tx, { organizationId, clientId: id }, fyId);
@@ -67,6 +85,8 @@ async function readPdf(b: Record<string, unknown>) {
     return { name, sha256: createHash("sha256").update(bytes).digest("hex"), reading: readComparativePdf(rows), entity: readEntityFromPdf(rows) };
 }
 
+// POST … | { action: "pre_close", code, state, justification } | { action: "review" } | { action: "unreview" } | { action: "issue" } | { action: "revoke_issue", reason }
+// Con una emisión vigente sólo se admite anularla: el resto de las acciones lo rechaza.
 // POST { action: "import", file (base64), name } | { action: "save", lines } | { action: "confirm" } | { action: "classify", entryId, category } | { action: "note", noteKey, body | null } | { action: "memoria", texts } | { action: "memoria_approve", approvedOn } | { action: "memoria_unapprove" } | { action: "audit_report", decisions } | { action: "audit_report_date", reportDate } | { action: "audit_report_revoke" }
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
@@ -75,7 +95,23 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const b = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!b || typeof b !== "object" || Array.isArray(b)) throw new ValidationError("datos inválidos", "action");
     const s = { organizationId, clientId: id, profileId };
+    if (b.action !== "revoke_issue") await prisma.$transaction((tx) => assertNotIssued(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 });
     switch (b.action) {
+        case "pre_close": return NextResponse.json(await prisma.$transaction((tx) => savePreCloseItem(tx, s, fyId, b), { timeout: 30_000, maxWait: 5_000 }));
+        case "review": return NextResponse.json(await prisma.$transaction(async (tx) => {
+            const view = await loadStatements(tx, { organizationId, clientId: id }, fyId);
+            return markReviewed(tx, s, fyId, view.issuance);
+        }, { timeout: 30_000, maxWait: 5_000 }));
+        case "unreview": return NextResponse.json(await prisma.$transaction((tx) => unmarkReviewed(tx, s, fyId), { timeout: 30_000, maxWait: 5_000 }));
+        case "issue": return NextResponse.json(await prisma.$transaction(async (tx) => {
+            // Cifras, textos y PDF salen del mismo momento: lo que se guarda es lo que se emitió.
+            const view = await loadStatements(tx, { organizationId, clientId: id }, fyId);
+            const meta = await loadPdfMeta(tx, { organizationId, clientId: id }, view);
+            const papers = { paper: view.paper, equity: view.equity, annexes: view.annexes, cashFlow: view.cashFlow, relatedParties: view.relatedParties, notes: view.notes };
+            const pdf = await statementsPdfFinal({ ...papers, memoria: view.memoria, auditReport: view.auditReport }, meta);
+            return issueStatements(tx, s, fyId, view.issuance, { papers, memoria: view.memoria, auditReport: view.auditReport, meta }, pdf);
+        }, { timeout: 60_000, maxWait: 5_000 }));
+        case "revoke_issue": return NextResponse.json(await prisma.$transaction((tx) => revokeIssue(tx, s, fyId, b.reason), { timeout: 30_000, maxWait: 5_000 }));
         case "import": {
             const file = await readPdf(b);
             return NextResponse.json(await prisma.$transaction((tx) => importComparativePdf(tx, s, fyId, file), { timeout: 30_000, maxWait: 5_000 }));
@@ -110,5 +146,8 @@ export const DELETE = withApiAuthz(async (_request: Request, ctx: Ctx) => {
     const { id, fyId } = await ctx.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
-    return NextResponse.json(await prisma.$transaction((tx) => deleteComparative(tx, { organizationId, clientId: id, profileId }, fyId), { timeout: 30_000, maxWait: 5_000 }));
+    return NextResponse.json(await prisma.$transaction(async (tx) => {
+        await assertNotIssued(tx, { organizationId, clientId: id }, fyId);
+        return deleteComparative(tx, { organizationId, clientId: id, profileId }, fyId);
+    }, { timeout: 30_000, maxWait: 5_000 }));
 });

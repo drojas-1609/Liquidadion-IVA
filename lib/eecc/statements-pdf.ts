@@ -665,3 +665,8 @@ export async function renderStatementsPdf(sheets: Sheet[], meta: StatementsPdfMe
 export async function statementsPdf(x: StatementsPdfInput, meta: StatementsPdfMeta): Promise<Uint8Array> {
     return renderStatementsPdf(buildStatementsSheets(x, meta), meta, { draft: true });
 }
+
+/** PDF definitivo de la emisión (E5d): sin marca de agua ni restricciones, para imprimir y firmar o firmar digitalmente después. */
+export async function statementsPdfFinal(x: StatementsPdfInput, meta: StatementsPdfMeta): Promise<Uint8Array> {
+    return renderStatementsPdf(buildStatementsSheets(x, meta), meta, { draft: false });
+}

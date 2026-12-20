@@ -259,6 +259,9 @@ model Client {
   eeccNoteTexts             EeccNoteText[]
   eeccMemorias              EeccMemoria[]
   eeccAuditReports          EeccAuditReport[]
+  eeccPreCloseItems         EeccPreCloseItem[]
+  eeccReviews               EeccReview[]
+  eeccIssues                EeccIssue[]
   fiscalYearReopenings      FiscalYearReopening[]
   documentBackups           DocumentBackup[]
   jurisdictions             ClientJurisdiction[]
@@ -1291,6 +1294,8 @@ model FiscalYear {
   recpamTolerance Decimal  @default(1) @db.Decimal(15, 2)
   /// Contador del estudio que firma el informe de este ejercicio (recibe el aviso de reapertura).
   auditorId       String?
+  /// EECC E5d: momento de la emisión vigente. Mientras tenga valor, las fechas del ejercicio no admiten asientos ni cambios (independiente del cierre contable).
+  eeccIssuedAt    DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   createdById     String?  @db.Uuid
@@ -1308,6 +1313,9 @@ model FiscalYear {
   eeccNoteTexts    EeccNoteText[]
   eeccMemoria      EeccMemoria?
   eeccAuditReport  EeccAuditReport?
+  eeccPreClose     EeccPreCloseItem[]
+  eeccReview       EeccReview?
+  eeccIssues       EeccIssue[]
   auditor          StudioAuditor?        @relation(fields: [auditorId, organizationId], references: [id, organizationId], onDelete: Restrict, onUpdate: Cascade)
   reopenings       FiscalYearReopening[]
 
@@ -2728,6 +2736,73 @@ model EeccAuditReport {
   fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// EECC E5d: checklist de pre-cierre (especificación §6). Una fila por ítem que el
+/// Contador marcó; los ítems sin fila toman la propuesta automática o quedan pendientes.
+model EeccPreCloseItem {
+  fiscalYearId   String
+  organizationId String
+  clientId       String
+  /// C1 … C15.
+  code           String   @db.VarChar(4)
+  /// DONE | NOT_DONE | NA.
+  state          String   @db.VarChar(10)
+  /// Obligatoria para NA (justificación del Contador).
+  justification  String?  @db.VarChar(1000)
+  updatedAt      DateTime @updatedAt
+  updatedById    String   @db.Uuid
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([fiscalYearId, code])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// EECC E5d: revisión del Contador (estado REVISADO) con la huella de las cifras revisadas.
+model EeccReview {
+  fiscalYearId   String   @id
+  organizationId String
+  clientId       String
+  reviewedHash   String   @db.VarChar(64)
+  reviewedAt     DateTime
+  reviewedById   String   @db.Uuid
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([fiscalYearId, organizationId])
+  @@index([clientId, organizationId])
+  @@index([organizationId])
+}
+
+/// EECC E5d: cada emisión (versión) con el PDF definitivo, los datos y parámetros usados
+/// y el usuario. Nada se borra: una emisión se anula con motivo y la siguiente es otra versión.
+model EeccIssue {
+  id             String    @id @default(cuid())
+  fiscalYearId   String
+  organizationId String
+  clientId       String
+  version        Int
+  contentHash    String    @db.VarChar(64)
+  pdfSha256      String    @db.VarChar(64)
+  pdf            Bytes
+  data           Json
+  params         Json
+  issuedAt       DateTime
+  issuedById     String    @db.Uuid
+  revokedAt      DateTime?
+  revokedById    String?   @db.Uuid
+  revokeReason   String?   @db.VarChar(1000)
+
+  client     Client     @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([fiscalYearId, version])
   @@index([clientId, organizationId])
   @@index([organizationId])
 }
