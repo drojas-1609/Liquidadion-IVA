@@ -8,9 +8,9 @@ it("separa jurisdicciones sin compensar y convierte centavos",()=>{
     expect(balancesFromClose(undefined,cm)).toEqual({"920 a favor":"3935.50"});
     expect(expectedFiling(false,["902"],cm,null)).toBeNull();
 });
-it("no toma el saldo técnico ni traslada importes sin cierre",()=>{
+it("traslada el saldo técnico y la libre disponibilidad; sin cierre, nada",()=>{
     expect(balancesFromClose(undefined)).toEqual({});
-    expect(balancesFromClose({liquidation:{iva:{freeBalanceInFavor:"12.34",technicalBalanceInFavor:"123.00"}}})).toEqual({"IVA libre":"12.34"});
+    expect(balancesFromClose({liquidation:{iva:{freeBalanceInFavor:"12.34",technicalBalanceInFavor:"123.00"}}})).toEqual({"IVA libre":"12.34","IVA técnico a favor":"123.00"});
 });
 it("exige huella, todos los renglones y versión vigente",()=>{
     expect(compareFiling(expected,{expected,values:expected})).toBeNull();

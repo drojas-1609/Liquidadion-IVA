@@ -6,7 +6,7 @@ import { Lots } from "../taxes/decision";
 import { FilingReview } from "../filing-review";
 import { ROLES_PERIOD_CLOSE, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { VAT_CREDIT_ADJUSTMENT_LABELS, VAT_CREDIT_ADJUSTMENT_REGIMES } from "@/lib/vat-position-input";
-import { closedBalances } from "@/lib/closed-balances";
+import { closedBalances, vatCarry, vatUnloaded } from "@/lib/closed-balances";
 import { VatPositionForm } from "./vat-position-form";
 import { IibbPositionForm } from "./iibb-position-form";
 
@@ -55,6 +55,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
         return {
             ...found,
             prior: await closedBalances(prisma, found, iibbJurisdiction),
+            carry: await vatCarry(prisma, found),
             annex: found.f931?.creditAmount.gt(0) && found.f931.annexIPercent.gt(0) ?
                 {base:s2(found.f931.contributionsBase),credit:s2(found.f931.creditAmount),zone:found.f931.zoneCode,rate:s2(found.f931.annexIPercent)} : null,
             liquidation,
@@ -219,7 +220,8 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 )}
             </div>
 
-            <VatPositionForm suggested={period.prior["IVA libre"]} annex={period.annex}
+            <VatPositionForm annex={period.annex} unloaded={vatUnloaded(period.vatSettings)}
+                carry={period.carry && (period.carry.status === "OPEN" ? period.carry : { ...period.carry, technical: period.carry.technical.toFixed(2), free: period.carry.free.toFixed(2) })}
                 periodId={periodId}
                 canEdit={roleAllows(ROLES_UPDATE, period.role) && period.status === "OPEN"}
                 previousTechnicalBalance={period.vatSettings?.previousTechnicalBalance.toFixed(2) ?? "0.00"}

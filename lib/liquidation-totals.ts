@@ -1,3 +1,4 @@
+import { effectiveVatPrevious } from "./closed-balances";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -180,7 +181,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
     const period = await db.period.findFirst({
         where: { id: scope.periodId, organizationId: scope.organizationId },
         select: {
-            clientId: true, month: true, year: true,
+            clientId: true, month: true, year: true, status: true,
             taxRecords: { where:{review:{notIn:["PENDING","REJECTED"]}}, select: { type: true, amount: true, nature: true, jurisdictionCode: true } },
             client: {
                 select: {
@@ -194,7 +195,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                 },
             },
             iibbPosition: { select: { previousBalance: true, paymentsOnAccount: true, otherCredits: true, otherDebits: true } },
-            vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, turivaIncluded: true, previousTechnicalBalance: true, previousFreeBalance: true } },
+            vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, turivaIncluded: true, previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
             vatCreditAdjustments: { select: { regime: true, computableAmount: true }, orderBy: { regime: "asc" } },
         },
     });
@@ -330,7 +331,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         client: { fiscalOnly: true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(period.client) },
         iibbPosition: period.iibbPosition,
         iibbPreviousBalanceAuto: null,
-        vatSettings: period.vatSettings,
+        vatSettings: await effectiveVatPrevious(db, { organizationId: scope.organizationId, clientId: period.clientId, year: period.year, month: period.month, status: period.status }, period.vatSettings),
         vatCreditAdjustments: period.vatCreditAdjustments,
         invoiceCount: [...modeled, ...legacy].reduce((n, g) => n + g._count._all, 0),
     };

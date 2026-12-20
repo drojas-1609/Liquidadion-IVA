@@ -163,6 +163,9 @@ describe("consultas scoped por organizationId", () => {
     for (const c of db.period.findFirst.mock.calls) {
       if(c[0].where.status==="CLOSED"){
         expect(c[0].where).toEqual({organizationId:ORG_A,clientId:"c_a",year:2026,month:4,status:"CLOSED"});
+      }else if(c[0].where.month!==undefined){
+        // Arrastre de saldos de IVA: mes anterior del mismo cliente y organización.
+        expect(c[0].where).toEqual({organizationId:ORG_A,clientId:"c_a",year:2026,month:4});
       }else expect(c[0].where).toEqual({ id: "p_a", organizationId: ORG_A });
     }
   });
