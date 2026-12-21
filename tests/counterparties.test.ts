@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCounterpartyInput, provinceFromArcaName } from "@/lib/counterparty-input";
-import { listCounterparties } from "@/lib/counterparties";
+import { listCounterparties, type CounterpartyFilters } from "@/lib/counterparties";
 import { cuit } from "./helpers/libro-iva-synth";
 
 const PROV = cuit("3071111111").replace(/-/g, "");
@@ -84,11 +84,17 @@ describe("listado de proveedores", () => {
         expect(s.rows.map((x) => x.bookAccount)).toEqual([{ text: "1.03.01.01 Deudores por ventas", source: "ROLE" }]);
     });
     it("filtros de las columnas: condición IVA y cuenta, con las opciones de toda la lista", async () => {
-        const list = (f: { condition?: string; account?: string }) => listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1, false, f);
+        const list = (f: CounterpartyFilters) => listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1, false, f);
         const all = await list({});
-        expect(all.filterOptions).toEqual({ conditions: ["6", "none"], accounts: ["1.05.01.01 Materiales e insumos", "5.03.01.06 Seguros"] });
+        expect(all.filterOptions).toMatchObject({ conditions: ["6", "none"], accounts: ["1.05.01.01 Materiales e insumos", "5.03.01.06 Seguros"] });
         expect((await list({ condition: "6" })).rows.map((x) => x.name)).toEqual(["Alfa (ficha)"]);
         expect((await list({ condition: "none", account: "1.05.01.01 Materiales e insumos" })).total).toBe(2);
         expect((await list({ account: "none" })).total).toBe(0);
+        expect((await list({ name: "alfa" })).rows.map((x) => x.name)).toEqual(["Alfa (ficha)"]);
+        expect((await list({ invoices: "none" })).rows.map((x) => x.name)).toEqual(["Nuevo sin comprobantes"]);
+        expect((await list({ sort: "invoices", desc: true })).rows.map((x) => x.invoices)).toEqual([5, 1, 0]);
+        const last = (await list({})).filterOptions.lasts;
+        expect(last[last.length - 1]).toBe("none");
+        expect((await list({ last: "none" })).total).toBe(1);
     });
 });

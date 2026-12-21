@@ -7,7 +7,7 @@ import { parsePageParam } from "@/lib/pagination";
 import { normalizeSearch } from "@/lib/invoice-search";
 import { formatIsoDate } from "@/lib/format";
 import { DOCUMENT_TYPES, VAT_CONDITIONS } from "@/lib/arca/catalogs";
-import { listCounterparties, type BookAccountView } from "@/lib/counterparties";
+import { COUNTERPARTY_SORTS, listCounterparties, type BookAccountView, type CounterpartySort } from "@/lib/counterparties";
 import { PURCHASE_SOURCE_LABEL } from "@/lib/accounting/book-accounts";
 import { arcaSyncSummary } from "@/lib/counterparty-sync";
 import { ArcaSyncPanel } from "./arca-sync-panel";
@@ -30,14 +30,18 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
     const query = normalizeSearch(sp?.q);
     const requestedPage = parsePageParam(sp?.page);
     const onlyReview = one(sp?.revisar) === "1";
-    const condition = one(sp?.condicion).slice(0, 10);
-    const account = one(sp?.cuenta).slice(0, 130);
+    // Filtros y orden de las columnas (parámetros de la URL, como el resto de la lista).
+    const F = { nombre: one(sp?.nombre).slice(0, 60), doc: one(sp?.doc).slice(0, 20), condicion: one(sp?.condicion).slice(0, 10), comp: one(sp?.comp).slice(0, 5),
+        ultimo: one(sp?.ultimo).slice(0, 7), cuenta: one(sp?.cuenta).slice(0, 130), orden: one(sp?.orden), dir: one(sp?.dir) === "desc" ? "desc" : "" };
+    const sort = (COUNTERPARTY_SORTS as readonly string[]).includes(F.orden) ? (F.orden as CounterpartySort) : undefined;
+    const active = Object.fromEntries(Object.entries({ ...F, orden: sort ?? "", dir: sort ? F.dir : "" }).filter(([, v]) => v !== ""));
 
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
         const [data, arca] = await Promise.all([
-            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage, onlyReview, { condition, account }),
+            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage, onlyReview,
+                { name: F.nombre, doc: F.doc, condition: F.condicion, invoices: F.comp, last: F.ultimo, account: F.cuenta, sort, desc: F.dir === "desc" }),
             arcaSyncSummary(prisma, { organizationId, clientId: id }),
         ]);
         return { canEdit: ROLES_UPDATE.includes(role), clientName: client.name, arca, ...data };
@@ -46,7 +50,7 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
     const { canEdit, clientName, rows, window, total, reviewCount, arca, filterOptions } = guard.data;
     const providers = category === "PURCHASES";
     const base = `/client/${id}/contrapartes`;
-    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...(onlyReview ? { revisar: "1" } : {}), ...(condition ? { condicion: condition } : {}), ...(account ? { cuenta: account } : {}), ...over }).toString();
+    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...(onlyReview ? { revisar: "1" } : {}), ...active, ...over }).toString();
     const docLabel = (t: number) => DOCUMENT_TYPES.find((d) => d.code === t)?.label ?? `Tipo ${t}`;
     const conditionLabel = (c: number | null) => (c === null ? "Sin informar" : VAT_CONDITIONS.find((v) => v.code === c)?.label ?? String(c));
 
@@ -77,9 +81,10 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 </p>
             )}
 
-            <form id="filtros" method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
+            <form method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
                 <input type="hidden" name="tipo" value={providers ? "proveedores" : "clientes"} />
                 {onlyReview && <input type="hidden" name="revisar" value="1" />}
+                {Object.entries(active).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
                 <label style={{ flex: "1 1 260px" }}>Buscar<br />
                     <input type="search" name="q" defaultValue={query} maxLength={60} placeholder="Nombre o número de documento" style={{ width: "100%" }} />
                 </label>
@@ -93,17 +98,13 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 <table className="table">
                     <thead>
                         <tr>
-                            <th>Nombre</th>
-                            <th>Documento</th>
-                            <th>Condición IVA (ficha)
-                                <HeaderFilter form="filtros" name="condicion" label="condición IVA" value={condition} options={filterOptions.conditions.map((c) => ({ value: c, label: c === "none" ? "Sin informar" : conditionLabel(Number(c)) }))} />
-                            </th>
-                            <th className="num">Comprobantes</th>
-                            <th>Último</th>
-                            <th>{providers ? "Cuenta de compras" : "Cuenta deudora"}
-                                <HeaderFilter form="filtros" name="cuenta" label="cuenta" value={account} options={filterOptions.accounts.map((a) => ({ value: a, label: a === "none" ? "Sin cuenta" : a }))} />
-                            </th>
-                            <th>Acciones</th>
+                            <th style={{ verticalAlign: "middle" }}><HeaderFilter label="Nombre" sortKey="name" filter={{ kind: "text", param: "nombre", placeholder: "Contiene…" }} /></th>
+                            <th style={{ verticalAlign: "middle" }}><HeaderFilter label="Documento" sortKey="doc" filter={{ kind: "text", param: "doc", placeholder: "Número contiene…" }} /></th>
+                            <th style={{ verticalAlign: "middle" }}><HeaderFilter label="Condición IVA" sortKey="condition" filter={{ kind: "options", param: "condicion", options: filterOptions.conditions.map((c) => ({ value: c, label: c === "none" ? "Sin informar" : conditionLabel(Number(c)) })) }} /></th>
+                            <th className="num" style={{ verticalAlign: "middle" }}><HeaderFilter align="right" label="Comprobantes" sortKey="invoices" filter={{ kind: "options", param: "comp", options: [{ value: "with", label: "Con comprobantes" }, { value: "none", label: "Sin comprobantes" }] }} /></th>
+                            <th style={{ verticalAlign: "middle" }}><HeaderFilter label="Último" sortKey="last" filter={{ kind: "options", param: "ultimo", options: filterOptions.lasts.map((m) => ({ value: m, label: m === "none" ? "Sin comprobantes" : `${m.slice(5)}/${m.slice(0, 4)}` })) }} /></th>
+                            <th style={{ verticalAlign: "middle" }}><HeaderFilter label={providers ? "Cuenta de compras" : "Cuenta deudora"} sortKey="account" filter={{ kind: "options", param: "cuenta", options: filterOptions.accounts.map((x) => ({ value: x, label: x === "none" ? "Sin cuenta" : x })) }} /></th>
+                            <th style={{ verticalAlign: "middle" }}>Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
