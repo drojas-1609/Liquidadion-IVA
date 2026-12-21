@@ -58,7 +58,7 @@ export function ImportedInvoiceForm(props: {
     const [code, setCode] = useState(iibb?.current ?? "");
     const [values, setValues] = useState(detail.values);
     // ARCA no informa el pasaporte al descargar: se completa acá (sólo ventas con pasaporte sin número).
-    const needsPassport = category === "SALES" && identity.docType === 94 && !(/^\d{1,20}$/.test(identity.docNumber) && /[1-9]/.test(identity.docNumber));
+    const needsPassport = category === "SALES" && identity.docType === 94 && !(/^[A-Za-z0-9]{1,20}$/.test(identity.docNumber) && /[1-9A-Za-z]/.test(identity.docNumber));
     const [passport, setPassport] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<{ field: string | null; message: string; stale: boolean } | null>(null);
@@ -130,8 +130,8 @@ export function ImportedInvoiceForm(props: {
                     {needsPassport && (
                         <div>
                             <dt><label htmlFor="imp-passport" style={HELP}>Número de pasaporte</label></dt>
-                            <dd style={{ margin: 0 }}><input id="imp-passport" type="text" inputMode="numeric" className="input" value={passport} disabled={busy} maxLength={20}
-                                onChange={(e) => { setPassport(e.target.value.replace(/\D/g, "")); setError(null); }} aria-describedby="imp-passport-help" />
+                            <dd style={{ margin: 0 }}><input id="imp-passport" type="text" className="input" value={passport} disabled={busy} maxLength={20}
+                                onChange={(e) => { setPassport(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase()); setError(null); }} aria-describedby="imp-passport-help" />
                             <span id="imp-passport-help" style={HELP}>ARCA no lo informa al descargar y lo exige al importar las ventas TurIVA. Copialo de la Factura T.</span>
                             {fieldError("passportNumber")}</dd>
                         </div>

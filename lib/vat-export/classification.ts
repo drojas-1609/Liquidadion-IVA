@@ -132,7 +132,7 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
     });
     if (unidentified !== null) add("EXPORT", inv.numberTo !== null && inv.numberTo !== inv.number && inv.counterpartyDocType !== 99 ? "NUMBER_RANGE" : "UNIDENTIFIED_BUYER", unidentified);
     if (inv.counterpartyDocType === 94 && !isValidPassportNumber(inv.counterpartyDocNumber)) {
-        add("EXPORT", "PASSPORT_MISSING", "documento pasaporte sin número válido: ARCA exige el número de pasaporte (sólo dígitos en el Libro IVA Digital)");
+        add("EXPORT", "PASSPORT_MISSING", "documento pasaporte sin número: ARCA exige el número de pasaporte");
     }
     if ((inv.currencyCode ?? "PES") !== "PES") add("WARNING", "CURRENCY_NOT_PES", "moneda distinta de pesos: el archivo informa los importes en pesos (PES, tipo de cambio 1)");
     if (needsZeroRateRecord(inv) && (inv.operationCode === null || inv.operationCode.trim() === "")) {

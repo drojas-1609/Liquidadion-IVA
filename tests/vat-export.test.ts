@@ -232,7 +232,8 @@ describe("Libro IVA Digital: escritura verificada con el lector del importador (
         expect(v.slice(242, 243)).toBe("T");
         const pass = (doc: string) => invoiceIssues(inv({ category: "SALES", voucherCode: 195, counterpartyDocType: 94, counterpartyDocNumber: doc, vatLines: [line(5, "100.00", "21.00")] }), SETTINGS).map((i) => i.code);
         expect(pass("0")).toContain("PASSPORT_MISSING");
-        expect(pass("AB123")).toContain("PASSPORT_MISSING");
+        expect(pass("000")).toContain("PASSPORT_MISSING");
+        expect(pass("AB123")).not.toContain("PASSPORT_MISSING");
         expect(pass("12345678")).not.toContain("PASSPORT_MISSING");
         expect(out.omitted.map((o) => o.name)).toContain(LID_FILE_NAMES.SALES_GENERAL_VOUCHERS);
     });
