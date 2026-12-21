@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 type Activity = { code: string; description: string };
 export interface ArcaChangeView { id: string; name: string; docNumber: string; previous: Activity[]; current: Activity[]; detectedAt: string | null }
 export interface ArcaProblemView { id: string; name: string; docType: number; docNumber: string; category: string | null; reason: "NOT_FOUND" | "ERROR"; checkedAt: string | null }
-type Refresh = { checked: number; found: number; notFound: number; errors: number; changed: number; stopped: string | null; pending: number };
+export type Refresh = { checked: number; found: number; notFound: number; errors: number; changed: number; stopped: string | null; pending: number };
 
 const STOP_TEXT: Record<string, string> = {
     NOT_CONFIGURED: "la consulta a ARCA no está habilitada en este entorno",
@@ -40,6 +40,31 @@ export function addRefresh(a: Refresh, b: Refresh): Refresh & { last: number } {
 }
 
 /**
+ * Completa TODAS las fichas de un cliente, de a tandas. Corta si ARCA frena o si la tanda no avanzó.
+ * El cupo por minuto se espera solo; si después de esperar sigue sin cupo (hora o día), corta.
+ */
+export async function completeFromArca(clientId: string, onProgress: (text: string) => void, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<{ arca: Refresh | null; error: string | null }> {
+    let total: (Refresh & { last?: number }) | null = null;
+    let waited = false;
+    for (;;) {
+        const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/counterparties/arca-sync`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "REFRESH" }) });
+        const j = await res.json().catch(() => null);
+        if (!res.ok || !j) return { arca: total, error: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la acción." };
+        const batch: Refresh = j.arca;
+        total = total ? addRefresh(total, batch) : batch;
+        if (batch.stopped === "RATE_LIMITED" && batch.pending > 0 && (batch.checked > 0 || !waited)) {
+            onProgress(`ARCA: ${total.checked} consultadas, quedan ${total.pending}. Se llegó al tope de consultas; sigo automáticamente en un minuto. No cierres esta página.`);
+            await wait(65_000);
+            waited = true;
+            continue;
+        }
+        waited = false;
+        if (!hasMoreBatches(total)) return { arca: total, error: null };
+        onProgress(`${refreshText(total)} Sigo con la próxima tanda; no cierres esta página.`);
+    }
+}
+
+/**
  * Fichas automáticas: crear las que falten desde los comprobantes, completar
  * actividades desde ARCA de a tandas y ver / marcar los cambios de actividad.
  */
@@ -55,26 +80,18 @@ export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pendi
         setBusy(action);
         setMsg(null);
         try {
-            const post = async () => {
-                const res = await fetch(`/api/clients/${encodeURIComponent(props.clientId)}/counterparties/arca-sync`, {
-                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }),
-                });
-                const j = await res.json().catch(() => null);
-                if (!res.ok) setMsg(res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la acción.");
-                return res.ok ? j : null;
-            };
-            let j = await post();
-            // Un clic completa todas las tandas; corta si ARCA o el cupo frenan, o si la tanda no avanzó.
-            while (action === "REFRESH" && j && hasMoreBatches(j.arca)) {
-                setMsg(`${refreshText(j.arca)} Sigo con la próxima tanda; no cierres esta página.`);
-                const next = await post();
-                if (next) next.arca = addRefresh(j.arca, next.arca);
-                else router.refresh();
-                j = next;
+            if (action === "REFRESH") {
+                const r = await completeFromArca(props.clientId, setMsg);
+                setMsg([refreshText(r.arca), r.error].filter(Boolean).join(" "));
+                router.refresh();
+                return;
             }
-            if (!j) return;
+            const res = await fetch(`/api/clients/${encodeURIComponent(props.clientId)}/counterparties/arca-sync`, {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }),
+            });
+            const j = await res.json().catch(() => null);
+            if (!res.ok || !j) { setMsg(res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la acción."); return; }
             if (action === "CREATE_FROM_INVOICES") setMsg(`${j.created} fichas nuevas. ${refreshText(j.arca)}`);
-            else if (action === "REFRESH") setMsg(refreshText(j.arca));
             else setMsg(`${j.count} avisos marcados como vistos.`);
             router.refresh();
         } catch {
@@ -90,13 +107,13 @@ export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pendi
         <section className="card" aria-label="Fichas automáticas" style={{ marginBottom: "var(--spacing-md)" }}>
             <div style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "center", flexWrap: "wrap" }}>
                 <span>
-                    Al importar compras y ventas se crea la ficha de cada CUIT nuevo y sus actividades se completan desde ARCA para aplicar las reglas de cuentas.
-                    {props.pending > 0 && <strong> {props.pending} fichas por consultar en ARCA (sin actividades o sin saber cuál es la principal).</strong>}
+                    Al importar compras y ventas se crea la ficha de cada CUIT nuevo y se completan desde ARCA la condición IVA, el domicilio y las actividades, que aplican las reglas de cuentas. Lo que cargaste a mano no se cambia.
+                    {props.pending > 0 && <strong> {props.pending} fichas por consultar en ARCA (faltan datos o la actividad principal).</strong>}
                 </span>
                 {props.canEdit && (
                     <>
                         <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("CREATE_FROM_INVOICES")}>{busy === "CREATE_FROM_INVOICES" ? "Creando…" : "Crear fichas desde los comprobantes"}</button>
-                        {props.pending > 0 && <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("REFRESH")}>{busy === "REFRESH" ? "Consultando…" : "Completar actividades desde ARCA"}</button>}
+                        {props.pending > 0 && <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("REFRESH")}>{busy === "REFRESH" ? "Consultando…" : "Completar datos desde ARCA"}</button>}
                     </>
                 )}
             </div>

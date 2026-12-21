@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { normalizeCuit } from "./cuit";
 import { recordAudit } from "./auth/audit";
 import { arcaActivitiesOf } from "./counterparty-profile";
-import type { ArcaActivity } from "./counterparty-input";
+import type { ArcaActivity, ArcaRecordData } from "./counterparty-input";
 
 /**
  * Fichas automáticas de proveedores y clientes (decisión del estudio, 30/11/2026):
@@ -112,13 +112,16 @@ export function lacksArcaOrder(v: unknown): boolean {
     return acts.length > 1 && acts.some((a) => a.order === undefined);
 }
 
-async function idsWithoutOrder(db: Pick<PrismaClient, "clientCounterparty">, scope: SyncScope): Promise<string[]> {
-    const rows = await db.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, arcaStatus: "OK" }, select: { id: true, arcaActivities: true }, orderBy: { arcaCheckedAt: "asc" } });
-    return rows.filter((r) => lacksArcaOrder(r.arcaActivities)).map((r) => r.id);
+/** Fichas ya consultadas que conviene volver a consultar: sin la actividad principal, o sin ningún dato de ARCA (consultadas antes de que se guardaran). */
+async function idsToComplete(db: Pick<PrismaClient, "clientCounterparty">, scope: SyncScope, now: number): Promise<string[]> {
+    const rows = await db.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, docType: 80, arcaStatus: "OK" }, select: { id: true, arcaActivities: true, arcaCheckedAt: true, vatConditionCode: true, address: true, locality: true, province: true }, orderBy: { arcaCheckedAt: "asc" } });
+    // Una hora de espera: si ARCA no informa ningún dato, la ficha no vuelve a pedirse en cada tanda.
+    const noData = (r: (typeof rows)[number]) => r.vatConditionCode === null && !r.address && !r.locality && !r.province && (r.arcaCheckedAt?.getTime() ?? 0) < now - 3_600_000;
+    return rows.filter((r) => lacksArcaOrder(r.arcaActivities) || noData(r)).map((r) => r.id);
 }
 
 export type ActivityLookupResult =
-    | { kind: "FOUND"; activities: ArcaActivity[] }
+    | { kind: "FOUND"; activities: ArcaActivity[]; data?: ArcaRecordData }
     | { kind: "NOT_FOUND" }
     /** Falla de esa consulta (se reintenta en la próxima tanda). */
     | { kind: "ERROR" }
@@ -141,7 +144,7 @@ export async function refreshArcaActivities(db: PrismaClient, scope: SyncScope, 
     const select = { id: true, docNumber: true, arcaActivities: true, arcaStatus: true, arcaChange: true } as const;
     // Pendientes: primero las nunca intentadas, después las de intento más viejo (un CUIT que falla siempre no frena la cola).
     const pendingRows = await db.clientCounterparty.findMany({ where: { ...base, arcaStatus: "PENDING" }, select, orderBy: [{ arcaCheckedAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }], take: opts.max });
-    const reorderIds = pendingRows.length < opts.max ? (await idsWithoutOrder(db, scope)).slice(0, opts.max - pendingRows.length) : [];
+    const reorderIds = pendingRows.length < opts.max ? (await idsToComplete(db, scope, start)).slice(0, opts.max - pendingRows.length) : [];
     const reorderRows = reorderIds.length > 0 ? await db.clientCounterparty.findMany({ where: { ...base, id: { in: reorderIds } }, select }) : [];
     const room = opts.max - pendingRows.length - reorderRows.length;
     const staleRows = room > 0
@@ -181,9 +184,18 @@ export async function refreshArcaActivities(db: PrismaClient, scope: SyncScope, 
         const pendingNotice = (f.arcaChange ?? null) as { previous?: unknown } | null;
         const noticePrevious = pendingNotice ? arcaActivitiesOf(pendingNotice.previous) : previous;
         await db.$transaction(async (tx) => {
+            // Sólo se completa lo vacío, leído de nuevo: lo cargado a mano (aun recién) no se pisa.
+            const cur = await tx.clientCounterparty.findUniqueOrThrow({ where: { id: f.id }, select: { name: true, vatConditionCode: true, address: true, locality: true, province: true } });
+            const d = r.data;
             await tx.clientCounterparty.update({
                 where: { id: f.id },
                 data: {
+                    ...(d ? {
+                        ...(d.name && cur.name === `CUIT ${f.docNumber}` ? { name: d.name } : {}),
+                        vatConditionCode: cur.vatConditionCode ?? d.vatConditionCode,
+                        // El domicilio va junto: no se mezcla una calle cargada con la localidad de ARCA.
+                        ...(!cur.address && !cur.locality && !cur.province ? { address: d.address, locality: d.locality, province: d.province } : {}),
+                    } : {}),
                     arcaActivities: current.length > 0 ? (current as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
                     arcaStatus: "OK", arcaCheckedAt: checkedAt,
                     ...(changed ? { arcaChange: { previous: noticePrevious, current, detectedAt: checkedAt.toISOString() } as unknown as Prisma.InputJsonValue } : {}),
@@ -195,7 +207,7 @@ export async function refreshArcaActivities(db: PrismaClient, scope: SyncScope, 
             }
         });
     }
-    res.pending = await db.clientCounterparty.count({ where: { ...base, arcaStatus: "PENDING" } }) + (await idsWithoutOrder(db, scope)).length;
+    res.pending = await db.clientCounterparty.count({ where: { ...base, arcaStatus: "PENDING" } }) + (await idsToComplete(db, scope, now())).length;
     if (res.checked > 0) await recordAudit(db, { organizationId: scope.organizationId, actorProfileId: profileId, action: "counterparty.arca_refresh", targetType: "Client", targetId: scope.clientId, metadata: { ...res, stopped: res.stopped ?? "" } });
     return res;
 }
@@ -219,7 +231,7 @@ export async function arcaSyncSummary(db: Pick<PrismaClient, "clientCounterparty
     const failed: Prisma.ClientCounterpartyWhereInput = { ...where, OR: [{ arcaStatus: { in: ["ERROR", "NOT_FOUND"] } }, { arcaStatus: "PENDING", arcaCheckedAt: { not: null } }] };
     const [pending, unordered, changes, problemCount, problems] = await Promise.all([
         db.clientCounterparty.count({ where: { organizationId: scope.organizationId, clientId: scope.clientId, arcaStatus: "PENDING" } }),
-        idsWithoutOrder(db, scope),
+        idsToComplete(db, scope, Date.now()),
         db.clientCounterparty.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId, NOT: { arcaChange: { equals: Prisma.DbNull } } },
             select: { id: true, name: true, docType: true, docNumber: true, category: true, arcaChange: true }, orderBy: { name: "asc" }, take: 50,

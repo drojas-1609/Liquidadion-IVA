@@ -158,6 +158,26 @@ describe.skipIf(!raw)("Fichas automáticas en PostgreSQL", () => {
         expect((await arcaSyncSummary(db, scope)).pending).toBeLessThan(before);
     });
 
+    it("completa condición IVA y domicilio vacíos sin pisar lo cargado; sin datos en ARCA no se repite en cada tanda", async () => {
+        const data = { name: "NOMBRE ARCA SA", vatConditionCode: 1, address: "CALLE ARCA 1", locality: "RIO GALLEGOS", province: "920" };
+        const old = new Date(Date.now() - 2 * 3_600_000);
+        const [E, L, N] = ["3061111111", "3062222222", "3063333333"].map(cuit);
+        const base = { organizationId: ORG, clientId: CLIENT, docType: 80, category: "SALES", origin: "IMPORT", arcaCheckedAt: old };
+        await db.clientCounterparty.createMany({ data: [
+            { ...base, docNumber: E, name: `CUIT ${E}`, arcaStatus: "OK" },
+            { ...base, docNumber: L, name: "CARGADO A MANO", arcaStatus: "PENDING", vatConditionCode: 6, locality: "CALETA OLIVIA" },
+            { ...base, docNumber: N, name: "SIN DATOS EN ARCA", arcaStatus: "OK" },
+        ] });
+        const found = (d?: typeof data) => ({ kind: "FOUND" as const, activities: [], ...(d ? { data: d } : {}) });
+        const answers = fake({ [E]: found(data), [L]: found(data), [N]: found() });
+        await refreshArcaActivities(db, scope, PROFILE, answers, { max: 50, budgetMs: 10_000 });
+        await refreshArcaActivities(db, scope, PROFILE, answers, { max: 50, budgetMs: 10_000 });
+        expect(answers.calls.filter((c) => [E, L, N].includes(c)).sort()).toEqual([E, L, N].sort());
+        const get = (docNumber: string) => db.clientCounterparty.findFirstOrThrow({ where: { clientId: CLIENT, docNumber }, select: { name: true, vatConditionCode: true, address: true, locality: true, province: true } });
+        expect(await get(E)).toEqual(data);
+        expect(await get(L)).toEqual({ name: "CARGADO A MANO", vatConditionCode: 6, address: null, locality: "CALETA OLIVIA", province: null });
+    });
+
     it("el libro de compras aplica la regla por actividad de la ficha y avisa las pendientes", async () => {
         await db.invoice.createMany({ data: [purchase("inv_cps_1", 1, NEW_SUP, "1000.00"), purchase("inv_cps_2", 2, LATE_SUP, "500.00")] });
         await db.invoiceVatLine.createMany({ data: [
