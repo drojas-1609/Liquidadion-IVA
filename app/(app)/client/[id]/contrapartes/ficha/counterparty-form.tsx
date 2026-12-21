@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { requestCuitLookup } from "@/lib/arca-lookup-client";
 import { lookupCuitFrom } from "@/lib/invoice-counterparty-lookup";
-import { provinceFromArcaName, WITHHOLDING_FIELDS, type WithholdingsData } from "@/lib/counterparty-input";
+import { recordDataFromArca, WITHHOLDING_FIELDS, type WithholdingsData } from "@/lib/counterparty-input";
 import type { CounterpartyProfileView } from "@/lib/counterparty-profile";
 import { leadingCode } from "@/lib/accounting/book-accounts";
 import { sourceLabel, type RulesSuggestion } from "@/lib/account-rules";
@@ -68,17 +68,19 @@ export function CounterpartyForm(props: {
         setArca("Consultando ARCA…");
         const out = await requestCuitLookup(f.docNumber);
         if (out.status !== "FOUND") { setArca(out.status === "NOT_FOUND" ? "ARCA no informa una persona con ese CUIT." : out.message); return; }
-        const p = out.person, a = p.fiscalAddress;
+        const p = out.person, d = recordDataFromArca(p);
         setPerson(p);
         setF((prev) => ({
             ...prev,
-            name: p.name ?? prev.name,
-            address: a?.street ?? prev.address,
-            locality: a?.locality ?? prev.locality,
-            province: provinceFromArcaName(a?.provinceName ?? null) ?? prev.province,
+            name: d.name ?? prev.name,
+            vatConditionCode: d.vatConditionCode === null ? prev.vatConditionCode : String(d.vatConditionCode),
+            address: d.address ?? prev.address,
+            locality: d.locality ?? prev.locality,
+            province: d.province ?? prev.province,
         }));
         const taxes = p.taxes.map((t) => t.description).join(", ");
-        setArca(`Datos de ARCA aplicados (nombre y domicilio fiscal). Impuestos inscriptos: ${taxes || "no informa"}. Elegí la condición frente al IVA.`);
+        const condition = props.conditions.find((c) => c.code === d.vatConditionCode)?.label;
+        setArca(`Datos de ARCA aplicados. Impuestos inscriptos: ${taxes || "no informa"}. ${condition ? `Condición IVA según esos impuestos: ${condition}.` : "No alcanzan para saber la condición IVA: elegila vos."} Revisá y guardá la ficha.`);
     }
 
     // Sugerencia de cuentas (reglas, historial y tabla por actividad; sin IA

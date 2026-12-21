@@ -90,13 +90,13 @@ export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pendi
         <section className="card" aria-label="Fichas automáticas" style={{ marginBottom: "var(--spacing-md)" }}>
             <div style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "center", flexWrap: "wrap" }}>
                 <span>
-                    Al importar compras y ventas se crea la ficha de cada CUIT nuevo y sus actividades se completan desde ARCA para aplicar las reglas de cuentas.
-                    {props.pending > 0 && <strong> {props.pending} fichas por consultar en ARCA (sin actividades o sin saber cuál es la principal).</strong>}
+                    Al importar compras y ventas se crea la ficha de cada CUIT nuevo y se completan desde ARCA la condición IVA, el domicilio y las actividades, que aplican las reglas de cuentas. Lo que cargaste a mano no se cambia.
+                    {props.pending > 0 && <strong> {props.pending} fichas por consultar en ARCA (faltan datos o la actividad principal).</strong>}
                 </span>
                 {props.canEdit && (
                     <>
                         <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("CREATE_FROM_INVOICES")}>{busy === "CREATE_FROM_INVOICES" ? "Creando…" : "Crear fichas desde los comprobantes"}</button>
-                        {props.pending > 0 && <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("REFRESH")}>{busy === "REFRESH" ? "Consultando…" : "Completar actividades desde ARCA"}</button>}
+                        {props.pending > 0 && <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => call("REFRESH")}>{busy === "REFRESH" ? "Consultando…" : "Completar datos desde ARCA"}</button>}
                     </>
                 )}
             </div>

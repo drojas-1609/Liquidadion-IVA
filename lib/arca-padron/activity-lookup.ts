@@ -3,6 +3,7 @@ import { defaultLookupDeps, lookupCuit, type CuitLookupResult } from "./service"
 import { productionLookup } from "./production-lookup";
 import { ARCA_LOOKUP_LIMITS, arcaLookupLimiter } from "./rate-limit";
 import type { ActivityLookup, ActivityLookupResult } from "../counterparty-sync";
+import { recordDataFromArca } from "../counterparty-input";
 import { requireOrganizationRole } from "../auth/authz";
 import { ROLES_CREATE } from "../auth/roles";
 
@@ -53,7 +54,7 @@ export function arcaActivityLookup(scope: { profileId: string; organizationId: s
 export function activityResultOf(result: CuitLookupResult): ActivityLookupResult {
     switch (result.status) {
         case "FOUND":
-            return { kind: "FOUND", activities: result.person.activities.slice(0, 20).map((a, i) => ({ code: a.code, description: a.description, order: i + 1 })) };
+            return { kind: "FOUND", activities: result.person.activities.slice(0, 20).map((a, i) => ({ code: a.code, description: a.description, order: i + 1 })), data: recordDataFromArca(result.person) };
         case "NOT_FOUND":
         case "INVALID_CUIT":
             return { kind: "NOT_FOUND" };
