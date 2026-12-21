@@ -155,9 +155,6 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
         if (!noBreakdown && hasTaxed && inv.purchaseCreditConcept === null) {
             add("EXPORT", "PURCHASE_CONCEPT_MISSING", "falta el concepto del crédito fiscal (bienes, locaciones, servicios o bienes de uso)");
         }
-        if (inv.vatLines.some((l) => l.creditAllocation === "GLOBAL_PRORATION")) {
-            add("EXPORT", "GLOBAL_PRORATION_APERTURA", "crédito sujeto a prorrateo global: la apertura de crédito fiscal computable por concepto no se puede generar; cargarla en ARCA");
-        }
         if (voucherSign(code) === -1) {
             const facturado = inv.vatLines.reduce((a, l) => a.plus(l.vatAmount), new Prisma.Decimal(0));
             const computable = inv.vatLines.reduce((a, l) => a.plus(l.computableVatAmount ?? 0), new Prisma.Decimal(0));

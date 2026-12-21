@@ -78,6 +78,8 @@ export interface ExportTaxRecord {
 export interface ExportSettings {
     creditProrationMode: "NONE" | "DIRECT" | "GLOBAL" | "DIRECT_AND_GLOBAL" | string;
     turivaIncluded: boolean;
+    /** Coeficiente de prorrateo global del período (0..1); null si no corresponde o falta. */
+    globalCoefficient?: Prisma.Decimal | null;
 }
 
 /** Un archivo del paquete. */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { accountConcept, autoPurchaseConcept, autoSaleClassification, type AutoContext, type PurchaseAutoContext, type PurchaseToClassify, type SaleToClassify } from "@/lib/vat-export/auto-classification";
+import { accountConcept, activityConcept, autoPurchaseConcept, autoSaleClassification, type AutoContext, type PurchaseAutoContext, type PurchaseToClassify, type SaleToClassify } from "@/lib/vat-export/auto-classification";
 
 // Datos sintéticos: ninguna contraparte ni actividad corresponde a un cliente real.
 const sale = (over: Partial<SaleToClassify> = {}): SaleToClassify => ({
@@ -54,7 +54,7 @@ describe("concepto del crédito fiscal automático (compras)", () => {
         voucherCode: 1, counterpartyDocType: 80, counterpartyDocNumber: "30000000007", purchaseCreditConcept: null, purchaseAccount: null, ...over,
     });
     const pctx = (over: Partial<PurchaseAutoContext> = {}): PurchaseAutoContext => ({
-        conceptByCounterparty: new Map(), supplierAccount: new Map(), conceptByAccountCode: new Map([["5.1", "LEASES"], ["1.4", "CAPITAL_GOODS"]]), ...over,
+        conceptByCounterparty: new Map(), supplierAccount: new Map(), conceptByAccountCode: new Map([["5.1", "LEASES"], ["1.4", "CAPITAL_GOODS"]]), activitiesByCounterparty: new Map(), ...over,
     });
 
     it("el concepto anterior del proveedor manda sobre la cuenta", () => {
@@ -72,6 +72,19 @@ describe("concepto del crédito fiscal automático (compras)", () => {
         const c = pctx({ conceptByCounterparty: new Map([["80:30000000007", "SERVICES"]]) });
         expect(autoPurchaseConcept(buy({ purchaseCreditConcept: "GOODS" }), c)).toBeUndefined();
         expect(autoPurchaseConcept(buy({ voucherCode: null }), c)).toBeUndefined();
+    });
+
+    it("actividades de ARCA del proveedor: sólo si todas dan el mismo concepto, y después del historial y la cuenta", () => {
+        expect(activityConcept(["791100", "492120"])).toBe("SERVICES");
+        expect(activityConcept(["471110"])).toBe("GOODS");
+        expect(activityConcept(["681098", "773090"])).toBe("LEASES");
+        expect(activityConcept(["452990"])).toBe("SERVICES");
+        expect(activityConcept(["471110", "791100"])).toBeUndefined(); // mixto
+        for (const c of ["451110", "465100", "410011", "461099", "774000"]) expect(activityConcept([c])).toBeUndefined();
+        expect(activityConcept([])).toBeUndefined();
+        const acts = new Map([["80:30000000007", ["791100"]]]);
+        expect(autoPurchaseConcept(buy(), pctx({ activitiesByCounterparty: acts }))).toBe("SERVICES");
+        expect(autoPurchaseConcept(buy({ purchaseAccount: "5.1 Alquileres" }), pctx({ activitiesByCounterparty: acts }))).toBe("LEASES");
     });
 
     it("la exposición de la cuenta: bienes de uso, bienes de cambio y sólo naturalezas inequívocas", () => {

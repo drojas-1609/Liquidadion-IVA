@@ -21,7 +21,7 @@ export const ISSUE_HELP: Record<IssueCode, { title: string; fix: string }> = {
     CURRENCY_NOT_PES: { title: "Moneda distinta de pesos", fix: "No bloquea: los archivos informan los importes en pesos, como los guarda la aplicación." },
     EXPORT_VOUCHER: { title: "Exportaciones", fix: "Informativo: no integran la apertura de débito fiscal; su total figura en los conceptos a cargar en ARCA." },
     DATION_WITHOUT_VAT: { title: "Dación en pago sin débito", fix: "Revisá la marca de dación en pago (Decreto 1145/09) del comprobante." },
-    GLOBAL_PRORATION_APERTURA: { title: "Crédito con prorrateo global", fix: "La apertura de crédito computable por concepto no se puede generar: cargala en ARCA. El Libro IVA Digital sí se exporta." },
+    GLOBAL_PRORATION_APERTURA: { title: "Crédito con prorrateo global", fix: "No bloquea: la apertura se genera con el coeficiente del período. Cargá en ARCA los importes de «CF Computable Global» que lista el paquete y verificá que los totales coincidan." },
     PURCHASE_NC_PARTIAL_CREDIT: { title: "Nota de crédito recibida con crédito parcial", fix: "No bloquea: la apertura restituye el crédito facturado; revisá el ajuste en ARCA." },
     TAX_RECORD_DETAIL_MISSING: { title: "Retención o percepción sin datos del F.2051", fix: "Editala desde Retenciones/Percepciones y completá naturaleza, régimen, agente, comprobante y certificado." },
     TAX_RECORD_NOT_IVA: { title: "Retención de otro impuesto", fix: "Informativo." },

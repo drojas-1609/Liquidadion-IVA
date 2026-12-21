@@ -65,7 +65,10 @@ La aplicación **genera** los archivos, la conciliación y el resumen. **No** su
 7. **Crédito computable con prorrateo global.**
    - Libro IVA Digital, campo 21: va en cero con prorrateo global y con el computable directo en «directo y global», según las Especificaciones.
    - Los valores de la pestaña «CF Computable Global» van a los conceptos a cargar.
-   - La apertura de crédito por concepto **no** se genera con líneas de prorrateo global (bloqueo explicado), porque repartirlo por concepto no tiene regla oficial.
+   - La apertura de crédito por concepto se genera aplicando el coeficiente del período a cada renglón (desde el 21/12/2026; antes bloqueaba).
+     - Fundamento: el art. 13 de la Ley de IVA admite el crédito de uso indistinto en la proporción de las operaciones gravadas, sin distinguir por concepto.
+     - El total es el del motor, redondeado una sola vez. Los centavos de diferencia van al renglón de mayor IVA prorrateado.
+     - ARCA no publica una regla de reparto por concepto: **a verificar en la primera importación real con prorrateo**. Queda una advertencia por período.
 8. **Percepciones: fuente única.** La liquidación computa sólo las retenciones y percepciones **registradas**.
    - La percepción informada en una compra (campo 12) se registra «tomándola del comprobante». El importe debe coincidir y un índice único impide registrarla dos veces.
    - Mientras no se registre, queda una advertencia: no se computa ni se duplica.
@@ -138,7 +141,7 @@ Se omiten los archivos vacíos porque ARCA no documenta la importación de un ar
 |---|---|---|
 | Impide importar / pendiente de revisión | Fila con error o para revisar en la vista previa | Se resuelve en la importación: no llega al período |
 | Impide liquidar | Falta el coeficiente de prorrateo global | No hay liquidación ni paquete |
-| Impide exportar | Venta sin actividad, tipo de operación o sujeto; compra sin concepto; código de operación faltante; denominación no ANSI; retención sin datos del F.2051; prorrateo global en la apertura | El borrador omite el archivo afectado; el cierre guarda la versión **sin** paquete |
+| Impide exportar | Venta sin actividad, tipo de operación o sujeto; compra sin concepto; código de operación faltante; denominación no ANSI; retención sin datos del F.2051 | El borrador omite el archivo afectado; el cierre guarda la versión **sin** paquete |
 | Advertencia | Percepción de compra sin registrar; nota de crédito con crédito parcial; denominación recortada; moneda distinta de pesos | No bloquea |
 
 **Clasificación por lote:**
@@ -146,7 +149,9 @@ Se omiten los archivos vacíos porque ARCA no documenta la importación de un ar
 - compras: concepto del crédito;
 - ambas: código de operación, sólo al 0 % o sin IVA.
 
-Nada se completa solo: «Sin cambios» no toca el dato y «Quitar» lo vuelve a dejar pendiente. Se aplica hasta de a 500 comprobantes por vez, con `lockPeriodForWrite`.
+El concepto de las compras se completa solo cuando hay fundamento: historial del proveedor, cuenta imputada o, si todas coinciden, actividades de ARCA de su ficha. El régimen de una percepción tomada del comprobante se completa si el agente usó uno solo con el cliente.
+
+En la clasificación a mano, «Sin cambios» no toca el dato y «Quitar» lo vuelve a dejar pendiente. Se aplica hasta de a 500 comprobantes por vez, con `lockPeriodForWrite`.
 
 ## Cierre, versiones y reapertura
 
@@ -222,7 +227,7 @@ El Operador conserva su alcance por clientes asignados y no reabre.
 - importaciones (despacho), importación de servicios, bienes usados, liquidaciones de granos e intermediarios: no se modelan;
 - rangos agrupados de comprobantes.
 
-**Prorrateo global:** la apertura de crédito computable por concepto se carga en ARCA.
+**Prorrateo global:** la pestaña «CF Computable Global» del Libro Compras se carga en ARCA con los importes del paquete.
 
 **Reglas de ARCA no verificadas por la app:**
 - la vigencia del régimen y la ventana de fechas de retenciones y percepciones las valida ARCA al importar;
@@ -363,3 +368,25 @@ El alta, la edición manual y la corrección de importados ofrecen «Consultar C
 - Smoke en la Deploy Preview, separado por interfaz y por API, con metadatos de Netlify: [SMOKE-PREVIEW.md](SMOKE-PREVIEW.md).
 - Procedimiento para validar que ARCA acepte los archivos, sin presentar: [VALIDACION-ARCA.md](VALIDACION-ARCA.md).
 - **Huella del contenido.** Usa un esquema versionado (`v1`, con campos explícitos). Las versiones cerradas antes de `v1`, sin `summary.hashScheme`, se verifican con el esquema `v0`, que se conserva sin cambios.
+
+## Recorrido del Portal IVA (relevado el 21/12/2026)
+
+Sale de la grabación de una presentación real del 11/2026, sin prorrateo. Sólo se anota la estructura: la grabación no va al repositorio. Los tres CSV de la apertura y los TXT del paquete se importaron sin errores, con encabezado incluido.
+
+| Paso | Pantalla | Acciones |
+|---|---|---|
+| 1 | `siapweb.cloud.afip.gob.ar/iva` · Nueva declaración | «Registración y declaración» → INGRESAR |
+| 2 | `liva…/verVentas.do` | IMPORTAR → Importar Archivos: CBTE y ALICUOTAS, comprobantes previos y moneda. Historial de Importaciones hasta «Procesada» |
+| 3 | `liva…/verCompras.do` | Igual que ventas |
+| 4 | `liva…/menuAjustes.jsp` y `verAjustesCredito.do` | Crédito por contribuciones de Seguridad Social, con punto decimal → GUARDAR |
+| 5 | `verInfoAdicional{CreditoFiscal,RestCreditoFiscal,DebitoFiscal,RestDebitoFiscal}.do` | IMPORTAR CSV → GUARDAR → CONTINUAR. Los totales en rojo no coinciden con los comprobantes |
+| 6 | `liva…/verVistaPrevia.do` | **FINALIZAR REGISTRACIÓN Y CONTINUAR presenta el Libro IVA**, sin otra confirmación |
+| 7 | `siapweb-f2051…/#/datosIniciales` → `#/declaracion.container` | Cinco tarjetas: débito y crédito, retenciones y percepciones, pagos a cuenta, administración de saldos, determinación |
+| 8 | `#/retencion`, `#/impositivas` | IMPORTAR DESDE ARCA / IMPORTAR CSV |
+| 9 | `#/saldoLibrePerAnt` | Saldo de **libre disponibilidad**, con coma decimal. El saldo **técnico** anterior no va acá: ARCA lo traslada solo |
+| 10 | `#/determinacionImpuesto` | Lectura para el cotejo |
+| 11 | `#/vistaPrevia` | PRESENTAR → «Presentar declaración jurada» → ACEPTAR |
+| 12 | `#/resultado` | DESCARGAR ACUSE y DESCARGAR FORMULARIO. GENERAR VEP queda fuera del alcance |
+
+- **Límite de la etapa 1:** el F.2051 se habilita recién después de presentar el Libro IVA (paso 6). Sin presentar nada, la carga llega hasta la vista previa del libro.
+- **Cotejo:** ARCA suma al débito la restitución de crédito por notas de crédito recibidas. La app la resta del crédito. El saldo es el mismo: hay que comparar con la misma presentación.

@@ -305,7 +305,25 @@ describe("IVA Simple: apertura de otros conceptos", () => {
         expect(() => writeIvaSimpleFiles(noBuyer)).toThrow(/sujeto/);
         const prorr = sampleInvoices();
         prorr[6].vatLines = [line(5, "400.00", "84.00", "GLOBAL_PRORATION")];
-        expect(() => writeIvaSimpleFiles(prorr)).toThrow(/prorrateo/);
+        expect(() => writeIvaSimpleFiles(prorr)).toThrow(/prorrateo/); // sin coeficiente
+    });
+
+    it("prorrateo global: coeficiente en cada renglón, total idéntico al motor (centavos al renglón mayor) y NC restituida completa", () => {
+        seq = 300;
+        const buy = (concept: string, net: string, vat: string, voucherCode = 1) => inv({ category: "PURCHASES", voucherCode, purchaseCreditConcept: concept as never, totalVatAmount: D(vat), vatLines: [line(5, net, vat, "GLOBAL_PRORATION")] });
+        const rows = [buy("GOODS", "100.05", "21.01"), buy("LEASES", "100.05", "21.01"), buy("SERVICES", "100.10", "21.02"), buy("GOODS", "10.00", "2.10", 3)];
+        const coef = D("0.5");
+        const { files, totals } = writeIvaSimpleFiles(rows, coef);
+        const credit = parseCsv(byName(files, IVA_SIMPLE_FILE_NAMES.CREDIT)).slice(1);
+        // 10,505 → 10,51 dos veces + 10,51 = 31,53; el motor da 63,04 × 0,5 = 31,52: el centavo baja del mayor.
+        expect(credit.map((r) => r[4])).toEqual(["10,51", "10,51", "10,50"]);
+        expect(totals.creditRestitutionVat.toFixed(2)).toBe("2.10");
+        const liq = computeLiquidation({ invoices: rows.map(toCalc), taxRecords: [], client: { defaultIibbRate: D(3) }, vatSettings: { creditProrationMode: "GLOBAL", globalCoefficient: coef, turivaIncluded: false } as never });
+        expect(totals.creditComputable.minus(totals.creditRestitutionVat).toFixed(2)).toBe(liq.iva.creditPurchases.toFixed(2));
+        // Un solo aviso por período, que no bloquea.
+        const issues = periodExportIssues(rows, [], { creditProrationMode: "GLOBAL", turivaIncluded: false, globalCoefficient: coef });
+        expect(issues.filter((i) => i.code === "GLOBAL_PRORATION_APERTURA").map((i) => i.level)).toEqual(["WARNING"]);
+        expect(issues.filter((i) => i.level === "EXPORT")).toEqual([]);
     });
 
     it("importes con coma decimal, sin separador de miles y hasta 13 enteros", () => {
