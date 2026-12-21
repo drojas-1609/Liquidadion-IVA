@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { addRefresh, hasMoreBatches } from "@/app/(app)/client/[id]/contrapartes/arca-sync-panel";
+import { addRefresh, completeFromArca, hasMoreBatches } from "@/app/(app)/client/[id]/contrapartes/arca-sync-panel";
+import { completeAllFromArca } from "@/app/(app)/clients/_components/complete-all-arca";
 import { PATCH } from "@/app/api/periods/[id]/purchase-account/route";
 
 const db=vi.hoisted(()=>({
@@ -55,4 +56,27 @@ it("las tandas de ARCA siguen mientras avancen y nada las frene",()=>{
     const total=addRefresh(r(10,1),r(0,1));
     expect(total).toMatchObject({checked:20,found:10,errors:10,pending:1});
     expect(hasMoreBatches(total)).toBe(false);
+});
+const batch=(checked:number,pending:number,stopped:"BUDGET"|"RATE_LIMITED"|"UNAVAILABLE"|null=null)=>({checked,found:checked,notFound:0,errors:0,changed:0,stopped,pending});
+it("un clic: espera el cupo por minuto y corta si después de esperar sigue sin cupo",async()=>{
+    const replies=[batch(10,30),batch(5,25,"RATE_LIMITED"),batch(10,15),batch(0,15,"RATE_LIMITED"),batch(0,15,"RATE_LIMITED")];
+    const fetchMock=vi.fn(async()=>Response.json({arca:replies.shift()}));
+    vi.stubGlobal("fetch",fetchMock);
+    const wait=vi.fn(async()=>{});
+    const r=await completeFromArca("c1",()=>{},wait);
+    vi.unstubAllGlobals();
+    expect(r).toMatchObject({error:null,arca:{checked:25,pending:15,stopped:"RATE_LIMITED"}});
+    expect(wait).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+});
+it("todos los clientes: un error no frena al resto; sin cupo corta y dice cuáles faltaron",async()=>{
+    const clients=["A","B","C","D"].map((n)=>({id:n,name:n}));
+    const results:Record<string,{arca:ReturnType<typeof batch>|null;error:string|null}>={A:{arca:batch(4,1),error:null},B:{arca:null,error:"x"},C:{arca:batch(3,2,"RATE_LIMITED"),error:null}};
+    const complete=vi.fn(async(id:string)=>results[id]);
+    const text=await completeAllFromArca(clients,()=>{},complete);
+    expect(complete.mock.calls.map((c)=>c[0])).toEqual(["A","B","C"]);
+    expect(text).toContain("7 consultadas");
+    expect(text).toContain("Quedan 3 pendientes");
+    expect(text).toContain("No se pudo completar: B.");
+    expect(text).toContain("Faltó recorrer: D.");
 });
