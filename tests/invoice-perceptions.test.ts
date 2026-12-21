@@ -114,10 +114,6 @@ describe("conciliación de percepciones de las compras", () => {
         expect(kinds.sort()).toEqual([IIBB_PERCEPTION_TYPE, IVA_PERCEPTION_TYPE]);
     });
 
-    it("notas de crédito: no se registra nada automáticamente", () => {
-        expect(planInvoicePerceptions([inv({ voucherCode: 3 })], [], "902")).toEqual([]);
-    });
-
     it("el comprobante ya no tiene la percepción: la tomada se borra y la de ARCA se desvincula", () => {
         const plan = planInvoicePerceptions(
             [inv({ vatPerceptionAmount: null })],
@@ -201,8 +197,12 @@ describe("notas de crédito: la percepción de IIBB resta (criterio del estudio)
         expect(a.kind === "update" && a.amount.toFixed(2)).toBe("-500.00");
     });
 
-    it("la percepción de IVA de una NC no se registra (tabla del F.2051: facturas y notas de débito)", () => {
-        expect(planInvoicePerceptions([nc({ vatPerceptionAmount: d("100.00"), iibbPerceptionAmount: null })], [], "901")).toEqual([]);
+    it("la percepción de IVA de una NC se registra negativa (tipo 3) y sólo se cruza con una informada negativa", () => {
+        const credit = nc({ vatPerceptionAmount: d("100.00"), iibbPerceptionAmount: null });
+        const [a] = planInvoicePerceptions([credit], [rec({ amount: d("100.00") })], "901");
+        expect(a).toMatchObject({ kind: "create", type: IVA_PERCEPTION_TYPE, voucherTypeCode: 3 });
+        expect(a.kind === "create" && a.amount.toFixed(2)).toBe("-100.00");
+        expect(planInvoicePerceptions([credit], [rec({ amount: d("-100.00") })], "901")).toEqual([{ kind: "link", recordId: "rec1", invoiceId: "nc1" }]);
     });
 });
 

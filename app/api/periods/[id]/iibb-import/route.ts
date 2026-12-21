@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
 import { lockClientTaxIdentity } from "@/lib/tax-identity";
-import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
+import { MANUAL_IIBB, reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
 import { buildIibbImportPreview, iibbImportDescription, registeredIibbDeductions, type IibbImportPreview } from "@/lib/iibb-import/service";
 import {
     requireAuthenticatedProfile,
@@ -166,7 +166,14 @@ export const PATCH = withApiAuthz(async(request:Request,ctx:Ctx)=>{
         if(!row)throw new NotFoundError();
         if(row.updatedAt.toISOString()!==b.version)throw new ConflictError("El registro cambió. Actualizá la pantalla.");
         if(!["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(row.type))throw new ValidationError("Concepto no admitido.");
-        if(review==="APPROVED"&&!row.type.endsWith(" IVA")&&!row.jurisdictionCode)throw new ValidationError("Completá primero la jurisdicción.");
+        const jurisdiction=typeof b.jurisdictionCode==="string"?b.jurisdictionCode.trim():"";
+        if(jurisdiction){
+            // La del comprobante no dice la jurisdicción: la elige quien revisa, entre las del cliente.
+            if(row.type!=="PERCEPCION IIBB"||!row.fromInvoice||
+               !await tx.clientJurisdiction.findFirst({where:{organizationId,clientId:access.period.clientId,jurisdictionCode:jurisdiction}}))throw new ValidationError("Elegí una jurisdicción del cliente.","jurisdictionCode");
+            await tx.taxRecord.update({where,data:{jurisdictionCode:jurisdiction,description:MANUAL_IIBB,updatedById:profileId}});
+        }
+        if(review==="APPROVED"&&!row.type.endsWith(" IVA")&&!row.jurisdictionCode&&!jurisdiction)throw new ValidationError("Completá primero la jurisdicción.");
         const rules={agentCuit:/^\d{11}$/,pointOfSale:/^\d{1,5}$/,voucherNumber:/^\d{1,20}$/,certificateNumber:/^\d{1,16}$/,voucherKind:/^[FRCD]$/,voucherLetter:/^[ABCEMT]$/,baseAmount:/^\d{1,16}(\.\d{1,2})?$/,cbu:/^\d{22}$/,bankExtra:/^(CAP|CCP|[A-Z0-9]{6})$/};
         const fields:Record<string,string>={};
         for(const key of Object.keys(rules) as (keyof typeof rules)[]){

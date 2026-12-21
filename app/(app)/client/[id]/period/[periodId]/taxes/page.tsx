@@ -4,6 +4,9 @@ import {Decision,Lots} from "./decision";
 import { Sifere } from "./sifere";
 import { fiscalObservation } from "@/lib/fiscal-observation";
 import { reviewIibb } from "@/lib/iibb-review";
+import { possibleDuplicates } from "@/lib/invoice-perceptions";
+import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
+import { voucherDisplayLabel } from "@/lib/invoice-model";
 import Link from "next/link";
 import { TaxRecordsImport } from "./_components/tax-records-import";
 import { InvoicePerceptionsSync } from "./_components/invoice-perceptions-sync";
@@ -46,7 +49,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
         });
         const purchases = await prisma.invoice.findMany({
             where:{organizationId,periodId,category:"PURCHASES",OR:[{vatPerceptionAmount:{not:null}},{linkedTaxRecords:{some:{type:"PERCEPCION IVA"}}},{iibbPerceptionAmount:{not:null}},{otherTaxesAmount:{gt:0}},{linkedTaxRecords:{some:{type:"PERCEPCION IIBB"}}}]},
-            select:{id:true,pointOfSale:true,number:true,counterpartyDocNumber:true,voucherCode:true,voucherDate:true,date:true,vatPerceptionAmount:true,iibbPerceptionAmount:true,otherTaxesAmount:true}
+            select:{id:true,pointOfSale:true,number:true,counterpartyDocNumber:true,counterpartyName:true,voucherCode:true,voucherDate:true,date:true,vatPerceptionAmount:true,iibbPerceptionAmount:true,otherTaxesAmount:true}
         });
         const client=await prisma.client.findFirst({where:{organizationId,id},select:{iibbRegistration:true,jurisdictions:{select:{jurisdictionCode:true}}}});
         const dest=iibbDestination(client);
@@ -59,7 +62,7 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
                 financialAccount:{select:{kind:true,label:true,currency:true}}}
         }):[];
         const matches=statementMatches(taxes,moves);
-        return { dest,matches,purchases, taxes, role, closed: isPeriodClosed(period.status) };
+        return { jurisdictions:client?.jurisdictions?.map(j=>j.jurisdictionCode)??[],dest,matches,purchases, taxes, role, closed: isPeriodClosed(period.status) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { taxes, role, closed } = guard.data;
@@ -72,6 +75,11 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
     const showActions = canEdit || canDelete;
     const byInvoice = new Map(guard.data.purchases.map(i=>[i.id,i]));
     const observations = new Map(taxes.map(t=>[t.id, fiscalObservation(t, t.invoiceId ? byInvoice.get(t.invoiceId) : undefined)]));
+    // Tomadas del comprobante que no se computaron solas: el motivo y con qué podrían repetirse.
+    const loose=taxes.filter(t=>!t.fromInvoice&&!t.invoiceId&&t.review!=="REJECTED");
+    const toReview=taxes.filter(t=>t.fromInvoice&&t.review==="PENDING").map(t=>({t,inv:t.invoiceId?byInvoice.get(t.invoiceId):undefined,twins:possibleDuplicates(t,loose),
+        chooses:t.type==="PERCEPCION IIBB"&&guard.data.jurisdictions.length>1}));
+    const toReviewIds=new Set(toReview.map(r=>r.t.id));
     const review=reviewIibb(guard.data.purchases,taxes);
     const pending=review.filter(r=>r.issues.length);
     const iibbSummary = summarizeIibbDeductions(taxes.filter(t=>!["PENDING","REJECTED"].includes(t.review)));
@@ -101,15 +109,32 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             {canCreate && <TaxRecordsImport periodId={periodId} />}
             {canCreate && <IibbDeductionsImport periodId={periodId} />}
 
-            <details id="control-documental" className="card" open={taxes.some(t=>t.importSource?.startsWith("MOV#")) || guard.data.matches.size>0 || taxes.some(t=>t.review==="PENDING")}><summary>Control documental · {taxes.filter(t=>t.importSource?.startsWith("MOV#")&&t.review==="REPORTED").length} computadas con extracto pendientes de cruce · {taxes.filter(t=>t.review==="PENDING").length} pendientes · {guard.data.matches.size} coincidencias con extractos o tarjetas</summary>
+            <div id="control-documental">
+            {toReview.length>0 && <section className="card" aria-labelledby="percepciones-a-revisar" style={{marginBottom:"var(--spacing-md)"}}>
+                <h2 id="percepciones-a-revisar">Percepciones para revisar ({toReview.length})</h2>
+                <p>Vienen en comprobantes de compra y todavía no se computan. Cotejalas con el comprobante físico y decidí.</p>
+                {toReview.map(({t,inv,twins,chooses})=>{
+                    const number=inv?String(inv.pointOfSale).padStart(5,"0")+"-"+String(inv.number).padStart(8,"0"):"";
+                    return <div key={t.id} style={{borderTop:"1px solid var(--border)",padding:"var(--spacing-sm) 0"}}>
+                        <strong>{formatUtcDate(t.date)} · {inv?.voucherCode?voucherDisplayLabel(inv.voucherCode)+" ":""}{number} · {inv?.counterpartyName??t.agentCuit} · {t.type==="PERCEPCION IIBB"?"IIBB":"IVA"} {money(t.amount)}</strong>
+                        {t.invoiceId&&<> <Link href={`/client/${id}/period/${periodId}/purchases/${t.invoiceId}/edit`}>Ver comprobante</Link></>}
+                        {twins.length>0&&<p>Puede estar repetida: el mismo agente tiene {twins.length===1?"otra percepción informada":"otras percepciones informadas"} sin cruzar con ninguna compra ({twins.map(x=>[formatUtcDate(x.date),x.voucherNumber,money(x.amount)].filter(Boolean).join(" · ")).join("; ")}). Si es la misma, tocá «Excluir»; si es otra, «Computar».</p>}
+                        {chooses&&<p>El comprobante importado no informa la jurisdicción. Elegí la que figura en el comprobante físico y tocá «Computar».</p>}
+                        {twins.length===0&&!chooses&&<p>{t.reviewer?"Se dejó pendiente a mano.":"Tocá «Conciliar con las compras»: se computa sola."}</p>}
+                        {canEdit&&<Decision period={periodId} record={t.id} version={t.updatedAt.toISOString()} missing={[]} suggestion={"Comprobante "+number+" revisado"}
+                            jurisdictions={chooses?guard.data.jurisdictions.map(code=>({code,label:jurisdictionLabel(code)})):undefined}/>}
+                    </div>;})}
+            </section>}
+            <details className="card" open={taxes.some(t=>t.importSource?.startsWith("MOV#")) || guard.data.matches.size>0 || taxes.some(t=>t.review==="PENDING")}><summary>Control documental · {taxes.filter(t=>t.importSource?.startsWith("MOV#")&&t.review==="REPORTED").length} computadas con extracto pendientes de cruce · {taxes.filter(t=>t.review==="PENDING").length} pendientes · {guard.data.matches.size} coincidencias con extractos o tarjetas</summary>
                 <p>Pendientes y excluidas quedan fuera del cálculo. Los registros históricos conservan el tratamiento anterior hasta su revisión. Si cambia el importe, revisá el respaldo nuevamente.</p>
-                {taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(t.type)).sort((a,b)=>Number(b.review==="PENDING")-Number(a.review==="PENDING")).map(t=><details key={t.id} open={guard.data.matches.has(t.id)}>
+                {taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(t.type)&&!toReviewIds.has(t.id)).sort((a,b)=>Number(b.review==="PENDING")-Number(a.review==="PENDING")).map(t=><details key={t.id} open={guard.data.matches.has(t.id)}>
                     <summary>{guard.data.matches.has(t.id)?"Revisar movimiento · ":""}{t.date.toISOString().slice(0,10)} · {t.jurisdictionCode} {t.type} · {t.agentCuit} · {t.voucherNumber??t.certificateNumber} · {money(t.amount)} · {{PENDING:"Pendiente",REPORTED:"Informada",APPROVED:"Aprobada",REJECTED:"Excluida",LEGACY:"Histórica"}[t.review]}</summary>
                     <p>{t.importSource?.startsWith("MOV#")?"Extracto · "+(t.review==="REPORTED"?"Computada · conciliación pendiente":"Revisar conciliación")+" · "+t.importSource:t.importSource??(t.fromInvoice?"Compra":t.description?.includes("de ARCA)")?"ARCA":"Manual")} · {t.description} · {t.evidence} {t.reviewedAt?.toISOString().slice(0,10)}</p>
                     {guard.data.matches.has(t.id)&&<p>Coincidencia de fecha e importe · {guard.data.matches.get(t.id)!.financialAccount.kind==="CARD"?"Tarjeta":"Extracto"} · {guard.data.matches.get(t.id)!.financialAccount.label} · {guard.data.matches.get(t.id)!.description}. Verificá el respaldo antes de computar.</p>}
                     {canEdit&&<Decision suggestion={guard.data.matches.has(t.id)?"MOV#"+guard.data.matches.get(t.id)!.id+" "+guard.data.matches.get(t.id)!.financialAccount.label:undefined} missing={t.type.endsWith(" IVA")?[]:(["agentCuit",...(t.type==="SIRCREB"?["bankExtra","cbu"]:["baseAmount",...((t.type==="RETENCION IIBB"||t.type==="SIRTAC")?["certificateNumber"]:[]),...(!t.invoiceId?["pointOfSale","voucherKind","voucherLetter","voucherNumber"]:[])])] as const).filter(k=>!t[k as keyof typeof t])} period={periodId} record={t.id} version={t.updatedAt.toISOString()}/>}
                 </details>)}
             </details>
+            </div>
             {guard.data.dest&&<Lots period={periodId} dest={guard.data.dest}/>}
             <Sifere key={periodId+taxes.map(t=>t.updatedAt.toISOString()).join(",")} records={taxes.filter(t=>["PERCEPCION IIBB","RETENCION IIBB","SIRCREB"].includes(t.type)).map(t=>({code:t.jurisdictionCode,type:t.type,amount:t.amount.times(100).toFixed(0),reported:!!t.importSource}))}/>
             {review.length>0 && <section className="card">

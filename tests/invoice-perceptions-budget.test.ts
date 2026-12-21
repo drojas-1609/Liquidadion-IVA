@@ -150,6 +150,15 @@ describe("la percepción del comprobante se computa sin aprobación", () => {
         expect(mine(w)).toEqual([["inv0", "PENDING"], ["inv1", "PENDING"], ["inv2", "PENDING"]]);
     });
 
+    it("nota de crédito: resta sola, sin mezclarse con las informadas positivas", async () => {
+        const w = setup(["100.00"]);
+        w.invoices[0].voucherCode = 3;
+        w.records.push(arca({ amount: d("500.00") }));
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(mine(w)).toEqual([["inv0", "REPORTED"]]);
+        expect(String(w.records.find((r) => r.fromInvoice)!.amount)).toBe("-100");
+    });
+
     it("IIBB: con una jurisdicción se computa; con varias queda pendiente", async () => {
         for (const [codes, review] of [[["902"], "REPORTED"], [["902", "920"], "PENDING"]] as const) {
             const w = setup(["0.00"]);

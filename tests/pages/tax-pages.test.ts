@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
+import { Prisma } from "@prisma/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -186,6 +187,18 @@ describe("listado de retenciones/percepciones", () => {
     await call();
     expect(db.taxRecord.findMany).toHaveBeenCalledWith({ where: { periodId: "p_a", organizationId: ORG_A }, orderBy: { date: "desc" } });
     expect(findAll(await call(), TaxRowActions).map((a) => a.props.taxId).sort()).toEqual(["t_a", "t_legacy"]);
+  });
+
+  it("percepciones para revisar: muestra la informada con la que puede repetirse y permite decidir", async () => {
+    const base = { type: "PERCEPCION IVA", agentCuit: "30999999993", invoiceId: null };
+    world.taxRecords = [
+      { ...taxRecordRow("mine", "p_a", ORG_A, { amount: new Prisma.Decimal("100.00") }), ...base, fromInvoice: true, review: "PENDING" },
+      { ...taxRecordRow("arca", "p_a", ORG_A, { amount: new Prisma.Decimal("250.00") }), ...base, fromInvoice: false, review: "REPORTED", voucherNumber: "0000000000109176" },
+    ] as never;
+    const markup = html(await call());
+    expect(markup).toContain("Percepciones para revisar (1)");
+    expect(markup).toContain("0000000000109176 · $250,00");
+    expect(markup).toContain("Excluir");
   });
 
   it("lista vacía: fila de aviso que abarca todas las columnas (5 con acciones, 4 sin)", async () => {

@@ -25,8 +25,9 @@ export const ISSUE_HELP: Record<IssueCode, { title: string; fix: string }> = {
     PURCHASE_NC_PARTIAL_CREDIT: { title: "Nota de crédito recibida con crédito parcial", fix: "No bloquea: la apertura restituye el crédito facturado; revisá el ajuste en ARCA." },
     TAX_RECORD_DETAIL_MISSING: { title: "Retención o percepción sin datos del F.2051", fix: "Editala desde Retenciones/Percepciones y completá naturaleza, régimen, agente, comprobante y certificado." },
     TAX_RECORD_NOT_IVA: { title: "Retención de otro impuesto", fix: "Informativo." },
-    INVOICE_PERCEPTIONS_NOT_REGISTERED: { title: "Percepción de IVA del comprobante sin registrar", fix: "Tocá «Completar automáticamente»: la del comprobante se computa sola. Si sigue acá, puede estar repetida con otra informada del mismo agente, o ser de una nota de crédito: decidila en Retenciones y Percepciones, «Control documental»." },
+    INVOICE_PERCEPTIONS_NOT_REGISTERED: { title: "Percepción de IVA del comprobante sin registrar", fix: "Tocá «Completar automáticamente»: la del comprobante se computa sola. Si sigue acá, puede estar repetida con otra informada del mismo agente: decidila en Retenciones y Percepciones, «Percepciones para revisar»." },
     INVOICE_PERCEPTIONS_GROUPED: { title: "Percepciones de IVA informadas juntas por ARCA", fix: "No hay que hacer nada: el importe de ARCA es la suma de esos comprobantes y se computa una sola vez." },
+    CREDIT_NOTE_PERCEPTION: { title: "Percepción de IVA de una nota de crédito", fix: "Resta de las percepciones del período. El diseño de importación del F.2051 sólo admite importes positivos: si ARCA rechaza el archivo, cargá ese ajuste en el portal y verificá que el total de percepciones coincida." },
     INVOICE_PERCEPTION_AMOUNT_DIFFERS: { title: "Percepción de IVA: el comprobante y ARCA difieren", fix: "Se computa lo informado por ARCA. Si el comprobante físico es el correcto, pedí al agente que rectifique su declaración." },
 };
 

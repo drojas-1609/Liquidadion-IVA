@@ -1,5 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Prisma, PrismaClient } from "@prisma/client";
+
+const H = vi.hoisted(() => ({ sub: null as string | null, db: { current: null as unknown } }));
+vi.mock("@/lib/auth/claims", () => ({
+    getAuthClaims: async () => (H.sub ? { sub: H.sub, email: "concepto.sintetico@example.invalid", authRole: "authenticated", raw: {} } : null),
+}));
+vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
+
+import { PATCH as DECIDE } from "@/app/api/periods/[id]/iibb-import/route";
 import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
 import { autoClassifyPeriodPurchases, autoCompletePerceptionRegimes } from "@/lib/vat-export/auto-classification";
 
@@ -33,12 +41,14 @@ describe.skipIf(!raw)("Concepto del crédito fiscal automático en PostgreSQL", 
         await db.taxRecord.deleteMany({ where: { organizationId: ORG } });
         await db.invoice.deleteMany({ where: { organizationId: ORG } });
         await db.period.deleteMany({ where: { organizationId: ORG } });
+        await db.membership.deleteMany({ where: { organizationId: ORG } });
         await db.client.deleteMany({ where: { organizationId: ORG } });
         await db.organization.deleteMany({ where: { id: ORG } });
         await db.profile.deleteMany({ where: { id: PROFILE } });
     }
     beforeAll(async () => {
         db = new PrismaClient({ datasourceUrl: raw });
+        H.db.current = db;
         await cleanup();
         await db.profile.create({ data: { id: PROFILE, email: "concepto.sintetico@example.invalid" } });
         await db.organization.create({ data: { id: ORG, name: "ORG SINTETICA CONCEPTO" } });
@@ -67,7 +77,8 @@ describe.skipIf(!raw)("Concepto del crédito fiscal automático en PostgreSQL", 
             purchase("cc_manual", CUR, CLIENT, 7, "20700000134", { purchaseCreditConcept: "GOODS" }),
         ] });
     }, 60_000);
-    afterAll(async () => { if (!db) return; await cleanup(); await db.$disconnect(); });
+    // Sin limpieza: la auditoría que escriben las rutas no se puede borrar; la base es descartable.
+    afterAll(async () => { await db?.$disconnect(); });
 
     it("completa por proveedor, por cuenta del comprobante y por cuenta de la ficha; no toca lo manual ni usa otro cliente", async () => {
         const n = await db.$transaction((tx) => autoClassifyPeriodPurchases(tx, { organizationId: ORG, periodId: CUR, profileId: PROFILE }));
@@ -120,5 +131,24 @@ describe.skipIf(!raw)("Concepto del crédito fiscal automático en PostgreSQL", 
         expect(await db.$transaction((tx) => autoCompletePerceptionRegimes(tx, { organizationId: ORG, periodId: OTHER_PER, profileId: PROFILE }))).toBe(1);
         expect(await state()).toEqual(expected);
         expect(await run()).toEqual({ changes: 0, pending: false });
+    });
+
+    it("IIBB con varias jurisdicciones: queda para revisar y se computa en la jurisdicción elegida", async () => {
+        const scope = { organizationId: ORG, periodId: CUR, clientId: CLIENT, profileId: PROFILE };
+        await db.membership.create({ data: { organizationId: ORG, profileId: PROFILE, role: "ACCOUNTANT" } });
+        await db.clientJurisdiction.createMany({ data: [{ organizationId: ORG, clientId: CLIENT, jurisdictionCode: "920", isHeadquarters: true }, { organizationId: ORG, clientId: CLIENT, jurisdictionCode: "901", isHeadquarters: false }] });
+        await db.invoice.createMany({ data: [purchase("pj", CUR, CLIENT, 21, "20700000150", { iibbPerceptionAmount: D("50") })] });
+        const run = () => db.$transaction((tx) => reconcileInvoicePerceptions(tx, scope));
+        const row = () => db.taxRecord.findFirstOrThrow({ where: { invoiceId: "pj" } });
+        await run();
+        const before = await row();
+        expect([before.review, before.jurisdictionCode]).toEqual(["PENDING", "920"]);
+        H.sub = PROFILE;
+        const decide = async (jurisdictionCode: string) => DECIDE(new Request("http://localhost/x", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review: "APPROVED", record: before.id, version: (await row()).updatedAt.toISOString(), evidence: "Comprobante revisado", jurisdictionCode }) }), { params: Promise.resolve({ id: CUR }) });
+        expect((await decide("902")).status).toBe(422);
+        expect((await decide("901")).status).toBe(200);
+        await run();
+        const after = await row();
+        expect([after.review, after.jurisdictionCode, after.amount.toFixed(2)]).toEqual(["APPROVED", "901", "50.00"]);
     });
 });
