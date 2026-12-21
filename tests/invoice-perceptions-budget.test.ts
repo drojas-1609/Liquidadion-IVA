@@ -97,7 +97,20 @@ it.each(["REPORTED","PENDING","REJECTED"])("vínculo ARCA con estado %s sólo re
         importSource:"ARCA_IVA", review, updatedAt:day });
     await reconcileInvoicePerceptions(w.tx,scope);
     expect(w.records[0].invoiceId).toBe("inv0");
-    expect(w.records[0].review).toBe(review === "REPORTED" ? "REPORTED" : "PENDING");
+    // La pendiente coincide con la compra: se computa sola. La excluida no: vuelve a revisión.
+    expect(w.records[0].review).toBe(review === "REJECTED" ? "PENDING" : "REPORTED");
+});
+
+it("informada por ARCA pendiente: con otro importe o decidida a mano no se computa sola", async () => {
+    for (const over of [{ amount: d("90") }, { reviewer: "u" }]) {
+        const w = world(1, true);
+        Object.assign(w.invoices[0], { otherTaxesAmount: null, vatPerceptionAmount: d("100") });
+        w.records.push({ id: "r", organizationId: "o", periodId: "p", type: IVA_PERCEPTION_TYPE, nature: "PERCEPTION",
+            amount: d("100"), invoiceId: "inv0", agentCuit: AGENT, voucherNumber: "000700001000", fromInvoice: false,
+            importSource: null, review: "PENDING", updatedAt: day, ...over });
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(w.records.find((r) => r.id === "r")!.review).toBe("PENDING");
+    }
 });
 
 describe("la percepción del comprobante se computa sin aprobación", () => {

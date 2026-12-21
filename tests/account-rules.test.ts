@@ -27,6 +27,12 @@ describe("suggestByRules", () => {
     expect(s.counterpart).toMatchObject({ code: "2.01.01.01", source: "DEFAULT_TABLE" });
   });
 
+  it("actividad principal de producción de bienes: insumos, aunque la secundaria sea de expendio de comidas", () => {
+    const helados = [{ code: "105030", description: "ELABORACIÓN INDUSTRIAL DE HELADOS" }, { code: "561030", description: "SERVICIO DE EXPENDIO DE HELADOS" }];
+    const s = suggestByRules({ ...base, activities: helados, accounts: [...accounts, { code: "5.01.01.06", name: "Viáticos y movilidad" }] });
+    expect(s.imputation).toMatchObject({ code: "1.05.01.01", source: "DEFAULT_TABLE" });
+  });
+
   it("si la primera candidata no está en el plan usa la siguiente (modelo A sin combustibles)", () => {
     const s = suggestByRules({ ...base, activities: [fuel], accounts: accounts.filter((a) => a.code !== "5.01.01.05") });
     expect(s.imputation?.code).toBe("5.03.01.11");

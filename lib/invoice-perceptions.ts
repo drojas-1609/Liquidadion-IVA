@@ -386,6 +386,18 @@ function autoConfirmed(records: PerceptionRecord[], plan: ReturnType<typeof plan
         && possibleDuplicates(o, loose).length === 0);
 }
 
+/** Percepciones de IVA informadas por ARCA, pendientes y sin decisión, que quedan vinculadas a una compra con el mismo importe (con signo). */
+export function confirmedInformed(records: PerceptionRecord[], plan: ReturnType<typeof planPerceptions>, invoices: Pick<PerceptionInvoice, "id" | "voucherCode" | "vatPerceptionAmount">[]): string[] {
+    const by = new Map(plan.actions.flatMap((a) => (a.kind === "create" ? [] : [[a.recordId, a] as const])));
+    const inv = new Map(invoices.map((i) => [i.id, i]));
+    return records.filter((r) => {
+        if (r.type !== IVA_PERCEPTION_TYPE || r.fromInvoice || r.review !== "PENDING" || r.reviewer || plan.grouped.has(r.id)) return false;
+        const a = by.get(r.id);
+        const target = a?.kind === "link" ? inv.get(a.invoiceId) : a?.kind === "unlink" ? undefined : r.invoiceId ? inv.get(r.invoiceId) : undefined;
+        return !!target?.vatPerceptionAmount && signedPerception(target, target.vatPerceptionAmount).equals(r.amount);
+    }).map((r) => r.id);
+}
+
 /** Informadas sin cruzar (`loose`) que podrían ser la misma percepción: mismo concepto, agente y signo, de importe igual o mayor. */
 export function possibleDuplicates<R extends Pick<PerceptionRecord, "type" | "agentCuit" | "amount">>(own: Pick<PerceptionRecord, "type" | "agentCuit" | "amount">, loose: R[]): R[] {
     return loose.filter((r) => r.type === own.type && r.agentCuit === own.agentCuit && r.amount.isNegative() === own.amount.isNegative()
@@ -597,6 +609,17 @@ export async function reconcileInvoicePerceptions(
             data: { review: "REPORTED", updatedById: by },
         });
         applied += rows.filter((c) => c.existing).length;
+    }
+    // Informadas por ARCA (descarga de percepciones) vinculadas a la compra por el mismo importe: el comprobante las confirma.
+    const informed = confirmedInformed(decRecords, plan, purchases);
+    if (informed.length > 0) {
+        if (!canWrite()) return { changes: splitsNow.length + applied, pending: true };
+        spend();
+        const r = await tx.taxRecord.updateMany({
+            where: { organizationId: org, periodId: scope.periodId, id: { in: informed }, type: IVA_PERCEPTION_TYPE, fromInvoice: false, review: "PENDING" },
+            data: { review: "REPORTED", updatedById: by },
+        });
+        applied += r.count;
     }
     return { changes: splitsNow.length + applied, pending: false };
 }

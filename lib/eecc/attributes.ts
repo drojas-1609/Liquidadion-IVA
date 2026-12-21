@@ -109,7 +109,7 @@ function erFromNames(chapter: Chapter, rubro: string, name: string): ErGroup | n
     return null;
 }
 
-function natureFromName(name: string): ExpenseNature | null {
+export function natureFromName(name: string): ExpenseNature | null {
     const n = norm(name);
     const rules: [ExpenseNature, string[]][] = [
         ["DEPRECIATION", ["amortizaci", "depreciaci"]],
