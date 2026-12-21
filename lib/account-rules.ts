@@ -1,4 +1,4 @@
-import { DEFAULT_COUNTERPART, DEFAULT_PURCHASE_RULES, resolveCandidate } from "./account-rules-defaults";
+import { DEFAULT_COUNTERPART, DEFAULT_PURCHASE_RULES, resolveCandidate, SUBCONTRACT_ACCOUNT } from "./account-rules-defaults";
 
 /**
  * Sugerencia de cuentas SIN IA externa (decisión del estudio 29/11/2026):
@@ -8,17 +8,19 @@ import { DEFAULT_COUNTERPART, DEFAULT_PURCHASE_RULES, resolveCandidate } from ".
  *
  * Orden para la cuenta de compras (proveedores):
  *   1. regla del cliente (prefijo más largo) ......... confianza ALTA
- *   2. historial: otra ficha con la misma actividad .. ALTA (2 o más) / MEDIA
+ *   2. «Es prestador» (base de IIBB por diferencia): lo que factura es costo del
+ *      servicio → Subcontratación de servicios ....... ALTA
+ *   3. historial: otra ficha con la misma actividad .. ALTA (2 o más) / MEDIA
  *      (misma clase de 4 dígitos ...................... MEDIA)
- *   3. tabla predeterminada (prefijo más largo) ...... MEDIA
- *   4. palabras de la actividad en el nombre de cuenta BAJA
+ *   4. tabla predeterminada (prefijo más largo) ...... MEDIA
+ *   5. palabras de la actividad en el nombre de cuenta BAJA
  * Contrapartida: regla del cliente → la más usada en sus fichas del mismo libro
  * → la predeterminada (Proveedores / Deudores por ventas).
  */
 
 export type Category = "SALES" | "PURCHASES";
 export type Confidence = "ALTA" | "MEDIA" | "BAJA";
-export type Source = "CLIENT_RULE" | "HISTORY" | "DEFAULT_TABLE" | "KEYWORDS" | "AI";
+export type Source = "CLIENT_RULE" | "PROVIDER" | "HISTORY" | "DEFAULT_TABLE" | "KEYWORDS" | "AI";
 
 export interface RuleAccount { code: string; name: string }
 export interface RuleActivity { code: string; description: string }
@@ -43,10 +45,13 @@ export interface RulesInput {
     accounts: RuleAccount[];
     clientRules: ClientRule[];
     history: HistoryRecord[];
+    /** Marcado «Es prestador» (ClientIibbProvider). */
+    provider?: boolean;
 }
 
 const SOURCE_LABEL: Record<Source, string> = {
     CLIENT_RULE: "regla del cliente",
+    PROVIDER: "marcado como prestador",
     HISTORY: "fichas anteriores del cliente",
     DEFAULT_TABLE: "tabla predeterminada",
     KEYWORDS: "coincidencia de palabras",
@@ -110,6 +115,10 @@ export function suggestByRules(input: RulesInput): RulesSuggestion {
         if (own) {
             const a = byCode.get(own.rule.accountCode) as RuleAccount;
             imputation = { code: a.code, text: purchaseText(a), source: "CLIENT_RULE", confidence: "ALTA", reason: `Actividad ${own.activity.code} (${own.activity.description}): regla del cliente para el prefijo ${own.rule.prefix}.` };
+        }
+        if (!imputation && input.provider) {
+            const a = resolveCandidate([SUBCONTRACT_ACCOUNT], input.accounts);
+            if (a) imputation = { code: a.code, text: purchaseText(a), source: "PROVIDER", confidence: "ALTA", reason: "Está marcado como prestador: lo que te factura es costo del servicio." };
         }
         if (!imputation && acts.length > 0) {
             const codes = new Set(acts.map((a) => a.code));

@@ -100,6 +100,7 @@ export function CounterpartyForm(props: {
                 body: JSON.stringify({
                     category: view.category, name: f.name, docType: Number(f.docType), docNumber: f.docNumber.replace(/[-.\s]/g, ""),
                     vatConditionCode: f.vatConditionCode === "" ? null : Number(f.vatConditionCode),
+                    provider: iibbOn,
                     activities: (acts ?? []).map((x) => ({ code: x.code, description: x.description })),
                 }),
             });

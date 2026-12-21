@@ -271,6 +271,7 @@ export interface DbMock {
   clientIibbRateYear: { findMany: Fn; deleteMany: Fn; createMany: Fn };
   chartAccount: { count: Fn; createMany: Fn; findMany: Fn };
   clientAccountRule: { findMany: Fn };
+  clientIibbProvider: { findFirst: Fn };
   clientCounterparty: { findFirst: Fn };
   $transaction: Fn;
   /** Simula lockPeriodForWrite (lock_timeout + FOR UPDATE de Period) y los FOR UPDATE de Invoice y TaxRecord; no hay locks reales. */
@@ -316,6 +317,7 @@ export function freshDbMock(): DbMock {
     clientIibbRateYear: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     // Plan de cuentas modelo en el alta: sin cuentas previas, se copia el modelo.
     clientAccountRule: { findMany: vi.fn(async () => []) },
+    clientIibbProvider: { findFirst: vi.fn(async () => null) },
     clientCounterparty: { findFirst: vi.fn(async () => null) },
     chartAccount: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
     $transaction: vi.fn(),

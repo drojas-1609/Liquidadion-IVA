@@ -59,6 +59,7 @@ describe("listado de proveedores", () => {
             { code: "5.03.01.06", name: "Seguros", role: null },
         ] },
         clientAccountRule: { findMany: async () => [] },
+        clientIibbProvider: { findMany: async () => [] },
     };
     it("nombre de la ficha o del comprobante más reciente; avisa nombres distintos; cuenta de compras", async () => {
         const r = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1);

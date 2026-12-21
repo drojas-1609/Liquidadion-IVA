@@ -40,15 +40,16 @@ export default async function EditPurchasePage({
         select: { account: true },
     }) : null;
     const client = purchase && { organizationId: purchase.organizationId, clientId: id };
-    const [plan, clientRules, record] = client ? await Promise.all([
+    const [plan, clientRules, record, provider] = client ? await Promise.all([
         prisma.chartAccount.findMany({ where: { ...client, imputable: true, active: true }, select: { code: true, name: true, role: true }, orderBy: { code: "asc" } }),
         prisma.clientAccountRule.findMany({ where: client, select: { category: true, activityPrefix: true, field: true, accountCode: true } }),
         purchase.counterpartyDocType !== null && purchase.counterpartyDocNumber
             ? prisma.clientCounterparty.findFirst({ where: { ...client, docType: purchase.counterpartyDocType, docNumber: purchase.counterpartyDocNumber }, select: { arcaActivities: true } })
             : null,
-    ]) : [[], [], null];
+        supplierCuit ? prisma.clientIibbProvider.findFirst({ where: { ...client, cuit: supplierCuit }, select: { id: true } }) : null,
+    ]) : [[], [], null, null];
     // La cuenta que usaría el libro si el comprobante no tuviera una propia.
-    const auto = resolvePurchaseAccount({ invoiceText: null, supplierText: rule?.account ?? null, activities: arcaActivitiesOf(record?.arcaActivities), clientRules, accounts: plan });
+    const auto = resolvePurchaseAccount({ invoiceText: null, supplierText: rule?.account ?? null, activities: arcaActivitiesOf(record?.arcaActivities), clientRules, provider: provider !== null, accounts: plan });
     const autoAccount = plan.find((a) => a.code === auto.code);
     const automatic = autoAccount ? `${purchaseText(autoAccount)} (${PURCHASE_SOURCE_LABEL[auto.source].toLowerCase()})` : null;
     const noteForm = purchase && <InvoiceNoteForm key={`note-${purchase.updatedAt.toISOString()}`} periodId={periodId} invoiceId={invoiceId} updatedAt={purchase.updatedAt.toISOString()} current={purchase.workNote} />;

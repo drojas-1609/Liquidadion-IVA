@@ -81,6 +81,29 @@ describe("suggestByRules", () => {
     expect(suggestByRules({ ...base, accounts: a, activities: [{ code: "492110", description: "x" }] }).imputation?.code).toBe("5.01.01.02");
   });
 
+  it("servicios: ninguna división queda sin regla ni cae en mercaderías o insumos", () => {
+    const divisions = ["33", "37", "38", "39", "49", "50", "51", "52", "53", "55", "56", "58", "59", "60", "61", "62", "63", "64", "65", "66", "68", "69", "70", "71", "72", "73", "74", "75", "77", "78", "79", "80", "81", "82", "84", "85", "86", "87", "88", "90", "91", "92", "93", "94", "95", "96"];
+    for (const model of CHART_MODELS) {
+      const plan = chartModelAccounts(model).filter((a) => isImputableCode(a.code));
+      for (const d of divisions) {
+        const pick = suggestByRules({ ...base, accounts: plan, activities: [{ code: `${d}0000`, description: "" }] }).imputation;
+        expect(pick?.source, `${model} · ${d}`).toBe("DEFAULT_TABLE");
+        expect(pick?.code, `${model} · ${d}`).toMatch(/^5\./);
+      }
+    }
+    const services = chartModelAccounts("SERVICES").filter((a) => isImputableCode(a.code));
+    expect(suggestByRules({ ...base, accounts: services, activities: [{ code: "501100", description: "SERVICIO DE TRANSPORTE MARÍTIMO DE PASAJEROS" }] }).imputation?.code).toBe("5.01.01.04");
+  });
+
+  it("prestador: subcontratación aunque la actividad diga otra cosa; la regla del cliente gana; sin la cuenta en el plan sigue la tabla", () => {
+    const plan = chartModelAccounts("SERVICES").filter((a) => isImputableCode(a.code));
+    const hotel = { code: "551022", description: "SERVICIOS DE ALOJAMIENTO EN HOTELES" };
+    expect(suggestByRules({ ...base, accounts: plan, activities: [hotel], provider: true }).imputation).toMatchObject({ code: "5.01.01.04", source: "PROVIDER", confidence: "ALTA" });
+    expect(suggestByRules({ ...base, accounts: plan, activities: [hotel] }).imputation?.code).toBe("5.01.01.06");
+    expect(suggestByRules({ ...base, accounts: plan, activities: [hotel], provider: true, clientRules: [{ category: "PURCHASES", activityPrefix: "55", field: "IMPUTATION", accountCode: "5.03.01.11" }] }).imputation).toMatchObject({ code: "5.03.01.11", source: "CLIENT_RULE" });
+    expect(suggestByRules({ ...base, activities: [fuel], provider: true }).imputation).toMatchObject({ code: "5.01.01.05", source: "DEFAULT_TABLE" });
+  });
+
   it("tabla predeterminada: prefijos únicos de 2 a 6 dígitos", () => {
     const prefixes = DEFAULT_PURCHASE_RULES.map((r) => r.prefix);
     expect(new Set(prefixes).size).toBe(prefixes.length);
