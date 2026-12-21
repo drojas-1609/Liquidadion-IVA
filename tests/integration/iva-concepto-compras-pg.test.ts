@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Prisma, PrismaClient } from "@prisma/client";
+import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
 import { autoClassifyPeriodPurchases, autoCompletePerceptionRegimes } from "@/lib/vat-export/auto-classification";
 
 /** Concepto del crédito fiscal automático contra un PostgreSQL 17 LOCAL Y DESCARTABLE, con datos SINTÉTICOS. */
@@ -100,5 +101,24 @@ describe.skipIf(!raw)("Concepto del crédito fiscal automático en PostgreSQL", 
         expect(await db.$transaction((tx) => autoCompletePerceptionRegimes(tx, { organizationId: ORG, periodId: CUR, profileId: PROFILE }))).toBe(1);
         const rows = await db.taxRecord.findMany({ where: { id: { in: ["cp_ok", "cp_two", "cp_conflict"] } }, orderBy: { id: "asc" }, select: { id: true, regimeCode: true } });
         expect(rows).toEqual([{ id: "cp_conflict", regimeCode: null }, { id: "cp_ok", regimeCode: 493 }, { id: "cp_two", regimeCode: null }]);
+    });
+
+    it("la percepción del comprobante se computa sin aprobación, también al completar el régimen; dos informadas juntas por ARCA no se duplican", async () => {
+        const AGENT = "20700000142";
+        const scope = { organizationId: ORG, periodId: OTHER_PER, clientId: OTHER, profileId: PROFILE };
+        await db.invoice.createMany({ data: [["pp_a", 11, "10864.83"], ["pp_b", 12, "2129.99"], ["pp_c", 13, "10925.63"]].map(([id, n, p]) => purchase(id as string, OTHER_PER, OTHER, n as number, AGENT, { vatPerceptionAmount: D(p as string) })) });
+        const run = () => db.$transaction((tx) => reconcileInvoicePerceptions(tx, scope));
+        const state = async () => (await db.taxRecord.findMany({ where: { periodId: OTHER_PER, type: "PERCEPCION IVA" }, orderBy: { amount: "asc" }, select: { amount: true, review: true, fromInvoice: true } })).map((r) => [r.amount.toFixed(2), r.review, r.fromInvoice]);
+        await run();
+        expect(await state()).toEqual([["2129.99", "REPORTED", true], ["10864.83", "REPORTED", true], ["10925.63", "REPORTED", true]]);
+        // Lo que había quedado pendiente se computa al conciliar.
+        await db.taxRecord.updateMany({ where: { periodId: OTHER_PER }, data: { review: "PENDING" } });
+        await db.taxRecord.create({ data: { periodId: OTHER_PER, organizationId: ORG, date: new Date(Date.UTC(2026, 9, 24)), type: "PERCEPCION IVA", nature: "PERCEPTION", amount: D("21790.46"), agentCuit: AGENT, voucherTypeCode: 5, voucherNumber: "0001090131200001", regimeCode: 493, importSource: "ARCA_IVA" } });
+        await run();
+        const expected = [["2129.99", "REPORTED", true], ["21790.46", "REPORTED", false]];
+        expect(await state()).toEqual(expected);
+        expect(await db.$transaction((tx) => autoCompletePerceptionRegimes(tx, { organizationId: ORG, periodId: OTHER_PER, profileId: PROFILE }))).toBe(1);
+        expect(await state()).toEqual(expected);
+        expect(await run()).toEqual({ changes: 0, pending: false });
     });
 });

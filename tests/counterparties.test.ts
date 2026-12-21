@@ -77,6 +77,9 @@ describe("listado de proveedores", () => {
             { text: "1.05.01.01 Materiales e insumos", source: "ROLE" },
             { text: "1.05.01.01 Materiales e insumos", source: "ROLE" },
         ]);
+        // Por revisar: los que van a la cuenta general sin regla.
+        const review = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1, true);
+        expect([p.reviewCount, review.total, review.rows.map((x) => x.name)]).toEqual([2, 2, ["Nuevo sin comprobantes", "Proveedor Uno SA"]]);
         const s = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "SALES", "Cliente sin", 1);
         expect(s.rows.map((x) => x.bookAccount)).toEqual([{ text: "1.03.01.01 Deudores por ventas", source: "ROLE" }]);
     });

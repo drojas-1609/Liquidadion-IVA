@@ -37,6 +37,7 @@ export async function listCounterparties(
     category: "SALES" | "PURCHASES",
     query: string,
     requestedPage: number,
+    onlyReview = false,
 ) {
     const where = { organizationId: scope.organizationId, clientId: scope.clientId, category, counterpartyDocType: { not: null }, counterpartyDocNumber: { not: null } };
     const groups = await db.invoice.groupBy({
@@ -92,7 +93,6 @@ export async function listCounterparties(
         rows = rows.filter((r) => r.name.toLocaleLowerCase("es-AR").includes(q) || (digits !== "" && r.docNumber.includes(digits)));
     }
     rows.sort((a, b) => a.name.localeCompare(b.name, "es-AR") || a.docNumber.localeCompare(b.docNumber));
-    const window = pageWindow(requestedPage, rows.length);
     const scoped = { organizationId: scope.organizationId, clientId: scope.clientId };
     const [plan, clientRules, providers] = await Promise.all([
         db.chartAccount.findMany({ where: { ...scoped, imputable: true, active: true }, select: { code: true, name: true, role: true } }),
@@ -114,5 +114,10 @@ export async function listCounterparties(
         const acc = res.code ? planBy.get(res.code) : undefined;
         return { text: acc ? purchaseText(acc) : null, source: res.source };
     };
-    return { rows: rows.slice(window.skip, window.skip + window.pageSize).map((r) => ({ ...r, bookAccount: bookAccount(r) })), window, total: rows.length };
+    const all = rows.map((r) => ({ ...r, bookAccount: bookAccount(r) }));
+    // Para revisar a mano: sin cuenta, en la cuenta general de compras por falta de regla, o con una cuenta en la ficha que no es del plan.
+    const review = all.filter((r) => r.bookAccount.source === "SUSPENSE" || (category === "PURCHASES" && (r.bookAccount.source === "ROLE" || (r.purchaseAccount !== null && r.bookAccount.source !== "SUPPLIER"))));
+    const shown = onlyReview ? review : all;
+    const window = pageWindow(requestedPage, shown.length);
+    return { rows: shown.slice(window.skip, window.skip + window.pageSize), window, total: shown.length, reviewCount: review.length };
 }

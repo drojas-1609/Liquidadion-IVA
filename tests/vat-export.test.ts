@@ -357,6 +357,11 @@ describe("Clasificación: derivación literal y controles", () => {
         expect(issues.filter((i) => i.code === "INVOICE_PERCEPTIONS_NOT_REGISTERED")).toHaveLength(1);
         const linked: ExportTaxRecord = { id: "t1", date: "2027-01-15", type: "PERCEPCION IVA", amount: D("12.00"), nature: "PERCEPTION", taxCode: null, regimeCode: 493, agentCuit: CUIT_A, intermediaryCuit: null, voucherTypeCode: 1, voucherNumber: "00003-00000007", certificateNumber: null, customsDocument: null, invoiceId: invoices[6].id };
         expect(periodExportIssues(invoices, [linked], SETTINGS).filter((i) => i.code === "INVOICE_PERCEPTIONS_NOT_REGISTERED")).toHaveLength(0);
+        // ARCA la informó sumada a la de otro comprobante del agente: aclaración, sin advertencia.
+        const twin = { ...invoices[6], id: "twin", vatPerceptionAmount: D("5.00") };
+        const sum = { ...linked, amount: D("17.00"), invoiceId: null, agentCuit: invoices[6].counterpartyDocNumber };
+        expect(periodExportIssues([...invoices, twin], [sum], SETTINGS).filter((i) => i.code.startsWith("INVOICE_PERCEPTIONS_")).map((i) => [i.level, i.code]))
+            .toEqual([["INFO", "INVOICE_PERCEPTIONS_GROUPED"], ["INFO", "INVOICE_PERCEPTIONS_GROUPED"]]);
     });
 });
 

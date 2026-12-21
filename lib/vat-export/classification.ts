@@ -2,6 +2,7 @@ import "server-only";
 import { unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { Prisma } from "@prisma/client";
 import { VOUCHER_TYPES } from "../arca/catalogs";
+import { groupedPerceptions } from "../invoice-perceptions";
 import { purchaseHasNoVatBreakdown, voucherSign } from "../invoice-model";
 import { toAnsiText } from "./text";
 import type { ExportInvoice, ExportSettings, ExportTaxRecord } from "./types";
@@ -50,6 +51,7 @@ export type IssueCode =
     | "TAX_RECORD_DETAIL_MISSING"
     | "TAX_RECORD_NOT_IVA"
     | "INVOICE_PERCEPTIONS_NOT_REGISTERED"
+    | "INVOICE_PERCEPTIONS_GROUPED"
     | "INVOICE_PERCEPTION_AMOUNT_DIFFERS"
     | "LIQUIDATION_NOT_COMPUTABLE";
 
@@ -200,29 +202,42 @@ export function taxRecordIssues(t: ExportTaxRecord): ExportIssue[] {
  * registran o vinculan solas (lib/invoice-perceptions); queda el aviso para:
  *  - una percepción del comprobante sin registrar (p. ej. nota de crédito, o dos
  *    percepciones de ARCA candidatas): no se computa hasta registrarla;
+ *  - una que ARCA informó sumada a otras del agente: se computa la informada (aclaración);
  *  - una vinculada con otro importe: computa el registrado (lo informado por
  *    ARCA, decisión del estudio del 17/11/2026) y se muestra la diferencia.
  */
 export function perceptionControl(
-    invoices: Pick<ExportInvoice, "id" | "category" | "voucherCode" | "vatPerceptionAmount">[],
-    records: Pick<ExportTaxRecord, "invoiceId" | "type" | "amount">[],
+    invoices: Pick<ExportInvoice, "id" | "category" | "voucherCode" | "vatPerceptionAmount" | "counterpartyDocType" | "counterpartyDocNumber">[],
+    records: Pick<ExportTaxRecord, "id" | "invoiceId" | "type" | "nature" | "agentCuit" | "amount">[],
 ): ExportIssue[] {
     const linked = new Map<string, Pick<ExportTaxRecord, "amount">>();
     for (const r of records) {
         if (r.invoiceId !== null && r.type.includes("IVA")) linked.set(r.invoiceId, r);
     }
+    const grouped = groupedPerceptions(
+        invoices.filter((i) => i.category === "PURCHASES" && i.voucherCode !== null && voucherSign(i.voucherCode) > 0 && !linked.has(i.id) && z(i.vatPerceptionAmount).greaterThan(0))
+            .map((i) => ({ id: i.id, agentCuit: i.counterpartyDocType === 80 ? i.counterpartyDocNumber : null, amount: z(i.vatPerceptionAmount) })),
+        records.filter((r) => r.invoiceId === null && r.type === "PERCEPCION IVA" && r.nature === "PERCEPTION"),
+    );
     const out: ExportIssue[] = [];
     for (const i of invoices) {
         if (i.category !== "PURCHASES" || i.voucherCode === null) continue;
         const informed = z(i.vatPerceptionAmount);
         if (informed.isZero()) continue;
         const record = linked.get(i.id);
-        if (record === undefined) {
+        if (record === undefined && grouped.has(i.id)) {
+            out.push({
+                level: "INFO",
+                code: "INVOICE_PERCEPTIONS_GROUPED",
+                invoiceId: i.id,
+                message: `percepción de IVA de ${informed.toFixed(2)}: ARCA la informó sumada a otras del mismo agente. Se computa el importe de ARCA, una sola vez`,
+            });
+        } else if (record === undefined) {
             out.push({
                 level: "WARNING",
                 code: "INVOICE_PERCEPTIONS_NOT_REGISTERED",
                 invoiceId: i.id,
-                message: `percepción de IVA de ${informed.toFixed(2)} informada en el comprobante y no registrada: no se computa. Registrarla desde el comprobante o confirmar que ya está cargada por separado`,
+                message: `percepción de IVA de ${informed.toFixed(2)} informada en el comprobante y no registrada: no se computa. Usar «Completar automáticamente»; si sigue pendiente, puede estar repetida con otra informada del mismo agente`,
             });
         } else if (!record.amount.equals(informed)) {
             out.push({
