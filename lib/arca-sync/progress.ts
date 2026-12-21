@@ -2,6 +2,8 @@ const labels = {
     LOGIN: "Iniciando sesión", SERVICE: "Abriendo el servicio", REPRESENTATION: "Verificando al contribuyente",
     QUERY: "Consultando el período", LEDGER: "Abriendo el período en Portal IVA", BOOK: "Buscando el libro",
     IMPORT: "Esperando la importación de ARCA", EXPORT: "Descargando el archivo", PREPARE: "Preparando la vista previa",
+    UPLOAD: "Cargando los libros de ventas y compras", ADJUST: "Cargando las contribuciones a la Seguridad Social",
+    OPENING: "Cargando la apertura de otros conceptos", PREVIEW: "Leyendo la vista previa de ARCA",
 };
 export type Stage = keyof typeof labels;
 export function progressOf(value: unknown) {

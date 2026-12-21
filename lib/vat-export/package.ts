@@ -279,7 +279,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         "5. Retenciones y percepciones: importar F2051_*.csv o validar las precargadas, sin duplicar.",
         "6. Verificar que el saldo del Portal IVA coincida con RESUMEN.txt antes de presentar.",
         "",
-        "Esta aplicación no presenta declaraciones ni sube archivos a ARCA.",
+        "Esta aplicación no presenta declaraciones en ARCA.",
         "",
     ].join("\n");
 

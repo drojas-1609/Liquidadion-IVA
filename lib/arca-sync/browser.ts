@@ -7,7 +7,8 @@ import { credentialKey, openCredential } from "./credential-crypto";
 import { syncCredentials } from "./auth";
 import { CREDIT_COMPUTATION_LABELS, NO_OPERATIONS_LABEL, OPERATION_FIELDS, OPERATION_LABELS, usesPortalIva, type ArcaInitialData } from "./initial-data";
 
-export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT";
+export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT"
+    | "UPLOAD" | "ADJUST" | "OPENING" | "PREVIEW";
 
 /**
  * Códigos que distinguen dónde falló la descarga:
@@ -20,12 +21,16 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  *  - ARCA_DRAFT_OTHER_PERIOD: IVA Simple tiene abierto el borrador de un período
  *    distinto y no se pudo verificar el descarte;
  *  - ARCA_INITIAL_DATA_REQUIRED: IVA Simple pide los datos iniciales del período
- *    y no hay una elección guardada para el cliente o el período.
+ *    y no hay una elección guardada para el cliente o el período;
+ *  - ARCA_FILING_NOT_ORIGINAL: el período no tiene un borrador original (ya se
+ *    presentó o es rectificativa): la carga no toca nada;
+ *  - ARCA_FILING_REJECTED: ARCA rechazó un archivo de la carga.
  * Si el importador rechaza el contenido, la tarea queda con IMPORT_REJECTED.
  * «Sin resultados» no es un error: la tarea termina EMPTY.
  */
 export type ArcaErrorCode = "ARCA_SESSION" | "ARCA_DOWNLOAD" | "ARCA_FORMAT" | "ARCA_PAGE" | "ARCA_PERIOD" | "CREDENTIALS_MISSING"
-    | "VERIFICATION_REQUIRED" | "REPRESENTATION_REQUIRED" | "ARCA_DRAFT_OTHER_PERIOD" | "ARCA_INITIAL_DATA_REQUIRED" | `ARCA_TIMEOUT_${ArcaTimeoutStage}`;
+    | "VERIFICATION_REQUIRED" | "REPRESENTATION_REQUIRED" | "ARCA_DRAFT_OTHER_PERIOD" | "ARCA_INITIAL_DATA_REQUIRED"
+    | "ARCA_FILING_NOT_ORIGINAL" | "ARCA_FILING_REJECTED" | `ARCA_TIMEOUT_${ArcaTimeoutStage}`;
 
 export class ArcaBrowserError extends Error {
     constructor(readonly code: ArcaErrorCode) {
@@ -36,12 +41,12 @@ export class ArcaBrowserError extends Error {
 
 const execution = new AsyncLocalStorage<{ options: ArcaDownloadOptions; mutated: boolean }>();
 
-async function report(stage: ArcaTimeoutStage, retry = 0) {
+export async function report(stage: ArcaTimeoutStage, retry = 0) {
     try { await execution.getStore()?.options.onProgress?.(stage, retry); }
     catch { /* La descarga puede continuar sin telemetría. */ }
 }
 
-function observe(page: Page, stage: ArcaTimeoutStage, wait: (timeout: number) => Promise<unknown>) {
+export function observe(page: Page, stage: ArcaTimeoutStage, wait: (timeout: number) => Promise<unknown>) {
     const options = execution.getStore()?.options;
     return waitReadOnly(wait, options?.prepareContext ? 4000 : stage === "LEDGER" ? 240000 : 120000,
         options?.deadline ?? Infinity, async retry => {
@@ -50,7 +55,7 @@ function observe(page: Page, stage: ArcaTimeoutStage, wait: (timeout: number) =>
         });
 }
 
-async function atStage<T>(stage: ArcaTimeoutStage, operation: () => Promise<T>): Promise<T> {
+export async function atStage<T>(stage: ArcaTimeoutStage, operation: () => Promise<T>): Promise<T> {
     if (stage !== "QUERY") await report(stage);
     try {
         return await operation();
@@ -64,7 +69,7 @@ async function atStage<T>(stage: ArcaTimeoutStage, operation: () => Promise<T>):
 
 // Los registros sólo llevan nombres de pasos y códigos fijos del conector:
 // nunca claves, cookies, direcciones con parámetros ni datos de comprobantes.
-async function traceStep<T>(step: string, operation: () => Promise<T>): Promise<T> {
+export async function traceStep<T>(step: string, operation: () => Promise<T>): Promise<T> {
     try {
         return await operation();
     } catch (error) {
@@ -75,12 +80,12 @@ async function traceStep<T>(step: string, operation: () => Promise<T>): Promise<
     }
 }
 
-function fail(code: ArcaErrorCode, step: string): never {
+export function fail(code: ArcaErrorCode, step: string): never {
     console.warn(`[arca-sync] fail step=${step} code=${code}`);
     throw new ArcaBrowserError(code);
 }
 
-const dashedCuit = (cuit: string) => `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}`;
+export const dashedCuit = (cuit: string) => `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}`;
 const periodDates = (task: { year: number; month: number }) => {
     const month = String(task.month).padStart(2, "0");
     const last = new Date(Date.UTC(task.year, task.month, 0)).getUTCDate();
@@ -89,25 +94,33 @@ const periodDates = (task: { year: number; month: number }) => {
 
 const MAX_EXPORT_BYTES = 2 * 1024 * 1024;
 
-export interface ArcaDownloadTask {
+/** Datos para entrar a ARCA por un cliente y un período. */
+export interface ArcaPortalTask {
     cuit: string;
     clientId?: string;
     organizationId?: string;
     storedCredential?: { targetCuit: string; envelope: string } | null;
     year: number;
     month: number;
-    source: "SALES" | "PURCHASES" | "RETENTIONS" | "PERCEPTIONS";
     /** Condición fiscal del cliente: Monotributo consulta Mis Comprobantes; el resto, el Portal IVA. */
     condition?: string;
     /** Datos iniciales de IVA Simple elegidos para el período (o los del cliente). */
     initialData?: ArcaInitialData | null;
+    /** Borradores de otros períodos («MM/AAAA») que no se descartan porque la app los cargó; «ALL»: ninguno. */
+    keepDrafts?: string[] | "ALL";
+    /** La carga no abre una rectificativa: sólo trabaja sobre la declaración original. */
+    originalOnly?: boolean;
+}
+
+export interface ArcaDownloadTask extends ArcaPortalTask {
+    source: "SALES" | "PURCHASES" | "RETENTIONS" | "PERCEPTIONS";
 }
 
 type Credential = { cuit: string; password: string };
 type ArcaFile = { file: string; format?: "PORTAL_CSV" | "MIS_COMPROBANTES" };
 export type ArcaDownloadResult = { files: ArcaFile[]; empty: boolean };
 
-function credentialFor(task: ArcaDownloadTask): Credential {
+function credentialFor(task: ArcaPortalTask): Credential {
     if (task.storedCredential) {
         const key = credentialKey();
         if (key && task.clientId && task.organizationId && task.storedCredential.targetCuit === task.cuit) {
@@ -126,7 +139,7 @@ function credentialFor(task: ArcaDownloadTask): Credential {
     return credential;
 }
 
-async function verifySession(page: Page) {
+export async function verifySession(page: Page) {
     const text = await page.locator("body").innerText({ timeout: 15000 });
     if (/no se encuentra logueado|su sesión expiró|sesión.*vencida|expiredSession/i.test(text + page.url())) {
         throw new ArcaBrowserError("ARCA_SESSION");
@@ -157,7 +170,7 @@ async function login(context: BrowserContext, credential: Credential) {
     return page;
 }
 
-async function openService(context: BrowserContext, portal: Page, name: string) {
+export async function openService(context: BrowserContext, portal: Page, name: string) {
     const service = portal.getByText(name, { exact: true }).filter({ visible: true }).first();
     if (!(await service.isVisible())) {
         await serviceSearch(portal).first().fill(name);
@@ -174,7 +187,7 @@ async function openService(context: BrowserContext, portal: Page, name: string) 
 
 // Sólo se elige una representación si ARCA ofrece el CUIT exacto. Cada
 // servicio abre su propia sesión y puede pedir que se vuelva a seleccionarlo.
-async function selectRepresentedClient(page: Page, task: ArcaDownloadTask, loginCuit: string) {
+export async function selectRepresentedClient(page: Page, task: ArcaPortalTask, loginCuit: string) {
     if (task.cuit === loginCuit) return;
     const formatted = `${task.cuit.slice(0, 2)}-${task.cuit.slice(2, 10)}-${task.cuit.slice(10)}`;
     const exactCuit = new RegExp(`(?:^|[^0-9])(?:${task.cuit}|${formatted})(?:[^0-9]|$)`);
@@ -345,7 +358,7 @@ function verifiedLedger(text: string, url: string, cuit: string) {
         ids.every(id => id.replace(/-/g, "") === cuit);
 }
 
-async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
+export async function openLedger(page: Page, task: ArcaPortalTask, retried=false) {
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
     await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
@@ -371,7 +384,7 @@ async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
                 fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-resume-unavailable");
             return;
         }
-        if (retried || !task.initialData) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-not-allowed");
+        if (retried || task.keepDrafts === "ALL" || task.keepDrafts?.includes(draft) || !task.initialData) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-not-allowed");
         try {
             await traceStep("ledger-draft-operation", () => discardOtherDraft(page, draft, task.cuit));
         } catch (error) {
@@ -384,6 +397,7 @@ async function openLedger(page: Page, task: ArcaDownloadTask, retried=false) {
     }
     const initial = new URL(page.url()).pathname.endsWith("/verDatosInicialesPresentacion.do")
         || (/datos iniciales/i.test(text) && /con movimientos/i.test(text));
+    if (initial && task.originalOnly && /rectificativ/i.test(text)) fail("ARCA_FILING_NOT_ORIGINAL", "ledger-initial-amended");
     if (initial) await traceStep("ledger-initial-data", () => fillInitialData(page, task.initialData));
 }
 
@@ -723,6 +737,27 @@ export async function downloadArca(task: ArcaDownloadTask, options: ArcaDownload
 }
 
 async function performDownload(task: ArcaDownloadTask, options: ArcaDownloadOptions): Promise<ArcaDownloadResult> {
+    const books = task.source === "SALES" || task.source === "PURCHASES";
+    return inArca(task, options, usesPortalIva(task.condition) && books ? 35000 : 20000, (context, portal, loginCuit) => atStage("QUERY", () => books
+        // Regla del estudio: Monotributo consulta Mis Comprobantes; el resto,
+        // el Portal IVA (también las sociedades representadas, vía IVA Simple).
+        ? (usesPortalIva(task.condition) ? invoiceFiles(context, portal, task, loginCuit, options.prepareContext ? 4000 : 240_000) : voucherFiles(context, portal, task, loginCuit))
+        : taxFiles(context, portal, task, loginCuit)));
+}
+
+/** Marca que ya se modificó algo en ARCA: desde ahí no se reintenta solo. */
+export function markMutated() {
+    execution.getStore()!.mutated = true;
+}
+
+/** Ingresa a ARCA con la clave del cliente en un contexto nuevo y ejecuta el trabajo. */
+export async function runInArca<T>(task: ArcaPortalTask, options: ArcaDownloadOptions, timeout: number,
+    work: (context: BrowserContext, portal: Page, loginCuit: string) => Promise<T>): Promise<T> {
+    return execution.run({ options, mutated: false }, () => inArca(task, options, timeout, work));
+}
+
+async function inArca<T>(task: ArcaPortalTask, options: ArcaDownloadOptions, timeout: number,
+    work: (context: BrowserContext, portal: Page, loginCuit: string) => Promise<T>): Promise<T> {
     const credential = credentialFor(task);
     let browser: Browser | undefined;
     try {
@@ -734,15 +769,11 @@ async function performDownload(task: ArcaDownloadTask, options: ArcaDownloadOpti
         // Reautenticación limitada a un intento por fuente, siempre en contexto nuevo.
         for (let attempt = 0; attempt < 2; attempt++) {
             const context = await browser.newContext({ acceptDownloads: true, locale: "es-AR" });
-            context.setDefaultTimeout(options.prepareContext ? 4000 : usesPortalIva(task.condition) && (task.source==="SALES" || task.source==="PURCHASES") ? 35000 : 20000);
+            context.setDefaultTimeout(options.prepareContext ? 4000 : timeout);
             await options.prepareContext?.(context);
             try {
                 const portal = await atStage("LOGIN", () => login(context, credential));
-                return await atStage("QUERY", () => task.source === "SALES" || task.source === "PURCHASES"
-                    // Regla del estudio: Monotributo consulta Mis Comprobantes; el resto,
-                    // el Portal IVA (también las sociedades representadas, vía IVA Simple).
-                    ? (usesPortalIva(task.condition) ? invoiceFiles(context, portal, task, credential.cuit, options.prepareContext ? 4000 : 240_000) : voucherFiles(context, portal, task, credential.cuit))
-                    : taxFiles(context, portal, task, credential.cuit));
+                return await work(context, portal, credential.cuit);
             } catch (error) {
                 let cause = error;
                 if (!(cause instanceof ArcaBrowserError) || cause.code.startsWith("ARCA_TIMEOUT_")) {
