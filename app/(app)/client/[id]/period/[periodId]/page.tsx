@@ -16,6 +16,7 @@ import { PeriodActions } from "./period-actions";
 import { PeriodStatusActions } from "./period-status-actions";
 import { TurivaSetting } from "./turiva-setting";
 import { CreditProrationSetting } from "./credit-proration-setting";
+import { loadProrationSuggestion } from "@/lib/credit-proration-coefficient";
 import type { CoefficientStatus, ProrationMode } from "@/lib/credit-proration-input";
 
 export const dynamic = "force-dynamic";
@@ -38,10 +39,16 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         if (!found) throw new NotFoundError();
         const liquidation = await loadPeriodLiquidationInput(prisma, { organizationId, periodId: found.id });
         if (!liquidation) throw new NotFoundError();
-        return { period: found, liquidation, role };
+        const mode = found.vatSettings?.creditProrationMode;
+        const s = mode === "GLOBAL" || mode === "DIRECT_AND_GLOBAL" ? await loadProrationSuggestion(prisma, { organizationId, periodId: found.id }) : null;
+        const suggestion = s && {
+            coefficient: s.coefficient?.toFixed(10) ?? null, taxed: s.taxed.toFixed(2), total: s.total.toFixed(2), from: s.from, to: s.to, notes: s.notes, lastMonth: s.lastMonth,
+            annual: s.annual && { adjustment: s.annual.adjustment?.toFixed(2) ?? null, annualCredit: s.annual.annualCredit?.toFixed(2) ?? null, applied: s.annual.applied?.toFixed(2) ?? null, missing: s.annual.missing },
+        };
+        return { period: found, liquidation, role, suggestion };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { period, liquidation, role } = guard.data;
+    const { period, liquidation, role, suggestion } = guard.data;
     // Período cerrado: consulta y exportación; ninguna acción de modificación o
     // baja (la API las rechaza igual con 409 PERIOD_CLOSED).
     const closed = isPeriodClosed(period.status);
@@ -66,6 +73,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
             <CreditProrationSetting
                 key={`${prorationMode}|${coefficient}|${vs?.globalCoefficientStatus ?? ""}`}
                 periodId={period.id}
+                suggestion={suggestion}
                 mode={prorationMode}
                 coefficient={coefficient}
                 status={(vs?.globalCoefficientStatus ?? null) as CoefficientStatus | null}
