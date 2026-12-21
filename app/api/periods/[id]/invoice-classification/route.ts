@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
-import { autoClassifyPeriodPurchases, autoClassifyPeriodSales } from "@/lib/vat-export/auto-classification";
+import { autoClassifyPeriodPurchases, autoClassifyPeriodSales, autoCompletePerceptionRegimes } from "@/lib/vat-export/auto-classification";
 import { needsZeroRateRecord } from "@/lib/vat-export/classification";
 import { parseClassificationInput, PURCHASES_ONLY_FIELDS, SALES_ONLY_FIELDS } from "@/lib/vat-export/classification-input";
 import type { ExportInvoice } from "@/lib/vat-export/types";
@@ -56,7 +56,9 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 if (n > 0) await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "invoice.classification_change", targetType: "Period", targetId: id, metadata: { periodId: id, category, count: n, changedFields: "auto" } });
                 count += n;
             }
-            return { count };
+            const regimes = await autoCompletePerceptionRegimes(tx, scope);
+            if (regimes > 0) await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "invoice.classification_change", targetType: "Period", targetId: id, metadata: { periodId: id, category: "PERCEPTIONS", count: regimes, changedFields: "regimeCode" } });
+            return { count: count + regimes };
         }
         const { invoiceIds, changes, changedFields } = parsed.data;
         const rows = await tx.invoice.findMany({

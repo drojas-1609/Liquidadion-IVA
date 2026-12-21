@@ -58,6 +58,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
         category: i.category === "SALES" ? "SALES" : "PURCHASES",
         label: `${formatIsoDate(i.voucherDate)} · ${voucherDisplayLabel(i.voucherCode!)} ${String(i.pointOfSale).padStart(5, "0")}-${String(i.number).padStart(8, "0")}`,
         counterparty: i.counterpartyName ?? "",
+        counterpartyKey: `${i.counterpartyDocType}:${i.counterpartyDocNumber || i.counterpartyName}`,
         total: formatMoney((i.voucherTotalAmount ?? 0).toString()),
         missing: missingByInvoice.get(i.id) ?? [],
         activityCode: i.activityCode,

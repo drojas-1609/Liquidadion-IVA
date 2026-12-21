@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { autoClassifyPeriodPurchases } from "@/lib/vat-export/auto-classification";
+import { autoClassifyPeriodPurchases, autoCompletePerceptionRegimes } from "@/lib/vat-export/auto-classification";
 
 /** Concepto del crédito fiscal automático contra un PostgreSQL 17 LOCAL Y DESCARTABLE, con datos SINTÉTICOS. */
 const raw = process.env.PR17_LOCAL_PG_URL ?? "";
@@ -29,6 +29,7 @@ function purchase(id: string, periodId: string, clientId: string, number: number
 describe.skipIf(!raw)("Concepto del crédito fiscal automático en PostgreSQL", () => {
     let db: PrismaClient;
     async function cleanup() {
+        await db.taxRecord.deleteMany({ where: { organizationId: ORG } });
         await db.invoice.deleteMany({ where: { organizationId: ORG } });
         await db.period.deleteMany({ where: { organizationId: ORG } });
         await db.client.deleteMany({ where: { organizationId: ORG } });
@@ -76,5 +77,28 @@ describe.skipIf(!raw)("Concepto del crédito fiscal automático en PostgreSQL", 
         ]);
         expect(rows.find((r) => r.id === "cc_hist")?.updatedById).toBe(PROFILE);
         expect(await db.$transaction((tx) => autoClassifyPeriodPurchases(tx, { organizationId: ORG, periodId: CUR, profileId: PROFILE }))).toBe(0);
+    });
+
+    it("sin historial ni cuenta usa las actividades de ARCA de la ficha del proveedor", async () => {
+        await db.clientCounterparty.create({ data: { organizationId: ORG, clientId: CLIENT, docType: 80, docNumber: SUP_NONE, name: "PROVEEDOR SINTETICO 6", arcaStatus: "OK", arcaActivities: [{ code: "791100", description: "AGENCIAS DE VIAJES" }] } });
+        expect(await db.$transaction((tx) => autoClassifyPeriodPurchases(tx, { organizationId: ORG, periodId: CUR, profileId: PROFILE }))).toBe(1);
+        expect((await db.invoice.findUniqueOrThrow({ where: { id: "cc_none" } })).purchaseCreditConcept).toBe("SERVICES");
+    });
+
+    it("régimen de la percepción del comprobante: sólo con un único antecedente del agente y sin duplicar la informada por ARCA", async () => {
+        const per = (id: string, periodId: string, agentCuit: string, number: string, over: Partial<Prisma.TaxRecordCreateManyInput> = {}): Prisma.TaxRecordCreateManyInput => ({
+            id, periodId, organizationId: ORG, date: new Date(Date.UTC(2026, periodId === PREV ? 8 : 9, 5)), type: "PERCEPCION IVA", amount: D("10"), nature: "PERCEPTION", agentCuit, voucherTypeCode: 1, voucherNumber: number, ...over,
+        });
+        await db.taxRecord.createMany({ data: [
+            per("cp_prev_a", PREV, SUP_HIST, "00003-00000001", { regimeCode: 493 }),
+            per("cp_prev_b1", PREV, SUP_ACC, "00003-00000001", { regimeCode: 493 }), per("cp_prev_b2", PREV, SUP_ACC, "00003-00000002", { regimeCode: 595 }),
+            per("cp_dup", CUR, SUP_HIST, "00003-00000009", { regimeCode: 493 }),
+            per("cp_ok", CUR, SUP_HIST, "00003-00000003", { fromInvoice: true, invoiceId: "cc_hist" }),
+            per("cp_two", CUR, SUP_ACC, "00003-00000004", { fromInvoice: true, invoiceId: "cc_acc" }),
+            per("cp_conflict", CUR, SUP_HIST, "00003-00000009", { fromInvoice: true, invoiceId: "cc_rule" }),
+        ] });
+        expect(await db.$transaction((tx) => autoCompletePerceptionRegimes(tx, { organizationId: ORG, periodId: CUR, profileId: PROFILE }))).toBe(1);
+        const rows = await db.taxRecord.findMany({ where: { id: { in: ["cp_ok", "cp_two", "cp_conflict"] } }, orderBy: { id: "asc" }, select: { id: true, regimeCode: true } });
+        expect(rows).toEqual([{ id: "cp_conflict", regimeCode: null }, { id: "cp_ok", regimeCode: 493 }, { id: "cp_two", regimeCode: null }]);
     });
 });

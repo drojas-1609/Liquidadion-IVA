@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type Activity = { code: string; description: string };
 export interface ArcaChangeView { id: string; name: string; docNumber: string; previous: Activity[]; current: Activity[]; detectedAt: string | null }
+export interface ArcaProblemView { id: string; name: string; docType: number; docNumber: string; category: string | null; reason: "NOT_FOUND" | "ERROR"; checkedAt: string | null }
 type Refresh = { checked: number; found: number; notFound: number; errors: number; changed: number; stopped: string | null; pending: number };
 
 const STOP_TEXT: Record<string, string> = {
@@ -28,7 +30,7 @@ export function refreshText(a: Refresh | null): string {
  * Fichas automáticas: crear las que falten desde los comprobantes, completar
  * actividades desde ARCA de a tandas y ver / marcar los cambios de actividad.
  */
-export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pending: number; changes: ArcaChangeView[] }) {
+export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pending: number; changes: ArcaChangeView[]; problems: ArcaProblemView[]; problemCount: number }) {
     const router = useRouter();
     const [busy, setBusy] = useState<string | null>(null);
     const [msg, setMsg] = useState<string | null>(null);
@@ -73,6 +75,21 @@ export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pendi
                 )}
             </div>
             {msg && <p role="status" className="text-sm" style={{ marginTop: "var(--spacing-sm)" }}>{msg}</p>}
+            {props.problems.length > 0 && (
+                <div style={{ marginTop: "var(--spacing-md)" }}>
+                    <strong>Fichas sin actividades por un problema en la consulta a ARCA ({props.problemCount})</strong>
+                    <p className="text-sm muted">Abrí la ficha, revisá el CUIT, consultá ARCA desde ahí y guardala: sale de esta lista cuando ARCA responde.{props.problemCount > props.problems.length && ` Se muestran las primeras ${props.problems.length}.`}</p>
+                    <ul style={{ margin: "var(--spacing-xs) 0" }}>
+                        {props.problems.map((p) => (
+                            <li key={p.id} className="text-sm">
+                                <Link href={`/client/${encodeURIComponent(props.clientId)}/contrapartes/ficha?${new URLSearchParams({ tipo: p.category === "SALES" ? "clientes" : "proveedores", docType: String(p.docType), doc: p.docNumber })}`}>{p.name} ({p.docNumber})</Link>
+                                {": "}{p.reason === "NOT_FOUND" ? "ARCA no encontró ese CUIT" : "ARCA dio error al consultarlo"}
+                                {p.checkedAt && ` (último intento ${new Date(p.checkedAt).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })})`}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
             {props.changes.length > 0 && (
                 <div role="alert" style={{ marginTop: "var(--spacing-md)" }}>
                     <strong>Cambios de actividad en ARCA ({props.changes.length})</strong>

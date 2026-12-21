@@ -1,5 +1,7 @@
 import type { BuyerType, Prisma, PurchaseCreditConcept, SaleOperationType } from "@prisma/client";
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
+import { arcaActivitiesOf } from "@/lib/counterparty-profile";
+import { findTaxIdentityConflict, lockClientTaxIdentity } from "@/lib/tax-identity";
 import { buyerTypeFromVatCondition, isExportVoucher } from "./classification";
 
 /**
@@ -154,7 +156,9 @@ export async function autoClassifyPeriodSales(tx: Prisma.TransactionClient, scop
  *  - el concepto que tuvo el mismo proveedor en compras anteriores del cliente;
  *  - la cuenta imputada (la del comprobante o la cuenta de compras de la ficha
  *    del proveedor), cuando su atributo de exposición no deja dudas: bienes de
- *    uso, bienes de cambio o una naturaleza de gasto de la tabla de abajo.
+ *    uso, bienes de cambio o una naturaleza de gasto de la tabla de abajo;
+ *  - las actividades de ARCA de la ficha del proveedor, sólo si TODAS dan el
+ *    mismo concepto (CONCEPT_BY_ACTIVITY).
  */
 export interface PurchaseToClassify {
     voucherCode: number | null;
@@ -171,6 +175,8 @@ export interface PurchaseAutoContext {
     supplierAccount: Map<string, string>;
     /** Código de cuenta del plan del cliente → concepto que se desprende de su exposición. */
     conceptByAccountCode: Map<string, PurchaseCreditConcept>;
+    /** Clave `${tipo}:${número}`: códigos de actividad de ARCA de la ficha del proveedor. */
+    activitiesByCounterparty: Map<string, string[]>;
 }
 
 /** Naturalezas de gasto (lib/eecc/catalog.ts) cuyo concepto es inequívoco; las genéricas no están. */
@@ -187,6 +193,33 @@ export function accountConcept(a: { eeccEspGroup: string | null; eeccExpenseNatu
     return a.eeccExpenseNature ? CONCEPT_BY_NATURE[a.eeccExpenseNature] : undefined;
 }
 
+/**
+ * Actividad del proveedor (CLAE, F.883) → concepto. Gana el prefijo más largo.
+ * null = queda para el estudio: vehículos, maquinaria y equipos (suelen ser
+ * bienes de uso), obras, intermediación, edición e intangibles.
+ */
+const CONCEPT_BY_ACTIVITY: Readonly<Record<string, PurchaseCreditConcept | null>> = (() => {
+    const out: Record<string, PurchaseCreditConcept | null> = {};
+    const range = (from: number, to: number, c: PurchaseCreditConcept | null) => { for (let d = from; d <= to; d++) out[String(d).padStart(2, "0")] = c; };
+    range(1, 32, "GOODS"); // agro, minería e industria
+    range(33, 39, "SERVICES"); // reparación e instalación, electricidad, gas, agua y saneamiento
+    range(41, 43, null); // obras
+    range(45, 47, "GOODS"); // comercio
+    range(49, 99, "SERVICES");
+    return {
+        ...out, "28": null, "29": null, "30": null, "451": null, "454": null, "461": null, "465": null, "58": null, "774": null,
+        "452": "SERVICES", "681": "LEASES", "77": "LEASES",
+    };
+})();
+
+export function activityConcept(codes: readonly string[]): PurchaseCreditConcept | undefined {
+    const concepts = new Set(codes.map((code) => {
+        for (let n = 3; n >= 2; n--) if (code.slice(0, n) in CONCEPT_BY_ACTIVITY) return CONCEPT_BY_ACTIVITY[code.slice(0, n)];
+        return null;
+    }));
+    return concepts.size === 1 ? [...concepts][0] ?? undefined : undefined;
+}
+
 /** "5.2.01 Alquileres" → "5.2.01" (formato de purchaseAccountText). */
 const accountCodeOf = (text: string | null | undefined) => text?.trim().split(/\s+/)[0] || null;
 
@@ -197,7 +230,7 @@ export function autoPurchaseConcept(p: PurchaseToClassify, c: PurchaseAutoContex
     if (hist) return hist;
     const cuit = supplierAccountCuit(p.counterpartyDocType, p.counterpartyDocNumber);
     const code = accountCodeOf(p.purchaseAccount) ?? accountCodeOf(cuit ? c.supplierAccount.get(cuit) : null);
-    return code ? c.conceptByAccountCode.get(code) : undefined;
+    return (code ? c.conceptByAccountCode.get(code) : undefined) ?? activityConcept((key ? c.activitiesByCounterparty.get(key) : undefined) ?? []);
 }
 
 /**
@@ -217,7 +250,7 @@ export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, 
     const { clientId } = period;
     const docNumbers = [...new Set(purchases.map((p) => p.counterpartyDocNumber).filter((d): d is string => !!d))];
     const cuits = [...new Set(purchases.map((p) => supplierAccountCuit(p.counterpartyDocType, p.counterpartyDocNumber)).filter((c): c is string => !!c))];
-    const [history, rules, accounts] = await Promise.all([
+    const [history, rules, accounts, fichas] = await Promise.all([
         docNumbers.length === 0 ? [] : tx.invoice.findMany({
             where: { organizationId, category: "PURCHASES", period: { clientId }, counterpartyDocNumber: { in: docNumbers }, purchaseCreditConcept: { not: null } },
             orderBy: [{ voucherDate: "desc" }, { id: "desc" }],
@@ -229,6 +262,7 @@ export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, 
             where: { organizationId, clientId, OR: [{ eeccEspGroup: { in: ["FIXED_ASSETS", "INVENTORIES"] } }, { eeccExpenseNature: { in: Object.keys(CONCEPT_BY_NATURE) } }] },
             select: { code: true, eeccEspGroup: true, eeccExpenseNature: true },
         }),
+        docNumbers.length === 0 ? [] : tx.clientCounterparty.findMany({ where: { clientId, organizationId, docNumber: { in: docNumbers } }, select: { docType: true, docNumber: true, arcaActivities: true } }),
     ]);
 
     const conceptByCounterparty = new Map<string, PurchaseCreditConcept>();
@@ -242,7 +276,7 @@ export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, 
         const concept = accountConcept(a);
         if (concept) conceptByAccountCode.set(a.code, concept);
     }
-    const ctx: PurchaseAutoContext = { conceptByCounterparty, supplierAccount: new Map(rules.map((r) => [r.supplierCuit, r.account])), conceptByAccountCode };
+    const ctx: PurchaseAutoContext = { conceptByCounterparty, supplierAccount: new Map(rules.map((r) => [r.supplierCuit, r.account])), conceptByAccountCode, activitiesByCounterparty: new Map(fichas.map((f) => [`${f.docType}:${f.docNumber}`, arcaActivitiesOf(f.arcaActivities).map((x) => x.code)])) };
 
     const groups = new Map<PurchaseCreditConcept, string[]>();
     for (const p of purchases) {
@@ -253,6 +287,37 @@ export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, 
     for (const [purchaseCreditConcept, ids] of groups) {
         const r = await tx.invoice.updateMany({ where: { id: { in: ids }, periodId, organizationId, purchaseCreditConcept: null }, data: { purchaseCreditConcept, updatedById: profileId } });
         count += r.count;
+    }
+    return count;
+}
+
+/**
+ * Régimen de las percepciones de IVA tomadas del comprobante (`fromInvoice`):
+ * el comprobante no lo trae y el F.2051 lo exige. Se completa sólo si el mismo
+ * agente tuvo UN único régimen en las percepciones de este cliente. Se llama
+ * dentro de una transacción que YA tomó lockPeriodForWrite del período.
+ */
+export async function autoCompletePerceptionRegimes(tx: Prisma.TransactionClient, scope: { organizationId: string; periodId: string; profileId: string }): Promise<number> {
+    const { organizationId, periodId, profileId } = scope;
+    const period = await tx.period.findFirst({ where: { id: periodId, organizationId }, select: { clientId: true } });
+    if (!period) return 0;
+    const { clientId } = period;
+    const pending = await tx.taxRecord.findMany({ where: { periodId, organizationId, nature: "PERCEPTION", type: "PERCEPCION IVA", fromInvoice: true, regimeCode: null, agentCuit: { not: null } } });
+    if (pending.length === 0) return 0;
+    const known = await tx.taxRecord.findMany({
+        where: { organizationId, period: { clientId }, nature: "PERCEPTION", type: "PERCEPCION IVA", regimeCode: { not: null }, review: { not: "REJECTED" }, agentCuit: { in: pending.map((p) => p.agentCuit!) } },
+        distinct: ["agentCuit", "regimeCode"], select: { agentCuit: true, regimeCode: true },
+    });
+    const regimes = new Map<string, number[]>();
+    for (const k of known) regimes.set(k.agentCuit!, [...(regimes.get(k.agentCuit!) ?? []), k.regimeCode!]);
+    await lockClientTaxIdentity(tx, organizationId, clientId);
+    let count = 0;
+    for (const p of pending) {
+        const options = regimes.get(p.agentCuit!) ?? [];
+        if (options.length !== 1) continue;
+        // Si con ese régimen ya está registrada (la informó ARCA), no se duplica la identidad: queda para revisar.
+        if (await findTaxIdentityConflict(tx, { organizationId, clientId }, { ...p, regimeCode: options[0] }, p.id)) continue;
+        count += (await tx.taxRecord.updateMany({ where: { id: p.id, periodId, organizationId, regimeCode: null }, data: { regimeCode: options[0], updatedById: profileId } })).count;
     }
     return count;
 }

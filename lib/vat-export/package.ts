@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { voucherSign } from "../invoice-model";
+import { globalCoefficientOf, voucherSign } from "../invoice-model";
 import type { LiquidationResult } from "../liquidation-calc";
 import { invoiceIssues, perceptionControl, taxRecordIssues, type ExportIssue } from "./classification";
 import { writeF2051Files, type F2051Result } from "./f2051-csv";
@@ -97,6 +97,10 @@ export function periodExportIssues(invoices: ExportInvoice[], taxRecords: Export
         ...invoices.flatMap((i) => invoiceIssues(i, settings)),
         ...taxRecords.flatMap((t) => taxRecordIssues(t)),
         ...perceptionControl(invoices, taxRecords),
+        // Un solo aviso por período: es una regla del período, no un dato que falte en cada compra.
+        ...(invoices.some((i) => i.category === "PURCHASES" && i.vatLines.some((l) => l.creditAllocation === "GLOBAL_PRORATION"))
+            ? [{ level: "WARNING" as const, code: "GLOBAL_PRORATION_APERTURA" as const, message: "prorrateo global: la apertura por concepto aplica el coeficiente del período a cada renglón; cotejar el total computable con la pestaña «CF Computable Global» de ARCA" }]
+            : []),
     ];
 }
 
@@ -142,7 +146,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         files.push(...lid.files);
         omitted.push(...lid.omitted);
     }
-    const simple: IvaSimpleResult | null = attempt("Apertura de IVA Simple", ["IVA_SIMPLE_*.csv"], () => writeIvaSimpleFiles(input.invoices));
+    const simple: IvaSimpleResult | null = attempt("Apertura de IVA Simple", ["IVA_SIMPLE_*.csv"], () => writeIvaSimpleFiles(input.invoices, globalCoefficientOf({ creditProrationMode: input.settings.creditProrationMode as Prisma.PeriodVatSettingsGetPayload<object>["creditProrationMode"], globalCoefficient: input.settings.globalCoefficient ?? null })));
     if (simple) {
         files.push(...simple.files);
         omitted.push(...simple.omitted);
