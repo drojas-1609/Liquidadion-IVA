@@ -174,6 +174,11 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                         <span style={{ fontWeight: 500, whiteSpace: "nowrap" }}>${m(value as Prisma.Decimal)}</span>
                     </div>
                 ))}
+                {!r.iva.creditNoteRestitutions.isZero() && (
+                    <p role="note" className="muted text-sm" style={{ marginBottom: "var(--spacing-sm)" }}>
+                        Como lo muestra ARCA: débito ${m(r.iva.debit.plus(r.iva.creditNoteRestitutions))} · crédito ${m(r.iva.credit.plus(r.iva.creditNoteRestitutions))}. ARCA suma las restituciones por notas de crédito (${m(r.iva.creditNoteRestitutions)}) del lado contrario; el saldo es el mismo.
+                    </p>
+                )}
                 {r.iva.creditSocialSecurityArt91.lessThan(r.iva.creditSocialSecurityArt91Declared) && (
                     <p role="note" style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginBottom: "var(--spacing-sm)" }}>
                         Art. 91 Ley 27.467: se computan ${m(r.iva.creditSocialSecurityArt91)} de ${m(r.iva.creditSocialSecurityArt91Declared)} cargados (tope: débito fiscal del período).
