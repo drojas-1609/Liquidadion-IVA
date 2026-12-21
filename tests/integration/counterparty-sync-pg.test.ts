@@ -144,6 +144,20 @@ describe.skipIf(!raw)("Fichas automáticas en PostgreSQL", () => {
         expect(notice).toMatchObject({ previous: [{ code: "471110" }], current: [{ code: "631100" }] });
     });
 
+    it("varias actividades guardadas sin el orden de ARCA: cuentan como pendientes, se vuelven a consultar una vez y no avisan cambio", async () => {
+        const M = cuit("3078888888");
+        const a = { code: "462131", description: "CEREALES" }, b = { code: "651220", description: "SEGUROS" };
+        await db.clientCounterparty.create({ data: { organizationId: ORG, clientId: CLIENT, docType: 80, docNumber: M, name: "PROVEEDOR SIN ORDEN", category: "PURCHASES", origin: "IMPORT", arcaStatus: "OK", arcaCheckedAt: new Date(), arcaActivities: [a, b] } });
+        const before = (await arcaSyncSummary(db, scope)).pending;
+        const answers = fake({ [M]: { kind: "FOUND", activities: [{ ...b, order: 1 }, { ...a, order: 2 }] } });
+        const r = await refreshArcaActivities(db, scope, PROFILE, answers, { max: 50, budgetMs: 10_000 });
+        expect(answers.calls.filter((c) => c === M)).toHaveLength(1);
+        expect(r.changed).toBe(0);
+        const rec = await db.clientCounterparty.findFirstOrThrow({ where: { clientId: CLIENT, docNumber: M }, select: { arcaActivities: true, arcaChange: true } });
+        expect(rec).toEqual({ arcaActivities: [{ ...b, order: 1 }, { ...a, order: 2 }], arcaChange: null });
+        expect((await arcaSyncSummary(db, scope)).pending).toBeLessThan(before);
+    });
+
     it("el libro de compras aplica la regla por actividad de la ficha y avisa las pendientes", async () => {
         await db.invoice.createMany({ data: [purchase("inv_cps_1", 1, NEW_SUP, "1000.00"), purchase("inv_cps_2", 2, LATE_SUP, "500.00")] });
         await db.invoiceVatLine.createMany({ data: [

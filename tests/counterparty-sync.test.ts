@@ -29,7 +29,7 @@ describe("sameActivities", () => {
 describe("activityResultOf", () => {
     it("traduce la respuesta del padrón", () => {
         const person = { activities: [{ code: "551021", description: "HOTELES", nomenclator: "883", order: 1, period: "201311" }] };
-        expect(activityResultOf({ status: "FOUND", cuit: "30-71111111-1", source: "x", consultedAt: "2026-11-30T00:00:00Z", person } as never)).toEqual({ kind: "FOUND", activities: [{ code: "551021", description: "HOTELES" }] });
+        expect(activityResultOf({ status: "FOUND", cuit: "30-71111111-1", source: "x", consultedAt: "2026-11-30T00:00:00Z", person } as never)).toEqual({ kind: "FOUND", activities: [{ code: "551021", description: "HOTELES", order: 1 }] });
         expect(activityResultOf({ status: "NOT_FOUND", cuit: "30-71111111-1" })).toEqual({ kind: "NOT_FOUND" });
         expect(activityResultOf({ status: "NOT_CONFIGURED" })).toEqual({ kind: "STOP", reason: "NOT_CONFIGURED" });
         expect(activityResultOf({ status: "RETRY_LATER", retryAfterSeconds: 5 })).toEqual({ kind: "STOP", reason: "UNAVAILABLE" });

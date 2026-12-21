@@ -52,8 +52,13 @@ describe("listado de proveedores", () => {
                     { counterpartyDocType: 80, counterpartyDocNumber: "20222222223", _count: { _all: 1 }, _max: { voucherDate: d("2026-10-02") } },
                 ],
         },
-        clientCounterparty: { findMany: async () => [{ docType: 80, docNumber: "20222222223", name: "Alfa (ficha)", vatConditionCode: 6, updatedAt: d("2026-11-01"), category: "PURCHASES" }, { docType: 80, docNumber: "20333333334", name: "Nuevo sin comprobantes", vatConditionCode: null, updatedAt: d("2026-11-02"), category: "PURCHASES" }, { docType: 80, docNumber: "20444444445", name: "Cliente sin comprobantes", vatConditionCode: null, updatedAt: d("2026-11-02"), category: "SALES" }] },
+        clientCounterparty: { findMany: async () => [{ docType: 80, docNumber: "20222222223", name: "Alfa (ficha)", vatConditionCode: 6, updatedAt: d("2026-11-01"), category: "PURCHASES", arcaActivities: [{ code: "462131", description: "CEREALES", order: 1 }, { code: "651220", description: "SEGUROS PATRIMONIALES", order: 2 }] }, { docType: 80, docNumber: "20333333334", name: "Nuevo sin comprobantes", vatConditionCode: null, updatedAt: d("2026-11-02"), category: "PURCHASES" }, { docType: 80, docNumber: "20444444445", name: "Cliente sin comprobantes", vatConditionCode: null, updatedAt: d("2026-11-02"), category: "SALES" }] },
         supplierPurchaseAccount: { findMany: async () => [{ supplierCuit: PROV, account: "Gastos bancarios" }] },
+        chartAccount: { findMany: async () => [
+            { code: "1.03.01.01", name: "Deudores por ventas", role: "CUSTOMERS" }, { code: "1.05.01.01", name: "Materiales e insumos", role: "PURCHASES" },
+            { code: "5.03.01.06", name: "Seguros", role: null },
+        ] },
+        clientAccountRule: { findMany: async () => [] },
     };
     it("nombre de la ficha o del comprobante más reciente; avisa nombres distintos; cuenta de compras", async () => {
         const r = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1);
@@ -63,5 +68,15 @@ describe("listado de proveedores", () => {
             ["Proveedor Uno SA", false, 5, 2, "Gastos bancarios", null],
         ]);
         expect((await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "3071", 1)).rows).toHaveLength(1);
+    });
+    it("muestra la cuenta que usa el libro: aseguradora por actividad aunque sea secundaria, general si no hay regla; clientes, la deudora", async () => {
+        const p = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1);
+        expect(p.rows.map((x) => x.bookAccount)).toEqual([
+            { text: "5.03.01.06 Seguros", source: "ACTIVITY_RULE" },
+            { text: "1.05.01.01 Materiales e insumos", source: "ROLE" },
+            { text: "1.05.01.01 Materiales e insumos", source: "ROLE" },
+        ]);
+        const s = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "SALES", "Cliente sin", 1);
+        expect(s.rows.map((x) => x.bookAccount)).toEqual([{ text: "1.03.01.01 Deudores por ventas", source: "ROLE" }]);
     });
 });

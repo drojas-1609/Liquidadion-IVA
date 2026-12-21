@@ -7,13 +7,16 @@ import { parsePageParam } from "@/lib/pagination";
 import { normalizeSearch } from "@/lib/invoice-search";
 import { formatIsoDate } from "@/lib/format";
 import { DOCUMENT_TYPES, VAT_CONDITIONS } from "@/lib/arca/catalogs";
-import { listCounterparties } from "@/lib/counterparties";
+import { listCounterparties, type BookAccountView } from "@/lib/counterparties";
 import { arcaSyncSummary } from "@/lib/counterparty-sync";
 import { ArcaSyncPanel } from "./arca-sync-panel";
 
 export const dynamic = "force-dynamic";
 
 type Raw = string | string[] | undefined;
+const SOURCE_TEXT: Record<BookAccountView["source"], string> = {
+    INVOICE: "", SUPPLIER: "Asignada en la ficha", RECORD: "Asignada en la ficha", ACTIVITY_RULE: "Por la actividad de ARCA", ROLE: "Cuenta general del plan", SUSPENSE: "",
+};
 const one = (v: Raw) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 /**
@@ -81,13 +84,13 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                             <th>Condición IVA (ficha)</th>
                             <th className="num">Comprobantes</th>
                             <th>Último</th>
-                            {providers && <th>Cuenta de compras</th>}
+                            <th>{providers ? "Cuenta de compras" : "Cuenta deudora"}</th>
                             <th>Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
                         {rows.length === 0 ? (
-                            <tr><td colSpan={providers ? 7 : 6} style={{ textAlign: "center", color: "var(--secondary)" }}>No hay {providers ? "proveedores" : "clientes"} con esa búsqueda.</td></tr>
+                            <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--secondary)" }}>No hay {providers ? "proveedores" : "clientes"} con esa búsqueda.</td></tr>
                         ) : rows.map((r) => (
                             <tr key={`${r.docType}-${r.docNumber}`}>
                                 <td>
@@ -101,7 +104,11 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                                     <Link href={`/client/${id}/comprobantes?${new URLSearchParams({ libro: providers ? "compras" : "ventas", q: r.docNumber }).toString()}`}>{r.invoices}</Link>
                                 </td>
                                 <td className="nowrap">{r.lastDate ? formatIsoDate(r.lastDate) : "—"}</td>
-                                {providers && <td>{r.purchaseAccount ?? <span className="muted">—</span>}</td>}
+                                <td>
+                                    {r.bookAccount.text ?? <span className="muted">Sin cuenta</span>}
+                                    {SOURCE_TEXT[r.bookAccount.source] && <div className="muted text-sm">{SOURCE_TEXT[r.bookAccount.source]}</div>}
+                                    {r.purchaseAccount && r.bookAccount.source !== "SUPPLIER" && <div className="muted text-sm">La ficha dice «{r.purchaseAccount}», que no es una cuenta del plan</div>}
+                                </td>
                                 <td>
                                     <Link className="btn btn-secondary" href={`${base}/ficha?${new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", docType: String(r.docType), doc: r.docNumber })}`}>
                                         {canEdit ? (r.hasRecord ? "Editar ficha" : "Completar ficha") : "Ver ficha"}

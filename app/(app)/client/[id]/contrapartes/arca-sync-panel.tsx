@@ -65,7 +65,7 @@ export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pendi
             <div style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "center", flexWrap: "wrap" }}>
                 <span>
                     Al importar compras y ventas se crea la ficha de cada CUIT nuevo y sus actividades se completan desde ARCA para aplicar las reglas de cuentas.
-                    {props.pending > 0 && <strong> {props.pending} fichas con actividades pendientes de ARCA.</strong>}
+                    {props.pending > 0 && <strong> {props.pending} fichas por consultar en ARCA (sin actividades o sin saber cuál es la principal).</strong>}
                 </span>
                 {props.canEdit && (
                     <>

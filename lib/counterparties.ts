@@ -2,6 +2,10 @@ import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { pageWindow } from "./pagination";
 import { supplierAccountCuit } from "./supplier-purchase-account";
+import { purchaseText } from "./account-rules";
+import { resolvePurchaseAccount, type PurchaseAccountSource } from "./accounting/book-accounts";
+import { counterpartAccount } from "./bank-statements/match";
+import { arcaActivitiesOf } from "./counterparty-profile";
 
 /**
  * Proveedores y clientes del cliente (módulo Comprobantes): una fila por
@@ -20,11 +24,15 @@ export interface CounterpartyRow {
     lastDate: string | null;
     /** Nombres distintos con que figura en los comprobantes (para detectar diferencias). */
     namesInInvoices: number;
+    /** Cuenta de compras guardada en la ficha (texto). */
     purchaseAccount: string | null;
 }
 
+/** Cuenta que usa el libro para esta contraparte: la de compras (proveedores) o la deudora (clientes). */
+export interface BookAccountView { text: string | null; source: PurchaseAccountSource | "RECORD" }
+
 export async function listCounterparties(
-    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount">,
+    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount" | "chartAccount" | "clientAccountRule">,
     scope: { organizationId: string; clientId: string },
     category: "SALES" | "PURCHASES",
     query: string,
@@ -85,5 +93,24 @@ export async function listCounterparties(
     }
     rows.sort((a, b) => a.name.localeCompare(b.name, "es-AR") || a.docNumber.localeCompare(b.docNumber));
     const window = pageWindow(requestedPage, rows.length);
-    return { rows: rows.slice(window.skip, window.skip + window.pageSize), window, total: rows.length };
+    const scoped = { organizationId: scope.organizationId, clientId: scope.clientId };
+    const [plan, clientRules] = await Promise.all([
+        db.chartAccount.findMany({ where: { ...scoped, imputable: true, active: true }, select: { code: true, name: true, role: true } }),
+        db.clientAccountRule.findMany({ where: scoped, select: { category: true, activityPrefix: true, field: true, accountCode: true } }),
+    ]);
+    const planBy = new Map(plan.map((a) => [a.code, a]));
+    // Mismas funciones que el asiento del libro (journal-books-service): la lista muestra lo que se va a imputar.
+    const bookAccount = (r: CounterpartyRow): BookAccountView => {
+        const rec = recordBy.get(key(r.docType, r.docNumber));
+        if (category === "SALES") {
+            const own = rec?.category === "SALES" ? rec.contraAccountCode : null;
+            const code = counterpartAccount({ category, contraAccountCode: own }, true, plan);
+            const acc = code ? planBy.get(code) : undefined;
+            return { text: acc ? purchaseText(acc) : null, source: !acc ? "SUSPENSE" : code === own ? "RECORD" : "ROLE" };
+        }
+        const res = resolvePurchaseAccount({ invoiceText: null, supplierText: r.purchaseAccount, activities: arcaActivitiesOf(rec?.arcaActivities), clientRules, accounts: plan });
+        const acc = res.code ? planBy.get(res.code) : undefined;
+        return { text: acc ? purchaseText(acc) : null, source: res.source };
+    };
+    return { rows: rows.slice(window.skip, window.skip + window.pageSize).map((r) => ({ ...r, bookAccount: bookAccount(r) })), window, total: rows.length };
 }

@@ -53,7 +53,7 @@ export function arcaActivityLookup(scope: { profileId: string; organizationId: s
 export function activityResultOf(result: CuitLookupResult): ActivityLookupResult {
     switch (result.status) {
         case "FOUND":
-            return { kind: "FOUND", activities: result.person.activities.slice(0, 20).map((a) => ({ code: a.code, description: a.description })) };
+            return { kind: "FOUND", activities: result.person.activities.slice(0, 20).map((a, i) => ({ code: a.code, description: a.description, order: i + 1 })) };
         case "NOT_FOUND":
         case "INVALID_CUIT":
             return { kind: "NOT_FOUND" };

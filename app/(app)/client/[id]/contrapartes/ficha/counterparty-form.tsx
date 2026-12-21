@@ -7,6 +7,7 @@ import { requestCuitLookup } from "@/lib/arca-lookup-client";
 import { lookupCuitFrom } from "@/lib/invoice-counterparty-lookup";
 import { provinceFromArcaName, WITHHOLDING_FIELDS, type WithholdingsData } from "@/lib/counterparty-input";
 import type { CounterpartyProfileView } from "@/lib/counterparty-profile";
+import { leadingCode } from "@/lib/accounting/book-accounts";
 import { sourceLabel, type RulesSuggestion } from "@/lib/account-rules";
 import type { ArcaPersonDTO } from "@/lib/arca-lookup-client";
 
@@ -28,7 +29,7 @@ export function CounterpartyForm(props: {
     conditions: Opt[];
     provinces: Opt[];
     activities: Opt[];
-    accounts: Opt[];
+    accounts: (Opt & { text: string })[];
     canEdit: boolean;
 }) {
     const { clientId, view, canEdit } = props;
@@ -58,6 +59,9 @@ export function CounterpartyForm(props: {
     const docLocked = view.docType !== null && view.docNumber !== "";
     const cuit = lookupCuitFrom(Number(f.docType), f.docNumber);
     const supplierCuit = providers && cuit !== null;
+    // La cuenta de compras se guarda como texto «código nombre»: la elegida se reconoce por el código.
+    const savedCode = leadingCode(f.purchaseAccount);
+    const purchaseOption = props.accounts.find((a) => a.code === savedCode)?.text ?? f.purchaseAccount;
 
     async function consultArca() {
         if (!cuit) return;
@@ -132,7 +136,7 @@ export function CounterpartyForm(props: {
                 vatConditionCode: f.vatConditionCode === "" ? null : Number(f.vatConditionCode), address: f.address, province: f.province || null,
                 locality: f.locality, phone: f.phone, email: f.email, dueDays: f.dueDays.trim() === "" ? null : Number(f.dueDays),
                 contraAccountCode: f.contraAccountCode || null, withholdings: w, applyToInvoices: apply, expectedUpdatedAt: token,
-                ...(person ? { arcaActivities: person.activities.slice(0, 20).map((x) => ({ code: x.code, description: x.description })) } : {}),
+                ...(person ? { arcaActivities: person.activities.slice(0, 20).map((x, i) => ({ code: x.code, description: x.description, order: i + 1 })) } : {}),
             };
             if (supplierCuit) {
                 body.purchaseAccount = f.purchaseAccount;
@@ -202,9 +206,15 @@ export function CounterpartyForm(props: {
             <section className="card" aria-labelledby="cp-otras">
                 <h2 id="cp-otras">Otras opciones</h2>
                 <div style={GRID}>
-                    {providers && field("cp-pacc", "Cuenta de compras (importación)", supplierCuit
-                        ? <input id="cp-pacc" value={f.purchaseAccount} onChange={set("purchaseAccount")} disabled={dis} maxLength={120} placeholder="Por ejemplo: Gastos bancarios" style={{ width: "100%" }} />
-                        : <span className="muted text-sm">Sólo para proveedores con CUIT.</span>)}
+                    {providers && field("cp-pacc", "Cuenta de compras (importación)", !supplierCuit
+                        ? <span className="muted text-sm">Sólo para proveedores con CUIT.</span>
+                        : props.accounts.length > 0 ? (
+                            <select id="cp-pacc" value={purchaseOption} onChange={set("purchaseAccount")} disabled={dis} style={{ width: "100%" }}>
+                                <option value="">Sin asignar (según la actividad)</option>
+                                {purchaseOption !== "" && !props.accounts.some((a) => a.text === purchaseOption) && <option value={purchaseOption}>{purchaseOption} (no está en el plan)</option>}
+                                {props.accounts.map((a) => <option key={a.code} value={a.text}>{a.label}</option>)}
+                            </select>
+                        ) : <span className="muted text-sm">El cliente no tiene plan de cuentas cargado.</span>)}
                     {field("cp-cacc", "Cuenta contable (contrapartida)", props.accounts.length > 0 ? (
                         <select id="cp-cacc" value={f.contraAccountCode} onChange={set("contraAccountCode")} disabled={dis}>
                             <option value="">Sin asignar</option>
