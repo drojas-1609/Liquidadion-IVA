@@ -31,7 +31,7 @@ function world(n: number, simulateTrigger = false) {
                 if (simulateTrigger && data.invoiceId) r.review = "PENDING";
             }); return { count: 1 }; },
             deleteMany: async ({ where }: { where: Record<string, unknown> }) => { writes.count++; for (let i = records.length - 1; i >= 0; i--) if (matches(records[i], where)) records.splice(i, 1); return { count: 1 }; },
-            createMany: async ({ data }: { data: Record<string, unknown>[] }) => { writes.count++; data.forEach((r) => records.push({ id: `t${seq++}`, nature: null, voucherNumber: null, ...r })); return { count: data.length }; },
+            createMany: async ({ data }: { data: Record<string, unknown>[] }) => { writes.count++; data.forEach((r) => records.push({ id: `t${seq++}`, nature: null, voucherNumber: null, ...(simulateTrigger ? { review: "PENDING", reviewer: null } : {}), ...r })); return { count: data.length }; },
         },
         clientJurisdiction: { findMany: async () => [{ jurisdictionCode: "902", isHeadquarters: true }] },
         supplierOtherTaxesRule: { findMany: async () => [{ supplierCuit: AGENT, kind: "IIBB_PERCEPTION" }] },
@@ -65,7 +65,7 @@ describe("conciliación por tramos (tope de escrituras por transacción)", () =>
         w.writes.count = 0;
         const r = await reconcileInvoicePerceptions(w.tx, scope);
         expect(r).toEqual({ changes: 5, pending: false });
-        expect(w.writes.count).toBe(1);
+        expect(w.writes.count).toBe(2); // altas + confirmación, una sentencia cada una
         expect(w.records.every((t) => t.invoiceId && t.jurisdictionCode === "902")).toBe(true);
     });
 
@@ -98,4 +98,65 @@ it.each(["REPORTED","PENDING","REJECTED"])("vínculo ARCA con estado %s sólo re
     await reconcileInvoicePerceptions(w.tx,scope);
     expect(w.records[0].invoiceId).toBe("inv0");
     expect(w.records[0].review).toBe(review === "REPORTED" ? "REPORTED" : "PENDING");
+});
+
+describe("la percepción del comprobante se computa sin aprobación", () => {
+    const setup = (amounts: string[]) => {
+        const w = world(amounts.length, true);
+        amounts.forEach((a, i) => Object.assign(w.invoices[i], { otherTaxesAmount: null, vatPerceptionAmount: d(a) }));
+        return w;
+    };
+    const arca = (over: Record<string, unknown>) => ({ id: "arca", organizationId: "o", periodId: "p", type: IVA_PERCEPTION_TYPE, nature: "PERCEPTION", invoiceId: null, agentCuit: AGENT, voucherNumber: "999", fromInvoice: false, importSource: "ARCA_IVA", review: "REPORTED", updatedAt: day, date: day, ...over });
+    const mine = (w: ReturnType<typeof world>) => w.records.filter((r) => r.fromInvoice).map((r) => [r.invoiceId, r.review]);
+
+    it("nueva o ya pendiente: queda computada, y repetir no cambia nada", async () => {
+        const w = setup(["100.00"]);
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(mine(w)).toEqual([["inv0", "REPORTED"]]);
+        w.records[0].review = "PENDING";
+        expect(await reconcileInvoicePerceptions(w.tx, scope)).toEqual({ changes: 1, pending: false });
+        expect(mine(w)).toEqual([["inv0", "REPORTED"]]);
+        expect(await reconcileInvoicePerceptions(w.tx, scope)).toEqual({ changes: 0, pending: false });
+    });
+
+    it("lo decidido a mano no se toca", async () => {
+        const w = setup(["100.00"]);
+        await reconcileInvoicePerceptions(w.tx, scope);
+        Object.assign(w.records[0], { review: "PENDING", reviewer: "u" });
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(mine(w)).toEqual([["inv0", "PENDING"]]);
+    });
+
+    it("ARCA informó dos comprobantes sumados: vale la de ARCA y sólo se toman los otros", async () => {
+        const w = setup(["100.10", "20.00", "200.20", "7.00"]);
+        await reconcileInvoicePerceptions(w.tx, scope); // antes de que llegue la de ARCA
+        w.records.push(arca({ amount: d("300.30") }));
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(mine(w)).toEqual([["inv1", "REPORTED"], ["inv3", "REPORTED"]]);
+        expect(await reconcileInvoicePerceptions(w.tx, scope)).toEqual({ changes: 0, pending: false });
+    });
+
+    it("con otra informada del agente sin cruzar, de importe igual o mayor, espera la decisión", async () => {
+        const w = setup(["100.00", "500.00"]);
+        w.records.push(arca({ amount: d("250.00") }));
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(mine(w)).toEqual([["inv0", "PENDING"], ["inv1", "REPORTED"]]);
+    });
+
+    it("suma ambigua: no se agrupa ni se computa sola", async () => {
+        const w = setup(["100.00", "200.00", "200.00"]);
+        w.records.push(arca({ amount: d("300.00") }));
+        await reconcileInvoicePerceptions(w.tx, scope);
+        expect(mine(w)).toEqual([["inv0", "PENDING"], ["inv1", "PENDING"], ["inv2", "PENDING"]]);
+    });
+
+    it("IIBB: con una jurisdicción se computa; con varias queda pendiente", async () => {
+        for (const [codes, review] of [[["902"], "REPORTED"], [["902", "920"], "PENDING"]] as const) {
+            const w = setup(["0.00"]);
+            Object.assign(w.invoices[0], { vatPerceptionAmount: null, iibbPerceptionAmount: d("50.00") });
+            (w.tx as unknown as { clientJurisdiction: unknown }).clientJurisdiction = { findMany: async () => codes.map((c, i) => ({ jurisdictionCode: c, isHeadquarters: i === 0 })) };
+            await reconcileInvoicePerceptions(w.tx, scope);
+            expect(mine(w)).toEqual([["inv0", review]]);
+        }
+    });
 });

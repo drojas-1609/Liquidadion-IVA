@@ -15,7 +15,13 @@ import { voucherType } from "./invoice-model";
  *    venta o como «otro comprobante»), se concilia por mismo agente e importe
  *    exacto: ante duplicados manda SIEMPRE la importada de ARCA (criterio del
  *    estudio, 28/11/2026). Con varias del mismo agente e importe se aparean sólo
- *    si hay tantas informadas como comprobantes; si no, quedan como están.
+ *    si hay tantas informadas como comprobantes; si no, quedan como están. Si
+ *    una informada es la suma exacta de varios comprobantes del agente, vale por
+ *    todos ellos: no se toma además del comprobante (groupedPerceptions).
+ *  - La tomada del comprobante se computa sin aprobación (criterio del estudio,
+ *    21/12/2026). Queda pendiente sólo si puede estar repetida: el agente tiene
+ *    otra informada sin cruzar de importe igual o mayor. IIBB: además, sólo con
+ *    una única jurisdicción (con Convenio Multilateral la sede es un supuesto).
  *  - Percepción de IIBB: se crea el registro desde el comprobante, imputado a la
  *    jurisdicción sede del cliente.
  *  - Notas de crédito: no se crea nada automáticamente (el signo de la
@@ -75,6 +81,8 @@ export interface PerceptionRecord {
     description?: string | null;
     importSource?: string | null;
     review?: string;
+    /** Quién decidió a mano; null si nadie. */
+    reviewer?: string | null;
     /** Tipo de comprobante de e-SICOL (F, R, C, D) de la deducción informada. */
     pointOfSale?: string | null;
     voucherKind?: string | null;
@@ -106,8 +114,38 @@ const NUMBERLESS_TOLERANCE = new Prisma.Decimal("0.05");
  */
 export const MANUAL_IIBB = "Percepción de IIBB del comprobante · jurisdicción elegida";
 type Assignment = { invoiceId: string; code: string };
-export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: PerceptionRecord[], headquarters: string | null, assignment?: Assignment): PerceptionAction[] {
+export const planInvoicePerceptions = (...args: Parameters<typeof planPerceptions>): PerceptionAction[] => planPerceptions(...args).actions;
+
+/** Comprobantes sin cruzar que se combinan por agente; con más no se busca (2^n sumas y coincidencias casuales). */
+const GROUP_MAX = 8;
+
+/**
+ * El agente puede informar a ARCA varios comprobantes en un solo importe. Para
+ * cada informada sin vincular, los comprobantes del agente cuya suma es
+ * exactamente ese importe, si la combinación es única. Devuelve comprobante → informada.
+ */
+export function groupedPerceptions(
+    invoices: { id: string; agentCuit: string | null; amount: Prisma.Decimal }[],
+    records: { id: string; agentCuit: string | null; amount: Prisma.Decimal }[],
+): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const r of records) {
+        const own = invoices.filter((i) => i.agentCuit !== null && i.agentCuit === r.agentCuit && !out.has(i.id));
+        if (own.length > GROUP_MAX) continue;
+        const hits: string[][] = [];
+        for (let mask = 1; mask < 1 << own.length; mask++) {
+            const some = own.filter((_, k) => mask & (1 << k));
+            if (some.length > 1 && some.reduce((s, i) => s.plus(i.amount), new Prisma.Decimal(0)).equals(r.amount)) hits.push(some.map((i) => i.id));
+        }
+        if (hits.length === 1) for (const id of hits[0]) out.set(id, r.id);
+    }
+    return out;
+}
+
+function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecord[], headquarters: string | null, assignment?: Assignment): { actions: PerceptionAction[]; grouped: Set<string> } {
     const actions: PerceptionAction[] = [];
+    /** Percepciones de IVA que quedarían tomadas del comprobante. */
+    const own: { inv: PerceptionInvoice; linked: PerceptionRecord | undefined; date: Date; f2051Type: number; agentCuit: string | null }[] = [];
     const byId = new Map(invoices.map((i) => [i.id, i]));
     const taken = new Set<string>();
     /** Percepciones de IVA sin coincidencia por número: se concilian por agente e importe al final. */
@@ -155,7 +193,7 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                     && r.nature === "PERCEPTION" && r.agentCuit === agentCuit && r.amount.equals(inv.vatPerceptionAmount as Prisma.Decimal))) {
                     byAmount.push({ inv, linked, date, f2051Type, agentCuit });
                 } else {
-                    pushFromInvoice(actions, inv, linked, date, f2051Type, agentCuit);
+                    own.push({ inv, linked, date, f2051Type, agentCuit });
                 }
             }
         }
@@ -221,10 +259,18 @@ export function planInvoicePerceptions(invoices: PerceptionInvoice[], records: P
                 taken.add(recs[i].id);
             });
         } else {
-            for (const p of group) pushFromInvoice(actions, p.inv, p.linked, p.date, p.f2051Type, p.agentCuit);
+            own.push(...group);
         }
     }
-    return actions;
+    const grouped = groupedPerceptions(
+        own.map((p) => ({ id: p.inv.id, agentCuit: p.agentCuit, amount: p.inv.vatPerceptionAmount as Prisma.Decimal })),
+        records.filter((r) => r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE && r.nature === "PERCEPTION" && r.review !== "REJECTED"),
+    );
+    for (const p of own) {
+        if (!grouped.has(p.inv.id)) pushFromInvoice(actions, p.inv, p.linked, p.date, p.f2051Type, p.agentCuit);
+        else if (p.linked) actions.push({ kind: "delete", recordId: p.linked.id });
+    }
+    return { actions, grouped: new Set(grouped.values()) };
 }
 
 /** La percepción de IVA queda tomada del comprobante (`fromInvoice`): crea o actualiza. */
@@ -313,6 +359,28 @@ export function planOtherTaxesSplit(
     return out;
 }
 
+/**
+ * Tomadas del comprobante que se computan sin aprobación una vez aplicado el
+ * plan (la base las deja PENDING al crearlas o cambiarlas). `existing`: ya estaban
+ * pendientes. Lo decidido a mano no se toca.
+ */
+function autoConfirmed(records: PerceptionRecord[], plan: ReturnType<typeof planPerceptions>, singleJurisdiction: boolean): { type: string; invoiceId: string; existing: boolean }[] {
+    const by = new Map(plan.actions.flatMap((a) => (a.kind === "create" ? [] : [[a.recordId, a] as const])));
+    const loose = records.filter((r) => !r.fromInvoice && r.review !== "REJECTED" && !plan.grouped.has(r.id)
+        && (by.has(r.id) ? by.get(r.id)!.kind === "unlink" : r.invoiceId === null));
+    const own = [
+        ...records.filter((r) => r.fromInvoice && r.invoiceId !== null && r.description !== MANUAL_IIBB
+            && (by.has(r.id) ? by.get(r.id)!.kind === "update" : r.review === "PENDING" && !r.reviewer))
+            .map((r) => {
+                const a = by.get(r.id);
+                return { type: r.type, invoiceId: r.invoiceId!, agentCuit: r.agentCuit, amount: a?.kind === "update" ? a.amount : r.amount, jurisdictionCode: (a?.kind === "update" ? a.jurisdictionCode : null) ?? r.jurisdictionCode, existing: !a };
+            }),
+        ...plan.actions.flatMap((a) => (a.kind === "create" ? [{ ...a, existing: false }] : [])),
+    ];
+    return own.filter((o) => (o.type === IVA_PERCEPTION_TYPE || (singleJurisdiction && o.jurisdictionCode !== null))
+        && !loose.some((r) => r.type === o.type && r.agentCuit === o.agentCuit && r.amount.abs().greaterThanOrEqualTo(o.amount.abs().minus(NUMBERLESS_TOLERANCE))));
+}
+
 /** Tipo de comprobante del F.2051 si corresponde crear o vincular automáticamente (facturas y notas de débito). */
 function eligibleKind(inv: Pick<PerceptionInvoice, "voucherCode">): number | null {
     if (inv.voucherCode === null) return null;
@@ -378,7 +446,7 @@ export async function reconcileInvoicePerceptions(
         }),
         tx.taxRecord.findMany({
             where: { organizationId: scope.organizationId, periodId: scope.periodId, type: { in: [IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE] } },
-            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, review: true, updatedAt: true, pointOfSale:true, voucherKind: true },
+            select: { id: true, type: true, nature: true, amount: true, agentCuit: true, voucherNumber: true, invoiceId: true, fromInvoice: true, jurisdictionCode: true, description: true, date: true, importSource: true, review: true, reviewer: true, updatedAt: true, pointOfSale:true, voucherKind: true },
         }),
         tx.clientJurisdiction.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId },
@@ -426,7 +494,8 @@ export async function reconcileInvoicePerceptions(
     }
 
     // 2) Percepciones del comprobante -> Retenciones/Percepciones.
-    const actions = planInvoicePerceptions(purchases, decRecords, headquarters, opts.assignment);
+    const plan = planPerceptions(purchases, decRecords, headquarters, opts.assignment);
+    const actions = plan.actions;
     const by = scope.profileId;
     const org = scope.organizationId;
     let applied = 0;
@@ -504,7 +573,21 @@ export async function reconcileInvoicePerceptions(
         });
         applied += creates.length;
     }
-    return { changes: splitsNow.length + applied, pending: applied < actions.length };
+    if (applied < actions.length) return { changes: splitsNow.length + applied, pending: true };
+    // Las tomadas del comprobante se computan sin aprobación.
+    const confirmed = autoConfirmed(decRecords, plan, jurisdictions.length === 1);
+    for (const type of [IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE]) {
+        const rows = confirmed.filter((c) => c.type === type);
+        if (rows.length === 0) continue;
+        if (!canWrite()) return { changes: splitsNow.length + applied, pending: true };
+        spend();
+        await tx.taxRecord.updateMany({
+            where: { organizationId: org, periodId: scope.periodId, type, fromInvoice: true, review: "PENDING", invoiceId: { in: rows.map((c) => c.invoiceId) } },
+            data: { review: "REPORTED", updatedById: by },
+        });
+        applied += rows.filter((c) => c.existing).length;
+    }
+    return { changes: splitsNow.length + applied, pending: false };
 }
 
 /**

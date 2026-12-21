@@ -111,7 +111,7 @@ describe("conciliación de percepciones de las compras", () => {
 
     it("IVA e IIBB del mismo comprobante: dos registros", () => {
         const kinds = planInvoicePerceptions([inv({ iibbPerceptionAmount: d("500.00") })], [], "902").map((a) => a.kind === "create" ? a.type : a.kind);
-        expect(kinds).toEqual([IVA_PERCEPTION_TYPE, IIBB_PERCEPTION_TYPE]);
+        expect(kinds.sort()).toEqual([IIBB_PERCEPTION_TYPE, IVA_PERCEPTION_TYPE]);
     });
 
     it("notas de crédito: no se registra nada automáticamente", () => {

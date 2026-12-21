@@ -28,21 +28,22 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
     const category = one(sp?.tipo) === "clientes" ? "SALES" : "PURCHASES";
     const query = normalizeSearch(sp?.q);
     const requestedPage = parsePageParam(sp?.page);
+    const onlyReview = one(sp?.revisar) === "1";
 
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
         const [data, arca] = await Promise.all([
-            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage),
+            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage, onlyReview),
             arcaSyncSummary(prisma, { organizationId, clientId: id }),
         ]);
         return { canEdit: ROLES_UPDATE.includes(role), clientName: client.name, arca, ...data };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { canEdit, clientName, rows, window, total, arca } = guard.data;
+    const { canEdit, clientName, rows, window, total, reviewCount, arca } = guard.data;
     const providers = category === "PURCHASES";
     const base = `/client/${id}/contrapartes`;
-    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...over }).toString();
+    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...(onlyReview ? { revisar: "1" } : {}), ...over }).toString();
     const docLabel = (t: number) => DOCUMENT_TYPES.find((d) => d.code === t)?.label ?? `Tipo ${t}`;
     const conditionLabel = (c: number | null) => (c === null ? "Sin informar" : VAT_CONDITIONS.find((v) => v.code === c)?.label ?? String(c));
 
@@ -61,10 +62,21 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
             <nav aria-label="Tipo" style={{ display: "flex", gap: "var(--spacing-sm)", marginBottom: "var(--spacing-md)" }}>
                 <Link href={`${base}?tipo=proveedores`} className={providers ? "btn btn-primary" : "btn btn-secondary"} aria-current={providers ? "page" : undefined}>Proveedores</Link>
                 <Link href={`${base}?tipo=clientes`} className={providers ? "btn btn-secondary" : "btn btn-primary"} aria-current={providers ? undefined : "page"}>Clientes</Link>
+                {(reviewCount > 0 || onlyReview) && (
+                    <Link href={`${base}?${new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...(onlyReview ? {} : { revisar: "1" }) })}`} className={onlyReview ? "btn btn-primary" : "btn btn-secondary"} aria-current={onlyReview ? "page" : undefined}>
+                        {onlyReview ? "Ver todos" : `Cuentas por revisar (${reviewCount})`}
+                    </Link>
+                )}
             </nav>
+            {onlyReview && (
+                <p className="muted" style={{ marginBottom: "var(--spacing-md)" }}>
+                    {providers ? "Proveedores que van a la cuenta general de compras porque ninguna regla los alcanza, que no tienen cuenta o cuya ficha tiene una que no es del plan." : "Clientes sin cuenta deudora."} Abrí la ficha y asignales la cuenta: salen de esta lista al guardarla.
+                </p>
+            )}
 
             <form method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
                 <input type="hidden" name="tipo" value={providers ? "proveedores" : "clientes"} />
+                {onlyReview && <input type="hidden" name="revisar" value="1" />}
                 <label style={{ flex: "1 1 260px" }}>Buscar<br />
                     <input type="search" name="q" defaultValue={query} maxLength={60} placeholder="Nombre o número de documento" style={{ width: "100%" }} />
                 </label>

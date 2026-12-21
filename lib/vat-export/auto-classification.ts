@@ -318,6 +318,8 @@ export async function autoCompletePerceptionRegimes(tx: Prisma.TransactionClient
         // Si con ese régimen ya está registrada (la informó ARCA), no se duplica la identidad: queda para revisar.
         if (await findTaxIdentityConflict(tx, { organizationId, clientId }, { ...p, regimeCode: options[0] }, p.id)) continue;
         count += (await tx.taxRecord.updateMany({ where: { id: p.id, periodId, organizationId, regimeCode: null }, data: { regimeCode: options[0], updatedById: profileId } })).count;
+        // La base la vuelve a PENDING con cualquier cambio: el régimen no altera el importe, conserva su estado.
+        if (p.review !== "PENDING") await tx.taxRecord.updateMany({ where: { id: p.id, periodId, organizationId }, data: { review: p.review, evidence: p.evidence, reviewer: p.reviewer, reviewedAt: p.reviewedAt } });
     }
     return count;
 }
