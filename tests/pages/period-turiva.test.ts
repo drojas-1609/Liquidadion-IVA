@@ -35,6 +35,8 @@ vi.mock("@/lib/liquidation-totals", () => ({
     return { invoices, taxRecords: p.taxRecords ?? [], client: p.client, vatSettings: p.vatSettings ?? null, invoiceCount: invoices.length };
   },
 }));
+// El coeficiente sugerido tiene su propia prueba (tests/credit-proration-coefficient*).
+vi.mock("@/lib/credit-proration-coefficient", () => ({ loadProrationSuggestion: async () => null }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`REDIRECT:${url}`);
