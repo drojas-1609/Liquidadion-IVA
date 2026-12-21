@@ -32,6 +32,11 @@ export interface DefaultRule {
     accounts: string[];
 }
 
+/** Costo del servicio que el cliente revende o contrata a terceros (plan de servicios). */
+export const SUBCONTRACT_ACCOUNT = "Subcontratación de servicios";
+const THIRD_PARTY = [SUBCONTRACT_ACCOUNT, "Gastos varios"];
+const TRANSPORT = ["Fletes y acarreos sobre compras", SUBCONTRACT_ACCOUNT, "Fletes sobre ventas", "Gastos varios"];
+
 /** Cuenta de compras (imputación de las facturas del proveedor) según su actividad. */
 export const DEFAULT_PURCHASE_RULES: readonly DefaultRule[] = [
     { prefix: "35", label: "Suministro de electricidad, gas y vapor", accounts: ["Servicios públicos"] },
@@ -48,14 +53,45 @@ export const DEFAULT_PURCHASE_RULES: readonly DefaultRule[] = [
     { prefix: "70", label: "Consultoría de gestión empresarial", accounts: ["Honorarios profesionales"] },
     { prefix: "71", label: "Arquitectura, ingeniería y ensayos técnicos", accounts: ["Honorarios profesionales"] },
     { prefix: "73", label: "Publicidad y estudios de mercado", accounts: ["Publicidad"] },
-    { prefix: "49", label: "Transporte terrestre (fletes)", accounts: ["Fletes y acarreos sobre compras", "Fletes sobre ventas", "Gastos varios"] },
-    { prefix: "52", label: "Almacenamiento y servicios de apoyo al transporte", accounts: ["Fletes y acarreos sobre compras", "Fletes sobre ventas", "Gastos varios"] },
+    { prefix: "49", label: "Transporte terrestre (pasajeros y fletes)", accounts: TRANSPORT },
+    { prefix: "50", label: "Transporte por agua", accounts: TRANSPORT },
+    { prefix: "51", label: "Transporte aéreo", accounts: TRANSPORT },
+    { prefix: "52", label: "Almacenamiento y servicios de apoyo al transporte", accounts: TRANSPORT },
     { prefix: "53", label: "Correo y mensajería", accounts: ["Fletes sobre ventas", "Gastos varios"] },
     { prefix: "473", label: "Venta al por menor de combustible", accounts: ["Combustibles y lubricantes", "Gastos varios"] },
     { prefix: "452", label: "Mantenimiento y reparación de vehículos", accounts: ["Mantenimiento de equipos y rodados", "Mantenimiento y reparaciones"] },
     { prefix: "95", label: "Reparación de equipos y efectos personales", accounts: ["Mantenimiento y reparaciones"] },
     { prefix: "55", label: "Alojamiento", accounts: ["Viáticos y movilidad", "Gastos varios"] },
     { prefix: "56", label: "Servicios de expendio de comidas y bebidas", accounts: ["Viáticos y movilidad", "Gastos varios"] },
+    // Resto de los servicios: sin regla caían en la cuenta general de mercaderías o insumos.
+    { prefix: "33", label: "Reparación e instalación de maquinaria y equipos", accounts: ["Mantenimiento de equipos y rodados", "Mantenimiento y reparaciones"] },
+    { prefix: "37", label: "Servicios de cloacas", accounts: ["Servicios públicos"] },
+    { prefix: "38", label: "Recolección y tratamiento de residuos", accounts: THIRD_PARTY },
+    { prefix: "39", label: "Descontaminación y gestión de residuos", accounts: THIRD_PARTY },
+    { prefix: "58", label: "Edición", accounts: THIRD_PARTY },
+    { prefix: "59", label: "Cine, video y sonido", accounts: THIRD_PARTY },
+    { prefix: "60", label: "Radio y televisión", accounts: ["Publicidad"] },
+    { prefix: "6022", label: "Televisión por suscripción", accounts: ["Servicios públicos"] },
+    { prefix: "62", label: "Servicios de informática", accounts: ["Honorarios profesionales"] },
+    { prefix: "63", label: "Procesamiento de datos y servicios de información", accounts: THIRD_PARTY },
+    { prefix: "72", label: "Investigación y desarrollo", accounts: ["Honorarios profesionales"] },
+    { prefix: "74", label: "Otros servicios profesionales y técnicos", accounts: ["Honorarios profesionales"] },
+    { prefix: "75", label: "Servicios veterinarios", accounts: ["Honorarios profesionales"] },
+    { prefix: "78", label: "Provisión de personal", accounts: THIRD_PARTY },
+    { prefix: "79", label: "Agencias de viajes y servicios turísticos", accounts: THIRD_PARTY },
+    { prefix: "80", label: "Seguridad", accounts: THIRD_PARTY },
+    { prefix: "81", label: "Limpieza y servicios a edificios", accounts: THIRD_PARTY },
+    { prefix: "82", label: "Servicios administrativos y de apoyo a empresas", accounts: THIRD_PARTY },
+    { prefix: "85", label: "Enseñanza", accounts: THIRD_PARTY },
+    { prefix: "86", label: "Salud", accounts: THIRD_PARTY },
+    { prefix: "87", label: "Atención a personas con alojamiento", accounts: THIRD_PARTY },
+    { prefix: "88", label: "Servicios sociales sin alojamiento", accounts: THIRD_PARTY },
+    { prefix: "90", label: "Servicios artísticos y espectáculos", accounts: THIRD_PARTY },
+    { prefix: "91", label: "Bibliotecas, museos y parques", accounts: THIRD_PARTY },
+    { prefix: "92", label: "Juegos de azar", accounts: THIRD_PARTY },
+    { prefix: "93", label: "Deporte y esparcimiento", accounts: THIRD_PARTY },
+    { prefix: "94", label: "Asociaciones y cámaras (cuotas)", accounts: ["Gastos varios"] },
+    { prefix: "96", label: "Servicios personales", accounts: THIRD_PARTY },
     { prefix: "84", label: "Administración pública (tasas)", accounts: ["Tasas municipales"] },
     { prefix: "46", label: "Comercio al por mayor (mercaderías / insumos)", accounts: ["Mercaderías de reventa", "Materiales e insumos"] },
     { prefix: "47", label: "Comercio al por menor (mercaderías / insumos)", accounts: ["Mercaderías de reventa", "Materiales e insumos"] },

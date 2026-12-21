@@ -32,7 +32,7 @@ export interface CounterpartyRow {
 export interface BookAccountView { text: string | null; source: PurchaseAccountSource | "RECORD" }
 
 export async function listCounterparties(
-    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount" | "chartAccount" | "clientAccountRule">,
+    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount" | "chartAccount" | "clientAccountRule" | "clientIibbProvider">,
     scope: { organizationId: string; clientId: string },
     category: "SALES" | "PURCHASES",
     query: string,
@@ -94,10 +94,12 @@ export async function listCounterparties(
     rows.sort((a, b) => a.name.localeCompare(b.name, "es-AR") || a.docNumber.localeCompare(b.docNumber));
     const window = pageWindow(requestedPage, rows.length);
     const scoped = { organizationId: scope.organizationId, clientId: scope.clientId };
-    const [plan, clientRules] = await Promise.all([
+    const [plan, clientRules, providers] = await Promise.all([
         db.chartAccount.findMany({ where: { ...scoped, imputable: true, active: true }, select: { code: true, name: true, role: true } }),
         db.clientAccountRule.findMany({ where: scoped, select: { category: true, activityPrefix: true, field: true, accountCode: true } }),
+        category === "PURCHASES" ? db.clientIibbProvider.findMany({ where: scoped, select: { cuit: true } }) : [],
     ]);
+    const providerCuits = new Set(providers.map((p) => p.cuit));
     const planBy = new Map(plan.map((a) => [a.code, a]));
     // Mismas funciones que el asiento del libro (journal-books-service): la lista muestra lo que se va a imputar.
     const bookAccount = (r: CounterpartyRow): BookAccountView => {
@@ -108,7 +110,7 @@ export async function listCounterparties(
             const acc = code ? planBy.get(code) : undefined;
             return { text: acc ? purchaseText(acc) : null, source: !acc ? "SUSPENSE" : code === own ? "RECORD" : "ROLE" };
         }
-        const res = resolvePurchaseAccount({ invoiceText: null, supplierText: r.purchaseAccount, activities: arcaActivitiesOf(rec?.arcaActivities), clientRules, accounts: plan });
+        const res = resolvePurchaseAccount({ invoiceText: null, supplierText: r.purchaseAccount, activities: arcaActivitiesOf(rec?.arcaActivities), clientRules, provider: providerCuits.has(supplierAccountCuit(r.docType, r.docNumber) ?? ""), accounts: plan });
         const acc = res.code ? planBy.get(res.code) : undefined;
         return { text: acc ? purchaseText(acc) : null, source: res.source };
     };
