@@ -42,7 +42,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     select: { amount: true, type: true, jurisdictionCode: true },
                 },
                 f931:true, iibbPosition: true,
-                vatSettings: { select: { previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
+                vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
                 vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true } },
             },
         });
@@ -178,6 +178,27 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     <p role="note" style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginBottom: "var(--spacing-sm)" }}>
                         Art. 91 Ley 27.467: se computan ${m(r.iva.creditSocialSecurityArt91)} de ${m(r.iva.creditSocialSecurityArt91Declared)} cargados (tope: débito fiscal del período).
                     </p>
+                )}
+                {(period.vatSettings?.creditProrationMode === "GLOBAL" || period.vatSettings?.creditProrationMode === "DIRECT_AND_GLOBAL") && (
+                    <section aria-labelledby="cf-global" style={{ border: "1px solid var(--border)", borderRadius: "var(--radius-md)", padding: "var(--spacing-md)", margin: "var(--spacing-sm) 0 var(--spacing-md)" }}>
+                        <h3 id="cf-global" style={{ fontSize: "1rem", marginBottom: "var(--spacing-xs)" }}>Prorrateo del crédito fiscal · para «Crédito Fiscal Computable Global» de ARCA</h3>
+                        <p className="muted text-sm" style={{ marginBottom: "var(--spacing-sm)" }}>
+                            Coeficiente aplicado: {period.vatSettings.globalCoefficient?.toFixed(6) ?? "sin cargar"} sobre ${m(r.iva.globalProrationVat.minus(r.iva.globalProrationVatCreditNotes))} de IVA sujeto a prorrateo. Mismos importes que el LEEME del paquete.
+                        </p>
+                        {/* Mismas fórmulas que lib/vat-export/package.ts (LEEME). */}
+                        {([
+                            ["Importe Crédito Fiscal Computable con Asignación Directa", r.iva.creditDirect],
+                            ["Importe Crédito Fiscal Computable determinado por Prorrateo", r.iva.creditProrated.minus(r.iva.globalProrationVatCreditNotes)],
+                            ["Importe Crédito Fiscal Computable Global", r.iva.creditDirect.plus(r.iva.creditProrated).minus(r.iva.globalProrationVatCreditNotes)],
+                            ["Importe Crédito Fiscal No Computable Global", r.iva.globalProrationVat.minus(r.iva.creditProrated)],
+                            ["Importe Crédito Fiscal Computable a Restituir", r.iva.globalProrationVatCreditNotes.negated()],
+                        ] as const).map(([label, value]) => (
+                            <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: "var(--spacing-md)", marginBottom: "var(--spacing-xs)" }}>
+                                <span>{label}</span>
+                                <span style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{value.toFixed(2)}</span>
+                            </div>
+                        ))}
+                    </section>
                 )}
 
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "var(--spacing-md)", padding: "var(--spacing-sm) 0", borderTop: "1px dashed var(--border)", borderBottom: "1px dashed var(--border)" }}>
