@@ -34,7 +34,7 @@ export class QuotaStoreFailure extends Error {
     constructor() { super("almacén de cupos no disponible"); }
 }
 
-export const ARCA_QUOTA_DEFAULTS = { profilePerMinute: 10, organizationPerHour: 60, certificatePerHour: 300 } as const;
+export const ARCA_QUOTA_DEFAULTS = { profilePerMinute: 120, organizationPerHour: 600, certificatePerHour: 1000 } as const;
 export const ARCA_QUOTA_ENV = {
     profilePerMinute: "ARCA_QUOTA_PROFILE_PER_MINUTE",
     organizationPerHour: "ARCA_QUOTA_ORGANIZATION_PER_HOUR",

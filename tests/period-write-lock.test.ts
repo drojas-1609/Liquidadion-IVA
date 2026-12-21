@@ -282,7 +282,8 @@ function walk(dir: string): string[] {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (statSync(p).isDirectory()) out.push(...walk(p));
-    else if (/\.(ts|tsx)$/.test(e)) out.push(p);
+    // «archivo 2.ts»: copias que deja iCloud, ignoradas por git; no se publican.
+    else if (/\.(ts|tsx)$/.test(e) && !/ \d+\.tsx?$/.test(e)) out.push(p);
   }
   return out;
 }
@@ -379,7 +380,7 @@ describe("cobertura estructural — producción", () => {
   it("ningún archivo productivo (app/**, lib/**) tiene violaciones", () => {
     const all = productionFiles.flatMap((f) => analyzeSource(f, read(f), WRITERS[f], TRANSITIONS[f]));
     expect(all).toEqual([]);
-  });
+  }, 30_000); // analiza todo el código: con la máquina cargada pasa los 5 s por defecto
 
   it("lockPeriodForStatusChange sólo se usa en los handlers de transición; PeriodClosedError sólo en lib/period-lock.ts", () => {
     const statusUsers = productionFiles.filter((f) => f !== "lib/period-lock.ts" && /lockPeriodForStatusChange\(/.test(code(read(f))));

@@ -26,6 +26,19 @@ export function refreshText(a: Refresh | null): string {
     return `ARCA: ${a.checked} consultadas · ${parts.join(" · ")}. Quedan ${a.pending} pendientes${stop}.`;
 }
 
+/** ¿Conviene pedir otra tanda? Sólo si la última consiguió algo y nada la frenó. */
+export function hasMoreBatches(a: Refresh & { last?: number }): boolean {
+    return a.pending > 0 && (a.stopped === null || a.stopped === "BUDGET") && (a.last ?? a.found + a.notFound) > 0;
+}
+
+/** Suma de tandas; `last` = fichas resueltas en la última. */
+export function addRefresh(a: Refresh, b: Refresh): Refresh & { last: number } {
+    return {
+        checked: a.checked + b.checked, found: a.found + b.found, notFound: a.notFound + b.notFound, errors: a.errors + b.errors, changed: a.changed + b.changed,
+        stopped: b.stopped, pending: b.pending, last: b.found + b.notFound,
+    };
+}
+
 /**
  * Fichas automáticas: crear las que falten desde los comprobantes, completar
  * actividades desde ARCA de a tandas y ver / marcar los cambios de actividad.
@@ -42,11 +55,24 @@ export function ArcaSyncPanel(props: { clientId: string; canEdit: boolean; pendi
         setBusy(action);
         setMsg(null);
         try {
-            const res = await fetch(`/api/clients/${encodeURIComponent(props.clientId)}/counterparties/arca-sync`, {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }),
-            });
-            const j = await res.json().catch(() => null);
-            if (!res.ok) { setMsg(res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la acción."); return; }
+            const post = async () => {
+                const res = await fetch(`/api/clients/${encodeURIComponent(props.clientId)}/counterparties/arca-sync`, {
+                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }),
+                });
+                const j = await res.json().catch(() => null);
+                if (!res.ok) setMsg(res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la acción.");
+                return res.ok ? j : null;
+            };
+            let j = await post();
+            // Un clic completa todas las tandas; corta si ARCA o el cupo frenan, o si la tanda no avanzó.
+            while (action === "REFRESH" && j && hasMoreBatches(j.arca)) {
+                setMsg(`${refreshText(j.arca)} Sigo con la próxima tanda; no cierres esta página.`);
+                const next = await post();
+                if (next) next.arca = addRefresh(j.arca, next.arca);
+                else router.refresh();
+                j = next;
+            }
+            if (!j) return;
             if (action === "CREATE_FROM_INVOICES") setMsg(`${j.created} fichas nuevas. ${refreshText(j.arca)}`);
             else if (action === "REFRESH") setMsg(refreshText(j.arca));
             else setMsg(`${j.count} avisos marcados como vistos.`);
