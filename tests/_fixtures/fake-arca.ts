@@ -12,6 +12,9 @@ import type { BrowserContext, Route } from "playwright-core";
  *    «Descartar borrador», «Datos iniciales» con casillas ocultas tras su
  *    rótulo, menú con accesos sin nombre, «Importar → Importar desde ARCA…»
  *    con historial que pasa de «En proceso» a «Procesada» y exportación CSV;
+ *  - carga del Libro IVA (observada el 21/12/2026): «Importar Archivos…», ajustes
+ *    al crédito fiscal, apertura de otros conceptos y vista previa, cuyo botón
+ *    «Finalizar registración y continuar» presenta el libro;
  *  - versión anterior de Mis Retenciones (seti.afip.gob.ar/misret): rótulos con
  *    espacios duros, radios que el propio formulario oculta según el impuesto,
  *    botón cuyo valor es «Consultar», resultado sin encabezado cuando no hay
@@ -48,6 +51,15 @@ export interface FakeArcaOptions {
         found?: { ventas?: number; compras?: number };
         /** Contenido de la exportación CSV por libro. */
         books?: { ventas?: Uint8Array; compras?: Uint8Array };
+        /** Carga del Libro IVA hasta la vista previa. */
+        filing?: {
+            /** Comprobantes que ya estaban en el borrador y no están en los archivos. */
+            extra?: { ventas?: number; compras?: number };
+            state?: string;
+            reject?: "book" | "csv";
+            debit?: string;
+            credit?: string;
+        };
     };
 }
 
@@ -59,13 +71,17 @@ export interface FakeArcaLog {
     initialData: Array<Record<string, unknown>>;
     portalImports: Array<{ book: string; keep: string; from: string; to: string }>;
     portalExports: string[];
+    uploads: Array<{ screen: string; files: string[]; keep?: string; currency?: string }>;
+    adjustments: string[][];
+    /** Clics que llegaron a «Finalizar registración y continuar»: debe quedar siempre vacío. */
+    filed: string[];
 }
 
 const dashed = (cuit: string) => `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}`;
 const html = (body: string, head = "") => `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>ARCA simulado</title>${head}</head><body>${body}</body></html>`;
 
 export function fakeArca(options: FakeArcaOptions) {
-    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [] };
+    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [], uploads: [], adjustments: [], filed: [] };
     const people = [{ cuit: options.loginCuit, name: options.loginName }, ...options.represented];
     let voucherPerson = options.loginCuit;
 
@@ -182,6 +198,8 @@ export function fakeArca(options: FakeArcaOptions) {
     let draftOpened = options.portal?.draftExists ?? false;
     let requested = "";
     const imported = new Set<string>();
+    const filing = options.portal?.filing;
+    const uploaded = { ventas: 0, compras: 0 };
     const portalSpa = () => {
         const person = people.find((p) => p.cuit === portalPerson)!;
         return html(`
@@ -251,13 +269,13 @@ export function fakeArca(options: FakeArcaOptions) {
         ${options.portal?.iconsOnly?"":"<h3>Libro Ventas</h3>"}<a href="verVentas.do?t=31"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>
         ${options.portal?.iconsOnly?"":"<h3>Libro Compras</h3>"}<a href="verCompras.do?t=21"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>`);
     const bookPage = (book: "ventas" | "compras") => {
-        const total = imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
+        const total = filing ? uploaded[book] + (filing.extra?.[book] ?? 0) : imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
         const month = requested.slice(4), year = requested.slice(0, 4);
         const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
         return livaChrome(`
         <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
         <div class="dropdown"><button type="button" id="imp">Importar</button>
-            <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#">Importar Archivos...</a></li></ul></div>
+            <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
         <button type="button" class="btn btn-default" id="csv">CSV</button>
         <div class="dataTables_info">${total ? `Mostrando registros 1 al ${Math.min(total, 5)} de un total de ${total}` : "Mostrando 0 registros de un total de 0"}</div>
         <div role="dialog" id="dlg" hidden><h4>Importar desde ARCA</h4><ul><li>Fecha del Comprobante: <b>01/${month}/${year}</b> a <b>${last}/${month}/${year}</b></li></ul>
@@ -265,7 +283,27 @@ export function fakeArca(options: FakeArcaOptions) {
             <button type="button" onclick="document.getElementById('dlg').hidden = true">Cancelar</button><button type="button" id="go">Importar</button></div>
         <div role="dialog" id="hist" hidden><h4>Historial de Importaciones</h4><p id="estado"></p>
             <button type="button" id="act">Actualizar</button><button type="button" onclick="document.getElementById('hist').hidden = true">Cerrar</button></div>
+        <a href="${book === "ventas" ? "verCompras.do?t=21" : "menuAjustes.jsp"}">${book === "ventas" ? "Continuar al Libro Compras" : "Continuar a Ajustes"}</a>
+        <div role="dialog" id="up" hidden><h4>Importar Archivos</h4><input type="file" id="f1"><input type="file" id="f2">
+            <select id="upkeep" style="display:none"><option>Conservar el comprobante previamente incluído</option><option>Reemplazar el comprobante previamente incluído por el que se está importando</option></select>
+            <select id="upcur" style="display:none"><option>Los importes están expresados en la moneda original del comprobante</option><option>Los Importes están expresados en Pesos Argentinos</option></select>
+            <button type="button" id="upgo">Importar</button></div>
+        <p id="toast" hidden>Archivos enviados</p>
+        <div role="dialog" id="uphist" hidden><h4>Historial de Importaciones</h4><table><tbody><tr id="nueva"></tr><tr><td>15/12/2026</td><td>Importación desde ARCA</td><td>Procesada</td></tr></tbody></table>
+            <button type="button" id="upact">Actualizar</button></div>
         <script>
+            document.getElementById("archivos").onclick = (e) => { e.preventDefault(); document.getElementById("up").hidden = false; };
+            document.getElementById("upgo").onclick = async () => {
+                const files = [...document.querySelectorAll("#up input")].flatMap((i) => [...i.files]);
+                const lines = (await files[0].text()).split("\\r\\n").filter(Boolean).length;
+                const text = (id) => document.getElementById(id).selectedOptions[0].text;
+                await fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${book}", files: files.map((f) => f.name), keep: text("upkeep"), currency: text("upcur"), lines })));
+                document.getElementById("up").hidden = true;
+                document.getElementById("toast").hidden = false;
+                document.getElementById("nueva").innerHTML = "<td>21/12/2026</td><td>Importación de Archivo</td><td>Procesando</td>";
+                document.getElementById("uphist").hidden = false;
+            };
+            document.getElementById("upact").onclick = () => { document.getElementById("nueva").lastChild.textContent = "${filing?.reject === "book" ? "Rechazada" : "Procesada"}"; };
             let polls = 0;
             document.getElementById("imp").onclick = () => { document.getElementById("menu").hidden = false; };
             document.getElementById("arca").onclick = (e) => { e.preventDefault(); document.getElementById("menu").hidden = true; document.getElementById("dlg").hidden = false; };
@@ -283,6 +321,32 @@ export function fakeArca(options: FakeArcaOptions) {
             document.getElementById("csv").onclick = () => { location.href = "exportar.do?book=${book}"; };
         </script>`);
     };
+
+    const adjustMenu = () => livaChrome(`<a href="verAjustesCredito.do">Ajustes al Crédito Fiscal</a><a href="#">Ajustes al Débito Fiscal</a><a href="menuInfoAdicional.jsp">Apertura de otros
+        conceptos</a><a href="menuPresentacion.do">Volver al libro</a>`);
+    const adjustPage = () => livaChrome(`<h1>Ajustes al Crédito Fiscal</h1><h4 id="acc">Crédito Fiscal por Contribuciones a la Seguridad Social</h4>
+        <table id="t" hidden>${["Anexo I Ley 27.541", "Art. 91 Ley 27.467"].map((l) => `<tr><td>Crédito Fiscal por Contribuciones a la Seguridad Social - ${l}</td><td><input></td><td><input></td></tr>`).join("")}</table>
+        <a href="menuAjustes.jsp">Volver</a><button type="button" id="g">Guardar</button>
+        <script>
+            document.getElementById("acc").onclick = () => { document.getElementById("t").hidden = false; };
+            document.getElementById("g").onclick = (e) => fetch("ajustar.do?d=" + encodeURIComponent(JSON.stringify([...document.querySelectorAll("tr")].map((r) => [...r.querySelectorAll("input")].map((i) => i.value))))).then(() => { e.target.textContent = "Guardado"; });
+        </script>`);
+    const openings = [["verInfoAdicionalCreditoFiscal.do", "Continuar a Op. Rest. Créd. Fiscal"], ["verInfoAdicionalRestCreditoFiscal.do", "Continuar a Op. Déb. Fiscal"],
+        ["verInfoAdicionalDebitoFiscal.do", "Continuar a Op. Rest. Déb. Fiscal"], ["verInfoAdicionalRestDebitoFiscal.do", "Continuar a Vista Previa"]];
+    const openingPage = (index: number) => livaChrome(`<button type="button" id="csv">Importar CSV...</button>
+        <div role="dialog" id="dlg" hidden><h4>Importar CSV</h4><input type="file" id="f"><button type="button" id="go">Importar</button></div><p id="msg"></p>
+        <button type="button" id="g">Guardar</button><a href="${openings[index + 1]?.[0] ?? "verVistaPrevia.do"}">${openings[index][1]}</a>
+        <script>
+            document.getElementById("csv").onclick = () => { document.getElementById("dlg").hidden = false; };
+            document.getElementById("go").onclick = () => fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${openings[index][0]}", files: [document.getElementById("f").files[0].name] }))).then(() => {
+                document.getElementById("dlg").hidden = true;
+                document.getElementById("msg").textContent = "${filing?.reject === "csv" ? "Archivo inválido" : "Datos importados correctamente"}";
+            });
+            document.getElementById("g").onclick = (e) => { e.target.textContent = "Guardado"; };
+        </script>`);
+    const previewPage = () => livaChrome(`<h1>Vista Previa | ${requested.slice(4)}/${requested.slice(0, 4)}</h1><p>Original - Borrador</p>
+        <table><tr><td>Total del Débito Fiscal</td><td>${filing?.debit}</td></tr><tr><td>Total del Crédito Fiscal</td><td>${filing?.credit}</td></tr></table>
+        <button type="button" onclick="fetch('presentar.do')">Finalizar registración y continuar</button>`);
 
     async function handle(route: Route) {
         const request = route.request();
@@ -322,6 +386,27 @@ export function fakeArca(options: FakeArcaOptions) {
             if (name === "menuPresentacion.do") return page(menuPage());
             if (name === "verVentas.do") return page(bookPage("ventas"));
             if (name === "verCompras.do") return page(bookPage("compras"));
+            if (name === "subir.do") {
+                const { lines, ...upload } = JSON.parse(url.searchParams.get("d")!);
+                log.uploads.push(upload);
+                if (upload.screen === "ventas" || upload.screen === "compras") uploaded[upload.screen as "ventas" | "compras"] = lines;
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "ajustar.do") {
+                log.adjustments.push(...JSON.parse(url.searchParams.get("d")!));
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "presentar.do") {
+                log.filed.push(requested);
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "menuAjustes.jsp") return page(adjustMenu());
+            if (name === "verAjustesCredito.do") return page(adjustPage());
+            if (name === "menuInfoAdicional.jsp") return page(livaChrome(`<a href="verInfoAdicionalProgreso.do">Editar</a><a href="#">Editar</a>`));
+            if (name === "verInfoAdicionalProgreso.do") return page(html(`<p>Calculando Totales y Subtotales...</p><script>setTimeout(() => location.replace("${openings[0][0]}"), 200)</script>`));
+            const opening = openings.findIndex(([path]) => path === name);
+            if (opening >= 0) return page(openingPage(opening));
+            if (name === "verVistaPrevia.do") return page(previewPage());
             if (name === "importar.do") {
                 const book = url.searchParams.get("book")!;
                 imported.add(book);
