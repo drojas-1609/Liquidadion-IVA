@@ -35,6 +35,10 @@ export interface DefaultRule {
 /** Costo del servicio que el cliente revende o contrata a terceros (plan de servicios). */
 export const SUBCONTRACT_ACCOUNT = "Subcontratación de servicios";
 const THIRD_PARTY = [SUBCONTRACT_ACCOUNT, "Gastos varios"];
+/** Proveedor que produce bienes: lo que vende es insumo o mercadería del cliente. */
+const GOODS_INPUTS = ["Materiales e insumos", "Mercaderías de reventa"];
+const divisions = (from: number, to: number, label: string, skip: number[] = []): DefaultRule[] =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i).filter((d) => !skip.includes(d)).map((d) => ({ prefix: String(d).padStart(2, "0"), label, accounts: GOODS_INPUTS }));
 const TRANSPORT = ["Fletes y acarreos sobre compras", SUBCONTRACT_ACCOUNT, "Fletes sobre ventas", "Gastos varios"];
 
 /** Cuenta de compras (imputación de las facturas del proveedor) según su actividad. */
@@ -93,6 +97,11 @@ export const DEFAULT_PURCHASE_RULES: readonly DefaultRule[] = [
     { prefix: "94", label: "Asociaciones y cámaras (cuotas)", accounts: ["Gastos varios"] },
     { prefix: "96", label: "Servicios personales", accounts: THIRD_PARTY },
     { prefix: "84", label: "Administración pública (tasas)", accounts: ["Tasas municipales"] },
+    // Productores de bienes: si su actividad principal es esta, manda sobre una secundaria de servicios (p. ej. una heladería que fabrica y expende).
+    // Maquinaria y vehículos (28 a 30) quedan sin regla: suelen ser bienes de uso.
+    ...divisions(1, 3, "Agro, ganadería, silvicultura y pesca (insumos)"),
+    ...divisions(5, 9, "Minería (insumos)"),
+    ...divisions(10, 32, "Industria manufacturera (insumos y mercaderías)", [28, 29, 30]),
     { prefix: "46", label: "Comercio al por mayor (mercaderías / insumos)", accounts: ["Mercaderías de reventa", "Materiales e insumos"] },
     { prefix: "47", label: "Comercio al por menor (mercaderías / insumos)", accounts: ["Mercaderías de reventa", "Materiales e insumos"] },
 ];

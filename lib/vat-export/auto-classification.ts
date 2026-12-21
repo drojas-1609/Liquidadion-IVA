@@ -1,6 +1,7 @@
 import type { BuyerType, Prisma, PurchaseCreditConcept, SaleOperationType } from "@prisma/client";
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { arcaActivitiesOf } from "@/lib/counterparty-profile";
+import { natureFromName, suggestAttributes } from "@/lib/eecc/attributes";
 import { findTaxIdentityConflict, lockClientTaxIdentity } from "@/lib/tax-identity";
 import { buyerTypeFromVatCondition, isExportVoucher } from "./classification";
 
@@ -157,8 +158,7 @@ export async function autoClassifyPeriodSales(tx: Prisma.TransactionClient, scop
  *  - la cuenta imputada (la del comprobante o la cuenta de compras de la ficha
  *    del proveedor), cuando su atributo de exposición no deja dudas: bienes de
  *    uso, bienes de cambio o una naturaleza de gasto de la tabla de abajo;
- *  - las actividades de ARCA de la ficha del proveedor, sólo si TODAS dan el
- *    mismo concepto (CONCEPT_BY_ACTIVITY).
+ *  - la actividad principal de ARCA de la ficha del proveedor (CONCEPT_BY_ACTIVITY).
  */
 export interface PurchaseToClassify {
     voucherCode: number | null;
@@ -217,7 +217,8 @@ export function activityConcept(codes: readonly string[]): PurchaseCreditConcept
         for (let n = 3; n >= 2; n--) if (code.slice(0, n) in CONCEPT_BY_ACTIVITY) return CONCEPT_BY_ACTIVITY[code.slice(0, n)];
         return null;
     }));
-    return concepts.size === 1 ? [...concepts][0] ?? undefined : undefined;
+    // Manda la actividad principal (la primera que informa ARCA), aunque las demás den otro concepto.
+    return [...concepts][0] ?? undefined;
 }
 
 /** "5.2.01 Alquileres" → "5.2.01" (formato de purchaseAccountText). */
@@ -259,8 +260,8 @@ export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, 
         }),
         cuits.length === 0 ? [] : tx.supplierPurchaseAccount.findMany({ where: { organizationId, clientId, supplierCuit: { in: cuits } }, select: { supplierCuit: true, account: true } }),
         tx.chartAccount.findMany({
-            where: { organizationId, clientId, OR: [{ eeccEspGroup: { in: ["FIXED_ASSETS", "INVENTORIES"] } }, { eeccExpenseNature: { in: Object.keys(CONCEPT_BY_NATURE) } }] },
-            select: { code: true, eeccEspGroup: true, eeccExpenseNature: true },
+            where: { organizationId, clientId },
+            select: { code: true, name: true, role: true, imputable: true, eeccEspGroup: true, eeccExpenseNature: true },
         }),
         docNumbers.length === 0 ? [] : tx.clientCounterparty.findMany({ where: { clientId, organizationId, docNumber: { in: docNumbers } }, select: { docType: true, docNumber: true, arcaActivities: true } }),
     ]);
@@ -272,11 +273,14 @@ export async function autoClassifyPeriodPurchases(tx: Prisma.TransactionClient, 
         if (key && h.purchaseCreditConcept && !conceptByCounterparty.has(key)) conceptByCounterparty.set(key, h.purchaseCreditConcept);
     }
     const conceptByAccountCode = new Map<string, PurchaseCreditConcept>();
+    const names = new Map(accounts.map((a) => [a.code, a.name]));
     for (const a of accounts) {
-        const concept = accountConcept(a);
+        // Plan sin atributos de EECC: se deducen del nombre y del rubro, como propone el editor del plan.
+        const s = a.eeccEspGroup || a.eeccExpenseNature ? null : suggestAttributes(a, names);
+        const concept = accountConcept(s ? { eeccEspGroup: s.espGroup, eeccExpenseNature: s.expenseNature ?? (a.code.startsWith("5.") ? natureFromName(a.name) : null) } : a);
         if (concept) conceptByAccountCode.set(a.code, concept);
     }
-    const ctx: PurchaseAutoContext = { conceptByCounterparty, supplierAccount: new Map(rules.map((r) => [r.supplierCuit, r.account])), conceptByAccountCode, activitiesByCounterparty: new Map(fichas.map((f) => [`${f.docType}:${f.docNumber}`, arcaActivitiesOf(f.arcaActivities).map((x) => x.code)])) };
+    const ctx: PurchaseAutoContext = { conceptByCounterparty, supplierAccount: new Map(rules.map((r) => [r.supplierCuit, r.account])), conceptByAccountCode, activitiesByCounterparty: new Map(fichas.map((f) => [`${f.docType}:${f.docNumber}`, arcaActivitiesOf(f.arcaActivities).sort((x, y) => (x.order ?? 99) - (y.order ?? 99)).map((x) => x.code)])) };
 
     const groups = new Map<PurchaseCreditConcept, string[]>();
     for (const p of purchases) {

@@ -74,12 +74,14 @@ describe("concepto del crédito fiscal automático (compras)", () => {
         expect(autoPurchaseConcept(buy({ voucherCode: null }), c)).toBeUndefined();
     });
 
-    it("actividades de ARCA del proveedor: sólo si todas dan el mismo concepto, y después del historial y la cuenta", () => {
+    it("actividades de ARCA del proveedor: manda la principal, después del historial y la cuenta", () => {
         expect(activityConcept(["791100", "492120"])).toBe("SERVICES");
         expect(activityConcept(["471110"])).toBe("GOODS");
         expect(activityConcept(["681098", "773090"])).toBe("LEASES");
         expect(activityConcept(["452990"])).toBe("SERVICES");
-        expect(activityConcept(["471110", "791100"])).toBeUndefined(); // mixto
+        expect(activityConcept(["471110", "791100"])).toBe("GOODS"); // mixto: la principal
+        expect(activityConcept(["105030", "561030", "472190"])).toBe("GOODS"); // fabrica y expende helados
+        expect(activityConcept(["451110", "452990"])).toBeUndefined(); // principal sin concepto: queda para el estudio
         for (const c of ["451110", "465100", "410011", "461099", "774000"]) expect(activityConcept([c])).toBeUndefined();
         expect(activityConcept([])).toBeUndefined();
         const acts = new Map([["80:30000000007", ["791100"]]]);

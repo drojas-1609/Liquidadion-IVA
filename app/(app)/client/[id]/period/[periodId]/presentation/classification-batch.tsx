@@ -203,7 +203,7 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                     {tab === "PURCHASES" && (
                         <p role="note" style={{ flex: "1 1 100%", display: "flex", gap: "var(--spacing-sm)", alignItems: "center", flexWrap: "wrap" }}>
                             <button type="button" className="btn btn-secondary" disabled={busy} onClick={autoComplete}>Completar automáticamente</button>
-                            <span style={{ fontSize: "0.875rem", color: "var(--secondary)" }}>Completa sólo lo vacío: el concepto que tuvo el proveedor en compras anteriores o, si no hay, el de la cuenta imputada (bienes de uso, bienes de cambio o la naturaleza del gasto en el plan de cuentas) o el de las actividades de ARCA del proveedor cuando todas coinciden. También registra y computa las percepciones que traen los comprobantes, y su régimen si el agente siempre usó el mismo. Al importar se aplica solo.</span>
+                            <span style={{ fontSize: "0.875rem", color: "var(--secondary)" }}>Completa sólo lo vacío: el concepto que tuvo el proveedor en compras anteriores o, si no hay, el de la cuenta imputada (bienes de uso, bienes de cambio o la naturaleza del gasto en el plan de cuentas) o el de la actividad principal de ARCA del proveedor. También registra y computa las percepciones que traen los comprobantes, y su régimen si el agente siempre usó el mismo. Al importar se aplica solo.</span>
                         </p>
                     )}
                     <label style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)", minWidth: "220px", flex: "1 1 220px" }}>
