@@ -554,3 +554,15 @@ describe("documento 99: venta individual sin identificar y venta global diaria (
         expect([Number(v.number), Number(v.numberTo), Number(v.docType), Number(v.docNumber), String(v.name).trim()]).toEqual([100, 180, 99, 0, "VENTA GLOBAL DIARIA"]);
     });
 });
+
+describe("tipo de sujeto según la letra", () => {
+    it("Factura A clasificada como consumidor final bloquea la exportación; con condición registrada se informa esa", async () => {
+        const { buyerTypeForLetter, effectiveBuyerType } = await import("@/lib/vat-export/classification");
+        expect(effectiveBuyerType({ voucherCode: 1, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", counterpartyVatConditionCode: null })).toBeNull();
+        expect(effectiveBuyerType({ voucherCode: 1, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", counterpartyVatConditionCode: 6 })).toBe("MONOTRIBUTO");
+        expect(effectiveBuyerType({ voucherCode: 6, buyerType: "RESPONSABLE_INSCRIPTO", counterpartyVatConditionCode: null })).toBe("RESPONSABLE_INSCRIPTO");
+        expect(buyerTypeForLetter(19, null, null)).toBeUndefined();
+        const s = inv({ category: "SALES", voucherCode: 1, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", vatLines: [line(5, "255000.00", "53550.00")] });
+        expect(invoiceIssues(s, SETTINGS).filter((i) => i.level === "EXPORT").map((i) => i.code)).toEqual(["SALE_BUYER_TYPE_LETTER"]);
+    });
+});

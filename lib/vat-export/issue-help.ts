@@ -9,6 +9,7 @@ export const ISSUE_HELP: Record<IssueCode, { title: string; fix: string }> = {
     LEGACY_ROW: { title: "Comprobante del modelo anterior", fix: "Abrilo desde Ventas o Compras y guardalo: se completan sus datos con el modelo actual." },
     SALE_ACTIVITY_MISSING: { title: "Venta sin actividad", fix: "Elegí la actividad (código ARCA de la ficha del cliente) en la clasificación por lote." },
     SALE_OPERATION_TYPE_MISSING: { title: "Venta sin tipo de operación", fix: "Indicá si es venta de cosas muebles, obras, locaciones y servicios (1) o de bienes de uso (2)." },
+    SALE_BUYER_TYPE_LETTER: { title: "Factura A como consumidor final", fix: "Una Factura o Nota A o M sólo se emite a responsables inscriptos o monotributistas, y ARCA la cuenta así en los totales de comprobantes del débito fiscal. En «Presentación ARCA» elegí Responsable Inscripto o Monotributo (o completá la condición IVA en la ficha del cliente y volvé a «Completar automáticamente»)." },
     SALE_BUYER_TYPE_MISSING: { title: "Venta sin tipo de sujeto comprador", fix: "Elegí RI, monotributista o consumidor final/exento/no alcanzado. Se completa solo si la condición frente al IVA registrada lo determina." },
     SALE_NET_WITHOUT_BREAKDOWN: { title: "Venta sin IVA discriminado", fix: "Corregí el comprobante con sus alícuotas: la apertura exige el neto por alícuota." },
     SALE_ZERO_RATE_CODE: { title: "Venta al 0 % no contemplada en la apertura", fix: "Revisá el código de operación (sólo E, N o A integran la apertura como exentas o no gravadas)." },
