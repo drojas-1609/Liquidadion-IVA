@@ -169,7 +169,7 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 date: legacy.date, type: legacy.type, entityName: legacy.entityName, entityCuit: legacy.entityCuit,
                 netAmount: legacy.netAmount, vatRate: legacy.vatRate, vatAmount: legacy.vatAmount, totalAmount: legacy.totalAmount,
                 // modelo contable (identidad, procedencia y clasificaciones sin cambios)
-                voucherDate: model.voucherDate, counterpartyName: model.counterpartyName,
+                voucherDate: model.voucherDate, counterpartyName: model.counterpartyName, counterpartyDocNumber: model.counterpartyDocNumber,
                 counterpartyVatConditionCode: input.counterpartyVatConditionCode, operationCode: model.operationCode,
                 taxedNetAmount: model.taxedNetAmount, totalVatAmount: model.totalVatAmount,
                 directComputableVatCreditAmount: model.directComputableVatCreditAmount,

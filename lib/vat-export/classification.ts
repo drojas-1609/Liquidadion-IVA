@@ -2,6 +2,7 @@ import "server-only";
 import { unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { Prisma } from "@prisma/client";
 import { VOUCHER_TYPES } from "../arca/catalogs";
+import { isValidPassportNumber } from "../invoice-detail-edit";
 import { groupedPerceptions } from "../invoice-perceptions";
 import { purchaseHasNoVatBreakdown, voucherSign } from "../invoice-model";
 import { toAnsiText } from "./text";
@@ -43,6 +44,7 @@ export type IssueCode =
     | "NAME_TRUNCATED"
     | "NUMBER_RANGE"
     | "UNIDENTIFIED_BUYER"
+    | "PASSPORT_MISSING"
     | "CURRENCY_NOT_PES"
     | "EXPORT_VOUCHER"
     | "DATION_WITHOUT_VAT"
@@ -129,6 +131,9 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
         totalCents: BigInt(inv.voucherTotalAmount.times(100).toFixed(0)),
     });
     if (unidentified !== null) add("EXPORT", inv.numberTo !== null && inv.numberTo !== inv.number && inv.counterpartyDocType !== 99 ? "NUMBER_RANGE" : "UNIDENTIFIED_BUYER", unidentified);
+    if (inv.counterpartyDocType === 94 && !isValidPassportNumber(inv.counterpartyDocNumber)) {
+        add("EXPORT", "PASSPORT_MISSING", "documento pasaporte sin número válido: ARCA exige el número de pasaporte (sólo dígitos en el Libro IVA Digital)");
+    }
     if ((inv.currencyCode ?? "PES") !== "PES") add("WARNING", "CURRENCY_NOT_PES", "moneda distinta de pesos: el archivo informa los importes en pesos (PES, tipo de cambio 1)");
     if (needsZeroRateRecord(inv) && (inv.operationCode === null || inv.operationCode.trim() === "")) {
         add("EXPORT", "OPERATION_CODE_MISSING", "alícuota 0 % u operación sin IVA: falta el código de operación (E exenta, N no gravada, A no alcanzado…)");

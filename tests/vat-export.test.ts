@@ -227,6 +227,13 @@ describe("Libro IVA Digital: escritura verificada con el lector del importador (
         const v = Buffer.from(out.files.find((f) => f.name === LID_FILE_NAMES.SALES_TURIVA_VOUCHERS)!.bytes).toString("latin1").split("\r\n")[0];
         expect(v).toHaveLength(281);
         expect(v.slice(266, 281)).toBe("000000000001500");
+        // Rechazo real de ARCA (21/12/2026): total = suma de importes − reintegro; código de operación «T».
+        expect(v.slice(108, 123)).toBe("000000000010600");
+        expect(v.slice(242, 243)).toBe("T");
+        const pass = (doc: string) => invoiceIssues(inv({ category: "SALES", voucherCode: 195, counterpartyDocType: 94, counterpartyDocNumber: doc, vatLines: [line(5, "100.00", "21.00")] }), SETTINGS).map((i) => i.code);
+        expect(pass("0")).toContain("PASSPORT_MISSING");
+        expect(pass("AB123")).toContain("PASSPORT_MISSING");
+        expect(pass("12345678")).not.toContain("PASSPORT_MISSING");
         expect(out.omitted.map((o) => o.name)).toContain(LID_FILE_NAMES.SALES_GENERAL_VOUCHERS);
     });
 

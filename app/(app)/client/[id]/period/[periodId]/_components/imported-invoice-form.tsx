@@ -57,6 +57,9 @@ export function ImportedInvoiceForm(props: {
     const { iibb } = props;
     const [code, setCode] = useState(iibb?.current ?? "");
     const [values, setValues] = useState(detail.values);
+    // ARCA no informa el pasaporte al descargar: se completa acá (sólo ventas con pasaporte sin número).
+    const needsPassport = category === "SALES" && identity.docType === 94 && !(/^\d{1,20}$/.test(identity.docNumber) && /[1-9]/.test(identity.docNumber));
+    const [passport, setPassport] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<{ field: string | null; message: string; stale: boolean } | null>(null);
     const inFlight = useRef(false);
@@ -82,7 +85,7 @@ export function ImportedInvoiceForm(props: {
         setBusy(true);
         setError(null);
         try {
-            const body = buildDetailedBody(values, detail.updatedAt, category);
+            const body = buildDetailedBody(values, detail.updatedAt, category, needsPassport ? passport : undefined);
             const assign = purchases && iibb && !iibb.locked && code && code !== iibb.current && Number(values.amounts.iibbPerceptionAmount.replace(",", ".")) > 0;
             const result = await submitDetailedEdit(detail.invoiceId, assign ? { ...body, iibbAssignment: { code, version: iibb.version } } : body);
             if (!result.ok) {
@@ -124,6 +127,15 @@ export function ImportedInvoiceForm(props: {
                     <div><dt style={HELP}>Comprobante</dt><dd style={{ margin: 0 }}>{identity.voucherLabel}</dd></div>
                     <div><dt style={HELP}>Número</dt><dd style={{ margin: 0 }}>{String(identity.pointOfSale).padStart(5, "0")}-{String(identity.number).padStart(8, "0")}</dd></div>
                     <div><dt style={HELP}>Documento de la contraparte</dt><dd style={{ margin: 0 }}>{docLabel} {identity.docNumber}</dd></div>
+                    {needsPassport && (
+                        <div>
+                            <dt><label htmlFor="imp-passport" style={HELP}>Número de pasaporte</label></dt>
+                            <dd style={{ margin: 0 }}><input id="imp-passport" type="text" inputMode="numeric" className="input" value={passport} disabled={busy} maxLength={20}
+                                onChange={(e) => { setPassport(e.target.value.replace(/\D/g, "")); setError(null); }} aria-describedby="imp-passport-help" />
+                            <span id="imp-passport-help" style={HELP}>ARCA no lo informa al descargar y lo exige al importar las ventas TurIVA. Copialo de la Factura T.</span>
+                            {fieldError("passportNumber")}</dd>
+                        </div>
+                    )}
                     <div><dt style={HELP}>Pestaña · moneda</dt><dd style={{ margin: 0 }}>{identity.lidSection} · {identity.currencyCode}</dd></div>
                     <div><dt style={HELP}>Procedencia</dt><dd style={{ margin: 0 }}>Importado</dd></div>
                 </dl>

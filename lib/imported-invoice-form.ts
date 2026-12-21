@@ -65,8 +65,9 @@ export interface ImportedInvoiceEditData {
 }
 
 /** Cuerpo del PATCH: contrato DETAILED_V1 con todos los valores del formulario. */
-export function buildDetailedBody(values: ImportedInvoiceEditData["values"], expectedUpdatedAt: string, category: "SALES" | "PURCHASES") {
+export function buildDetailedBody(values: ImportedInvoiceEditData["values"], expectedUpdatedAt: string, category: "SALES" | "PURCHASES", passportNumber?: string) {
     return {
+        ...(passportNumber?.trim() ? { passportNumber: passportNumber.trim() } : {}),
         contract: "DETAILED_V1",
         expectedUpdatedAt,
         voucherDate: values.voucherDate,
