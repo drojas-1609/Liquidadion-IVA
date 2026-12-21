@@ -5,7 +5,7 @@ import { supplierAccountCuit } from "./supplier-purchase-account";
 import { purchaseText } from "./account-rules";
 import { resolvePurchaseAccount, type PurchaseAccountSource } from "./accounting/book-accounts";
 import { counterpartAccount } from "./bank-statements/match";
-import { arcaActivitiesOf } from "./counterparty-profile";
+import { arcaActivitiesOf, inferredVatCondition } from "./counterparty-profile";
 
 /**
  * Proveedores y clientes del cliente (módulo Comprobantes): una fila por
@@ -88,7 +88,7 @@ export async function listCounterparties(
         return {
             docType, docNumber,
             name: rec?.name ?? seen[0]?.name ?? "",
-            vatConditionCode: rec?.vatConditionCode ?? null,
+            vatConditionCode: rec?.vatConditionCode ?? inferredVatCondition(category, docType),
             hasRecord: rec !== undefined,
             recordUpdatedAt: rec?.updatedAt.toISOString() ?? null,
             invoices: g._count._all,
@@ -102,7 +102,7 @@ export async function listCounterparties(
     for (const rec of records) {
         if (rec.category !== category || listed.has(key(rec.docType, rec.docNumber))) continue;
         rows.push({
-            docType: rec.docType, docNumber: rec.docNumber, name: rec.name, vatConditionCode: rec.vatConditionCode, hasRecord: true,
+            docType: rec.docType, docNumber: rec.docNumber, name: rec.name, vatConditionCode: rec.vatConditionCode ?? inferredVatCondition(category, rec.docType), hasRecord: true,
             recordUpdatedAt: rec.updatedAt.toISOString(), invoices: 0, lastDate: null, namesInInvoices: 0,
             purchaseAccount: category === "PURCHASES" ? accountBy.get(supplierAccountCuit(rec.docType, rec.docNumber) ?? "") ?? null : null,
         });

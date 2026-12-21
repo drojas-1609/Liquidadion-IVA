@@ -178,12 +178,13 @@ export function CounterpartyForm(props: {
                             {props.documentTypes.map((d) => <option key={d.code} value={d.code}>{d.label}</option>)}
                         </select>
                     ))}
-                    {field("cp-docnumber", "Número *", (
+                    {field("cp-docnumber", "Número *", (<>
                         <div style={{ display: "flex", gap: "var(--spacing-xs)" }}>
                             <input id="cp-docnumber" value={f.docNumber} onChange={set("docNumber")} disabled={dis || docLocked} maxLength={20} style={{ flex: 1 }} />
                             {cuit && <button type="button" className="btn btn-secondary" disabled={dis} onClick={consultArca}>ARCA</button>}
                         </div>
-                    ))}
+                        {!cuit && !providers && <p className="muted text-sm" style={{ marginTop: "var(--spacing-xs)" }}>ARCA se consulta por CUIT. Si este cliente pide factura A, cargalo con su CUIT (tipo 80) y tocá «ARCA».</p>}
+                    </>))}
                     {field("cp-name", "Nombre *", <input id="cp-name" value={f.name} onChange={set("name")} disabled={dis} maxLength={200} style={{ width: "100%" }} />)}
                     {field("cp-cond", "Condición IVA", (
                         <select id="cp-cond" value={f.vatConditionCode} onChange={set("vatConditionCode")} disabled={dis}>
