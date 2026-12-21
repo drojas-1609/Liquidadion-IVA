@@ -143,8 +143,18 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
 
     it("rechaza el prorrateo global y TurIVA: esas pantallas de ARCA no están relevadas", async () => {
         const { filingUnsupported } = await import("@/lib/arca-sync/filing-plan");
-        expect(filingUnsupported({ files: [], creditProrationMode: "GLOBAL" })).toMatch(/prorrateo global/);
-        expect(filingUnsupported({ files: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt" }], creditProrationMode: "NONE" })).toMatch(/TurIVA/);
+        expect(filingUnsupported({ files: [], creditProrationMode: "GLOBAL" })).toBeNull();
+        expect(filingUnsupported({ files: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt" }], creditProrationMode: "NONE" })).toBeNull();
+        expect(filingUnsupported({ files: [{ name: "LIBRO_IVA_DIGITAL_COMPRAS_TURIVA_CBTE.txt" }], creditProrationMode: "NONE" })).toMatch(/TurIVA/);
         expect(filingUnsupported({ files: [], creditProrationMode: "NONE" })).toBeNull();
+        // ARCA suma al crédito el IVA de las ventas TurIVA (últimas 15 posiciones de la alícuota, en centavos).
+        const { filingPlan } = await import("@/lib/arca-sync/filing-plan");
+        const aliquot = `${"0".repeat(47)}000000000012100\r\n`;
+        const plan = filingPlan({
+            files: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt", data: Buffer.from("x\r\n") }, { name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_ALICUOTAS.txt", data: Buffer.from(aliquot + aliquot) }],
+            info: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt", records: 1 }], creditProrationMode: "NONE", adjustments: [], creditArt91Applied: 0, proration: null,
+        });
+        expect(plan.salesTurIva?.records).toBe(1);
+        expect(plan.expected.credit).toBe("242.00");
     });
 });

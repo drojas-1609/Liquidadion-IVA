@@ -399,6 +399,27 @@ Botón «Cargar en ARCA sin presentar» de la pantalla Presentación ARCA. Sólo
 - **Qué carga:** libros de ventas y compras (reemplaza los comprobantes ya incluidos, en pesos), contribuciones a la Seguridad Social y los CSV de la apertura.
 - **Qué coteja:** cantidad de comprobantes de cada libro, Total del Débito Fiscal y Total del Crédito Fiscal. Si una cantidad no coincide, se detiene antes de la apertura.
 - **Qué no hace:** no presenta, no elimina comprobantes del borrador, no descarta borradores de otro período y no toca rectificativas. Un bloqueo anula los clics en «Finalizar registración…» y «Presentar».
-- **No admite todavía:** prorrateo global ni TurIVA, porque esas pantallas no están relevadas.
+- **Prorrateo global (21/12/2026):** pestaña «CF Computable Global» del Libro Compras (`verComprasCreditoFiscalComputableGlobal.do`). Carga asignación directa, prorrateo, no computable global y computable a restituir con punto decimal, GUARDAR, y coteja el «Computable Global» que calcula ARCA. Mismas fórmulas que el LEEME.
+- **TurIVA de ventas (21/12/2026):** pestaña «Ventas por TurIVA» del Libro Ventas; misma importación que el libro general. El IVA de esas ventas se suma al crédito esperado de la vista previa («Operaciones que generan Crédito Fiscal por TurIVA»).
+- **No admite todavía:** compras TurIVA (la pestaña no se vio con datos). Sin verificar contra ARCA real: los selectores de las dos pantallas nuevas salen de la grabación; si no coinciden, la carga se detiene sin presentar.
 - **Código:** `lib/arca-sync/filing-browser.ts` (robot), `filing-plan.ts` (qué se carga y totales esperados), `filing.ts` (corridas), tabla `ArcaFilingRun`.
 - **Sin verificar contra ARCA real:** la opción «Pesos Argentinos» de la importación, que no se vio desplegada en la grabación. Si no aparece, la carga se detiene sin importar.
+
+## Presentación y descargas (relevado el 21/12/2026, PRE-01 etapas 2 y 3, sin implementar)
+
+Grabaciones del cierre de un 11/2026 real. Sólo se anota la estructura.
+
+| Paso | Pantalla | Acciones |
+|---|---|---|
+| 1 | `liva…/verVistaPrevia.do` | FINALIZAR REGISTRACIÓN Y CONTINUAR presenta el Libro IVA. Queda en la misma URL con DETALLES, XML, ACUSE y PRESENTACIÓN; ACUSE baja `acuse_presentacion_libro_iva_<cuit>_<n>_<transacción>.pdf` |
+| 2 | `siapweb-f2051…/#/declaracion.container` | «Original - Borrador». Cuatro tarjetas y CONTINUAR |
+| 3 | `#/vistaPrevia` | PRESENTAR abre el diálogo «Presentar declaración jurada» (CANCELAR / ACEPTAR) |
+| 4 | `seti.afip.gob.ar/setiweb/#/presentacion/ticket?nroTransaccion=…` | Acuse de recibo: formulario 2051, período, número verificador, cantidad de registros, fecha y hora, transacción, código de control y MD5. Se guarda con «Guardar como» |
+| 5 | `siapweb-f2051…/#/report.comprobante` | «Original - Presentada». Botón de impresora: el formulario como PDF |
+| 6 | `siapweb.cloud.afip.gob.ar/iva/#/anteriores` | «Declaraciones juradas presentadas»: Libro IVA → CONSULTAR (vuelve a la vista previa del paso 1 con sus descargas) y Declaración Jurada de IVA → CONSULTAR |
+
+**Qué falta implementar (para continuar):**
+
+1. **Etapa 2, presentar.** Partir del final de la etapa 1 cuando el cotejo dio todo OK. Pedir confirmación explícita de un OWNER o ADMIN en la app, con el contentHash de la carga; sin ella no se corre. Quitar el bloqueo de clics sólo en esa corrida. Clic en FINALIZAR (paso 1), luego F.2051: importar retenciones y percepciones (`#/retencion`, `#/impositivas`, IMPORTAR DESDE ARCA), saldo de libre disponibilidad (`#/saldoLibrePerAnt`), cotejar `#/determinacionImpuesto` con la app y frenar si difiere. Recién entonces PRESENTAR → ACEPTAR. Nunca GENERAR VEP.
+2. **Etapa 3, guardar.** Descargar el acuse del Libro IVA (paso 1), el acuse de la DDJJ (paso 4, `page.pdf()` o captura) y el formulario (paso 5). Adjuntar el formulario como el PDF presentado que exige el cierre del período y guardar número de transacción y verificador en `ArcaFilingRun`.
+3. **Guardas:** revisar antes si la DDJJ ya figura en `#/anteriores` (no presentar dos veces); sin reintento automático después del clic en FINALIZAR o ACEPTAR; CAPTCHA o MFA → frenar; auditoría `vat.filing.submit`; sin importes ni CUIT en los registros.
