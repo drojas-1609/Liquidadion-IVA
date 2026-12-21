@@ -54,7 +54,7 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 <p className="muted">{clientName} · según los comprobantes de todos los períodos. La ficha se usa en las cargas siguientes; al guardarla podés corregir los comprobantes de los períodos abiertos.</p>
             </div>
 
-            <ArcaSyncPanel clientId={id} canEdit={canEdit} pending={arca.pending} changes={arca.changes} />
+            <ArcaSyncPanel clientId={id} canEdit={canEdit} pending={arca.pending} changes={arca.changes} problems={arca.problems} problemCount={arca.problemCount} />
 
             <nav aria-label="Tipo" style={{ display: "flex", gap: "var(--spacing-sm)", marginBottom: "var(--spacing-md)" }}>
                 <Link href={`${base}?tipo=proveedores`} className={providers ? "btn btn-primary" : "btn btn-secondary"} aria-current={providers ? "page" : undefined}>Proveedores</Link>

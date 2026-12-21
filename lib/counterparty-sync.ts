@@ -200,15 +200,25 @@ export async function acknowledgeArcaChanges(db: PrismaClient, scope: SyncScope,
 
 /** Resumen para la pantalla de Proveedores y clientes. */
 export async function arcaSyncSummary(db: Pick<PrismaClient, "clientCounterparty">, scope: SyncScope) {
-    const [pending, changes] = await Promise.all([
+    const where = { organizationId: scope.organizationId, clientId: scope.clientId };
+    // Una pendiente con fecha de intento ya se consultó y falló: hasta ahora sólo se informaba la cantidad.
+    const failed: Prisma.ClientCounterpartyWhereInput = { ...where, OR: [{ arcaStatus: { in: ["ERROR", "NOT_FOUND"] } }, { arcaStatus: "PENDING", arcaCheckedAt: { not: null } }] };
+    const [pending, changes, problemCount, problems] = await Promise.all([
         db.clientCounterparty.count({ where: { organizationId: scope.organizationId, clientId: scope.clientId, arcaStatus: "PENDING" } }),
         db.clientCounterparty.findMany({
             where: { organizationId: scope.organizationId, clientId: scope.clientId, NOT: { arcaChange: { equals: Prisma.DbNull } } },
             select: { id: true, name: true, docType: true, docNumber: true, category: true, arcaChange: true }, orderBy: { name: "asc" }, take: 50,
         }),
+        db.clientCounterparty.count({ where: failed }),
+        db.clientCounterparty.findMany({ where: failed, select: { id: true, name: true, docType: true, docNumber: true, category: true, arcaStatus: true, arcaCheckedAt: true }, orderBy: { name: "asc" }, take: 50 }),
     ]);
     return {
         pending,
+        problemCount,
+        problems: problems.map((p) => ({
+            id: p.id, name: p.name, docType: p.docType, docNumber: p.docNumber, category: p.category,
+            reason: p.arcaStatus === "NOT_FOUND" ? "NOT_FOUND" as const : "ERROR" as const, checkedAt: p.arcaCheckedAt?.toISOString() ?? null,
+        })),
         changes: changes.map((c) => {
             const ch = (c.arcaChange ?? {}) as { previous?: unknown; current?: unknown; detectedAt?: unknown };
             return { id: c.id, name: c.name, docType: c.docType, docNumber: c.docNumber, category: c.category, previous: arcaActivitiesOf(ch.previous), current: arcaActivitiesOf(ch.current), detectedAt: typeof ch.detectedAt === "string" ? ch.detectedAt : null };

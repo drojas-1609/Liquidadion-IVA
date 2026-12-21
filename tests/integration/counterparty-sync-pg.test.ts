@@ -120,6 +120,11 @@ describe.skipIf(!raw)("Fichas automáticas en PostgreSQL", () => {
         // LATE_SUP (pendiente, sin intento) y A fallan: corta por dos errores seguidos.
         const first = await refreshArcaActivities(db, scope, PROFILE, fake({ [LATE_SUP]: { kind: "ERROR" }, [A]: { kind: "ERROR" } }), { max: 8, budgetMs: 10_000 });
         expect(first).toMatchObject({ errors: 2, stopped: "UNAVAILABLE" });
+        // El resumen dice CUÁLES fallaron (B todavía no se intentó: no figura).
+        const failed = await arcaSyncSummary(db, scope);
+        expect(failed.problemCount).toBe(2);
+        expect(failed.problems.map((p) => p.docNumber).sort()).toEqual([LATE_SUP, A].sort());
+        expect(failed.problems.every((p) => p.reason === "ERROR" && p.checkedAt !== null)).toBe(true);
         // La tanda siguiente empieza por B (nunca intentada), no por las que fallaron.
         const second = fake({ [B]: { kind: "FOUND", activities: [{ code: "471110", description: "VENTA AL POR MENOR" }] } });
         await refreshArcaActivities(db, scope, PROFILE, second, { max: 1, budgetMs: 10_000 });
