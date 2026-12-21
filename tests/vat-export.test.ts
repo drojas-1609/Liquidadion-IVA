@@ -403,9 +403,18 @@ describe("F.2051: retenciones, percepciones y percepciones aduaneras", () => {
         const nc = { ...records[1], id: "p2", amount: D("-50"), voucherTypeCode: 3, voucherNumber: "0000006100013480" };
         const { files, totals } = writeF2051Files([records[1], nc]);
         expect(Buffer.from(byName(files, F2051_FILE_NAMES.PERCEPTIONS)).toString("latin1")).toBe(
-            `493;${CUIT_AGENT};;2027-01-12;1;00003-00000007;200,00\r\n493;${CUIT_AGENT};;2027-01-12;3;0000006100013480;-50,00`,
+            `493;${CUIT_AGENT};;2027-01-12;1;00003-00000007;200,00\r\n493;${CUIT_AGENT};;2027-01-12;3;00061-00013480;-50,00`,
         );
         expect(totals.perceptions.toFixed(2)).toBe("150.00");
+    });
+    it("número de factura sin guion: va como 99999-99999999 (ARCA descarta la fila si no)", async () => {
+        const { f2051VoucherNumber } = await import("@/lib/vat-export/f2051-csv");
+        expect(f2051VoucherNumber(1, "529800090475")).toBe("05298-00090475");
+        expect(f2051VoucherNumber(1, "0000006200927290")).toBe("00062-00927290");
+        expect(f2051VoucherNumber(1, "507484115")).toBe("00005-07484115");
+        expect(f2051VoucherNumber(4, "47-81331")).toBe("00047-00081331");
+        expect(f2051VoucherNumber(1, "12345678")).toBe("12345678"); // sin punto de venta: queda igual
+        expect(f2051VoucherNumber(5, "0000000041524476")).toBe("0000000041524476"); // tipo 5: texto libre
     });
 });
 

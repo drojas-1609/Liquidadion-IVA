@@ -109,6 +109,7 @@ describe("lib/liquidation-calc — Fase A: modelo contable", () => {
     expect(r.iva.debit.toFixed(2)).toBe("189.00");
     expect(r.iibb.base.toFixed(2)).toBe("900.00");
     expect(r.sales.total.toFixed(2)).toBe("1089.00");
+    expect(r.iva.creditNoteRestitutions.toFixed(2)).toBe("21.00"); // ARCA la muestra en el crédito
   });
 
   it("NC de compra (código 8) resta crédito", () => {
@@ -231,6 +232,7 @@ describe("lib/liquidation-calc — asignación directa y prorrateo global", () =
     expect(r.iva.globalProrationVat.toFixed(2)).toBe("60.00");
     expect(r.iva.globalProrationVatCreditNotes.toFixed(2)).toBe("-40.00");
     expect(r.iva.creditProrated.toFixed(2)).toBe("-15.00"); // 0,25 × 100 − 40
+    expect(r.iva.creditNoteRestitutions.toFixed(2)).toBe("40.00"); // ARCA la suma al débito
   });
 
   it("período 10/2026 (totales anonimizados del Portal IVA): reproduce el saldo técnico presentado", () => {
