@@ -1,5 +1,8 @@
 import prisma from "@/lib/prisma";
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
+import { purchaseText } from "@/lib/account-rules";
+import { PURCHASE_SOURCE_LABEL, resolvePurchaseAccount } from "@/lib/accounting/book-accounts";
+import { arcaActivitiesOf } from "@/lib/counterparty-profile";
 import { PurchaseAccountForm } from "../../../_components/purchase-account-form";
 import { InvoiceNoteForm } from "../../../_components/invoice-note-form";
 import { guardPage } from "@/lib/auth/authz";
@@ -36,8 +39,20 @@ export default async function EditPurchasePage({
         where: { organizationId_clientId_supplierCuit: { organizationId: purchase.organizationId, clientId: id, supplierCuit } },
         select: { account: true },
     }) : null;
+    const client = purchase && { organizationId: purchase.organizationId, clientId: id };
+    const [plan, clientRules, record] = client ? await Promise.all([
+        prisma.chartAccount.findMany({ where: { ...client, imputable: true, active: true }, select: { code: true, name: true, role: true }, orderBy: { code: "asc" } }),
+        prisma.clientAccountRule.findMany({ where: client, select: { category: true, activityPrefix: true, field: true, accountCode: true } }),
+        purchase.counterpartyDocType !== null && purchase.counterpartyDocNumber
+            ? prisma.clientCounterparty.findFirst({ where: { ...client, docType: purchase.counterpartyDocType, docNumber: purchase.counterpartyDocNumber }, select: { arcaActivities: true } })
+            : null,
+    ]) : [[], [], null];
+    // La cuenta que usaría el libro si el comprobante no tuviera una propia.
+    const auto = resolvePurchaseAccount({ invoiceText: null, supplierText: rule?.account ?? null, activities: arcaActivitiesOf(record?.arcaActivities), clientRules, accounts: plan });
+    const autoAccount = plan.find((a) => a.code === auto.code);
+    const automatic = autoAccount ? `${purchaseText(autoAccount)} (${PURCHASE_SOURCE_LABEL[auto.source].toLowerCase()})` : null;
     const noteForm = purchase && <InvoiceNoteForm key={`note-${purchase.updatedAt.toISOString()}`} periodId={periodId} invoiceId={invoiceId} updatedAt={purchase.updatedAt.toISOString()} current={purchase.workNote} />;
-    const accountForm = purchase && <PurchaseAccountForm key={`account-${invoiceId}-${purchase.updatedAt.toISOString()}`} periodId={periodId} invoiceId={invoiceId} updatedAt={purchase.updatedAt.toISOString()} cuit={supplierCuit} current={purchase.purchaseAccount} supplierRule={rule?.account ?? null} />;
+    const accountForm = purchase && <PurchaseAccountForm key={`account-${invoiceId}-${purchase.updatedAt.toISOString()}`} periodId={periodId} invoiceId={invoiceId} updatedAt={purchase.updatedAt.toISOString()} canSaveRule={supplierCuit !== null} current={purchase.purchaseAccount} automatic={automatic} accounts={plan.map((a) => ({ code: a.code, name: a.name }))} />;
 
     if (edit.status === "IMPORTED") {
         if (!purchase) throw new Error("Compra no disponible");

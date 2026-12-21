@@ -13,6 +13,11 @@ import { suggestByRules, type ClientRule, type RuleActivity } from "../account-r
 
 export type PurchaseAccountSource = "INVOICE" | "SUPPLIER" | "ACTIVITY_RULE" | "ROLE" | "SUSPENSE";
 
+/** De dónde sale la cuenta, para las pantallas. */
+export const PURCHASE_SOURCE_LABEL: Record<PurchaseAccountSource, string> = {
+    INVOICE: "Elegida en el comprobante", SUPPLIER: "Asignada en la ficha", ACTIVITY_RULE: "Por la actividad de ARCA", ROLE: "Cuenta general del plan", SUSPENSE: "",
+};
+
 export interface PlanAccountLite {
     code: string;
     name: string;

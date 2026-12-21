@@ -3,42 +3,26 @@
 import { readApiError } from "@/lib/new-client-submit";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { requestCuitLookup } from "@/lib/arca-lookup-client";
-import { suggestSupplierAccounts } from "@/lib/supplier-purchase-account";
+import { leadingCode } from "@/lib/accounting/book-accounts";
 
-export function PurchaseAccountForm({ periodId, invoiceId, updatedAt, cuit, current, supplierRule }: {
+/** Cuenta contable de una compra: del plan del cliente, o la automática (ficha, actividad o cuenta general). */
+export function PurchaseAccountForm({ periodId, invoiceId, updatedAt, canSaveRule, current, automatic, accounts }: {
     periodId: string;
     invoiceId: string;
     updatedAt: string;
-    cuit: string | null;
+    /** Proveedor con CUIT: se puede guardar la cuenta en su ficha. */
+    canSaveRule: boolean;
     current: string | null;
-    supplierRule: string | null;
+    automatic: string | null;
+    accounts: { code: string; name: string }[];
 }) {
     const router = useRouter();
-    const [account, setAccount] = useState(current ?? supplierRule ?? "");
+    const saved = accounts.find((a) => a.code === leadingCode(current))?.code ?? "";
+    const [code, setCode] = useState(saved);
     const [saveRule, setSaveRule] = useState(false);
-    const [selected, select] = useState("");
-    const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestSupplierAccounts>>([]);
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
-
-    async function consult() {
-        if (!cuit) return;
-        select("");
-        setBusy(true);
-        try {
-            const result = await requestCuitLookup(cuit);
-            if (result.status === "FOUND") {
-                setSuggestions(suggestSupplierAccounts(result.person.activities));
-                setMessage(result.person.activities.length ? "" : "El padrón no devolvió actividades.");
-            } else {
-                setSuggestions([]);
-                setMessage("No se obtuvieron actividades de ARCA. Podés elegir la cuenta manualmente.");
-            }
-        } finally {
-            setBusy(false);
-        }
-    }
+    const unknown = current !== null && saved === "";
 
     async function save() {
         setBusy(true);
@@ -46,15 +30,15 @@ export function PurchaseAccountForm({ periodId, invoiceId, updatedAt, cuit, curr
             const result = await fetch(`/api/periods/${encodeURIComponent(periodId)}/purchase-account`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ invoiceId, updatedAt, account, saveRule }),
+                body: JSON.stringify({ invoiceId, updatedAt, accountCode: code || null, saveRule: saveRule && code !== "" }),
             });
             if (!result.ok) {
                 const problem = readApiError(await result.json().catch(() => null));
                 setMessage(problem?.message ?? "No se pudo guardar la cuenta.");
                 return;
             }
-            setMessage(saveRule ? "Cuenta y regla guardadas." : "Cuenta guardada.");
-            if (result.ok) router.refresh();
+            setMessage(saveRule && code !== "" ? "Cuenta guardada en la compra y en la ficha del proveedor." : "Cuenta guardada.");
+            router.refresh();
         } catch {
             setMessage("No se pudo conectar. Recargá para comprobar el estado de la compra.");
         } finally {
@@ -65,26 +49,19 @@ export function PurchaseAccountForm({ periodId, invoiceId, updatedAt, cuit, curr
     return (
         <section className="card">
             <h2>Cuenta contable de la compra</h2>
-            {supplierRule && <p>Regla vigente del proveedor: {supplierRule}</p>}
-            {current && <p>Cuenta guardada en esta compra: {current}</p>}
-            <p>Elegí la cuenta según la compra. El concepto fiscal se completa en Presentación ARCA.</p>
-            {cuit && <button type="button" disabled={busy} onClick={consult}>Sugerir por actividad de ARCA</button>}
-            {suggestions.length > 0 && (
-                <fieldset disabled={busy}>
-                    <legend>Actividad del proveedor para sugerir la cuenta</legend>
-                    {suggestions.map((item, index) => (
-                        <label key={index} style={{display:"block", padding:"0.4rem", cursor:"pointer"}}>
-                            <input type="radio" name="supplierActivity" checked={selected===String(index)}
-                                onChange={() => { select(String(index)); setAccount(item.account); setMessage(""); }} />
-                            {" "}{item.code} · {item.description} — <strong>{item.account}</strong>
-                        </label>
-                    ))}
-                    <small>La actividad orienta la elección. Podés editar la cuenta antes de guardar.</small>
-                </fieldset>
+            {unknown && <p>Esta compra tiene guardado «{current}», que no es una cuenta del plan: el libro usa la automática.</p>}
+            {accounts.length === 0 ? <p className="muted">El cliente no tiene plan de cuentas cargado.</p> : (
+                <>
+                    <label>Cuenta contable{" "}
+                        <select className="input" value={code} disabled={busy} onChange={(e) => { setCode(e.target.value); setMessage(""); }}>
+                            <option value="">Automática: {automatic ?? "sin cuenta, va a partidas pendientes"}</option>
+                            {accounts.map((a) => <option key={a.code} value={a.code}>{a.code} · {a.name}</option>)}
+                        </select>
+                    </label>
+                    {canSaveRule && code !== "" && <label style={{ display: "block", margin: "0.75rem 0" }}><input type="checkbox" checked={saveRule} disabled={busy} onChange={(e) => setSaveRule(e.target.checked)} /> Guardarla también en la ficha del proveedor, para sus otras compras</label>}
+                    <button className="btn btn-primary" type="button" disabled={busy || (code === saved && !unknown && !saveRule)} onClick={save}>Guardar cuenta</button>
+                </>
             )}
-            <label>Cuenta contable <input className="input" disabled={busy} value={account} maxLength={120} onChange={(e) => {setAccount(e.target.value); setMessage("");}} /></label>
-            {cuit && <label style={{display:"block",margin:"0.75rem 0"}}><input type="checkbox" checked={saveRule} disabled={busy} onChange={(e) => setSaveRule(e.target.checked)} /> Usar en futuras importaciones de este proveedor para esta empresa</label>}
-            <button className="btn btn-primary" type="button" disabled={busy || !account.trim()} onClick={save}>{saveRule ? "Guardar cuenta y regla del proveedor" : "Guardar cuenta"}</button>
             <p role="status">{message}</p>
         </section>
     );

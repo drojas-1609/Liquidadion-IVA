@@ -125,7 +125,7 @@ Concurrencia optimista sobre el cliente **completo**: campos generales, contacto
 - **Acceso:**
   - Pide sesión, organización activa y un rol que pueda crear clientes (OWNER/ADMIN/ACCOUNTANT).
   - El CUIT se normaliza con el helper existente.
-- **Límites de uso:** 10 consultas por minuto por usuario y 60 por hora por organización (429 con `Retry-After`).
+- **Límites de uso:** 120 consultas por minuto por usuario y 600 por hora por organización (429 con `Retry-After`).
 - **Timeout:** 8 s por llamada.
 - **Respuestas:**
   - 200 `FOUND` / `NOT_FOUND` / `NOT_CONFIGURED`;

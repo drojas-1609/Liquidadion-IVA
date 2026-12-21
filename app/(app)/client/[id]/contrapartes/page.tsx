@@ -8,15 +8,14 @@ import { normalizeSearch } from "@/lib/invoice-search";
 import { formatIsoDate } from "@/lib/format";
 import { DOCUMENT_TYPES, VAT_CONDITIONS } from "@/lib/arca/catalogs";
 import { listCounterparties, type BookAccountView } from "@/lib/counterparties";
+import { PURCHASE_SOURCE_LABEL } from "@/lib/accounting/book-accounts";
 import { arcaSyncSummary } from "@/lib/counterparty-sync";
 import { ArcaSyncPanel } from "./arca-sync-panel";
 
 export const dynamic = "force-dynamic";
 
 type Raw = string | string[] | undefined;
-const SOURCE_TEXT: Record<BookAccountView["source"], string> = {
-    INVOICE: "", SUPPLIER: "Asignada en la ficha", RECORD: "Asignada en la ficha", ACTIVITY_RULE: "Por la actividad de ARCA", ROLE: "Cuenta general del plan", SUSPENSE: "",
-};
+const SOURCE_TEXT: Record<BookAccountView["source"], string> = { ...PURCHASE_SOURCE_LABEL, RECORD: "Asignada en la ficha" };
 const one = (v: Raw) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 /**

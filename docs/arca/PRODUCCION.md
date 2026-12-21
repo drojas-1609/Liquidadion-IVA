@@ -41,9 +41,9 @@ No son límites de ARCA: el manual v4.1 no publica cuotas. Valores por defecto, 
 
 | Clave | Cupo | Ventana | Variable |
 |---|---|---|---|
-| `u:<profileId>` | 10 | 1 minuto | `ARCA_QUOTA_PROFILE_PER_MINUTE` |
-| `o:<organizationId>` | 60 | 1 hora | `ARCA_QUOTA_ORGANIZATION_PER_HOUR` |
-| `c:<alcance del certificado>` | 300 | 1 hora | `ARCA_QUOTA_CERTIFICATE_PER_HOUR` |
+| `u:<profileId>` | 120 | 1 minuto | `ARCA_QUOTA_PROFILE_PER_MINUTE` |
+| `o:<organizationId>` | 600 | 1 hora | `ARCA_QUOTA_ORGANIZATION_PER_HOUR` |
+| `c:<alcance del certificado>` | 1000 | 1 hora | `ARCA_QUOTA_CERTIFICATE_PER_HOUR` |
 
 **Hora de referencia.** Todas las operaciones del cupo usan una única hora: `clock_timestamp()` de PostgreSQL, leída una vez dentro de la transacción y después de bloquear las filas. Como las filas bloqueadas serializan cada clave, el orden de las horas coincide con el de los commits. No se usa el reloj de la instancia, ni `now()`, que es la hora de inicio de la transacción y queda atrasada si se esperó un lock.
 
