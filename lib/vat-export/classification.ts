@@ -52,6 +52,7 @@ export type IssueCode =
     | "TAX_RECORD_NOT_IVA"
     | "INVOICE_PERCEPTIONS_NOT_REGISTERED"
     | "INVOICE_PERCEPTIONS_GROUPED"
+    | "CREDIT_NOTE_PERCEPTION"
     | "INVOICE_PERCEPTION_AMOUNT_DIFFERS"
     | "LIQUIDATION_NOT_COMPUTABLE";
 
@@ -191,6 +192,9 @@ export function taxRecordIssues(t: ExportTaxRecord): ExportIssue[] {
         if (t.regimeCode === null) missing.push("régimen");
         if (t.customsDocument === null) missing.push("liquidación o despacho");
     }
+    if (t.nature === "PERCEPTION" && t.amount.isNegative()) {
+        add("WARNING", "CREDIT_NOTE_PERCEPTION", `percepción de IVA de ${t.amount.toFixed(2)} por una nota de crédito: resta de las percepciones. El diseño de importación del F.2051 sólo admite importes positivos: controlarla en ARCA`);
+    }
     if (missing.length > 0) add("EXPORT", "TAX_RECORD_DETAIL_MISSING", `faltan datos para el F.2051: ${missing.join(", ")}`);
     return out;
 }
@@ -200,7 +204,7 @@ export function taxRecordIssues(t: ExportTaxRecord): ExportIssue[] {
  * registradas como retención/percepción. La liquidación computa SÓLO las
  * registradas (fuente única, sin duplicar). Las de facturas y notas de débito se
  * registran o vinculan solas (lib/invoice-perceptions); queda el aviso para:
- *  - una percepción del comprobante sin registrar (p. ej. nota de crédito, o dos
+ *  - una percepción del comprobante sin registrar (p. ej. dos
  *    percepciones de ARCA candidatas): no se computa hasta registrarla;
  *  - una que ARCA informó sumada a otras del agente: se computa la informada (aclaración);
  *  - una vinculada con otro importe: computa el registrado (lo informado por
@@ -209,6 +213,8 @@ export function taxRecordIssues(t: ExportTaxRecord): ExportIssue[] {
 export function perceptionControl(
     invoices: Pick<ExportInvoice, "id" | "category" | "voucherCode" | "vatPerceptionAmount" | "counterpartyDocType" | "counterpartyDocNumber">[],
     records: Pick<ExportTaxRecord, "id" | "invoiceId" | "type" | "nature" | "agentCuit" | "amount">[],
+    /** Comprobantes cuya percepción excluyó una persona: decidido, sin aviso. */
+    excluded: ReadonlySet<string> = new Set(),
 ): ExportIssue[] {
     const linked = new Map<string, Pick<ExportTaxRecord, "amount">>();
     for (const r of records) {
@@ -222,9 +228,10 @@ export function perceptionControl(
     const out: ExportIssue[] = [];
     for (const i of invoices) {
         if (i.category !== "PURCHASES" || i.voucherCode === null) continue;
-        const informed = z(i.vatPerceptionAmount);
+        const informed = z(i.vatPerceptionAmount).times(voucherSign(i.voucherCode));
         if (informed.isZero()) continue;
         const record = linked.get(i.id);
+        if (record === undefined && excluded.has(i.id)) continue;
         if (record === undefined && grouped.has(i.id)) {
             out.push({
                 level: "INFO",

@@ -2,7 +2,7 @@
 import {useRouter} from "next/navigation";
 import {useState} from "react";
 const labels:Record<string,string>={agentCuit:"CUIT agente",pointOfSale:"Sucursal / PDV",voucherNumber:"Nº comprobante",certificateNumber:"Nº constancia",voucherKind:"Tipo F, R, C o D",voucherLetter:"Letra",baseAmount:"Base en pesos",cbu:"CBU de 22 dígitos",bankExtra:"CAP, CCP o dato bancario e-SICOL"};
-export function Decision({period,record,version,missing,suggestion}:{suggestion?:string;period:string;record:string;version:string;missing:string[]}){
+export function Decision({period,record,version,missing,suggestion,jurisdictions}:{suggestion?:string;jurisdictions?:{code:string;label:string}[];period:string;record:string;version:string;missing:string[]}){
     const router=useRouter();
     const [msg,set]=useState(""),[busy,lock]=useState(false);
     return <form onSubmit={async e=>{
@@ -10,6 +10,7 @@ export function Decision({period,record,version,missing,suggestion}:{suggestion?
         const review=((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null)?.value;
         if(!review||busy)return;
         const fields=Object.fromEntries(new FormData(e.currentTarget));
+        if(jurisdictions&&review==="APPROVED"&&!fields.jurisdictionCode){set("Elegí la jurisdicción que figura en el comprobante.");return;}
         lock(true);
         try{
             const r=await fetch("/api/periods/"+period+"/iibb-import",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({review,record,version,...fields})});
@@ -19,6 +20,7 @@ export function Decision({period,record,version,missing,suggestion}:{suggestion?
     }}><fieldset disabled={busy} style={{border:0,display:"flex",gap:6,flexWrap:"wrap"}}>
         {missing.length>0&&<details style={{width:"100%"}}><summary>Completar datos faltantes del lote según el respaldo</summary>
             {missing.map(k=><label key={k}>{labels[k]}<input name={k} maxLength={22}/></label>)}</details>}
+        {jurisdictions&&<select name="jurisdictionCode" defaultValue="" aria-label="Jurisdicción"><option value="">Elegí la jurisdicción</option>{jurisdictions.map(j=><option key={j.code} value={j.code}>{j.label}</option>)}</select>}
         <input key={suggestion} defaultValue={suggestion} name="evidence" required minLength={4} maxLength={240} placeholder="Respaldo y motivo" aria-label="Respaldo y motivo"/>
         <button className="btn btn-primary" value="APPROVED">Computar</button>
         <button className="btn btn-secondary" value="REJECTED">Excluir</button>

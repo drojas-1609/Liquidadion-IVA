@@ -24,8 +24,10 @@ import { voucherType } from "./invoice-model";
  *    una única jurisdicción (con Convenio Multilateral la sede es un supuesto).
  *  - Percepción de IIBB: se crea el registro desde el comprobante, imputado a la
  *    jurisdicción sede del cliente.
- *  - Notas de crédito: no se crea nada automáticamente (el signo de la
- *    percepción en una nota de crédito lo define el estudio); queda el aviso.
+ *  - Notas de crédito: la percepción se registra NEGATIVA y resta de las
+ *    percepciones del período (criterio del estudio, 21/12/2026; así la informa
+ *    ARCA). No es débito fiscal: el IVA de la nota lo restituye la liquidación
+ *    (Ley de IVA, art. 11, segundo párrafo). Sólo se cruza con informadas del mismo signo.
  * Se ejecuta en la MISMA transacción que la escritura que la origina, con el
  * Period ya bloqueado. Es idempotente: sin cambios, no escribe.
  */
@@ -33,7 +35,7 @@ import { voucherType } from "./invoice-model";
 export const IVA_PERCEPTION_TYPE = "PERCEPCION IVA";
 export const IIBB_PERCEPTION_TYPE = "PERCEPCION IIBB";
 
-const F2051_TYPE_BY_KIND: Record<string, number> = { INVOICE: 1, DEBIT_NOTE: 4 };
+const F2051_TYPE_BY_KIND: Record<string, number> = { INVOICE: 1, CREDIT_NOTE: 3, DEBIT_NOTE: 4 };
 
 /** Número del comprobante con el formato 99999-99999999 de la tabla del F.2051. */
 export function f2051VoucherNumber(pointOfSale: number, number: number): string {
@@ -170,14 +172,15 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
         if (date === null) continue; // sin fecha no se puede registrar (no se supone una)
         const agentCuit = inv.counterpartyDocType === 80 ? inv.counterpartyDocNumber : null;
 
-        // ── IVA ── (sólo facturas y notas de débito: tabla del F.2051)
+        // ── IVA ── (facturas, notas de débito y notas de crédito, en negativo: tabla del F.2051)
         if (f2051Type !== null && positive(inv.vatPerceptionAmount)) {
+            const amount = signedPerception(inv, inv.vatPerceptionAmount);
             const linked = records.find((r) => r.invoiceId === inv.id && r.type === IVA_PERCEPTION_TYPE && !taken.has(r.id));
             if (!linked || linked.fromInvoice) {
                 // Sólo con una coincidencia única: ante dos candidatas no se elige.
                 const candidates = agentCuit === null ? [] : records.filter((r) =>
                     r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE && r.nature === "PERCEPTION"
-                    && r.agentCuit === agentCuit && sameVoucherNumber(r.voucherNumber, inv.pointOfSale, inv.number));
+                    && r.agentCuit === agentCuit && r.amount.isNegative() === amount.isNegative() && sameVoucherNumber(r.voucherNumber, inv.pointOfSale, inv.number));
                 const reported = candidates.length === 1 ? candidates[0] : undefined;
                 if (candidates.length > 1) {
                     // Ambigua: queda como está (el control de la presentación la muestra).
@@ -190,7 +193,7 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
                     // no autoriza sustituirla por una percepción del organismo.
                     pushFromInvoice(actions, inv, linked, date, f2051Type, agentCuit);
                 } else if (agentCuit !== null && records.some((r) => r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE
-                    && r.nature === "PERCEPTION" && r.agentCuit === agentCuit && r.amount.equals(inv.vatPerceptionAmount as Prisma.Decimal))) {
+                    && r.nature === "PERCEPTION" && r.agentCuit === agentCuit && r.amount.equals(amount))) {
                     byAmount.push({ inv, linked, date, f2051Type, agentCuit });
                 } else {
                     own.push({ inv, linked, date, f2051Type, agentCuit });
@@ -200,7 +203,7 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
 
         // ── IIBB ──
         if (positive(inv.iibbPerceptionAmount)) {
-            const amount = signedIibb(inv, inv.iibbPerceptionAmount);
+            const amount = signedPerception(inv, inv.iibbPerceptionAmount);
             const linked = records.find((r) => r.invoiceId === inv.id && r.type === IIBB_PERCEPTION_TYPE && !taken.has(r.id));
             // Informada por el fisco (e-SICOL, Rentas Ciudad…): mismo agente, mismo número
             // (últimos 8 dígitos) y misma clase de comprobante (nota de crédito ↔ «C»). Se
@@ -222,7 +225,7 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
                     && r.amount.minus(amount).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)
                     && !invoices.some(other=>other.id!==inv.id && other.counterpartyDocNumber===agentCuit &&
                         (other.voucherDate??other.date)?.getTime()===date.getTime() && other.iibbPerceptionAmount &&
-                        r.amount.minus(signedIibb(other,other.iibbPerceptionAmount)).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)));
+                        r.amount.minus(signedPerception(other,other.iibbPerceptionAmount)).abs().lessThanOrEqualTo(NUMBERLESS_TOLERANCE)));
             }
             if (candidates.length === 1) {
                 if (linked) actions.push({ kind: "delete", recordId: linked.id });
@@ -241,12 +244,12 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
     // ── IVA: conciliación por agente e importe (sin coincidencia por número) ──
     const groups = new Map<string, typeof byAmount>();
     for (const p of byAmount) {
-        const key = `${p.agentCuit}|${(p.inv.vatPerceptionAmount as Prisma.Decimal).toFixed(2)}`;
+        const key = `${p.agentCuit}|${vatAmount(p.inv).toFixed(2)}`;
         groups.set(key, [...(groups.get(key) ?? []), p]);
     }
     for (const group of groups.values()) {
         const { agentCuit } = group[0];
-        const amount = group[0].inv.vatPerceptionAmount as Prisma.Decimal;
+        const amount = vatAmount(group[0].inv);
         const candidates = records.filter((r) =>
             r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE && r.nature === "PERCEPTION"
             && r.agentCuit === agentCuit && r.amount.equals(amount));
@@ -263,7 +266,7 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
         }
     }
     const grouped = groupedPerceptions(
-        own.map((p) => ({ id: p.inv.id, agentCuit: p.agentCuit, amount: p.inv.vatPerceptionAmount as Prisma.Decimal })),
+        own.filter((p) => !isCreditNote(p.inv)).map((p) => ({ id: p.inv.id, agentCuit: p.agentCuit, amount: vatAmount(p.inv) })),
         records.filter((r) => r.invoiceId === null && !r.fromInvoice && !taken.has(r.id) && r.type === IVA_PERCEPTION_TYPE && r.nature === "PERCEPTION" && r.review !== "REJECTED"),
     );
     for (const p of own) {
@@ -273,9 +276,11 @@ function planPerceptions(invoices: PerceptionInvoice[], records: PerceptionRecor
     return { actions, grouped: new Set(grouped.values()) };
 }
 
+const vatAmount = (inv: PerceptionInvoice) => signedPerception(inv, inv.vatPerceptionAmount as Prisma.Decimal);
+
 /** La percepción de IVA queda tomada del comprobante (`fromInvoice`): crea o actualiza. */
 function pushFromInvoice(actions: PerceptionAction[], inv: PerceptionInvoice, linked: PerceptionRecord | undefined, date: Date, f2051Type: number, agentCuit: string | null): void {
-    const amount = inv.vatPerceptionAmount as Prisma.Decimal;
+    const amount = vatAmount(inv);
     if (linked) {
         if (!linked.amount.equals(amount) || linked.date.getTime() !== date.getTime()) {
             actions.push({ kind: "update", recordId: linked.id, amount, date });
@@ -328,7 +333,7 @@ export function planOtherTaxesSplit(
     const taken = new Set<string>();
     for (const inv of invoices) {
         const credit = isCreditNote(inv);
-        if (eligibleKind(inv) === null && !credit) continue;
+        if (eligibleKind(inv) === null) continue;
         let other = dz(inv.otherTaxesAmount);
         if (!other.greaterThan(0)) continue;
         let vat = dz(inv.vatPerceptionAmount);
@@ -378,10 +383,16 @@ function autoConfirmed(records: PerceptionRecord[], plan: ReturnType<typeof plan
         ...plan.actions.flatMap((a) => (a.kind === "create" ? [{ ...a, existing: false }] : [])),
     ];
     return own.filter((o) => (o.type === IVA_PERCEPTION_TYPE || (singleJurisdiction && o.jurisdictionCode !== null))
-        && !loose.some((r) => r.type === o.type && r.agentCuit === o.agentCuit && r.amount.abs().greaterThanOrEqualTo(o.amount.abs().minus(NUMBERLESS_TOLERANCE))));
+        && possibleDuplicates(o, loose).length === 0);
 }
 
-/** Tipo de comprobante del F.2051 si corresponde crear o vincular automáticamente (facturas y notas de débito). */
+/** Informadas sin cruzar (`loose`) que podrían ser la misma percepción: mismo concepto, agente y signo, de importe igual o mayor. */
+export function possibleDuplicates<R extends Pick<PerceptionRecord, "type" | "agentCuit" | "amount">>(own: Pick<PerceptionRecord, "type" | "agentCuit" | "amount">, loose: R[]): R[] {
+    return loose.filter((r) => r.type === own.type && r.agentCuit === own.agentCuit && r.amount.isNegative() === own.amount.isNegative()
+        && r.amount.abs().greaterThanOrEqualTo(own.amount.abs().minus(NUMBERLESS_TOLERANCE)));
+}
+
+/** Tipo de comprobante del F.2051 si corresponde crear o vincular automáticamente. */
 function eligibleKind(inv: Pick<PerceptionInvoice, "voucherCode">): number | null {
     if (inv.voucherCode === null) return null;
     return F2051_TYPE_BY_KIND[voucherType(inv.voucherCode).kind] ?? null;
@@ -394,11 +405,11 @@ function isCreditNote(inv: Pick<PerceptionInvoice, "voucherCode">): boolean {
 
 /** Percepción de IIBB: facturas y notas de débito suman; notas de crédito restan. */
 function iibbEligible(inv: Pick<PerceptionInvoice, "voucherCode">): boolean {
-    return eligibleKind(inv) !== null || isCreditNote(inv);
+    return eligibleKind(inv) !== null;
 }
 
-/** Importe con signo del registro de IIBB tomado del comprobante (negativo en notas de crédito). */
-export function signedIibb(inv: Pick<PerceptionInvoice, "voucherCode">, amount: Prisma.Decimal): Prisma.Decimal {
+/** Importe con signo de la percepción tomada del comprobante (negativo en notas de crédito). */
+export function signedPerception(inv: Pick<PerceptionInvoice, "voucherCode">, amount: Prisma.Decimal): Prisma.Decimal {
     return isCreditNote(inv) ? amount.negated() : amount;
 }
 
@@ -564,7 +575,7 @@ export async function reconcileInvoicePerceptions(
                 nature: a.type === IVA_PERCEPTION_TYPE ? "PERCEPTION" as const : null,
                 agentCuit: a.agentCuit, voucherTypeCode: a.type === IVA_PERCEPTION_TYPE ? a.voucherTypeCode : null,
                 voucherNumber: a.type === IVA_PERCEPTION_TYPE ? a.voucherNumber : null,
-                description: a.type === IVA_PERCEPTION_TYPE ? "Tomada del comprobante (percepción de IVA)"
+                description: a.type === IVA_PERCEPTION_TYPE ? (a.amount.isNegative() ? "Tomada de la nota de crédito (resta la percepción de IVA)" : "Tomada del comprobante (percepción de IVA)")
                     : a.amount.isNegative() ? "Tomada de la nota de crédito (resta la percepción de IIBB, jurisdicción sede)"
                     : "Tomada del comprobante (percepción de IIBB, jurisdicción sede)",
                 invoiceId: a.invoiceId, fromInvoice: true, jurisdictionCode: a.jurisdictionCode,

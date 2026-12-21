@@ -1,5 +1,5 @@
 import type { Prisma, TaxRecord } from "@prisma/client";
-import { signedIibb } from "./invoice-perceptions";
+import { signedPerception } from "./invoice-perceptions";
 
 type Purchase = {id:string; pointOfSale:number; number:number; counterpartyDocNumber:string|null;
     voucherCode:number|null; voucherDate:Date|null; date:Date|null;
@@ -15,7 +15,7 @@ export function reviewIibb(purchases:Purchase[], entries:Entry[]){
         const inv=t.invoiceId && t.type==="PERCEPCION IIBB" ? docs.get(t.invoiceId) : undefined;
         if(inv) linked.add(inv.id);
         const physical=inv?.iibbPerceptionAmount && !inv.iibbPerceptionAmount.isZero()
-            ? signedIibb(inv,inv.iibbPerceptionAmount) : null;
+            ? signedPerception(inv,inv.iibbPerceptionAmount) : null;
         const bank=t.importSource?.startsWith("MOV#");
         const source=bank?"Extracto":t.importSource ? "Fisco" : inv ? "Compra" : "Manual";
         const issues:string[]=[];
@@ -32,7 +32,7 @@ export function reviewIibb(purchases:Purchase[], entries:Entry[]){
     }
     for(const i of purchases){
         if(linked.has(i.id))continue;
-        const physical=i.iibbPerceptionAmount && !i.iibbPerceptionAmount.isZero()?signedIibb(i,i.iibbPerceptionAmount):null;
+        const physical=i.iibbPerceptionAmount && !i.iibbPerceptionAmount.isZero()?signedPerception(i,i.iibbPerceptionAmount):null;
         if(!physical && !i.otherTaxesAmount?.gt(0))continue;
         rows.push({date:i.voucherDate??i.date,type:physical?"PERCEPCION IIBB":"Otros tributos",code:null,agent:i.counterpartyDocNumber,
             ref:i.pointOfSale+"-"+i.number,source:"Compra",physical,amount:null,note:null,

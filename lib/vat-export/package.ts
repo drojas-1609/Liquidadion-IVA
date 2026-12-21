@@ -92,11 +92,11 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const utf8 = (s: string) => new Uint8Array(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(s.replaceAll("\n", "\r\n"), "utf8")]));
 
 /** Todos los controles del período (sin generar archivos). */
-export function periodExportIssues(invoices: ExportInvoice[], taxRecords: ExportTaxRecord[], settings: ExportSettings): ExportIssue[] {
+export function periodExportIssues(invoices: ExportInvoice[], taxRecords: ExportTaxRecord[], settings: ExportSettings, excludedPerceptions?: ReadonlySet<string>): ExportIssue[] {
     return [
         ...invoices.flatMap((i) => invoiceIssues(i, settings)),
         ...taxRecords.flatMap((t) => taxRecordIssues(t)),
-        ...perceptionControl(invoices, taxRecords),
+        ...perceptionControl(invoices, taxRecords, excludedPerceptions),
         // Un solo aviso por período: es una regla del período, no un dato que falte en cada compra.
         ...(invoices.some((i) => i.category === "PURCHASES" && i.vatLines.some((l) => l.creditAllocation === "GLOBAL_PRORATION"))
             ? [{ level: "WARNING" as const, code: "GLOBAL_PRORATION_APERTURA" as const, message: "prorrateo global: la apertura por concepto aplica el coeficiente del período a cada renglón; cotejar el total computable con la pestaña «CF Computable Global» de ARCA" }]

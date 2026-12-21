@@ -357,6 +357,10 @@ describe("Clasificación: derivación literal y controles", () => {
         expect(issues.filter((i) => i.code === "INVOICE_PERCEPTIONS_NOT_REGISTERED")).toHaveLength(1);
         const linked: ExportTaxRecord = { id: "t1", date: "2027-01-15", type: "PERCEPCION IVA", amount: D("12.00"), nature: "PERCEPTION", taxCode: null, regimeCode: 493, agentCuit: CUIT_A, intermediaryCuit: null, voucherTypeCode: 1, voucherNumber: "00003-00000007", certificateNumber: null, customsDocument: null, invoiceId: invoices[6].id };
         expect(periodExportIssues(invoices, [linked], SETTINGS).filter((i) => i.code === "INVOICE_PERCEPTIONS_NOT_REGISTERED")).toHaveLength(0);
+        // Excluida a mano: ya se decidió. Nota de crédito registrada en negativo: coincide y avisa del formato.
+        const codes = (x: ReturnType<typeof periodExportIssues>) => x.map((i) => i.code).filter((c) => /PERCEPTION/.test(c));
+        expect(codes(periodExportIssues(invoices, [], SETTINGS, new Set([invoices[6].id])))).toEqual([]);
+        expect(codes(periodExportIssues([{ ...invoices[6], voucherCode: 3 }], [{ ...linked, amount: D("-12.00"), voucherTypeCode: 3 }], SETTINGS))).toEqual(["CREDIT_NOTE_PERCEPTION"]);
         // ARCA la informó sumada a la de otro comprobante del agente: aclaración, sin advertencia.
         const twin = { ...invoices[6], id: "twin", vatPerceptionAmount: D("5.00") };
         const sum = { ...linked, amount: D("17.00"), invoiceId: null, agentCuit: invoices[6].counterpartyDocNumber };
