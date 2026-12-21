@@ -36,7 +36,8 @@ export interface CounterpartyInput {
     expectedUpdatedAt: string | null;
 }
 
-export interface ArcaActivity { code: string; description: string }
+/** `order`: 1 = principal. Falta en las fichas guardadas antes del 21/12/2026, que quedaron por código. */
+export interface ArcaActivity { code: string; description: string; order?: number }
 export const MAX_ARCA_ACTIVITIES = 20;
 
 export const WITHHOLDING_FIELDS = {
@@ -134,7 +135,7 @@ export function parseCounterpartyInput(body: unknown): { ok: true; data: Counter
             const r = (typeof a === "object" && a !== null ? a : {}) as Record<string, unknown>;
             if (typeof r.code !== "string" || !/^\d{1,12}$/.test(r.code.trim()) || typeof r.description !== "string" || r.description.length > 300) return bad("arcaActivities", "actividades inválidas");
             const code = r.code.trim(), description = r.description.trim().replace(/\s+/g, " ").slice(0, 200);
-            if (!arcaActivities.some((x) => x.code === code)) arcaActivities.push({ code, description });
+            if (!arcaActivities.some((x) => x.code === code)) arcaActivities.push({ code, description, ...(Number.isInteger(r.order) && (r.order as number) > 0 ? { order: r.order as number } : {}) });
         }
     }
 

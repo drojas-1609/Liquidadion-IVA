@@ -40,6 +40,8 @@ export const DEFAULT_PURCHASE_RULES: readonly DefaultRule[] = [
     { prefix: "64", label: "Servicios financieros (bancos y otras entidades)", accounts: ["Gastos y comisiones bancarias"] },
     { prefix: "66", label: "Servicios auxiliares financieros (procesadoras de pago)", accounts: ["Comisiones de tarjetas", "Comisiones de medios de pago", "Gastos y comisiones bancarias"] },
     { prefix: "65", label: "Seguros", accounts: ["Seguros"] },
+    // Tres dígitos a propósito: le gana al comercio (46/47) aunque ARCA la informe como secundaria.
+    { prefix: "651", label: "Aseguradoras", accounts: ["Seguros"] },
     { prefix: "68", label: "Servicios inmobiliarios (alquileres)", accounts: ["Alquileres"] },
     { prefix: "77", label: "Alquiler de maquinaria, equipos y bienes", accounts: ["Alquileres"] },
     { prefix: "69", label: "Servicios jurídicos y de contabilidad", accounts: ["Honorarios profesionales"] },

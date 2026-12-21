@@ -2,6 +2,7 @@ import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activ
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { supplierAccountCuit } from "./supplier-purchase-account";
+import { purchaseText } from "./account-rules";
 import type { ArcaActivity, WithholdingsData } from "./counterparty-input";
 
 /** Datos de la ficha para la pantalla (todo en texto, listo para el formulario). */
@@ -79,7 +80,7 @@ export async function loadCounterpartyProfile(
     return {
         view,
         activities: activities.map((a) => ({ code: a.code, label: `${a.code} · ${a.description}` })),
-        accounts: accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` })),
+        accounts: accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}`, text: purchaseText(a) })),
         supplierWithCuit: cuit !== null,
     };
 }
