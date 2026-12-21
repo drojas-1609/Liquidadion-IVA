@@ -11,6 +11,7 @@ import { listCounterparties, type BookAccountView } from "@/lib/counterparties";
 import { PURCHASE_SOURCE_LABEL } from "@/lib/accounting/book-accounts";
 import { arcaSyncSummary } from "@/lib/counterparty-sync";
 import { ArcaSyncPanel } from "./arca-sync-panel";
+import { HeaderFilter } from "./header-filter";
 
 export const dynamic = "force-dynamic";
 
@@ -29,21 +30,23 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
     const query = normalizeSearch(sp?.q);
     const requestedPage = parsePageParam(sp?.page);
     const onlyReview = one(sp?.revisar) === "1";
+    const condition = one(sp?.condicion).slice(0, 10);
+    const account = one(sp?.cuenta).slice(0, 130);
 
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
         const [data, arca] = await Promise.all([
-            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage, onlyReview),
+            listCounterparties(prisma, { organizationId, clientId: id }, category, query, requestedPage, onlyReview, { condition, account }),
             arcaSyncSummary(prisma, { organizationId, clientId: id }),
         ]);
         return { canEdit: ROLES_UPDATE.includes(role), clientName: client.name, arca, ...data };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { canEdit, clientName, rows, window, total, reviewCount, arca } = guard.data;
+    const { canEdit, clientName, rows, window, total, reviewCount, arca, filterOptions } = guard.data;
     const providers = category === "PURCHASES";
     const base = `/client/${id}/contrapartes`;
-    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...(onlyReview ? { revisar: "1" } : {}), ...over }).toString();
+    const qs = (over: Record<string, string>) => new URLSearchParams({ tipo: providers ? "proveedores" : "clientes", ...(query ? { q: query } : {}), ...(onlyReview ? { revisar: "1" } : {}), ...(condition ? { condicion: condition } : {}), ...(account ? { cuenta: account } : {}), ...over }).toString();
     const docLabel = (t: number) => DOCUMENT_TYPES.find((d) => d.code === t)?.label ?? `Tipo ${t}`;
     const conditionLabel = (c: number | null) => (c === null ? "Sin informar" : VAT_CONDITIONS.find((v) => v.code === c)?.label ?? String(c));
 
@@ -74,7 +77,7 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 </p>
             )}
 
-            <form method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
+            <form id="filtros" method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
                 <input type="hidden" name="tipo" value={providers ? "proveedores" : "clientes"} />
                 {onlyReview && <input type="hidden" name="revisar" value="1" />}
                 <label style={{ flex: "1 1 260px" }}>Buscar<br />
@@ -92,16 +95,20 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                         <tr>
                             <th>Nombre</th>
                             <th>Documento</th>
-                            <th>Condición IVA (ficha)</th>
+                            <th>Condición IVA (ficha)
+                                <HeaderFilter form="filtros" name="condicion" label="condición IVA" value={condition} options={filterOptions.conditions.map((c) => ({ value: c, label: c === "none" ? "Sin informar" : conditionLabel(Number(c)) }))} />
+                            </th>
                             <th className="num">Comprobantes</th>
                             <th>Último</th>
-                            <th>{providers ? "Cuenta de compras" : "Cuenta deudora"}</th>
+                            <th>{providers ? "Cuenta de compras" : "Cuenta deudora"}
+                                <HeaderFilter form="filtros" name="cuenta" label="cuenta" value={account} options={filterOptions.accounts.map((a) => ({ value: a, label: a === "none" ? "Sin cuenta" : a }))} />
+                            </th>
                             <th>Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
                         {rows.length === 0 ? (
-                            <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--secondary)" }}>No hay {providers ? "proveedores" : "clientes"} con esa búsqueda.</td></tr>
+                            <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--secondary)" }}>No hay {providers ? "proveedores" : "clientes"} con esa búsqueda o esos filtros.</td></tr>
                         ) : rows.map((r) => (
                             <tr key={`${r.docType}-${r.docNumber}`}>
                                 <td>
