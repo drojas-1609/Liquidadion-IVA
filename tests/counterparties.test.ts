@@ -98,3 +98,21 @@ describe("listado de proveedores", () => {
         expect((await list({ last: "none" })).total).toBe(1);
     });
 });
+
+describe("ficha de clientes: condición deducida y cuenta del libro ya elegida", () => {
+    it("DNI o sin identificar: Consumidor Final; con CUIT o en compras, sin deducir", async () => {
+        const { inferredVatCondition } = await import("@/lib/counterparty-profile");
+        expect([inferredVatCondition("SALES", 96), inferredVatCondition("SALES", 99), inferredVatCondition("SALES", 80), inferredVatCondition("SALES", 94), inferredVatCondition("PURCHASES", 96)]).toEqual([5, 5, null, null, null]);
+    });
+    it("sin ficha guardada: condición deducida y la contrapartida del libro", async () => {
+        const { loadCounterpartyProfile } = await import("@/lib/counterparty-profile");
+        const none = async () => null;
+        const db = {
+            clientCounterparty: { findFirst: none }, invoice: { count: async () => 1, findFirst: async () => ({ counterpartyName: "CLIENTE SINTETICO", counterpartyVatConditionCode: null }) },
+            supplierPurchaseAccount: { findFirst: none }, clientIibbProvider: { findFirst: none }, clientActivity: { findMany: async () => [] },
+            chartAccount: { findMany: async () => [{ code: "1.03.01.01", name: "Deudores por ventas", role: "CUSTOMERS" }, { code: "2.01.01.01", name: "Proveedores", role: "SUPPLIERS" }] },
+        };
+        const { view } = await loadCounterpartyProfile(db as never, { organizationId: "o", clientId: "c" }, "SALES", 96, "30000001");
+        expect([view.vatConditionCode, view.contraAccountCode]).toEqual([5, "1.03.01.01"]);
+    });
+});
