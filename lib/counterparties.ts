@@ -38,6 +38,8 @@ export async function listCounterparties(
     query: string,
     requestedPage: number,
     onlyReview = false,
+    /** Filtros de las columnas: condición IVA (código o "none") y cuenta del libro (texto o "none"). */
+    filters: { condition?: string; account?: string } = {},
 ) {
     const where = { organizationId: scope.organizationId, clientId: scope.clientId, category, counterpartyDocType: { not: null }, counterpartyDocNumber: { not: null } };
     const groups = await db.invoice.groupBy({
@@ -117,7 +119,11 @@ export async function listCounterparties(
     const all = rows.map((r) => ({ ...r, bookAccount: bookAccount(r) }));
     // Para revisar a mano: sin cuenta, en la cuenta general de compras por falta de regla, o con una cuenta en la ficha que no es del plan.
     const review = all.filter((r) => r.bookAccount.source === "SUSPENSE" || (category === "PURCHASES" && (r.bookAccount.source === "ROLE" || (r.purchaseAccount !== null && r.bookAccount.source !== "SUPPLIER"))));
-    const shown = onlyReview ? review : all;
+    const conditionKey = (r: CounterpartyRow) => (r.vatConditionCode === null ? "none" : String(r.vatConditionCode));
+    const accountKey = (r: (typeof all)[number]) => r.bookAccount.text ?? "none";
+    const options = (keys: string[]) => [...new Set(keys)].sort((a, b) => (a === "none" ? 1 : b === "none" ? -1 : a.localeCompare(b, "es-AR", { numeric: true })));
+    const filterOptions = { conditions: options(all.map(conditionKey)), accounts: options(all.map(accountKey)) };
+    const shown = (onlyReview ? review : all).filter((r) => (!filters.condition || conditionKey(r) === filters.condition) && (!filters.account || accountKey(r) === filters.account));
     const window = pageWindow(requestedPage, shown.length);
-    return { rows: shown.slice(window.skip, window.skip + window.pageSize), window, total: shown.length, reviewCount: review.length };
+    return { rows: shown.slice(window.skip, window.skip + window.pageSize), window, total: shown.length, reviewCount: review.length, filterOptions };
 }

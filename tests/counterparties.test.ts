@@ -83,4 +83,12 @@ describe("listado de proveedores", () => {
         const s = await listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "SALES", "Cliente sin", 1);
         expect(s.rows.map((x) => x.bookAccount)).toEqual([{ text: "1.03.01.01 Deudores por ventas", source: "ROLE" }]);
     });
+    it("filtros de las columnas: condición IVA y cuenta, con las opciones de toda la lista", async () => {
+        const list = (f: { condition?: string; account?: string }) => listCounterparties(db as never, { organizationId: "o", clientId: "c" }, "PURCHASES", "", 1, false, f);
+        const all = await list({});
+        expect(all.filterOptions).toEqual({ conditions: ["6", "none"], accounts: ["1.05.01.01 Materiales e insumos", "5.03.01.06 Seguros"] });
+        expect((await list({ condition: "6" })).rows.map((x) => x.name)).toEqual(["Alfa (ficha)"]);
+        expect((await list({ condition: "none", account: "1.05.01.01 Materiales e insumos" })).total).toBe(2);
+        expect((await list({ account: "none" })).total).toBe(0);
+    });
 });
