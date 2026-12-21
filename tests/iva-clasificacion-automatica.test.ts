@@ -37,8 +37,8 @@ describe("clasificación automática de ventas", () => {
 
     it("sujeto: si la condición del comprobante ya lo deriva, queda derivado; DNI o sin identificar es consumidor final", () => {
         expect(autoSaleClassification(sale({ counterpartyVatConditionCode: 6 }), ctx()).buyerType).toBeUndefined();
-        expect(autoSaleClassification(sale({ counterpartyDocType: 96, counterpartyDocNumber: "20000000" }), ctx()).buyerType).toBe("CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO");
-        expect(autoSaleClassification(sale({ counterpartyDocType: 99, counterpartyDocNumber: "0" }), ctx()).buyerType).toBe("CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO");
+        expect(autoSaleClassification(sale({ voucherCode: 6, counterpartyDocType: 96, counterpartyDocNumber: "20000000" }), ctx()).buyerType).toBe("CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO");
+        expect(autoSaleClassification(sale({ voucherCode: 6, counterpartyDocType: 99, counterpartyDocNumber: "0" }), ctx()).buyerType).toBe("CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO");
         expect(autoSaleClassification(sale(), ctx()).buyerType).toBeUndefined();
     });
 
@@ -95,5 +95,16 @@ describe("concepto del crédito fiscal automático (compras)", () => {
         expect(accountConcept({ eeccEspGroup: null, eeccExpenseNature: "RENT" })).toBe("LEASES");
         expect(accountConcept({ eeccEspGroup: null, eeccExpenseNature: "FEES" })).toBe("SERVICES");
         expect(accountConcept({ eeccEspGroup: null, eeccExpenseNature: "GENERAL" })).toBeUndefined();
+    });
+});
+
+describe("la letra del comprobante manda sobre el tipo de sujeto (rechazo de ARCA del 21/12/2026)", () => {
+    it("Factura A: nunca toma consumidor final del historial; se corrige con la ficha; sin datos queda para el estudio", () => {
+        const cf = new Map([["80:30000000007", { buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO" as const }]]);
+        expect(autoSaleClassification(sale(), ctx({ byCounterparty: cf })).buyerType).toBeUndefined();
+        const done = { activityCode: "602000", saleOperationType: "GOODS_SERVICES" as const, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO" as const };
+        expect(autoSaleClassification(sale(done), ctx({ fichaCondition: new Map([["80:30000000007", 6]]) }))).toEqual({ buyerType: "MONOTRIBUTO" });
+        expect(autoSaleClassification(sale(done), ctx())).toEqual({});
+        expect(autoSaleClassification(sale({ voucherCode: 6, counterpartyDocType: 96, counterpartyDocNumber: "20000000" }), ctx({ byCounterparty: cf })).buyerType).toBe("CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO");
     });
 });

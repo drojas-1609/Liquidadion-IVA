@@ -1,9 +1,10 @@
+import { VOUCHER_TYPES } from "../arca/catalogs";
 import type { BuyerType, Prisma, PurchaseCreditConcept, SaleOperationType } from "@prisma/client";
 import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { arcaActivitiesOf } from "@/lib/counterparty-profile";
 import { natureFromName, suggestAttributes } from "@/lib/eecc/attributes";
 import { findTaxIdentityConflict, lockClientTaxIdentity } from "@/lib/tax-identity";
-import { buyerTypeFromVatCondition, isExportVoucher } from "./classification";
+import { buyerTypeFromVatCondition, buyerTypeForLetter, isExportVoucher } from "./classification";
 
 /**
  * Clasificación automática de las ventas para la presentación (actividad, tipo
@@ -63,14 +64,23 @@ export function autoSaleClassification(s: SaleToClassify, c: AutoContext): AutoC
 
     if (s.buyerType === null && buyerTypeFromVatCondition(s.counterpartyVatConditionCode) === null) {
         const fromFicha = key ? buyerTypeFromVatCondition(c.fichaCondition.get(key) ?? null) as BuyerType | null : null;
-        const buyer = fromFicha ?? hist?.buyerType
+        // La letra manda: una Factura A nunca es consumidor final aunque el historial del cliente lo sea.
+        const byLetter = buyerTypeForLetter(s.voucherCode, fromFicha ?? hist?.buyerType ?? null, null) as BuyerType | null | undefined;
+        const buyer = byLetter !== undefined ? byLetter ?? undefined : fromFicha ?? hist?.buyerType
             ?? (s.counterpartyDocType === 96 || s.counterpartyDocType === 99 ? "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO" : undefined);
         if (buyer) out.buyerType = buyer;
+    } else if (s.buyerType !== null) {
+        // Clasificación que contradice la letra (p. ej. Factura A como consumidor final): se corrige.
+        // Clasificada A como consumidor final: se corrige sólo si la ficha dice inscripto o monotributista.
+        const fix = s.buyerType === "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO" && key
+            ? buyerTypeForLetter(s.voucherCode, null, c.fichaCondition.get(key) ?? null) as BuyerType | null | undefined : undefined;
+        if (fix) out.buyerType = fix;
     }
     return out;
 }
 
 const HISTORY_LIMIT = 5000;
+const LETTER_CODES_AM = VOUCHER_TYPES.filter((t) => t.letter === "A" || t.letter === "M").map((t) => t.code);
 
 /**
  * Completa las ventas sin clasificar de un período. Se llama dentro de una
@@ -88,7 +98,10 @@ export async function autoClassifyPeriodSales(tx: Prisma.TransactionClient, scop
     });
     if (!period) return 0;
     const sales = await tx.invoice.findMany({
-        where: { periodId, organizationId, category: "SALES", voucherCode: { not: null }, OR: [{ activityCode: null }, { saleOperationType: null }, { buyerType: null }] },
+        where: { periodId, organizationId, category: "SALES", voucherCode: { not: null }, OR: [
+            { activityCode: null }, { saleOperationType: null }, { buyerType: null },
+            { voucherCode: { in: LETTER_CODES_AM }, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO" },
+        ] },
         select: { id: true, pointOfSale: true, voucherCode: true, counterpartyDocType: true, counterpartyDocNumber: true, counterpartyVatConditionCode: true, activityCode: true, saleOperationType: true, buyerType: true },
     });
     if (sales.length === 0) return 0;

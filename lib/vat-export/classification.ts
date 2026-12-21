@@ -36,6 +36,7 @@ export type IssueCode =
     | "SALE_ACTIVITY_MISSING"
     | "SALE_OPERATION_TYPE_MISSING"
     | "SALE_BUYER_TYPE_MISSING"
+    | "SALE_BUYER_TYPE_LETTER"
     | "SALE_NET_WITHOUT_BREAKDOWN"
     | "SALE_ZERO_RATE_CODE"
     | "OPERATION_CODE_MISSING"
@@ -87,9 +88,24 @@ export function buyerTypeFromVatCondition(code: number | null): string | null {
     return code === null ? null : (BUYER_TYPE_BY_CONDITION.get(code) ?? null);
 }
 
-/** Tipo de sujeto efectivo: el clasificado o, si falta, el derivado. */
-export function effectiveBuyerType(inv: Pick<ExportInvoice, "buyerType" | "counterpartyVatConditionCode">): string | null {
-    return inv.buyerType ?? buyerTypeFromVatCondition(inv.counterpartyVatConditionCode);
+/**
+ * Tipo de sujeto que admite una Factura o Nota A o M (R.G. 1415, Anexo II): sólo
+ * responsables inscriptos o monotributistas. ARCA arma los «Totales de
+ * comprobantes» de la apertura así (rechazo del 21/12/2026: una Factura A
+ * clasificada como consumidor final). Devuelve undefined si la letra no impone
+ * nada y null si es A/M pero no se sabe si es inscripto o monotributista.
+ */
+export function buyerTypeForLetter(voucherCode: number | null, current: string | null, conditionCode: number | null): string | null | undefined {
+    const letter = voucherCode === null ? null : VOUCHER_TYPES.find((t) => t.code === voucherCode)?.letter;
+    if (letter !== "A" && letter !== "M") return undefined;
+    const registered = (b: string | null) => (b === "RESPONSABLE_INSCRIPTO" || b === "MONOTRIBUTO" ? b : null);
+    return registered(buyerTypeFromVatCondition(conditionCode)) ?? registered(current);
+}
+
+/** Tipo de sujeto efectivo: el que impone la letra; si no, el clasificado o, si falta, el derivado. */
+export function effectiveBuyerType(inv: Pick<ExportInvoice, "buyerType" | "counterpartyVatConditionCode" | "voucherCode">): string | null {
+    const byLetter = buyerTypeForLetter(inv.voucherCode, inv.buyerType, inv.counterpartyVatConditionCode);
+    return byLetter !== undefined ? byLetter : inv.buyerType ?? buyerTypeFromVatCondition(inv.counterpartyVatConditionCode);
 }
 
 export function isExportVoucher(code: number): boolean {
@@ -148,7 +164,9 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
             const zeroRateOnly = inv.vatLines.length > 0 && inv.vatLines.every((l) => l.vatRateCode === 3);
             if (hasTaxed && !zeroRateOnly) {
                 if (inv.saleOperationType === null) add("EXPORT", "SALE_OPERATION_TYPE_MISSING", "falta el tipo de operación (cosas muebles, obras, locaciones y servicios, o bienes de uso)");
-                if (effectiveBuyerType(inv) === null) add("EXPORT", "SALE_BUYER_TYPE_MISSING", "falta el tipo de sujeto comprador (no se deduce de la condición registrada)");
+                if (effectiveBuyerType(inv) === null && inv.buyerType !== null) {
+                    add("EXPORT", "SALE_BUYER_TYPE_LETTER", "comprobante A o M clasificado como consumidor final, exento o no alcanzado: ARCA lo cuenta con responsables inscriptos y monotributistas; elegí cuál de los dos");
+                } else if (effectiveBuyerType(inv) === null) add("EXPORT", "SALE_BUYER_TYPE_MISSING", "falta el tipo de sujeto comprador (no se deduce de la condición registrada)");
             }
             if (inv.vatLines.some((l) => l.vatRateCode === 3) && !EXEMPT_OPERATION_CODES.has(inv.operationCode ?? "")) {
                 if (inv.operationCode !== null && inv.operationCode.trim() !== "") {
