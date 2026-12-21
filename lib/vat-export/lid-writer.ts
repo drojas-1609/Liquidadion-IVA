@@ -178,7 +178,7 @@ export function purchaseVoucherRecord(inv: ExportInvoice, rows: AliquotRow[], se
         lidNumber(inv.counterpartyDocType ?? 80, 2) +
         docNumber(inv) +
         lidText(inv.counterpartyName ?? "", 30) +
-        lidAmount(z(inv.voucherTotalAmount)) +
+        lidAmount(turiva ? z(inv.voucherTotalAmount).minus(z(inv.turivaRefundAmount)) : z(inv.voucherTotalAmount)) +
         lidAmount(z(inv.nonTaxedAmount)) +
         lidAmount(z(inv.exemptAmount)) +
         lidAmount(z(inv.vatPerceptionAmount)) +
