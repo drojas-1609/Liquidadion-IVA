@@ -68,8 +68,8 @@ export interface DetailedLineInput {
     computableVatAmount: Prisma.Decimal | null;
 }
 
-/** Pasaporte utilizable en el Libro IVA Digital: sólo dígitos (hasta 20) y no todo ceros. */
-export const isValidPassportNumber = (s: string | null | undefined) => /^\d{1,20}$/.test(s ?? "") && /[1-9]/.test(s ?? "");
+/** Pasaporte utilizable en el Libro IVA Digital (campo 7 alfanumérico de 20, ceros a la izquierda): letras y dígitos, no todo ceros. */
+export const isValidPassportNumber = (s: string | null | undefined) => /^[A-Za-z0-9]{1,20}$/.test(s ?? "") && /[1-9A-Za-z]/.test(s ?? "");
 
 export interface DetailedEditInput {
     /** Número de pasaporte que ARCA no informa al descargar (ventas con documento 94 sin número). */
@@ -123,7 +123,7 @@ export function parseDetailedEditBody(body: unknown): DetailedParse {
     if (op !== null && op !== undefined && (typeof op !== "string" || !OPERATION_CODES.has(op))) return fail("operationCode", "código de operación fuera de la tabla oficial");
     const passport = body.passportNumber;
     if (passport !== undefined && passport !== null && (typeof passport !== "string" || !isValidPassportNumber(passport.trim()))) {
-        return fail("passportNumber", "número de pasaporte inválido: sólo dígitos (hasta 20), como lo admite el Libro IVA Digital");
+        return fail("passportNumber", "número de pasaporte inválido: letras y números sin espacios ni guiones (hasta 20)");
     }
     if (!isObj(body.amounts)) return fail("amounts", "importes requeridos");
     const amounts = {} as Record<DetailedAmountField, Prisma.Decimal>;
@@ -170,7 +170,7 @@ export function parseDetailedEditBody(body: unknown): DetailedParse {
             amounts,
             reportedComputableVatCreditAmount: reported,
             vatLines: lines,
-            ...(typeof passport === "string" ? { passportNumber: passport.trim() } : {}),
+            ...(typeof passport === "string" ? { passportNumber: passport.trim().toUpperCase() } : {}),
         },
     };
 }

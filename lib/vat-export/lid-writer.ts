@@ -94,6 +94,8 @@ export function computableField(inv: ExportInvoice, settings: ExportSettings): P
 
 function docNumber(inv: ExportInvoice): string {
     const raw = inv.counterpartyDocNumber ?? "0";
+    // Campo 7: alfanumérico de 20 con ceros a la izquierda (Anexo I); el pasaporte puede tener letras.
+    if ((inv.counterpartyDocType === 94 || inv.counterpartyDocType === 91) && /^[A-Za-z0-9]{1,20}$/.test(raw)) return raw.toUpperCase().padStart(20, "0");
     return lidNumber(/^\d+$/.test(raw) ? raw : "0", 20);
 }
 
