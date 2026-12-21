@@ -390,3 +390,15 @@ Sale de la grabación de una presentación real del 11/2026, sin prorrateo. Sól
 
 - **Límite de la etapa 1:** el F.2051 se habilita recién después de presentar el Libro IVA (paso 6). Sin presentar nada, la carga llega hasta la vista previa del libro.
 - **Cotejo:** ARCA suma al débito la restitución de crédito por notas de crédito recibidas. La app la resta del crédito. El saldo es el mismo: hay que comparar con la misma presentación.
+
+## Carga automática en el borrador (PRE-01, etapa 1)
+
+Botón «Cargar en ARCA sin presentar» de la pantalla Presentación ARCA. Sólo OWNER o ADMIN.
+
+- **Orden:** cargar, presentar en Portal IVA y cerrar el período con el PDF presentado. La carga sale del período sin bloqueos, abierto o cerrado. Si el contenido cambia después, la pantalla pide volver a cargar.
+- **Qué carga:** libros de ventas y compras (reemplaza los comprobantes ya incluidos, en pesos), contribuciones a la Seguridad Social y los CSV de la apertura.
+- **Qué coteja:** cantidad de comprobantes de cada libro, Total del Débito Fiscal y Total del Crédito Fiscal. Si una cantidad no coincide, se detiene antes de la apertura.
+- **Qué no hace:** no presenta, no elimina comprobantes del borrador, no descarta borradores de otro período y no toca rectificativas. Un bloqueo anula los clics en «Finalizar registración…» y «Presentar».
+- **No admite todavía:** prorrateo global ni TurIVA, porque esas pantallas no están relevadas.
+- **Código:** `lib/arca-sync/filing-browser.ts` (robot), `filing-plan.ts` (qué se carga y totales esperados), `filing.ts` (corridas), tabla `ArcaFilingRun`.
+- **Sin verificar contra ARCA real:** la opción «Pesos Argentinos» de la importación, que no se vio desplegada en la grabación. Si no aparece, la carga se detiene sin importar.

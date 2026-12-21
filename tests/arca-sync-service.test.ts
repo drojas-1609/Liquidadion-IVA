@@ -7,6 +7,7 @@ vi.mock("@/lib/prisma", () => ({
     default: {
         arcaSyncTask: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), createMany: vi.fn(), count: vi.fn() },
         arcaSyncFile: { deleteMany: vi.fn() },
+        arcaFilingRun: { findMany: vi.fn() },
         period: { findFirst: vi.fn() },
         arcaSyncSchedule: { findUnique: vi.fn() },
         arcaPeriodSetting: { findUnique: vi.fn() },
@@ -28,6 +29,7 @@ describe("importación programada de ARCA", () => {
         vi.stubEnv("ARCA_SYNC_CREDENTIALS", "{}");
         vi.stubEnv("ARCA_SYNC_CONNECTOR_TOKEN", "a".repeat(32));
         vi.mocked(prisma.arcaSyncTask.findMany).mockResolvedValue([task] as never);
+        vi.mocked(prisma.arcaFilingRun.findMany).mockResolvedValue([]);
         vi.mocked(prisma.arcaSyncTask.updateMany).mockResolvedValue({ count: 1 });
         vi.mocked(prisma.membership.findUnique).mockResolvedValue({ id: "member", status: "ACTIVE", role: "OWNER" } as never);
     });

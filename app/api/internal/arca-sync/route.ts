@@ -60,7 +60,13 @@ export const POST = withApiAuthz(async (request: Request) => {
                 where: { clientId_organizationId: { clientId: task.period.clientId, organizationId: task.organizationId } },
                 select: { envelope: true, targetCuit: true },
             });
+            // El borrador de otro mes puede ser una carga de la app todavía sin presentar: no se descarta.
+            const loaded = await prisma.period.findMany({
+                where: { organizationId: task.organizationId, clientId: task.period.clientId, arcaFilingRuns: { some: { status: { in: ["LOADED", "DIFFERENCES"] } } } },
+                select: { month: true, year: true },
+            });
             return response({
+                keepDrafts: loaded.map((p) => `${String(p.month).padStart(2, "0")}/${p.year}`),
                 storedCredential, clientId: task.period.clientId, organizationId: task.organizationId,
                 cuit: task.period.client.cuit.replace(/\D/g, ""), year: task.period.year, month: task.period.month,
                 source: task.source, periodId: task.periodId, condition: task.period.client.condition,

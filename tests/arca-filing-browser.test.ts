@@ -38,7 +38,7 @@ function arca(filing: NonNullable<FakeArcaOptions["portal"]>["filing"] = {}, por
         portal: { draftExists: true, ...portal, filing: { debit: "1.210,00", credit: "483,04", ...filing } } });
 }
 const run = (fake: ReturnType<typeof fakeArca>, extra: Partial<ArcaFilingTask> = {}, prepare?: (context: BrowserContext) => unknown) =>
-    loadFiling(task(extra), { executablePath, prepareContext: async (context) => { await fake.install(context); prepare?.(context); } });
+    loadFiling(task(extra), { executablePath, prepareContext: async (context) => { await fake.install(context); await prepare?.(context); } });
 const failure = (promise: Promise<unknown>) => promise.then(() => "sin error", (error) => error instanceof ArcaBrowserError ? error.code : `otro: ${String(error)}`);
 
 describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)("carga del Libro IVA hasta la vista previa", { timeout: 90_000 }, () => {
@@ -64,9 +64,14 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
     it("el bloqueo anula un clic en «Finalizar registración y continuar»", async () => {
         const fake = arca();
         let clicked = 0;
-        await run(fake, {}, (context) => context.on("page", (page) => page.on("domcontentloaded", () => {
-            if (page.url().endsWith("/verVistaPrevia.do")) void page.getByRole("button", { name: /finalizar/i }).click().then(() => { clicked++; }, () => undefined);
-        })));
+        // El clic sale de la propia página al cargar la vista previa: no compite con el cierre del navegador.
+        await run(fake, {}, async (context) => {
+            context.on("console", (message) => { if (message.text() === "clic-finalizar") clicked++; });
+            await context.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+                const button = [...document.querySelectorAll("button")].find((b) => /finalizar/i.test(b.textContent ?? ""));
+                if (button) { button.click(); console.log("clic-finalizar"); }
+            }));
+        });
         expect(clicked).toBe(1);
         expect(fake.log.filed).toEqual([]);
     });

@@ -154,7 +154,7 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
     page.setDefaultTimeout(ledgerTimeout);
     // Nunca descarta el borrador de otro período para hacer lugar a la carga.
-    await atStage("LEDGER", () => openLedger(page, { ...task, keepOtherDrafts: true, originalOnly: true }));
+    await atStage("LEDGER", () => openLedger(page, { ...task, keepDrafts: "ALL", originalOnly: true }));
 
     const lines: FilingLine[] = [];
     const result = async (): Promise<ArcaFilingResult> => ({

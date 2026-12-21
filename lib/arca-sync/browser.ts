@@ -106,8 +106,8 @@ export interface ArcaPortalTask {
     condition?: string;
     /** Datos iniciales de IVA Simple elegidos para el período (o los del cliente). */
     initialData?: ArcaInitialData | null;
-    /** No descartar el borrador de otro período: tiene una carga hecha por la app o la carga no debe pisarlo. */
-    keepOtherDrafts?: boolean;
+    /** Borradores de otros períodos («MM/AAAA») que no se descartan porque la app los cargó; «ALL»: ninguno. */
+    keepDrafts?: string[] | "ALL";
     /** La carga no abre una rectificativa: sólo trabaja sobre la declaración original. */
     originalOnly?: boolean;
 }
@@ -384,7 +384,7 @@ export async function openLedger(page: Page, task: ArcaPortalTask, retried=false
                 fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-resume-unavailable");
             return;
         }
-        if (retried || task.keepOtherDrafts || !task.initialData) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-not-allowed");
+        if (retried || task.keepDrafts === "ALL" || task.keepDrafts?.includes(draft) || !task.initialData) fail("ARCA_DRAFT_OTHER_PERIOD", "ledger-discard-not-allowed");
         try {
             await traceStep("ledger-draft-operation", () => discardOtherDraft(page, draft, task.cuit));
         } catch (error) {

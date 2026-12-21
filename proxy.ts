@@ -53,7 +53,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return jsonDeny(403,'LOCAL_HOMO_READ_ONLY','Prueba local: guardar y modificar datos está deshabilitado.');
   }
 
-  if (pathname === "/api/internal/arca-sync" || pathname === ARCA_WORKER_PATH) {
+  if (pathname === "/api/internal/arca-sync" || pathname === "/api/internal/arca-filing" || pathname === ARCA_WORKER_PATH) {
     return syncAuthorized(request.headers.get("authorization"))
       ? NextResponse.next()
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");

@@ -460,6 +460,7 @@ model Period {
   /// Versiones cerradas de la liquidación (historial de cierres).
   liquidationVersions  PeriodLiquidationVersion[]
   arcaSyncTasks        ArcaSyncTask[]
+  arcaFilingRuns       ArcaFilingRun[]
   /// Datos iniciales de IVA Simple elegidos para este período (si falta, los del cliente).
   arcaSetting          ArcaPeriodSetting?
 
@@ -1697,6 +1698,34 @@ model ArcaSyncFile {
   task ArcaSyncTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@id([taskId, position])
+}
+
+/// Carga del Libro IVA de un período sin bloqueos en el borrador del Portal IVA (PRE-01, etapa 1). No presenta.
+model ArcaFilingRun {
+  id             String    @id @default(cuid())
+  periodId       String
+  organizationId String
+  clientId       String
+  actorProfileId String    @db.Uuid
+  /// Huella del contenido que se cargó (lib/vat-export/load.ts): avisa si el período cambió después.
+  contentHash    String    @db.Char(64)
+  /// RUNNING | LOADED | DIFFERENCES | AUTH_REQUIRED | FAILED (CHECK en la base).
+  status         String    @default("RUNNING") @db.VarChar(16)
+  /// Avance de la corrida (lib/arca-sync/progress.ts).
+  progress       Json      @default("[]")
+  errorCode      String?   @db.VarChar(40)
+  /// Cotejo: [{ label, app, arca, ok, money }] (lib/arca-sync/filing-plan.ts).
+  lines          Json      @default("[]")
+  /// Captura de la última pantalla de ARCA (JPEG).
+  screenshot     Bytes?
+  leaseUntil     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  period Period @relation(fields: [periodId, clientId, organizationId], references: [id, clientId, organizationId], onUpdate: Cascade, onDelete: Cascade)
+
+  @@index([periodId, clientId, organizationId])
+  @@index([organizationId, clientId])
 }
 
 model ArcaClientCredential {

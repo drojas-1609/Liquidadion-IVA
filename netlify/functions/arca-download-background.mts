@@ -1,4 +1,5 @@
 import { syncAuthorized, syncOrigin } from "../../lib/arca-sync/auth";
+import { loadFiling, type ArcaFilingTask } from "../../lib/arca-sync/filing-browser";
 import { downloadArca, ArcaBrowserError, type ArcaDownloadTask } from "../../lib/arca-sync/browser";
 
 export const config = { background: true, path: "/_arca-sync/worker", method: "POST" };
@@ -7,15 +8,30 @@ export default async function arcaDownload(request: Request) {
     if (!syncAuthorized(request.headers.get("authorization"))) return new Response(null, { status: 401 });
     const origin = syncOrigin();
     if (!origin) throw new Error("ARCA_SYNC_CONFIGURATION");
-    const input = await request.json() as { taskId?: unknown; lease?: unknown };
+    const input = await request.json() as { taskId?: unknown; lease?: unknown; filing?: unknown };
     if (typeof input.taskId !== "string" || typeof input.lease !== "string") return new Response(null, { status: 400 });
-    const command = async (action: string, data: Record<string, unknown> = {}, timeout = 55000) => fetch(new URL("/api/internal/arca-sync", origin), {
+    const command = async (action: string, data: Record<string, unknown> = {}, timeout = 55000) => fetch(new URL(input.filing === true ? "/api/internal/arca-filing" : "/api/internal/arca-sync", origin), {
         method: "POST", redirect: "error",
         headers: { Authorization: request.headers.get("authorization")!, "Content-Type": "application/json" },
         body: JSON.stringify({ ...input, action, ...data }), signal: AbortSignal.timeout(timeout),
     });
     const details = await command("task");
     if (!details.ok) return new Response(null, { status: 204 });
+    if (input.filing === true) {
+        const task = await details.json() as ArcaFilingTask;
+        try {
+            const result = await loadFiling(task, {
+                onProgress: async (stage, retry) => { await command("progress", { stage, retry }, 2500).catch(() => undefined); },
+                deadline: Date.parse(input.lease) - 60000,
+            });
+            await command("finish", { ...result });
+        } catch (error) {
+            const errorCode = error instanceof ArcaBrowserError ? error.code : "ARCA_PAGE";
+            console.warn("[arca-filing] worker failure", { code: errorCode, error: error instanceof Error ? error.name : "UnknownError" });
+            await command("finish", { errorCode });
+        }
+        return new Response(null, { status: 204 });
+    }
     const task = await details.json() as ArcaDownloadTask;
     try {
         const onProgress = async (stage: string, retry: number) => {

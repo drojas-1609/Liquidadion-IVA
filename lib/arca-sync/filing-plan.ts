@@ -27,7 +27,7 @@ export function filingUnsupported(input: { files: { name: string }[]; creditPror
     return null;
 }
 
-/** Lo que el robot carga y los totales que ARCA debe mostrar, sólo a partir de los archivos del paquete cerrado. */
+/** Lo que el robot carga y los totales que ARCA debe mostrar, sólo a partir de los archivos del paquete. */
 export function filingPlan(input: PlanInput): FilingPlan {
     const file = (name: string): FilingFile | null => {
         const found = input.files.find((f) => f.name === name);

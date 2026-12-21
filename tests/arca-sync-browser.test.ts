@@ -157,6 +157,15 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(fake.log.portalImports[0].from).toBe("01/10/2026");
         });
 
+        it("no descarta el borrador que cargó la app para otro período", async () => {
+            const loaded = arca({ portal: { otherDraft: "09/2026" } });
+            expect(await failure(run("PURCHASES", loaded, { ...RI, initialData: none, keepDrafts: ["09/2026"] }))).toBe("ARCA_DRAFT_OTHER_PERIOD");
+            expect(loaded.log.discardedDrafts).toEqual([]);
+            const other = arca({ portal: { otherDraft: "11/2026", found: { compras: 2 }, books: { compras: csv } } });
+            await run("PURCHASES", other, { ...RI, initialData: none, keepDrafts: ["09/2026"] });
+            expect(other.log.discardedDrafts).toEqual(["11/2026"]);
+        });
+
         it("noviembre con diciembre abierto en formato AAAA-MM", async () => {
             const fake = arca({ portal: { otherDraft: "12/2026", draftNotice: "Existe un borrador pendiente de presentación para el período fiscal 2026-12.", found: { ventas: 1 }, books: { ventas: csv } } });
             await run("SALES", fake, { ...RI, month: 11, initialData: none });

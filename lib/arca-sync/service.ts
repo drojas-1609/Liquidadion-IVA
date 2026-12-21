@@ -36,7 +36,7 @@ async function canImport(profileId: string, organizationId: string, clientId: st
     }));
 }
 
-function hasClientCredential(client: { id: string; cuit: string; arcaCredentials: { targetCuit: string }[] }) {
+export function hasClientCredential(client: { id: string; cuit: string; arcaCredentials: { targetCuit: string }[] }) {
     const cuit = client.cuit.replace(/\D/g, "");
     return client.arcaCredentials.length
         ? Boolean(credentialKey() && client.arcaCredentials.some((row) => row.targetCuit === cuit))
@@ -180,8 +180,10 @@ export async function runNextSyncTask(periodId?: string) {
     if (!config) return false;
     const now = new Date();
     const available = [{ status: "PENDING" }, { status: "RUNNING", leaseUntil: { lt: now } }];
+    // La carga del Libro IVA usa la misma sesión de ARCA: las descargas de ese cliente esperan.
+    const filing = await prisma.arcaFilingRun.findMany({ where: { status: "RUNNING", leaseUntil: { gt: now } }, select: { clientId: true } });
     const candidates = await prisma.arcaSyncTask.findMany({
-        where: { ...(periodId ? { periodId } : {}), OR: available, period: { status: "OPEN" } },
+        where: { ...(periodId ? { periodId } : {}), clientId: { notIn: filing.map((run) => run.clientId) }, OR: available, period: { status: "OPEN" } },
         orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: 4,
         include: { period: { select: { year: true, month: true, clientId: true, client: { select: { cuit: true } } } } },
     });
