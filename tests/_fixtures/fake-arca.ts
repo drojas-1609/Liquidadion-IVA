@@ -62,6 +62,9 @@ export interface FakeArcaOptions {
             credit?: string;
             /** Lo que ARCA muestra en «Importe Crédito Fiscal Computable Global». */
             computableGlobal?: string;
+            /** Al presentar el Libro ARCA pasa a la declaración (F.2051); «stuck»: no responde. */
+            submit?: "stuck";
+            declaration?: { perceptions?: string; imported?: string; freeBalance?: string; freeLimit?: string; rows?: Array<[string, string]>; state?: string };
         };
     };
 }
@@ -77,15 +80,18 @@ export interface FakeArcaLog {
     uploads: Array<{ screen: string; files: string[]; keep?: string; currency?: string }>;
     adjustments: string[][];
     proration: string[][];
-    /** Clics que llegaron a «Finalizar registración y continuar»: debe quedar siempre vacío. */
+    /** Clics que llegaron a «Finalizar registración y continuar»: vacío salvo en una presentación confirmada. */
     filed: string[];
+    /** Cambios en el F.2051 y clics en «Presentar»: esto último debe quedar siempre vacío. */
+    declaration: string[];
+    presented: string[];
 }
 
 const dashed = (cuit: string) => `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}`;
 const html = (body: string, head = "") => `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>ARCA simulado</title>${head}</head><body>${body}</body></html>`;
 
 export function fakeArca(options: FakeArcaOptions) {
-    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [], uploads: [], adjustments: [], proration: [], filed: [] };
+    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [], uploads: [], adjustments: [], proration: [], filed: [], declaration: [], presented: [] };
     const people = [{ cuit: options.loginCuit, name: options.loginName }, ...options.represented];
     let voucherPerson = options.loginCuit;
 
@@ -361,7 +367,48 @@ export function fakeArca(options: FakeArcaOptions) {
         </script>`);
     const previewPage = () => livaChrome(`<h1>Vista Previa | ${requested.slice(4)}/${requested.slice(0, 4)}</h1><p>Original - Borrador</p>
         <table><tr><td>Total del Débito Fiscal</td><td>${filing?.debit}</td></tr><tr><td>Total del Crédito Fiscal</td><td>${filing?.credit}</td></tr></table>
-        <button type="button" onclick="fetch('presentar.do')">Finalizar registración y continuar</button>`);
+        <button type="button" id="fin">Finalizar registración y continuar</button>
+        <script>document.getElementById("fin").onclick = (e) => fetch("presentar.do").then(() => { ${filing?.submit === "stuck" ? "" : `e.target.textContent = "Registración realizada";
+            setTimeout(() => { location.href = "https://siapweb-f2051.afip.gob.ar/f2051/index.html#/datosIniciales"; }, 300);`} });</script>`);
+    // Declaración jurada F.2051 (observada el 21/12/2026): aplicación de una página; muestra ceros mientras consulta.
+    const declarationSpa = () => {
+        const d = filing?.declaration ?? {};
+        return html(`<header>${options.represented.find((p) => p.cuit === portalPerson)?.name ?? options.loginName} [CUIT ${dashed(portalPerson)}]</header><nav id="crumb"></nav><main id="app"></main>
+        <script>
+            let perceptions = "${d.perceptions ?? "0,00"}", busy = 0, free = "${d.freeBalance ?? "0,00"}", file = "";
+            const head = (t) => "<h1>" + t + " | ${requested.slice(4)}/${requested.slice(0, 4)}</h1><span>${d.state ?? "Original - Borrador"}</span>";
+            const app = document.getElementById("app"), go = (h) => { location.hash = "#/" + h; }, log = (x) => fetch("registro?d=" + encodeURIComponent(x));
+            const side = '<ul><li><span onclick="go(\\'retencion\\')">Retenciones</span></li><li><span onclick="go(\\'impositivas\\')">Percepciones impositivas</span></li><li><span onclick="go(\\'aduana\\')">Percepciones aduaneras</span></li></ul>';
+            const back = '<button onclick="go(\\'declaracion.container\\')">Volver</button>';
+            function render() {
+                const at = location.hash.slice(2);
+                if (at === "datosIniciales") app.innerHTML = head("Declaración jurada de IVA") + '<button onclick="go(\\'declaracion.container\\')">Continuar</button>';
+                else if (at === "declaracion.container") app.innerHTML = head("Declaración jurada de IVA") + [["Débito y crédito fiscal", ""], ["Retenciones y percepciones", "retencion"], ["Administración de saldos", "saldoLibrePerAnt"], ["Determinación del impuesto", "determinacionImpuesto"]]
+                    .map(([l, h]) => '<div class="card" onclick="go(\\'' + h + '\\')"><p>' + l + "</p></div>").join("") + '<button onclick="go(\\'vistaPrevia\\')">Continuar</button>';
+                else if (at === "retencion") app.innerHTML = side + head("Retenciones") + "<p>No tenés retenciones registradas</p>" + back;
+                else if (at === "impositivas" && busy > 0) { busy--; app.innerHTML = side + head("Percepciones impositivas") + "<p>Este proceso puede demorar unos minutos. Ingresá nuevamente más tarde.</p>" + back + "<p>Total neto de percepciones $ 0,00</p>" + back; }
+                else if (at === "impositivas") {
+                    app.innerHTML = side + head("Percepciones impositivas") + '<button id="csv">Importar CSV</button><p>Total neto de percepciones <b id="t">$ 0,00</b></p>' + back
+                        + '<div role="dialog" id="dlg" hidden><h2>Importación de archivo</h2><input type="file" id="f" style="display:none"><button id="adj">Adjuntar</button><p id="n"></p><p>Al importar se eliminarán la totalidad de las percepciones.</p><button>Cancelar</button><button id="imp">Importar</button></div>';
+                    setTimeout(() => { const t = document.getElementById("t"); if (t) t.textContent = "$ " + perceptions; }, 200);
+                    const $ = (i) => document.getElementById(i);
+                    $("csv").onclick = () => { $("dlg").hidden = false; };
+                    $("adj").onclick = () => $("f").click();
+                    $("f").onchange = () => { file = $("f").files[0].name; $("n").textContent = file; };
+                    $("imp").onclick = () => { log("csv:" + file); perceptions = "${d.imported ?? "0,00"}"; busy = 2; render(); };
+                } else if (at === "saldoLibrePerAnt") {
+                    app.innerHTML = head("Utilización del saldo de libre disponibilidad del período anterior") + '<label>Saldo a favor del período anterior $ <input id="s"></label><p id="e"></p><button onclick="go(\\'declaracion.container\\')">Cancelar</button><button id="ok">Aceptar</button>';
+                    const s = document.getElementById("s"); s.value = free;
+                    s.oninput = () => { document.getElementById("e").textContent = ${JSON.stringify(d.freeLimit ?? null)} && "El saldo a favor ingresado supera los $ ${d.freeLimit} que informaste en la declaración jurada del período anterior."; };
+                    document.getElementById("ok").onclick = () => { free = s.value; log("saldo:" + free); go("declaracion.container"); };
+                } else if (at === "determinacionImpuesto") {
+                    const rows = ${JSON.stringify(d.rows ?? [])};
+                    app.innerHTML = head("Determinación del impuesto") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l + "</td><td>$ " + v + "</td></tr>").join("") + "</table>" + back;
+                } else if (at === "vistaPrevia") app.innerHTML = head("Vista Previa") + '<button id="p">Presentar</button>', document.getElementById("p").onclick = () => fetch("presentar");
+            }
+            window.onhashchange = render; render();
+        </script>`);
+    };
 
     async function handle(route: Route) {
         const request = route.request();
@@ -446,6 +493,12 @@ export function fakeArca(options: FakeArcaOptions) {
                     headers: { "Content-Disposition": `attachment; filename="${book}.csv"` },
                 });
             }
+        }
+        if (url.hostname === "siapweb-f2051.afip.gob.ar") {
+            if (url.pathname.endsWith("/registro")) log.declaration.push(url.searchParams.get("d")!);
+            else if (url.pathname.endsWith("/presentar")) log.presented.push(requested);
+            else return page(declarationSpa());
+            return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
         }
         if (url.hostname === "mirequa-web.arca.gob.ar") {
             if (options.modernTaxExport) {

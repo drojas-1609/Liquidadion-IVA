@@ -181,7 +181,7 @@ export async function runNextSyncTask(periodId?: string) {
     const now = new Date();
     const available = [{ status: "PENDING" }, { status: "RUNNING", leaseUntil: { lt: now } }];
     // La carga del Libro IVA usa la misma sesión de ARCA: las descargas de ese cliente esperan.
-    const filing = await prisma.arcaFilingRun.findMany({ where: { status: "RUNNING", leaseUntil: { gt: now } }, select: { clientId: true } });
+    const filing = await prisma.arcaFilingRun.findMany({ where: { leaseUntil: { gt: now } }, select: { clientId: true } });
     const candidates = await prisma.arcaSyncTask.findMany({
         where: { ...(periodId ? { periodId } : {}), clientId: { notIn: filing.map((run) => run.clientId) }, OR: available, period: { status: "OPEN" } },
         orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: 4,

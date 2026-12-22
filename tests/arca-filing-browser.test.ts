@@ -126,4 +126,76 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         await failure(run(arca({ reject: "csv" })));
         for (const call of warn.mock.calls) expect(String(call[0])).not.toMatch(/\d{11}|https?:|\d[.,]\d{2}\b/);
     });
+
+    describe("presentación confirmada del Libro IVA (etapa 2)", () => {
+        const none = { file: null, count: 0, total: "0.00" };
+        const declaration = {
+            retentions: none, perceptions: { file: file("F2051_PERCEPCIONES.csv", "x"), count: 1, total: "1500.25" }, customs: none, taxesTotal: "1500.25",
+            previousFreeBalance: "250.10", previousTechnicalBalance: "0.00", technicalBalanceArca: "726.96", technicalBalanceInFavor: "0.00",
+            balanceToPay: "0.00", freeBalanceInFavor: "1023.39",
+        };
+        const rows = (free = "1.023,39"): Array<[string, string]> => [
+            ["Total del débito fiscal del período", "1.210,00"], ["Total del crédito fiscal del período", "483,04"],
+            ["Saldo técnico a favor del contribuyente del período anterior", "0,00"], ["Saldo técnico a favor de ARCA", "726,96"], ["Saldo técnico a favor de ARCA", "726,96"],
+            ["Saldo a favor de libre disponibilidad del período anterior neto de usos", "250,10"], ["Total retenciones y percepciones en el período", "1.500,25"],
+            ["Saldo de libre disponibilidad a favor del contribuyente del período", free],
+        ];
+        const submit = async (filing: Parameters<typeof arca>[0] = {}, reserve = true, extra: Partial<ArcaFilingTask> = {}) => {
+            const fake = arca({ declaration: { imported: "1.500,25", rows: rows() }, ...filing });
+            const steps: string[] = [];
+            const outcome = await loadFiling(task({ declaration, ...extra }), { executablePath, prepareContext: async (context) => { await fake.install(context); } }, {
+                reserve: async () => { steps.push(`reserva:${fake.log.filed.length}`); return reserve; }, submitted: async () => { steps.push(`presentado:${fake.log.filed.length}`); },
+            }).then((result) => ({ result, error: null }), (error) => ({ result: null, error: error instanceof ArcaBrowserError ? error.code : String(error) }));
+            // La declaración jurada no se presenta en ningún caso.
+            expect(fake.log.presented).toEqual([]);
+            return { ...outcome, log: fake.log, steps };
+        };
+
+        it("reserva, presenta una sola vez y deja la declaración cargada y cotejada, sin presentarla", async () => {
+            const { result, error, log, steps } = await submit();
+            expect(error).toBeNull();
+            expect(steps).toEqual(["reserva:0", "presentado:1"]);
+            expect(log.filed).toEqual(["202610"]);
+            expect(log.declaration).toEqual(["csv:F2051_PERCEPCIONES.csv", "saldo:250,10"]);
+            expect(result!.lines.filter((l) => !l.ok)).toEqual([]);
+            expect(result!.lines.slice(4).map((l) => [l.label, l.arca])).toEqual([
+                ["Retenciones", "0.00"], ["Percepciones impositivas", "1500.25"], ["Débito fiscal de la declaración", "1210.00"], ["Crédito fiscal de la declaración", "483.04"],
+                ["Saldo técnico anterior", "0.00"], ["Saldo técnico a favor de ARCA", "726.96"], ["Saldo técnico a favor del contribuyente", "0.00"], ["Libre disponibilidad anterior", "250.10"],
+                ["Retenciones y percepciones del período", "1500.25"], ["Saldo de impuesto a favor de ARCA", "0.00"], ["Libre disponibilidad a favor", "1023.39"],
+            ]);
+        });
+
+        it("si ARCA ya tiene las percepciones y el saldo, no los toca", async () => {
+            const { log, result } = await submit({ declaration: { perceptions: "1.500,25", freeBalance: "250,10", rows: rows() } });
+            expect(log.declaration).toEqual(["saldo:250,10"]);
+            expect(result!.lines.every((l) => l.ok)).toBe(true);
+        });
+
+        it("no presenta si el cotejo difiere ni si el servidor no reserva el clic", async () => {
+            const different = await submit({ credit: "483,05" });
+            expect([different.log.filed, different.steps, different.result!.lines.at(-1)!.ok]).toEqual([[], [], false]);
+            const refused = await submit({}, false);
+            expect([refused.log.filed, refused.error]).toEqual([[], "ARCA_FILING_CHANGED"]);
+        });
+
+        it("si ARCA no confirma, no repite el clic ni lo informa como presentado", async () => {
+            const { log, steps, error } = await submit({ submit: "stuck" });
+            expect(log.filed).toEqual(["202610"]);
+            expect(steps).toEqual(["reserva:0"]);
+            expect(error).toBe("ARCA_TIMEOUT_SUBMIT");
+        });
+
+        it("informa percepciones descartadas por ARCA, un saldo no admitido y una determinación distinta", async () => {
+            const { result, log } = await submit({ declaration: { imported: "1.400,00", freeLimit: "100,00", rows: rows("1.500,25") } });
+            expect(result!.lines.filter((l) => !l.ok).map((l) => [l.label, l.arca])).toEqual([
+                ["Percepciones impositivas", "1400.00"], ["Libre disponibilidad admitida por ARCA", "100.00"], ["Libre disponibilidad a favor", "1500.25"],
+            ]);
+            expect(log.declaration).toEqual(["csv:F2051_PERCEPCIONES.csv"]);
+        });
+
+        it("no toca una declaración que no es el borrador original", async () => {
+            const { error, log, steps } = await submit({ declaration: { state: "Rectificativa 1 - Borrador" } });
+            expect([error, log.declaration, steps.length]).toEqual(["ARCA_FILING_NOT_ORIGINAL", [], 2]);
+        });
+    });
 });

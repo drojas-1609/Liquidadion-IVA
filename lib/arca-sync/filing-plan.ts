@@ -2,7 +2,8 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { IVA_SIMPLE_FILE_NAMES } from "../vat-export/iva-simple-csv";
 import { LID_FILE_NAMES } from "../vat-export/lid-writer";
-import type { ArcaFilingTask, FilingBook, FilingFile, FilingProration } from "./filing-browser";
+import { F2051_FILE_NAMES } from "../vat-export/f2051-csv";
+import type { ArcaFilingTask, FilingBook, FilingDeclaration, FilingFile, FilingProration } from "./filing-browser";
 
 /** Renglón del cotejo entre la app y ARCA. */
 export interface FilingLine { label: string; app: string; arca: string; ok: boolean; money?: boolean }
@@ -69,4 +70,47 @@ export function filingPlan(input: PlanInput): FilingPlan {
             credit: sum(N.CREDIT, 4).plus(sum(N.DEBIT_RESTITUTION, 5)).plus(annexI?.computable ?? 0).plus(input.creditArt91Applied).plus(turIvaVat()).toFixed(2),
         },
     };
+}
+
+type Determination = Record<"withholdings" | "perceptions" | "customsPerceptions" | "previousFreeBalance" | "previousTechnicalBalance"
+    | "technicalBalanceArca" | "technicalBalanceInFavor" | "balanceToPay" | "freeBalanceInFavor", Prisma.Decimal>;
+
+/** Lo que se carga en el F.2051 y lo que debe mostrar su determinación. */
+export function declarationPlan(files: { name: string; data: Uint8Array }[], info: { name: string; records?: number | null }[], d: Determination): FilingDeclaration {
+    const taxes = (name: string, total: Prisma.Decimal) => {
+        const found = files.find((f) => f.name === name);
+        return { file: found ? { name, content: Buffer.from(found.data).toString("base64") } : null, count: info.find((f) => f.name === name)?.records ?? 0, total: total.toFixed(2) };
+    };
+    return {
+        retentions: taxes(F2051_FILE_NAMES.RETENTIONS, d.withholdings),
+        perceptions: taxes(F2051_FILE_NAMES.PERCEPTIONS, d.perceptions),
+        customs: taxes(F2051_FILE_NAMES.CUSTOMS, d.customsPerceptions),
+        previousFreeBalance: d.previousFreeBalance.toFixed(2), previousTechnicalBalance: d.previousTechnicalBalance.toFixed(2),
+        technicalBalanceArca: d.technicalBalanceArca.toFixed(2), technicalBalanceInFavor: d.technicalBalanceInFavor.toFixed(2),
+        balanceToPay: d.balanceToPay.toFixed(2), freeBalanceInFavor: d.freeBalanceInFavor.toFixed(2),
+        taxesTotal: d.withholdings.plus(d.perceptions).plus(d.customsPerceptions).toFixed(2),
+    };
+}
+
+/** Compara la evidencia de la última carga con el paquete ACTUAL antes de ofrecer una presentación. */
+export function loadedBookMatches(
+    run: { status: string; contentHash: string; lines: unknown } | null,
+    contentHash: string,
+    plan: FilingPlan,
+): boolean {
+    if (run?.status !== "LOADED" || run.contentHash !== contentHash || !Array.isArray(run.lines)) return false;
+    const expected = new Map([
+        ["Comprobantes de ventas", String(plan.sales?.records ?? 0)],
+        ["Comprobantes de compras", String(plan.purchases?.records ?? 0)],
+        ["Total del Débito Fiscal", plan.expected.debit],
+        ["Total del Crédito Fiscal", plan.expected.credit],
+    ]);
+    if (plan.salesTurIva) expected.set("Ventas por TurIVA", String(plan.salesTurIva.records));
+    if (plan.proration) expected.set("Crédito Fiscal Computable Global", plan.proration.global);
+    for (const row of run.lines) {
+        if (!row || typeof row.label !== "string" || !expected.has(row.label) || row.ok !== true ||
+            row.app !== expected.get(row.label) || row.arca !== row.app) return false;
+        expected.delete(row.label);
+    }
+    return expected.size === 0;
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { syncAuthorized } from "@/lib/arca-sync/auth";
-import { filingProgress, filingTask, finishFiling } from "@/lib/arca-sync/filing";
+import { confirmSubmission, filingProgress, filingTask, finishFiling, reserveSubmission } from "@/lib/arca-sync/filing";
 import type { FilingLine } from "@/lib/arca-sync/filing-plan";
 import { progressOf } from "@/lib/arca-sync/progress";
 import { withApiAuthz } from "@/lib/auth/authz";
@@ -11,7 +11,7 @@ const response = (body: unknown, status = 200) => NextResponse.json(body, { stat
 const MAX_SCREENSHOT = 4 * 1024 * 1024;
 
 function parseLines(value: unknown): FilingLine[] | null {
-    if (!Array.isArray(value) || value.length < 1 || value.length > 6) return null;
+    if (!Array.isArray(value) || value.length < 1 || value.length > 20) return null;
     const lines = value.map((raw) => {
         const { label, app, arca, ok, money } = (raw ?? {}) as Record<string, unknown>;
         return typeof label === "string" && label.length <= 80 && [app, arca].every((v) => typeof v === "string" && /^-?\d{1,15}(\.\d{2})?$/.test(v)) && typeof ok === "boolean"
@@ -35,6 +35,10 @@ export const POST = withApiAuthz(async (request: Request) => {
         const item = progressOf(body);
         if (!item) return response({ error: "INVALID_PROGRESS" }, 400);
         const ok = await filingProgress(body.taskId, lease, item);
+        return response({ ok }, ok ? 200 : 409);
+    }
+    if (body.action === "reserve" || body.action === "submitted") {
+        const ok = await (body.action === "reserve" ? reserveSubmission : confirmSubmission)(body.taskId, lease);
         return response({ ok }, ok ? 200 : 409);
     }
     if (body.action !== "finish") return response({ error: "INVALID_ACTION" }, 400);
