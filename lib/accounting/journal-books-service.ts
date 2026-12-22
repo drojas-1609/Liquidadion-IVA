@@ -48,7 +48,9 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
         tx.clientCounterparty.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { id: true, docType: true, docNumber: true, name: true, category: true, contraAccountCode: true, arcaActivities: true, arcaStatus: true } }),
         tx.chartAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId, imputable: true, active: true }, select: { id: true, code: true, name: true, role: true } }),
     ]);
-    const suspenseId = await ensureRoleAccount(tx, scope, "SUSPENSE");
+    const suspenseId = kind==="SALES_BOOK" && !opts.save
+        ? plan.find(a=>a.role==="SUSPENSE")?.id ?? "missing-suspense"
+        : await ensureRoleAccount(tx, scope, "SUSPENSE");
     const byCode = new Map(plan.map((a) => [a.code, a]));
     const byId = new Map(plan.map((a) => [a.id, a]));
     const roleId = (role: AccountRole) => plan.find((a) => a.role === role)?.id ?? suspenseId;
@@ -66,16 +68,18 @@ export async function buildBookEntry(tx: Tx, scope: BookScope, periodId: string,
     };
 
     if (kind === "PURCHASES_BOOK") {
-        const [supplierAccounts, clientRules] = await Promise.all([
+        const [supplierAccounts, clientRules, providers] = await Promise.all([
             tx.supplierPurchaseAccount.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { supplierCuit: true, account: true } }),
             tx.clientAccountRule.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { category: true, activityPrefix: true, field: true, accountCode: true } }),
+            tx.clientIibbProvider.findMany({ where: { organizationId: scope.organizationId, clientId: scope.clientId }, select: { cuit: true } }),
         ]);
+        const providerCuits = new Set(providers.map((p) => p.cuit));
         const supplierBy = new Map(supplierAccounts.map((s) => [s.supplierCuit, s.account]));
-        const sources: Record<PurchaseAccountSource, number> = { INVOICE: 0, SUPPLIER: 0, ACTIVITY_RULE: 0, ROLE: 0, SUSPENSE: 0 };
+        const sources: Record<PurchaseAccountSource, number> = { INVOICE: 0, SUPPLIER: 0, PROVIDER: 0, ACTIVITY_RULE: 0, ROLE: 0, SUSPENSE: 0 };
         const rows: PurchaseRow[] = invoices.map((inv) => {
             const ficha = inv.counterpartyDocType !== null && inv.counterpartyDocNumber ? fichaBy.get(`${inv.counterpartyDocType}|${inv.counterpartyDocNumber}`) : undefined;
             const acts = Array.isArray(ficha?.arcaActivities) ? (ficha!.arcaActivities as { code: string; description: string }[]).filter((x) => typeof x?.code === "string") : [];
-            const res = resolvePurchaseAccount({ invoiceText: inv.purchaseAccount, supplierText: supplierBy.get(cuitOf(inv.counterpartyDocType, inv.counterpartyDocNumber) ?? "") ?? null, activities: acts.map((x) => ({ code: x.code, description: x.description ?? "" })), clientRules, accounts: planLite });
+            const res = resolvePurchaseAccount({ invoiceText: inv.purchaseAccount, supplierText: supplierBy.get(cuitOf(inv.counterpartyDocType, inv.counterpartyDocNumber) ?? "") ?? null, activities: acts.map((x) => ({ code: x.code, description: x.description ?? "" })), clientRules, provider: providerCuits.has(cuitOf(inv.counterpartyDocType, inv.counterpartyDocNumber) ?? ""), accounts: planLite });
             sources[res.source]++;
             const expenseAccountId = (res.code && byCode.get(res.code)?.id) || suspenseId;
             const counterparty = counterpartyOf(inv.counterpartyDocType, inv.counterpartyDocNumber, inv.counterpartyName);

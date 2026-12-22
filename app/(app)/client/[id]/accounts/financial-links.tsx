@@ -15,7 +15,7 @@ export function FinancialLinks({clientId,links,options,canEdit}:{
     const edit=(l:LinkRow|null)=>{set(l);notify("");};
     const isWallet=wallet(current?.format??"");
     const hasShort=current?.hasStatements&&current.accountRef.length<22;
-    const short=hasShort||(!current?.hasStatements&&["HIPOTECARIO","GALICIA"].includes(current?.format??""));
+    const short=hasShort||(!current?.hasStatements&&["HIPOTECARIO","GALICIA","PATAGONIA"].includes(current?.format??""));
     return <section className="card stack">
         <h2>Bancos y billeteras virtuales</h2>
         <p>Vinculá cada cuenta con una cuenta imputable de Caja y Bancos. Para conciliar por separado, creá una subcuenta por banco, tipo y moneda en el plan.</p>

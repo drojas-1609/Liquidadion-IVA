@@ -1,5 +1,6 @@
 "use client";
 
+import { progressLabel } from "@/lib/arca-sync/progress";
 import { useEffect, useRef, useState } from "react";
 import { formatMoney } from "@/lib/format";
 import type { SyncPreviewSummary, SyncVariant } from "@/lib/arca-sync/preview";
@@ -12,8 +13,11 @@ const LABELS: Record<string, string> = {
     EMPTY: "Consulta correcta: ARCA no informa datos en el período",
     PREVIEW: "Vista previa lista: falta tu confirmación", CONFIRMING: "Incorporando",
     REVIEW: "Incorporada, con filas para revisar", DISCARDED: "Vista previa descartada: no se incorporó nada",
-    AUTH_REQUIRED: "Sesión de ARCA vencida", FAILED: "Falló la descarga",
+    AUTH_REQUIRED: "Sesión de ARCA vencida", FAILED: "Falló la descarga", IDLE: "Sin importar en esta corrida",
 };
+/** Estados desde los que se puede volver a importar una sola fuente (lib/arca-sync/service.ts). */
+const REQUEUEABLE = ["FAILED", "AUTH_REQUIRED", "DONE", "EMPTY", "REVIEW", "DISCARDED", "IDLE"];
+const SOURCES = ["SALES", "PURCHASES", "RETENTIONS", "PERCEPTIONS"] as const;
 
 /** Tabla de alícuotas del Libro IVA Digital (código -> porcentaje). */
 const RATE_LABELS: Record<string, string> = { "0003": "0 %", "0004": "10,5 %", "0005": "21 %", "0006": "27 %", "0008": "5 %", "0009": "2,5 %" };
@@ -76,11 +80,11 @@ function Variant({ variant }: { variant: SyncVariant }) {
 /** Color de la insignia de cada estado de la corrida. */
 const TASK_BADGE: Record<string, string> = {
     PENDING: "", RUNNING: "badge-info", CONFIRMING: "badge-info", PREVIEW: "badge-warning", REVIEW: "badge-warning",
-    DONE: "badge-success", EMPTY: "badge-success", DISCARDED: "", AUTH_REQUIRED: "badge-error", FAILED: "badge-error",
+    DONE: "badge-success", EMPTY: "badge-success", DISCARDED: "", AUTH_REQUIRED: "badge-error", FAILED: "badge-error", IDLE: "",
 };
 const SHORT_STATUS: Record<string, string> = {
     PENDING: "En espera", RUNNING: "Descargando", CONFIRMING: "Incorporando", PREVIEW: "Falta confirmar", REVIEW: "Con pendientes",
-    DONE: "Incorporada", EMPTY: "Sin datos en ARCA", DISCARDED: "Descartada", AUTH_REQUIRED: "Sesión vencida", FAILED: "Falló",
+    DONE: "Incorporada", EMPTY: "Sin datos en ARCA", DISCARDED: "Descartada", AUTH_REQUIRED: "Sesión vencida", FAILED: "Falló", IDLE: "Sin importar",
 };
 const REASON_BADGE: Record<string, string> = { REVIEW: "badge-warning", ERROR: "badge-error", DUPLICATE: "" };
 
@@ -95,7 +99,7 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_TIMEOUT_LOGIN: "Se agotó el tiempo al iniciar sesión en ARCA.",
     ARCA_TIMEOUT_SERVICE: "Se agotó el tiempo al abrir el servicio de ARCA.",
     ARCA_TIMEOUT_REPRESENTATION: "Se agotó el tiempo al seleccionar el CUIT representado.",
-    ARCA_TIMEOUT_LEDGER: "Portal IVA demoró al abrir el período. Revisá el borrador y los datos iniciales en ARCA.",
+    ARCA_TIMEOUT_LEDGER: "Portal IVA agotó el tiempo de espera al abrir el período. No se consultó Mis Comprobantes. Reintentá más tarde.",
     ARCA_TIMEOUT_BOOK: "Portal IVA demoró al abrir el libro. Verificá que esté disponible para ese período.",
     ARCA_TIMEOUT_IMPORT: "ARCA demoró durante la importación. Revisá el historial de importaciones del libro antes de reintentar para evitar duplicados.",
     ARCA_TIMEOUT_QUERY: "Se agotó el tiempo al consultar el período en ARCA.",
@@ -109,13 +113,20 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_INITIAL_DATA_REQUIRED: "IVA Simple pidió los datos iniciales del período y no hay una elección guardada. Confirmalos arriba y volvé a intentar.",
 };
 
+const localTime = new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires", dateStyle: "short", timeStyle: "medium",
+});
+type ResultRow = {
+    id: string; createdAt: string; source: string; status: string; downloaded: number | null;
+    imported: number | null; duplicates: number | null; pending: number; errorCode: string | null;
+};
 type Status = {
+    history: ResultRow[];
     configured: boolean;
     schedule: { enabled: boolean; extraDays: number[] } | null;
     initialData: InitialDataStatus;
-    tasks: Array<{
-        source: string; status: string; downloaded: number | null; imported: number | null; duplicates: number | null;
-        pending: number; errorCode: string | null; updatedAt: string;
+    tasks: Array<ResultRow & {
+        updatedAt: string;
         preview: SyncPreviewSummary | null;
         /** El archivo sigue guardado: las filas pendientes se pueden revisar y corregir. */
         correctable: boolean;
@@ -185,22 +196,25 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
         return () => { clearInterval(timer); controller.abort(); };
     }, [active, url]);
 
-    async function submit(method: "POST" | "PUT") {
+    async function submit(method: "POST" | "PUT", task?: Status["tasks"][number], source?: string) {
         setBusy(true);
         setMessage("");
         try {
-            const response = await fetch(url, {
+            const target = task ? url + "?" + new URLSearchParams({ retry: task.id, version: task.updatedAt })
+                : source ? url + "?" + new URLSearchParams({ source }) : url;
+            const response = await fetch(target, {
                 method,
                 headers: { "Content-Type": "application/json" },
                 body: method === "PUT" ? JSON.stringify({ enabled, extraDays: days.filter(Boolean).map(Number) }) : undefined,
             });
             const result = await response.json();
             if (!response.ok) {
+                if (response.status === 409 && (task || source)) await refresh();
                 setMessage(result.error?.message ?? "No se pudo guardar.");
                 return;
             }
             apply(result);
-            setMessage(method === "PUT" ? "Calendario guardado." : "Importación solicitada.");
+            setMessage(method === "PUT" ? "Calendario guardado." : task || source ? "Importación solicitada para " + LABELS[task?.source ?? source!] + "." : "Importación solicitada.");
         } catch {
             setMessage("No se pudo conectar. Volvé a intentar.");
         } finally {
@@ -240,9 +254,11 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
 
     const needsInitial = Boolean(status?.initialData.required && !status.initialData.period);
     const running = status?.tasks.some((task) => task.status === "RUNNING" || task.status === "PENDING") ?? false;
-    const canImport = Boolean(status?.configured) && !busy && !running && !(awaiting && !retryable) && !needsInitial;
+    const canImport = Boolean(status?.configured) && !busy && !active && !awaiting && !needsInitial;
+    // Una sola fuente: no espera a que se resuelvan las vistas previas de las demás.
+    const canImportSource = Boolean(status?.configured) && !busy && !active && !needsInitial;
     const hasTasks = (status?.tasks.length ?? 0) > 0;
-    const step = needsInitial ? 1 : !hasTasks ? 2 : 3;
+    const step = needsInitial ? 1 : !hasTasks || running ? 2 : 3;
     return (
         <section className="card arca-panel" aria-label="Importación automática de ARCA">
             <div className="section-head">
@@ -252,8 +268,12 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                 </div>
                 <div className="toolbar">
                     <button type="button" className="btn btn-primary btn-lg" disabled={!canImport} onClick={() => void submit("POST")}>
-                        {running ? "Descargando de ARCA…" : "Importar ahora"}
+                        {running ? "Descargando de ARCA…" : hasTasks ? "Importar todo de nuevo" : "Importar todo"}
                     </button>
+                    {!hasTasks && SOURCES.map((source) => (
+                        <button key={source} type="button" className="btn btn-secondary" disabled={!canImportSource}
+                            onClick={() => void submit("POST", undefined, source)}>Importar {LABELS[source]}</button>
+                    ))}
                 </div>
             </div>
             {status?.initialData.required && (
@@ -266,7 +286,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
             {!status && !message && <p className="muted" aria-live="polite">Consultando el estado de la importación…</p>}
             {status && !status.configured && <p className="callout callout-warning">Falta conectar el servicio de descarga de ARCA.</p>}
             {needsInitial && <p className="callout callout-info">Confirmá los datos iniciales de IVA Simple del período para importar.</p>}
-            {awaiting && !retryable && <p className="callout callout-warning">Hay vistas previas sin resolver: confirmá o descartá cada una para poder descargar de nuevo.</p>}
+            {awaiting && <p className="callout callout-warning">Hay vistas previas sin resolver: confirmá o descartá cada una para poder descargar de nuevo.</p>}
             {message && <p role="status" className="callout callout-info">{message}</p>}
             {!message && <p role="status" className="sr-only" />}
             {status && (
@@ -294,6 +314,24 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                     </form>
                 </details>
             )}
+            {status && hasTasks && (
+                <div className="stack-sm">
+                    <p role="status">{status.tasks.filter(t => !["PENDING", "RUNNING", "CONFIRMING", "IDLE"].includes(t.status)).length} de {status.tasks.filter(t => t.status !== "IDLE").length} fuentes pedidas procesadas
+                        {retryable && " · Hay descargas fallidas."} «Importar …» en cada fuente descarga sólo esa; «Importar todo de nuevo» descarga las cuatro.</p>
+                    {running && <p>Podés salir y volver a este período. La descarga continúa en segundo plano.</p>}
+                    {status.history?.length > 0 && <details>
+                        <summary>Historial del período · últimas {status.history.length} fuentes anteriores</summary>
+                        <div style={{overflowX:"auto"}}><table>
+                            <thead><tr>{["Inicio (Argentina)", "Fuente", "Estado", "Descargadas", "Incorporadas", "Duplicadas", "Pendientes"].map(h => <th key={h}>{h}</th>)}</tr></thead>
+                            <tbody>{status.history.map(t => <tr key={t.id}>
+                                <td>{localTime.format(new Date(t.createdAt))}</td><td>{LABELS[t.source]}</td>
+                                <td>{SHORT_STATUS[t.status] ?? t.status}{t.errorCode && ERROR_LABELS[t.errorCode] && <p>{ERROR_LABELS[t.errorCode]}</p>}</td>
+                                <td>{t.downloaded ?? "—"}</td><td>{t.imported ?? "—"}</td><td>{t.duplicates ?? "—"}</td><td>{t.pending}</td>
+                            </tr>)}</tbody>
+                        </table></div>
+                    </details>}
+                </div>
+            )}
             {hasTasks && (
                 <div className="source-list">
             {status?.tasks.map((task) => {
@@ -302,6 +340,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                         const confirmed = preview?.confirmed;
                         const shown: SyncVariant | null = !preview ? null
                             : (task.status === "PREVIEW" ? offersLegend && legend : (confirmed?.consumerFinalLegend ?? preview.consumerFinalApplied)) && preview.consumerFinal ? preview.consumerFinal : preview;
+                        const reviewOnly=shown?.counts.OK===0 && shown.reasons.some(r=>r.status==="REVIEW"&&r.message.startsWith("Mes de emisión anterior inexistente.")) && (task.source==="SALES"||task.source==="PURCHASES");
                         const correctsPending = task.correctable && (task.source === "SALES" || task.source === "PURCHASES") && task.pending > 0;
                         return (
                             <section key={task.source} aria-label={LABELS[task.source]} className="card source-card">
@@ -318,7 +357,13 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                     </div>
                                     <span className={`badge ${TASK_BADGE[task.status] ?? ""}`}>{SHORT_STATUS[task.status] ?? task.status}</span>
                                 </div>
+                                {task.status === "RUNNING" && progressLabel(task.issues) && <p role="status">{progressLabel(task.issues)}</p>}
+                                <small>Última actualización en Argentina · {localTime.format(new Date(task.updatedAt))}</small>
                                 {task.errorCode && <p className="callout callout-error">{ERROR_LABELS[task.errorCode]}</p>}
+                                {REQUEUEABLE.includes(task.status) && (
+                                    <div><button type="button" className="btn btn-secondary" disabled={!canImportSource}
+                                        onClick={() => void submit("POST", task)}>Importar {LABELS[task.source]}</button></div>
+                                )}
                                 {offersLegend && preview?.consumerFinal && (
                                     <label className="check callout">
                                         <input type="checkbox" checked={legend} disabled={busy} onChange={(event) => setLegend(event.target.checked)} />
@@ -349,8 +394,8 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                 )}
                                 {task.status === "PREVIEW" && shown && (
                                     <div className="toolbar source-actions">
-                                        <button type="button" className="btn btn-primary" disabled={busy || shown.counts.OK === 0} onClick={() => void decide(task.source, "confirm")}>
-                                            Confirmar e incorporar {shown.counts.OK} filas
+                                        <button type="button" className="btn btn-primary" disabled={busy || (shown.counts.OK === 0 && !reviewOnly)} onClick={() => void decide(task.source, "confirm")}>
+                                            {reviewOnly?"Guardar filas para revisar":"Confirmar e incorporar "+shown.counts.OK+" filas"}
                                         </button>
                                         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void decide(task.source, "discard")}>Descartar</button>
                                         {shown.counts.OK === 0 && <small>No hay filas aptas para incorporar.</small>}

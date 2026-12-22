@@ -128,7 +128,7 @@ export async function confirmSyncPreview(
     if (options.consumerFinalLegend !== legend || !sameVariant(seenVariant, current.variant(legend))) throw new PreviewChangedError(current.summary);
     let imported = 0;
     for (const item of current.confirmable(legend)) {
-        if (!(item.ok > 0)) continue;
+        if (!(item.ok > 0) && !(isInvoices(task.source) && current.variant(legend).reasons.some(r=>r.status==="REVIEW"&&r.message.startsWith("Mes de emisión anterior inexistente.")))) continue;
         // Cada corrección es otra operación: confirmar de nuevo tras corregir no se toma como reintento.
         const operationId = operationIdFor(task.id, item.index, item.file.sha256, item.legend, seen.corrections ? JSON.stringify(seen.corrections) : "");
         const response = isInvoices(task.source)

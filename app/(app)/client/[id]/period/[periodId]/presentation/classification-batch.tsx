@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { finishInvoicePerceptions } from "@/lib/invoice-perceptions-client";
 import {
     BUYER_TYPES,
     BUYER_TYPE_LABELS,
@@ -26,6 +27,8 @@ export interface ClassificationRow {
     category: "SALES" | "PURCHASES";
     label: string;
     counterparty: string;
+    /** Tipo y número de documento: agrupa los comprobantes de la misma contraparte. */
+    counterpartyKey: string;
     total: string;
     missing: string[];
     activityCode: string | null;
@@ -63,6 +66,12 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
     const visible = useMemo(() => rows.filter((r) => r.category === tab), [rows, tab]);
     const selectedVisible = visible.filter((r) => selected.has(r.id));
     const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    // Proveedores o clientes con pendientes, de mayor a menor: se clasifica por contraparte y no de a un comprobante.
+    const parties = useMemo(() => {
+        const m = new Map<string, { name: string; ids: string[] }>();
+        for (const r of visible) { const g = m.get(r.counterpartyKey) ?? { name: r.counterparty, ids: [] }; g.ids.push(r.id); m.set(r.counterpartyKey, g); }
+        return [...m.entries()].sort(([, a], [, b]) => b.ids.length - a.ids.length || a.name.localeCompare(b.name, "es"));
+    }, [visible]);
     const selectAll = (on: boolean) => setSelected((s) => { const n = new Set(s); for (const r of visible) { if (on) n.add(r.id); else n.delete(r.id); } return n; });
 
     function changes(): Record<string, unknown> {
@@ -117,6 +126,35 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
         }
     }
 
+    async function autoComplete() {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
+        setMessage(null);
+        try {
+            const perceptions = await finishInvoicePerceptions(periodId, { changes: 0, pending: true });
+            const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/invoice-classification`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ auto: true }),
+            });
+            const json: unknown = await res.json().catch(() => null);
+            if (!res.ok) {
+                const err = (json as { error?: { message?: unknown } } | null)?.error?.message;
+                setMessage({ tone: "alert", text: typeof err === "string" && err.length < 300 ? err : GENERIC_ERROR });
+                return;
+            }
+            const n = perceptions + ((json as { updated?: number } | null)?.updated ?? 0);
+            setMessage({ tone: "status", text: n > 0 ? `Se completaron ${n} datos. Revisá los que siguen pendientes.` : "No hay comprobantes que se puedan completar con los datos del cliente y de clasificaciones anteriores." });
+            if (n > 0) router.refresh();
+        } catch {
+            setMessage({ tone: "alert", text: GENERIC_ERROR });
+        } finally {
+            inFlight.current = false;
+            setBusy(false);
+        }
+    }
+
     const sel = (label: string, value: string, set: (v: string) => void, options: [string, string][]) => (
         <label style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)", minWidth: "220px", flex: "1 1 220px" }}>
             <span style={{ fontSize: "0.875rem" }}>{label}</span>
@@ -143,6 +181,10 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--spacing-md)", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
                     {tab === "SALES" && (
                         <>
+                            <p role="note" style={{ flex: "1 1 100%", display: "flex", gap: "var(--spacing-sm)", alignItems: "center", flexWrap: "wrap" }}>
+                                <button type="button" className="btn btn-secondary" disabled={busy} onClick={autoComplete}>Completar automáticamente</button>
+                                <span style={{ fontSize: "0.875rem", color: "var(--secondary)" }}>Completa sólo lo vacío: la actividad (única de la ficha, del punto de venta o de la contraparte), el tipo de operación y el sujeto según clasificaciones anteriores, la ficha de la contraparte o el DNI. Al importar se aplica solo.</span>
+                            </p>
                             {activities.length === 0 ? (
                                 <p role="note" style={{ flex: "1 1 100%", color: "var(--error)" }}>La ficha del cliente no tiene actividades con nomenclador ARCA: cargalas en la ficha para poder asignarlas.</p>
                             ) : sel("Actividad (ARCA)", activity, setActivity, activities.map((a) => [a.code, `${a.code} · ${a.description}`]))}
@@ -158,6 +200,19 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                             </label>
                         </>
                     )}
+                    {tab === "PURCHASES" && (
+                        <p role="note" style={{ flex: "1 1 100%", display: "flex", gap: "var(--spacing-sm)", alignItems: "center", flexWrap: "wrap" }}>
+                            <button type="button" className="btn btn-secondary" disabled={busy} onClick={autoComplete}>Completar automáticamente</button>
+                            <span style={{ fontSize: "0.875rem", color: "var(--secondary)" }}>Completa sólo lo vacío: el concepto que tuvo el proveedor en compras anteriores o, si no hay, el de la cuenta imputada (bienes de uso, bienes de cambio o la naturaleza del gasto en el plan de cuentas) o el de la actividad principal de ARCA del proveedor. También registra y computa las percepciones que traen los comprobantes, y su régimen si el agente siempre usó el mismo. Al importar se aplica solo.</span>
+                        </p>
+                    )}
+                    <label style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)", minWidth: "220px", flex: "1 1 220px" }}>
+                        <span style={{ fontSize: "0.875rem" }}>Seleccionar todo lo de un {tab === "PURCHASES" ? "proveedor" : "cliente"}</span>
+                        <select value="" disabled={busy} onChange={(e) => { const g = parties.find(([k]) => k === e.target.value); if (g) setSelected(new Set(g[1].ids)); }}>
+                            <option value="">Elegir… ({parties.length})</option>
+                            {parties.map(([k, g]) => <option key={k} value={k}>{g.name || "Sin nombre"} ({g.ids.length})</option>)}
+                        </select>
+                    </label>
                     {tab === "PURCHASES" && sel("Concepto del crédito fiscal", concept, setConcept, PURCHASE_CREDIT_CONCEPTS.map((v) => [v, PURCHASE_CREDIT_CONCEPT_LABELS[v]]))}
                     {sel("Código de operación (sólo al 0 % o sin IVA)", opCode, setOpCode, CLASSIFIABLE_OPERATION_CODES.map((v) => [v, OPERATION_CODE_LABELS[v]]))}
                     <button type="button" className="btn btn-primary" disabled={busy || selectedVisible.length === 0} aria-busy={busy} onClick={apply}>

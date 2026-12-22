@@ -113,7 +113,9 @@ function activitiesOf(nodes: XmlElement[]): PadronActivity[] {
             order: childText(a, "orden") === null ? null : Number(childText(a, "orden")),
             period: childText(a, "periodo"),
         }))
-        .filter((a) => /^\d{1,12}$/.test(a.code) && a.description !== "");
+        .filter((a) => /^\d{1,12}$/.test(a.code) && a.description !== "")
+        // ARCA las devuelve por código; `orden` dice cuál es la principal.
+        .sort((a, b) => (a.order || Infinity) - (b.order || Infinity) || 0);
 }
 
 function taxesOf(el: XmlElement | undefined): PadronTax[] {

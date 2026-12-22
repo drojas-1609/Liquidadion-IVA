@@ -1,3 +1,5 @@
+import {deroEnvelope} from "@/lib/dero-auth";
+import {driveCronPath,driveAuthorized} from "@/lib/drive/cron-auth";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { localHomoRequestAllowed } from "@/lib/arca-padron/preview-gate";
@@ -51,10 +53,17 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return jsonDeny(403,'LOCAL_HOMO_READ_ONLY','Prueba local: guardar y modificar datos está deshabilitado.');
   }
 
-  if (pathname === "/api/internal/arca-sync" || pathname === ARCA_WORKER_PATH) {
+  if (pathname === "/api/internal/arca-sync" || pathname === "/api/internal/arca-filing" || pathname === ARCA_WORKER_PATH) {
     return syncAuthorized(request.headers.get("authorization"))
       ? NextResponse.next()
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
+  }
+
+  if(pathname==="/api/internal/dero"){
+    return deroEnvelope(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
+  }
+  if(pathname===driveCronPath){
+    return driveAuthorized(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
   }
 
   // Tarea diaria de índices FACPCE: sin sesión, sólo con su token.

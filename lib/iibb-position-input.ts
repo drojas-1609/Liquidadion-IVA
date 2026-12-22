@@ -11,11 +11,15 @@ import { parseIsoDateOnly } from "./api-input";
  *  - otherCredits / otherDebits: «Otros créditos» / «Otros débitos».
  *  - reference: origen del saldo anterior (texto libre, opcional).
  *  - filed: la DDJJ efectivamente presentada (opcional, para controlar contra
- *    el cálculo): verificador, fecha y totales del formulario.
+ *    el cálculo): verificador, fecha y totales del formulario. Si está cargada,
+ *    el asiento del período se registra sobre ella.
+ *  - filedNote: observación sobre las diferencias con el cálculo y su causa
+ *    (respaldo ante una inspección). Admite saltos de línea.
  * Todos los importes >= 0 (CHECK en la base). Reemplazo total.
  */
 
 export const IIBB_POSITION_REFERENCE_MAX = 120;
+export const IIBB_FILED_NOTE_MAX = 1000;
 
 export interface IibbPositionData {
     previousBalance: Prisma.Decimal;
@@ -29,6 +33,7 @@ export interface IibbPositionData {
     filedDeductionsAmount: Prisma.Decimal | null;
     filedBalanceDgr: Prisma.Decimal | null;
     filedBalanceTaxpayer: Prisma.Decimal | null;
+    filedNote: string | null;
 }
 
 export type IibbPositionInput = { ok: true; data: IibbPositionData } | { ok: false; field: string; error: string };
@@ -37,17 +42,17 @@ const bad = (field: string, error: string): IibbPositionInput => ({ ok: false, f
 
 const FIELDS = [
     "previousBalance", "paymentsOnAccount", "otherCredits", "otherDebits", "reference",
-    "filedVerifier", "filedDate", "filedTaxAmount", "filedDeductionsAmount", "filedBalanceDgr", "filedBalanceTaxpayer",
+    "filedVerifier", "filedDate", "filedTaxAmount", "filedDeductionsAmount", "filedBalanceDgr", "filedBalanceTaxpayer", "filedNote",
 ] as const;
 
-function text(raw: unknown, max: number): { ok: true; value: string | null } | { ok: false; error: string } {
+function text(raw: unknown, max: number, multiline = false): { ok: true; value: string | null } | { ok: false; error: string } {
     if (raw === undefined || raw === null) return { ok: true, value: null };
     if (typeof raw !== "string") return { ok: false, error: "debe ser texto" };
-    const t = raw.trim();
+    const t = (multiline ? raw.replace(/\r\n?/g, "\n") : raw).trim();
     if (Array.from(t).length > max) return { ok: false, error: `demasiado largo (máximo ${max} caracteres)` };
     for (const ch of t) {
         const c = ch.charCodeAt(0);
-        if (c < 0x20 || c === 0x7f) return { ok: false, error: "tiene caracteres de control" };
+        if ((c < 0x20 && !(multiline && c === 0x0a)) || c === 0x7f) return { ok: false, error: "tiene caracteres de control" };
     }
     return { ok: true, value: t === "" ? null : t };
 }
@@ -78,6 +83,8 @@ export function buildIibbPositionInput(body: unknown): IibbPositionInput {
     if (!ref.ok) return bad("reference", `referencia: ${ref.error}`);
     const ver = text(b.filedVerifier, 20);
     if (!ver.ok) return bad("filedVerifier", `verificador: ${ver.error}`);
+    const note = text(b.filedNote, IIBB_FILED_NOTE_MAX, true);
+    if (!note.ok) return bad("filedNote", `observación: ${note.error}`);
     let filedDate: Date | null = null;
     if (b.filedDate !== undefined && b.filedDate !== null && b.filedDate !== "") {
         filedDate = typeof b.filedDate === "string" ? parseIsoDateOnly(b.filedDate) : null;
@@ -85,7 +92,7 @@ export function buildIibbPositionInput(body: unknown): IibbPositionInput {
     }
     return {
         ok: true,
-        data: { ...(out as IibbPositionData), reference: ref.value, filedVerifier: ver.value, filedDate },
+        data: { ...(out as IibbPositionData), reference: ref.value, filedVerifier: ver.value, filedDate, filedNote: note.value },
     };
 }
 

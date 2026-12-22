@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { importCandidates, sameActivities } from "@/lib/counterparty-sync";
+import { vatConditionFromArca } from "@/lib/counterparty-input";
 import { activityResultOf } from "@/lib/arca-padron/activity-lookup";
 
 describe("importCandidates", () => {
@@ -28,12 +29,31 @@ describe("sameActivities", () => {
 
 describe("activityResultOf", () => {
     it("traduce la respuesta del padrón", () => {
-        const person = { activities: [{ code: "551021", description: "HOTELES", nomenclator: "883", order: 1, period: "201311" }] };
-        expect(activityResultOf({ status: "FOUND", cuit: "30-71111111-1", source: "x", consultedAt: "2026-11-30T00:00:00Z", person } as never)).toEqual({ kind: "FOUND", activities: [{ code: "551021", description: "HOTELES" }] });
+        const person = { name: "HOTEL SINTETICO SA", fiscalAddress: { street: "CALLE 1", locality: "RIO GALLEGOS", provinceName: "SANTA CRUZ" }, taxes: [{ id: "30", description: "IVA", status: "AC" }], monotributoCategory: null, activities: [{ code: "551021", description: "HOTELES", nomenclator: "883", order: 1, period: "201311" }] };
+        expect(activityResultOf({ status: "FOUND", cuit: "30-71111111-1", source: "x", consultedAt: "2026-11-30T00:00:00Z", person } as never)).toEqual({ kind: "FOUND", activities: [{ code: "551021", description: "HOTELES", order: 1 }], data: { name: "HOTEL SINTETICO SA", vatConditionCode: 1, address: "CALLE 1", locality: "RIO GALLEGOS", province: "920" } });
         expect(activityResultOf({ status: "NOT_FOUND", cuit: "30-71111111-1" })).toEqual({ kind: "NOT_FOUND" });
         expect(activityResultOf({ status: "NOT_CONFIGURED" })).toEqual({ kind: "STOP", reason: "NOT_CONFIGURED" });
         expect(activityResultOf({ status: "RETRY_LATER", retryAfterSeconds: 5 })).toEqual({ kind: "STOP", reason: "UNAVAILABLE" });
         expect(activityResultOf({ status: "ERROR", code: "AUTH" })).toEqual({ kind: "STOP", reason: "UNAVAILABLE" });
         expect(activityResultOf({ status: "ERROR", code: "TIMEOUT" })).toEqual({ kind: "ERROR" });
+    });
+});
+
+describe("vatConditionFromArca", () => {
+    const of = (taxes: [string, string | null][], monotributoCategory: string | null = null) => vatConditionFromArca({ taxes: taxes.map(([id, status]) => ({ id, status })), monotributoCategory });
+    it("casos inequívocos", () => {
+        expect(of([["11", "AC"], ["30", "AC"]])).toBe(1);
+        expect(of([["32", "AC"]])).toBe(4);
+        expect(of([["30", "EX"]])).toBe(4);
+        expect(of([["20", "AC"]], "B LOCACIONES DE SERVICIO")).toBe(6);
+        expect(of([["20", "AC"]], "A MONOTRIBUTO SOCIAL VENTAS")).toBe(13);
+        expect(of([["20", "AC"]], "B TRABAJADOR PROMOVIDO")).toBe(16);
+    });
+    it("no decide si falta o se contradice la información", () => {
+        expect(of([])).toBeNull();
+        expect(of([["30", null]])).toBeNull();
+        expect(of([["30", "NA"]])).toBeNull();
+        expect(of([["20", "AC"]])).toBeNull();
+        expect(of([["20", "AC"], ["30", "AC"]], "B")).toBeNull();
     });
 });

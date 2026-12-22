@@ -33,7 +33,7 @@ vi.mock("@/lib/arca-padron/rate-limit", async (importOriginal) => {
 });
 
 import { freshDbMock, freshRecorder, wireDb, makeWorld, claimsFor, clientRow, SUB_OWNER_A, SUB_ACCOUNTANT_A, SUB_VIEWER_A, ORG_A } from "./_harness";
-import { SlidingWindowLimiter } from "@/lib/arca-padron/rate-limit";
+import { ARCA_LOOKUP_LIMITS, SlidingWindowLimiter } from "@/lib/arca-padron/rate-limit";
 import { POST } from "@/app/api/arca/cuit-lookup/route";
 
 // Datos SINTÉTICOS.
@@ -164,16 +164,16 @@ describe("POST /api/arca/cuit-lookup — límite de uso", () => {
     it("429 al superar el límite por usuario, con Retry-After; el rechazo no consulta", async () => {
         const spy = vi.fn(async () => ({ status: "NOT_FOUND", cuit: CUIT }));
         H.lookup = spy;
-        for (let i = 0; i < 10; i++) expect((await lookup({ cuit: CUIT })).status).toBe(200);
+        for (let i = 0; i < ARCA_LOOKUP_LIMITS.perProfile.limit; i++) expect((await lookup({ cuit: CUIT })).status).toBe(200);
         const res = await lookup({ cuit: CUIT });
         expect(res.status).toBe(429);
         expect(res.headers.get("retry-after")).toBe("60");
         expect((await res.json()).error.code).toBe("RATE_LIMITED");
-        expect(spy).toHaveBeenCalledTimes(10);
+        expect(spy).toHaveBeenCalledTimes(ARCA_LOOKUP_LIMITS.perProfile.limit);
     });
     it("un CUIT inválido no consume cupo", async () => {
         H.lookup = async () => ({ status: "NOT_FOUND", cuit: CUIT });
-        for (let i = 0; i < 20; i++) await lookup({ cuit: "1" });
+        for (let i = 0; i < ARCA_LOOKUP_LIMITS.perProfile.limit + 1; i++) await lookup({ cuit: "1" });
         expect((await lookup({ cuit: CUIT })).status).toBe(200);
     });
 });

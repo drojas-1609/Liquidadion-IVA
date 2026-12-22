@@ -30,7 +30,7 @@ function parseBody(body: unknown) {
         if (typeof r.code !== "string" || typeof r.description !== "string" || !/^\d{1,12}$/.test(r.code.trim())) throw new ValidationError("actividad inválida", "activities");
         activities.push({ code: r.code.trim(), description: r.description.slice(0, 200) });
     }
-    return { category, name, docType, docNumber, vatCondition: code === null ? null : VAT_CONDITIONS.find((v) => v.code === code)?.label ?? null, activities: activities.slice(0, MAX_ACTIVITIES) };
+    return { category, provider: b.provider === true, name, docType, docNumber, vatCondition: code === null ? null : VAT_CONDITIONS.find((v) => v.code === code)?.label ?? null, activities: activities.slice(0, MAX_ACTIVITIES) };
 }
 
 // POST /api/clients/[id]/counterparties/suggest-account — sugiere cuentas del
@@ -70,7 +70,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         contraAccountCode: r.contraAccountCode,
         purchaseAccount: r.docType === 80 ? accountByCuit.get(r.docNumber) ?? null : null,
     }));
-    const rules = suggestByRules({ category: input.category, activities: input.activities, accounts, clientRules, history });
+    const rules = suggestByRules({ category: input.category, activities: input.activities, accounts, clientRules, history, provider: input.provider });
 
     // IA opcional: sólo si está configurada y faltó la cuenta de compras.
     let imputation: Pick | null = rules.imputation;

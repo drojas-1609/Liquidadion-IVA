@@ -185,6 +185,55 @@ describe("Santander", () => {
     });
 });
 
+// Patagonia: «Movimientos de Cuenta» de la banca electrónica. Del más nuevo al
+// más viejo, sin saldo inicial, descripción centrada en dos líneas sobre la
+// fila de la fecha y una columna para débitos y otra para créditos.
+const PATAGONIA: PdfRow[] = [
+    ...page(1, [
+        [761, [[50, "Movimientos de Cuenta"]]],
+        [731, [[52, "Cuenta:"], [155, "CC$ 999-999000111-000"]]],
+        [717, [[52, "Titularidad:"], [155, "EMPRESA SINTETICA SAS"]]],
+        [663, [[52, "Fecha"], [110.9, "Descripción"], [243.3, "Referencia"], [406.1, "Débito"], [461.8, "Crédito"], [541.9, "Saldo"]]],
+        [642, [[110.9, "TRANSFERENCIA ENTRE"], [243.3, "VAR 30711111118 EMPRESA"]]],
+        [638, [[52, "03/11/2026"], [459.2, "1.000,00"], [512.9, "2.400,00"]]],
+        [634, [[110.9, "CUENTAS"], [243.3, "SINTETICA SAS"]]],
+        [617, [[52, "03/11/2026"], [110.9, "TODOCARD MASTERCARD"], [243.3, "000011112222333"], [456.2, "500,00"], [515.3, "1.400,00"]]],
+        [596, [[110.9, "IMP.DB/CR BANCARIOS"]]],
+        [592, [[52, "02/11/2026"], [400.5, "100,00"], [515.5, "900,00"]]],
+        [588, [[110.9, "P/DEBITOS"]]],
+        [40, [[536.7, "Pgina 1"]]],
+    ]),
+    ...page(2, [
+        [766, [[110.9, "TRANSF. A TERCEROS"], [243.3, "PRO 20111111112 PROVEEDOR"]]],
+        [762, [[52, "01/11/2026"], [387.4, "1.000,00"], [513.2, "1.000,00"]]],
+        [758, [[110.9, "EBANK"], [243.3, "SINTETICO"]]],
+        [40, [[536.7, "Pgina 2"]]],
+    ]),
+];
+
+describe("Patagonia", () => {
+    it("invierte el orden, une las dos líneas de la descripción y toma el signo de la columna", () => {
+        expect(detectFormat(PATAGONIA)).toBe("PATAGONIA");
+        const s = parseStatement(PATAGONIA);
+        expect(s.errors).toEqual([]);
+        expect([s.institution, s.accountRef, s.dateFrom, s.dateTo]).toEqual(["Banco Patagonia", "999999000111000", "2026-11-01", "2026-11-03"]);
+        // Saldo inicial: el que deja el movimiento más viejo (un débito de 1.000).
+        expect([fx(s.opening), fx(s.closing), fx(s.inflows), fx(s.outflows)]).toEqual(["2000.00", "2400.00", "1500.00", "-1100.00"]);
+        expect(s.movements.map((m) => [m.seq, m.date, m.description, m.reference, fx(m.amount)])).toEqual([
+            [1, "2026-11-01", "TRANSF. A TERCEROS EBANK PRO 20111111112 PROVEEDOR SINTETICO", null, "-1000.00"],
+            [2, "2026-11-02", "IMP.DB/CR BANCARIOS P/DEBITOS", null, "-100.00"],
+            [3, "2026-11-03", "TODOCARD MASTERCARD", "000011112222333", "500.00"],
+            [4, "2026-11-03", "TRANSFERENCIA ENTRE CUENTAS VAR 30711111118 EMPRESA SINTETICA SAS", null, "1000.00"],
+        ]);
+    });
+
+    it("marca el eslabón que no cierra", () => {
+        const roto = PATAGONIA.map((r) => r.text.startsWith("02/11/2026") ? { ...r, cells: r.cells.map((c) => c.text === "900,00" ? { ...c, text: "950,00" } : c) } : r)
+            .map((r) => ({ ...r, text: r.cells.map((c) => c.text).join("  ") }));
+        expect(parseStatement(roto).errors.length).toBeGreaterThan(0);
+    });
+});
+
 describe("formato desconocido", () => {
     it("lanza un error claro", () => {
         expect(() => parseStatement(page(1, [[700, [[40, "Otro banco cualquiera"]]]]))).toThrow(UnknownStatementFormatError);

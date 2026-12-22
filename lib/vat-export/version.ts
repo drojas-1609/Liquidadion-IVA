@@ -4,4 +4,4 @@
  * paquete: un cambio en las reglas de cálculo o en el formato de un archivo
  * exige subirla, para distinguir lo generado con reglas anteriores.
  */
-export const VAT_EXPORT_ENGINE_VERSION = "2026.11.07-1";
+export const VAT_EXPORT_ENGINE_VERSION = "2026.12.21-1";

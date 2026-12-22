@@ -290,18 +290,20 @@ describe("Mis Comprobantes: ventas a consumidor final sin identificar (documento
 
     it("con la leyenda sólo se completa la denominación: importes y alícuotas son los del archivo", () => {
         const pv = preview(true);
-        expect(pv.rows.map((r) => r.status)).toEqual(["OK", "REVIEW", "REVIEW", "REVIEW", "REVIEW", "REVIEW"]);
+        // La fila 3 (diferencia de total) se importa con observación.
+        expect(pv.rows.map((r) => r.status)).toEqual(["OK", "REVIEW", "OK", "REVIEW", "REVIEW", "REVIEW"]);
         expect(pv.rows[0].name).toBe("CONSUMIDOR FINAL");
         expect(pv.rows[0].notes.join(" ")).toMatch(/«CONSUMIDOR FINAL» aplicada por confirmación/);
         expect(pv.rows[0].model!.vatLines.map((l) => [l.vatRateCode, l.netAmount.toFixed(2), l.vatAmount.toFixed(2)])).toEqual([[5, "100.00", "21.00"]]);
         expect(pv.rows[0].model!.voucherTotalAmount.toFixed(2)).toBe("121.00");
-        expect(pv.reconciliation.statusCounts).toEqual({ OK: 1, DUPLICATE: 0, REVIEW: 5, ERROR: 0 });
+        expect(pv.reconciliation.statusCounts).toEqual({ OK: 2, DUPLICATE: 0, REVIEW: 4, ERROR: 0 });
     });
 
-    it("no cierra filas por inferencia: exenta sin código, diferencia de total y neto al 0 % siguen pendientes", () => {
+    it("no cierra filas por inferencia: exenta sin código y neto al 0 % siguen pendientes; la diferencia de total entra con observación", () => {
         const pv = preview(true);
         expect(pv.rows[1].messages).toEqual(["venta B exenta o no gravada según la consulta de Mis Comprobantes (sin IVA): falta el código de operación, que la consulta no informa"]);
-        expect(pv.rows[2].messages.join(" ")).toMatch(/el total informado 121\.01 no coincide/);
+        expect(pv.rows[2].messages).toEqual([]);
+        expect(pv.rows[2].observation).toMatch(/el total informado por ARCA es 121\.01 y la suma de sus componentes 121\.00 \(diferencia 0\.01\)/);
         expect(pv.rows[3].messages.join(" ")).toMatch(/0 %.*código de operación/);
         // Sin exento ni no gravado que expliquen el total, falta información.
         expect(pv.rows[4].messages.join(" ")).toMatch(/venta B sin detalle de alícuotas: no se puede determinar el débito fiscal/);
@@ -329,25 +331,40 @@ describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendi
         return buildImportPreview({ ...CTX, category: "SALES", corrections }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes });
     };
 
-    it("sin correcciones todas quedan pendientes", () => {
-        expect(preview().rows.map((r) => r.status)).toEqual(["REVIEW", "REVIEW", "REVIEW", "REVIEW", "REVIEW"]);
+    it("sin correcciones: las diferencias de centavos entran con observación; la de $ 9.000 supera el tope y queda pendiente", () => {
+        const pv = preview();
+        expect(pv.rows.map((r) => r.status)).toEqual(["REVIEW", "OK", "OK", "REVIEW", "REVIEW"]);
+        expect(pv.rows[4].messages).toEqual(["el total informado 9121.00 no coincide con la suma de sus componentes 121.00 (diferencia 9000.00): supera el tope de 1.00 para Mis Comprobantes, que no detalla todos los tributos; corregí los importes de la línea o importala desde el Libro IVA Digital"]);
+        expect(pv.rows[4].observation).toBeNull();
     });
 
-    it("acepta el redondeo de hasta $ 0,02 (en ambos sentidos) guardando el total calculado, con nota", () => {
+    it("tope de Mis Comprobantes: hasta $ 1,00 entra con observación; más, queda pendiente", () => {
+        const rows = (total: string) => {
+            const f = utf8([H_EMITIDOS, emitido("2027-10-05", 6, 9, total, { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" })]);
+            const p = parseMisComprobantes(f, "SALES", CLIENT);
+            return buildImportPreview({ ...CTX, category: "SALES" }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes }).rows[0];
+        };
+        expect(rows("122,00").status).toBe("OK");
+        expect(rows("122,00").observation).toMatch(/\(diferencia 1\.00\)/);
+        expect(rows("122,01").status).toBe("REVIEW");
+    });
+
+    it("la diferencia de total (en ambos sentidos) se importa guardando el total calculado, con observación", () => {
         const pv = preview({ acceptRounding: true });
         expect(pv.rows[1].status).toBe("OK");
         expect(pv.rows[1].model!.voucherTotalAmount.toFixed(2)).toBe("121.00");
-        expect(pv.rows[1].notes.join(" ")).toMatch(/diferencia de redondeo aceptada: el total informado 121\.01 se guarda como 121\.00/);
+        expect(pv.rows[1].observation).toBe("Importado con diferencia: el total informado por ARCA es 121.01 y la suma de sus componentes 121.00 (diferencia 0.01); se guardó la suma de componentes.");
         // −0,02 también está dentro de la tolerancia acordada.
         expect(pv.rows[2].status).toBe("OK");
         expect(pv.rows[2].model!.voucherTotalAmount.toFixed(2)).toBe("121.00");
     });
 
-    it("con diferencia mayor a $ 0,02 la fila sigue pendiente", () => {
+    it("con diferencia mayor a $ 0,02 también se importa, con observación", () => {
         const wide = utf8([H_EMITIDOS, emitido("2027-10-05", 6, 9, "121,03", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" })]);
         const p = parseMisComprobantes(wide, "SALES", CLIENT);
         const pv = buildImportPreview({ ...CTX, category: "SALES", corrections: { acceptRounding: true } }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes });
-        expect(pv.rows[0].status).toBe("REVIEW");
+        expect(pv.rows[0].status).toBe("OK");
+        expect(pv.rows[0].observation).toMatch(/\(diferencia 0\.03\)/);
     });
 
     it("asigna sólo el código de operación elegido a la venta exenta y al neto 0 %", () => {
@@ -357,8 +374,9 @@ describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendi
         expect(pv.rows[0].notes.join(" ")).toMatch(/código de operación E asignado en la app/);
         expect(pv.rows[3].status).toBe("OK");
         expect(pv.rows[3].notes.join(" ")).toMatch(/código de operación N asignado en la app al neto gravado al 0 %/);
-        // La diferencia de total no se toca sin aceptarla.
-        expect(pv.rows[1].status).toBe("REVIEW");
+        // La diferencia de total entra igual, con su observación.
+        expect(pv.rows[1].status).toBe("OK");
+        expect(pv.rows[1].observation).toMatch(/diferencia 0\.01/);
     });
 
     it("corrige importes de cabecera de una línea elegida y deja constancia", () => {
@@ -369,7 +387,22 @@ describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendi
         expect(pv.rows[4].status).toBe("OK");
         expect(pv.rows[4].model!.voucherTotalAmount.toFixed(2)).toBe("9121.00");
         expect(pv.rows[4].notes.join(" ")).toMatch(/importes corregidos en la app/);
+        expect(pv.rows[4].observation).toBeNull();
         // Las demás líneas no cambian.
         expect(pv.rows.slice(0, 4).map((r) => r.status)).toEqual(before.rows.slice(0, 4).map((r) => r.status));
     });
+});
+
+it("ARCA admite referencias de percepciones recurrentes y omite la reimportación mensual", async () => {
+    const { registeredTaxIdentities } = await import("@/lib/tax-identity");
+    const period={year:2027,month:10};
+    const AGENT2=cuit("3066666666");
+    const csv=Buffer.from("493;0;"+AGENT2+";;2027-10-12;5;0000000000123456;250.90");
+    const prior={id:"old",nature:"PERCEPTION",agentCuit:AGENT2,regimeCode:493,voucherTypeCode:5,voucherNumber:"0000000000123456",date:new Date("2027-09-12"),period:{year:2027,month:9},amount:new Prisma.Decimal("199.00")};
+    const records=[prior];
+    const db={taxRecord:{findMany:async()=>records}};
+    const preview=async()=>buildTaxImportPreview("PERCEPTIONS",csv,period,await registeredTaxIdentities(db as never,{organizationId:"o",clientId:"c"},["PERCEPTION"],period),"p",{integerAmountsArePesos:true});
+    expect((await preview()).importableTotal).toBe("250.90");
+    records.push({...prior,id:"new",period,date:new Date("2027-10-12"),amount:new Prisma.Decimal("250.90")});
+    expect((await preview()).counts.DUPLICATE).toBe(1);
 });

@@ -1,26 +1,15 @@
-import type {Prisma, PrismaClient} from "@prisma/client";
+import {Prisma, type PrismaClient} from "@prisma/client";
 import {recordAudit} from "../auth/audit";
-import {ValidationError} from "../auth/errors";
+import {ConflictError, ValidationError} from "../auth/errors";
 import {D, ZERO, sum} from "../decimal";
 import {saveJournalEntry,JournalAccountError} from "../accounting/journal-service";
 import {randomUUID} from "node:crypto";
 import {cuitsIn} from "./match";
 import type {BankScope} from "./service";
+import {REVIEW_STATES, reviewMatches, safePairs, type ReviewReason, type ReviewState} from "./match-review";
+export {uniquePairs} from "./match-review";
 
 type Db=Prisma.TransactionClient;
-type Candidate={id:string,key:string,date:string};
-export function uniquePairs(invoices:Candidate[],moves:Candidate[]){
-    function index(items:Candidate[]){
-        const map=new Map<string,Candidate|null>();
-        for(const row of items)map.set(row.key,map.has(row.key)?null:row);
-        return map;
-    }
-    const byAmount=index(invoices),bank=index(moves);
-    return moves.flatMap(m=>{
-        const inv=byAmount.get(m.key);
-        return inv && bank.get(m.key) && inv.date<=m.date ? [{invoiceId:inv.id,movementId:m.id}]:[];
-    });
-}
 const iso=(d:Date)=>d.toISOString().slice(0,10);
 export async function ledger(db:Db,scope:{organizationId:string;clientId:string},sales:boolean){
     const {organizationId,clientId}=scope;
@@ -34,7 +23,7 @@ export async function ledger(db:Db,scope:{organizationId:string;clientId:string}
             orderBy:{voucherDate:"desc"}}),
         db.bankMovement.findMany({where:{organizationId,clientId,receipt:null,status:"CONFIRMED",target:"COUNTERPARTY",
             accountCode:{not:null},amount:sales?{gt:0}:{lt:0},financialAccount:{kind:{in:["BANK","WALLET"]},OR:[{currency:"ARS"},{currency:null}]}},
-            select:{invoicePayment:{select:{amount:true}},id:true,statementId:true,financialAccountId:true,amount:true,description:true,date:true,matchSource:true,counterparty:{select:{docNumber:true,docType:true,category:true}},
+            select:{invoicePayment:{select:{amount:true}},id:true,statementId:true,financialAccountId:true,amount:true,description:true,date:true,matchSource:true,counterparty:{select:{docNumber:true,docType:true,category:true,name:true}},
                 financialAccount:{select:{label:true}}},orderBy:{date:"desc"}})
     ]);
     const all=docs.flatMap(i=>{
@@ -57,7 +46,7 @@ export async function ledger(db:Db,scope:{organizationId:string;clientId:string}
         const applied=sum((m.invoicePayment??[]).map(p=>p.amount));
         const remaining=m.amount.abs().minus(applied);
         if(!remaining.gt(0))return [];
-        return [{...m,amount:sales?remaining:remaining.negated(),date:iso(m.date),doc,key:doc+"|"+m.amount.abs().toFixed(2),strong:applied.isZero()&&cp.docType===80&&/^\d{11}$/.test(cp.docNumber)&&(m.matchSource==="MANUAL"||consistent&&(m.matchSource==="CUIT"||m.matchSource==="RULE"))}];
+        return [{...m,applied,amount:sales?remaining:remaining.negated(),date:iso(m.date),doc,key:doc+"|"+m.amount.abs().toFixed(2),strong:applied.isZero()&&cp.docType===80&&/^\d{11}$/.test(cp.docNumber)&&(m.matchSource==="MANUAL"||consistent&&(m.matchSource==="CUIT"||m.matchSource==="RULE"))}];
     });
     return {invoices,moves,credits};
 }
@@ -72,7 +61,9 @@ export async function applyPayment(db:PrismaClient,scope:BankScope,b:Record<stri
             await recordAudit(tx,{organizationId,actorProfileId:createdById,action:"bank.invoice_payment",targetType:"Client",targetId:clientId,metadata:{count:1,kind:"releaseBank"}});
             return {count:1};
         }
+        if(b.mode==="confirmMatches")return confirmMatches(tx,scope,b);
         if(b.mode!=="allocate"&&b.mode!=="matchInvoices"&&b.mode!=="applyBank"&&b.mode!=="cashInvoice")throw new ValidationError("Operación no válida.");
+        if(b.mode==="matchInvoices"&&!limit)throw new ValidationError("Revisá la vista previa del cruce antes de aplicarlo.");
         let count=0;
         for(const sales of typeof b.sales==="boolean"?[b.sales]:[true,false]){
             const {invoices,moves,credits}=await ledger(tx,scope,sales);
@@ -95,12 +86,12 @@ export async function applyPayment(db:PrismaClient,scope:BankScope,b:Record<stri
                 continue;
             }
             if(b.mode==="matchInvoices"){
-                const pairs=uniquePairs(invoices.filter(i=>i.due.gt(0)),moves);
-                const byId=new Map(moves.map(m=>[m.id,m]));
-                const data=pairs.flatMap(pair=>{
+                // Sólo conciliación automática interna y acotada; el botón manual pasa por la vista previa.
+                const byId=new Map(moves.map(m=>[m.id,m])),lim=limit!;
+                const data=safePairs(reviewMatches(invoices,moves)).flatMap(pair=>{
                     const m=byId.get(pair.movementId)!;
-                    if(limit&&!(limit.statementId&&limit.statementId===m.statementId||limit.movementId===m.id||limit.account&&limit.account===m.financialAccountId&&m.date.startsWith(limit.month??"")))return [];
-                    return m.strong?[{...base,...pair,amount:m.amount.abs(),date:new Date(m.date),reference:"BANK:"+m.id,source:"AUTO"}]:[];
+                    if(!(lim.statementId&&lim.statementId===m.statementId||lim.movementId===m.id||lim.account&&lim.account===m.financialAccountId&&m.date.startsWith(lim.month??"")))return [];
+                    return [{...base,...pair,amount:m.amount.abs(),date:new Date(m.date),reference:"BANK:"+m.id,source:"AUTO"}];
                 });
                 if(data.length)count+=(await tx.invoicePayment.createMany({data})).count;
                 continue;
@@ -135,7 +126,100 @@ export async function applyPayment(db:PrismaClient,scope:BankScope,b:Record<stri
         }
         if(count)await recordAudit(tx,{organizationId,actorProfileId:createdById,action:"bank.invoice_payment",targetType:"Client",targetId:clientId,metadata:{count,kind:String(b.mode)}});
         return {count};
-    },{isolationLevel:"Serializable",timeout:15000});
+    },{isolationLevel:"Serializable",timeout:15000}).catch(e=>{
+        // Concurrencia: otra sesión aplicó o modificó lo mismo. Nada quedó escrito (transacción revertida).
+        if(e instanceof Prisma.PrismaClientKnownRequestError&&(e.code==="P2034"||e.code==="P2002"))
+            throw new ConflictError("Otra operación cambió estos saldos al mismo tiempo. No se aplicó nada: recalculá la vista previa.");
+        throw e;
+    });
+}
+
+// ——— TES-02: vista previa y confirmación de los pares elegidos ———
+
+const MONEY=/^\d{1,16}\.\d{2}$/;
+const scopeOf=(b:Record<string,unknown>)=>{
+    if(typeof b.sales!=="boolean")throw new ValidationError("Elegí el libro: cobranzas o pagos.");
+    const query=typeof b.query==="string"?b.query.trim().slice(0,100):"";
+    return {sales:b.sales,query};
+};
+export interface PreviewRow {
+    movementId:string;date:string;account:string;description:string;counterparty:string;available:string;
+    state:ReviewState;reason:ReviewReason;candidates:number;
+    /** Factura propuesta (nombre de transporte: no es el modelo Prisma). */
+    proposal:{id:string;label:string;date:string;due:string;apply:string;after:string}|null;
+}
+export interface MatchPreview {
+    sales:boolean;scope:"book"|"filter";query:string;rows:PreviewRow[];hiddenByFilter:number;
+    summary:Record<ReviewState,{count:number;amount:string}>;
+}
+type Ledger=Awaited<ReturnType<typeof ledger>>;
+/** Arma la vista previa sobre el libro completo; el filtro sólo limita lo visible. */
+export function buildPreview({invoices,moves}:Pick<Ledger,"invoices"|"moves">,sales:boolean,query:string):MatchPreview{
+    const rows=reviewMatches(invoices,moves);
+    const invById=new Map(invoices.map(i=>[i.id,i])),movById=new Map(moves.map(m=>[m.id,m]));
+    const q=query.toLowerCase();
+    const visible=q?rows.filter(r=>[r.invoiceId,...r.candidateIds].some(id=>id&&invById.get(id)?.label.toLowerCase().includes(q))):rows;
+    const summary=Object.fromEntries(REVIEW_STATES.map(s=>[s,{count:0,amount:ZERO}])) as Record<ReviewState,{count:number;amount:Prisma.Decimal}>;
+    const out=visible.map(r=>{
+        const m=movById.get(r.movementId)!,available=m.amount.abs();
+        summary[r.state].count++;summary[r.state].amount=summary[r.state].amount.add(available);
+        const i=r.invoiceId?invById.get(r.invoiceId):undefined;
+        const apply=i?(available.lt(i.due)?available:i.due):ZERO;
+        return {movementId:m.id,date:m.date,account:m.financialAccount.label,description:m.description,
+            counterparty:m.counterparty?.name??m.doc.split("|")[1]??"",available:available.toFixed(2),state:r.state,reason:r.reason,candidates:r.candidateIds.length,
+            proposal:i?{id:i.id,label:i.label,date:i.date,due:i.due.toFixed(2),apply:apply.toFixed(2),after:i.due.minus(apply).toFixed(2)}:null};
+    });
+    return {sales,scope:q?"filter":"book",query,rows:out,hiddenByFilter:rows.length-visible.length,
+        summary:Object.fromEntries(REVIEW_STATES.map(s=>[s,{count:summary[s].count,amount:summary[s].amount.toFixed(2)}])) as MatchPreview["summary"]};
+}
+/** Vista previa de sólo lectura: no escribe nada. */
+export async function previewMatches(db:Db|PrismaClient,scope:{organizationId:string;clientId:string},b:Record<string,unknown>){
+    const {sales,query}=scopeOf(b);
+    return buildPreview(await ledger(db as Db,scope,sales),sales,query);
+}
+/**
+ * Confirma sólo los pares elegidos. Recalcula en la transacción serializable con el
+ * mismo cálculo de la vista previa y exige que cada par siga siendo único, con el
+ * importe y el saldo esperados. Si alguno cambió, no aplica ninguno. Un reintento
+ * del mismo lote ya aplicado devuelve el resultado previo sin repetir efectos.
+ */
+async function confirmMatches(tx:Db,scope:BankScope,b:Record<string,unknown>){
+    const {clientId,organizationId,profileId:createdById}=scope;
+    const {sales,query}=scopeOf(b);
+    const raw=b.pairs;
+    if(!Array.isArray(raw)||raw.length<1||raw.length>500)throw new ValidationError("Seleccioná entre 1 y 500 cruces de la vista previa.");
+    const sel=raw.map(p=>{
+        const o=(p&&typeof p==="object"?p:{}) as Record<string,unknown>;
+        if(typeof o.movementId!=="string"||typeof o.invoiceId!=="string"||typeof o.amount!=="string"||typeof o.due!=="string"||!MONEY.test(o.amount)||!MONEY.test(o.due))
+            throw new ValidationError("Cruce inválido: recalculá la vista previa.");
+        return {movementId:o.movementId,invoiceId:o.invoiceId,amount:D(o.amount),due:D(o.due)};
+    });
+    if(new Set(sel.map(p=>p.movementId)).size!==sel.length||new Set(sel.map(p=>p.invoiceId)).size!==sel.length)throw new ValidationError("Hay cruces repetidos en la selección.");
+    const {invoices,moves}=await ledger(tx,scope,sales);
+    const rows=new Map(reviewMatches(invoices,moves).map(r=>[r.movementId,r]));
+    const invById=new Map(invoices.map(i=>[i.id,i])),movById=new Map(moves.map(m=>[m.id,m]));
+    const fresh=[],already=[],stale=[];
+    for(const p of sel){
+        const r=rows.get(p.movementId),m=movById.get(p.movementId),i=invById.get(p.invoiceId);
+        if(r?.state==="UNIQUE"&&r.invoiceId===p.invoiceId&&m&&i&&m.amount.abs().eq(p.amount)&&i.due.eq(p.due)){fresh.push({p,m});continue;}
+        const prev=await tx.invoicePayment.findUnique({where:{clientId_reference:{clientId,reference:"BANK:"+p.movementId}}});
+        if(prev&&prev.organizationId===organizationId&&prev.invoiceId===p.invoiceId&&prev.amount.eq(p.amount))already.push(p);
+        else stale.push(p);
+    }
+    if(stale.length||(already.length&&fresh.length))
+        throw new ConflictError((stale.length||already.length)+" cruce(s) cambiaron desde la vista previa. No se aplicó ninguno: recalculá la vista previa.");
+    if(!fresh.length)return {count:0,already:already.length,total:"0.00"};
+    for(const month of new Set(fresh.map(f=>f.m.date.slice(0,7)))){
+        const [year,mm]=month.split("-").map(Number);
+        if(await tx.period.findFirst({where:{clientId,organizationId,year,month:mm,status:"CLOSED"}}))
+            throw new ValidationError("El período "+month.split("-").reverse().join("/")+" está cerrado: no se aplicó ningún cruce.");
+    }
+    const data=fresh.map(({p,m})=>({clientId,organizationId,createdById,invoiceId:p.invoiceId,movementId:m.id,amount:p.amount,date:new Date(m.date),reference:"BANK:"+m.id,source:"AUTO"}));
+    const count=(await tx.invoicePayment.createMany({data})).count;
+    const total=sum(data.map(d=>d.amount)).toFixed(2);
+    await recordAudit(tx,{organizationId,actorProfileId:createdById,action:"bank.invoice_payment",targetType:"Client",targetId:clientId,
+        metadata:{count,kind:sales?"confirmMatches:sales":"confirmMatches:purchases",scope:query?"filter":"book",total}});
+    return {count,already:0,total};
 }
 
 export async function reconcile(db:PrismaClient,scope:BankScope,limit:NonNullable<Parameters<typeof applyPayment>[3]>){

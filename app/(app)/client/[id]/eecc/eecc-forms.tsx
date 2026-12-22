@@ -90,7 +90,10 @@ function Inputs({ prefix, fields, values, set, disabled }: { prefix: string; fie
 }
 
 /** Formulario de un solo registro (datos de la sociedad, datos del ejercicio). */
-export function SingleForm(props: { formId: string; title: string; intro?: string; url: string; fields: Field[]; initial: Values; canEdit: boolean }) {
+/** Valor propuesto para un campo vacío, con su origen (ficha del cliente o PDF del EECC anterior). */
+export interface Suggestion { field: string; value: string | boolean | number; sourceLabel: string }
+
+export function SingleForm(props: { formId: string; title: string; intro?: string; url: string; fields: Field[]; initial: Values; canEdit: boolean; suggestions?: Suggestion[]; suggestionNotes?: string[] }) {
     const [values, setValues] = useState<Values>(props.initial);
     // Tras guardar, router.refresh() trae lo que quedó en el servidor: se vuelve a cargar en el formulario.
     const signature = JSON.stringify(props.initial);
@@ -101,10 +104,38 @@ export function SingleForm(props: { formId: string; title: string; intro?: strin
         <section className="card">
             <h2 style={{ marginTop: 0 }}>{props.title}</h2>
             {props.intro && <p className="muted text-sm">{props.intro}</p>}
+            {props.canEdit && <Suggestions fields={props.fields} values={values} suggestions={props.suggestions ?? []} notes={props.suggestionNotes ?? []}
+                apply={(ss) => setValues((cur) => { const next = { ...cur }; for (const x of ss) if (cur[x.field] === undefined || cur[x.field] === null || cur[x.field] === "" || cur[x.field] === false) next[x.field] = typeof x.value === "number" ? String(x.value) : x.value; return next; })} />}
             <Inputs prefix={props.formId} fields={props.fields} values={values} set={(n, v) => setValues((s) => ({ ...s, [n]: v }))} disabled={!props.canEdit || busy} />
             {props.canEdit && <p><button type="button" className="btn btn-primary" disabled={busy} onClick={() => send(props.url, "PUT", toBody(props.fields, values))}>{busy ? "Guardando…" : "Guardar"}</button></p>}
             <Message msg={msg} />
         </section>
+    );
+}
+
+function Suggestions({ fields, values, suggestions, notes, apply }: { fields: Field[]; values: Values; suggestions: Suggestion[]; notes: string[]; apply: (s: Suggestion[]) => void }) {
+    const empty = (f: string) => values[f] === undefined || values[f] === null || values[f] === "" || values[f] === false;
+    const pending = suggestions.filter((x) => empty(x.field));
+    if (pending.length === 0 && notes.length === 0) return null;
+    const show = (x: Suggestion) => {
+        const f = fields.find((ff) => ff.name === x.field);
+        if (typeof x.value === "boolean") return x.value ? "Sí" : "No";
+        const o = f?.options?.find((op) => op.value === String(x.value));
+        if (o) return o.label;
+        return typeof x.value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.value) ? x.value.split("-").reverse().join("/") : String(x.value);
+    };
+    return (
+        <div className="card" style={{ background: "var(--surface-2, #f7f7f7)", marginBottom: "var(--spacing-md)" }}>
+            {pending.length > 0 && <>
+                <p style={{ marginTop: 0 }}><strong>Datos sugeridos para los campos vacíos.</strong> Revisalos; se completan en el formulario y quedan guardados recién cuando tocás «Guardar».</p>
+                <table className="table" style={{ width: "100%" }}>
+                    <thead><tr><th>Campo</th><th>Valor</th><th>Origen</th></tr></thead>
+                    <tbody>{pending.map((x) => <tr key={x.field}><td>{fields.find((f) => f.name === x.field)?.label ?? x.field}</td><td>{show(x)}</td><td className="muted">{x.sourceLabel}</td></tr>)}</tbody>
+                </table>
+                <p><button type="button" className="btn btn-secondary" onClick={() => apply(pending)}>Completar los campos vacíos</button></p>
+            </>}
+            {notes.map((n, i) => <p key={i} className="hint">{n}</p>)}
+        </div>
     );
 }
 

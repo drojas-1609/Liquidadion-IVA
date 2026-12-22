@@ -1,3 +1,4 @@
+import {newPeriod,destination} from "../dero-period";
 import { scheduledPeriod } from "./calendar";
 import { storedInitialData, usesPortalIva } from "./initial-data";
 import prisma from "../prisma";
@@ -8,7 +9,8 @@ import { effectivePermissions, modulesAllow } from "../auth/permissions";
 import { ROLES_CONFIG, ROLES_CREATE } from "../auth/roles";
 import { ARCA_SYNC_AWAITING, ARCA_SYNC_SOURCES, ARCA_SYNC_TERMINAL, isScheduledDay, scheduleDate } from "./calendar";
 
-const RETRYABLE = ["FAILED", "AUTH_REQUIRED"];
+/** Estados desde los que «Importar {fuente}» vuelve a descargar una sola fuente. */
+const REQUEUEABLE = ["FAILED", "AUTH_REQUIRED", "DONE", "EMPTY", "REVIEW", "DISCARDED", "IDLE"];
 const terminal = new Set<string>(ARCA_SYNC_TERMINAL);
 const sourceOrder = new Map<string, number>(ARCA_SYNC_SOURCES.map((source, index) => [source, index]));
 
@@ -34,7 +36,7 @@ async function canImport(profileId: string, organizationId: string, clientId: st
     }));
 }
 
-function hasClientCredential(client: { id: string; cuit: string; arcaCredentials: { targetCuit: string }[] }) {
+export function hasClientCredential(client: { id: string; cuit: string; arcaCredentials: { targetCuit: string }[] }) {
     const cuit = client.cuit.replace(/\D/g, "");
     return client.arcaCredentials.length
         ? Boolean(credentialKey() && client.arcaCredentials.some((row) => row.targetCuit === cuit))
@@ -53,11 +55,18 @@ export async function getSyncStatus(periodId: string, clientId: string) {
     ]);
     const tasks = latest ? await prisma.arcaSyncTask.findMany({
         where: { periodId, runKey: latest.runKey },
-        select: { source: true, status: true, downloaded: true, imported: true, duplicates: true, pending: true, errorCode: true, issues: true, preview: true, updatedAt: true, _count: { select: { files: true } } },
+        select: { id: true, createdAt: true, source: true, status: true, downloaded: true, imported: true, duplicates: true, pending: true, errorCode: true, issues: true, preview: true, updatedAt: true, _count: { select: { files: true } } },
+    }) : [];
+    // Solo metadatos de corridas anteriores, sin archivos ni datos fiscales de las filas.
+    const history = latest ? await prisma.arcaSyncTask.findMany({
+        where: { periodId, clientId, runKey: { not: latest.runKey } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 12,
+        select: { id: true, createdAt: true, source: true, status: true, downloaded: true, imported: true,
+            duplicates: true, pending: true, errorCode: true },
     }) : [];
     tasks.sort((a, b) => sourceOrder.get(a.source)! - sourceOrder.get(b.source)!);
     return {
-        schedule, configured: Boolean(connectorConfig() && client && hasClientCredential(client)),
+        history, schedule, configured: Boolean(connectorConfig() && client && hasClientCredential(client)),
         // Datos iniciales de IVA Simple: sólo para clientes que consultan el Portal IVA.
         // La configuración de IVA del período se muestra para comparar, nunca se cambia sola.
         initialData: {
@@ -71,11 +80,14 @@ export async function getSyncStatus(periodId: string, clientId: string) {
     };
 }
 
-export async function enqueueSync(periodId: string, organizationId: string, actorProfileId: string, runKey: string) {
+export async function enqueueSync(periodId: string, organizationId: string, actorProfileId: string, runKey: string,
+    only?: (typeof ARCA_SYNC_SOURCES)[number]) {
     const period = await prisma.period.findFirst({ where: { id: periodId, organizationId }, select: { clientId: true } });
     if (!period) return;
     const created = await prisma.arcaSyncTask.createMany({
-        data: ARCA_SYNC_SOURCES.map((source) => ({ periodId, organizationId, clientId: period.clientId, actorProfileId, runKey, source })),
+        // Con `only`, las demás fuentes quedan sin pedir (IDLE) y cada una se importa con su botón.
+        data: ARCA_SYNC_SOURCES.map((source) => ({ periodId, organizationId, clientId: period.clientId, actorProfileId, runKey, source,
+            ...(only && source !== only ? { status: "IDLE" } : {}) })),
         skipDuplicates: true,
     });
     if (!created.count) return;
@@ -85,20 +97,47 @@ export async function enqueueSync(periodId: string, organizationId: string, acto
     await prisma.arcaSyncTask.updateMany({ where: { periodId, runKey: { not: runKey }, status: "PREVIEW" }, data: { status: "DISCARDED" } });
 }
 
-export async function startManualSync(periodId: string, organizationId: string, actorProfileId: string) {
-    const pending = await prisma.arcaSyncTask.findFirst({
-        where: { periodId, status: { notIn: [...terminal] } }, orderBy: { updatedAt: "asc" }, select: { runKey: true },
+/**
+ * «Importar {fuente}»: vuelve a descargar sólo esa fuente dentro de la corrida
+ * actual (las demás no cambian). Un clic desactualizado nunca reemplaza una
+ * vista previa ni una descarga en curso. El archivo guardado de la fuente se
+ * borra: la descarga nueva lo reemplaza.
+ */
+export async function importSource(periodId: string, organizationId: string, actorProfileId: string,
+    task: { id: string; source: string; status: string; updatedAt: Date }) {
+    if (!sourceOrder.has(task.source) || !REQUEUEABLE.includes(task.status)) return false;
+    const result = await prisma.arcaSyncTask.updateMany({
+        where: { id: task.id, source: task.source, periodId, organizationId, status: task.status,
+            updatedAt: task.updatedAt, period: { status: "OPEN" } },
+        data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null,
+            downloaded: null, imported: null, duplicates: null, pending: 0, preview: Prisma.DbNull },
     });
-    if (pending) {
-        const retried = await prisma.arcaSyncTask.updateMany({
-            where: { periodId, runKey: pending.runKey, status: { in: RETRYABLE } },
-            data: { status: "PENDING", actorProfileId, leaseUntil: null, errorCode: null },
-        });
-        if (retried?.count) return "RETRIED" as const;
-        // Sin fuentes para reintentar: si hay vistas previas, primero se resuelven.
-        const awaiting = await prisma.arcaSyncTask.count({ where: { periodId, runKey: pending.runKey, status: { in: [...ARCA_SYNC_AWAITING] } } });
-        return awaiting ? "AWAITING_DECISION" as const : "RUNNING" as const;
-    }
+    if (result.count !== 1) return false;
+    await prisma.arcaSyncFile.deleteMany({ where: { taskId: task.id } });
+    return true;
+}
+
+/** Primera importación del período pedida para una sola fuente. */
+export async function startSourceSync(periodId: string, organizationId: string, actorProfileId: string, source: string) {
+    const only = ARCA_SYNC_SOURCES.find((s) => s === source);
+    if (!only) return false;
+    if (await prisma.arcaSyncTask.count({ where: { periodId } })) return false;
+    await enqueueSync(periodId, organizationId, actorProfileId, `manual-${Math.floor(Date.now() / 1000)}`, only);
+    return true;
+}
+
+/**
+ * «Importar ahora» descarga siempre las cuatro fuentes en una corrida nueva,
+ * aunque la anterior haya dejado alguna fallida (para reintentar sólo una está
+ * «Reintentar solo …»). Sólo espera si hay una descarga en curso o una vista
+ * previa sin resolver.
+ */
+export async function startManualSync(periodId: string, organizationId: string, actorProfileId: string) {
+    const open = await prisma.arcaSyncTask.findMany({
+        where: { periodId, status: { notIn: [...terminal] } }, select: { status: true },
+    });
+    if (open.some((task) => task.status === "PENDING" || task.status === "RUNNING")) return "RUNNING" as const;
+    if (open.some((task) => (ARCA_SYNC_AWAITING as readonly string[]).includes(task.status))) return "AWAITING_DECISION" as const;
     // El bucket absorbe el doble clic simultáneo sin impedir una nueva corrida posterior.
     const runKey = `manual-${Math.floor(Date.now() / 1000)}`;
     await enqueueSync(periodId, organizationId, actorProfileId, runKey);
@@ -114,9 +153,23 @@ export async function enqueueScheduledSyncs(now: Date) {
         } } } },
     });
     for (const schedule of schedules) {
-        const period = schedule.client.periods[0];
-        if (!period || !isScheduledDay(date, schedule.extraDays) || !hasClientCredential(schedule.client)) continue;
+        let period = schedule.client.periods[0];
+        if (!isScheduledDay(date, schedule.extraDays) || !hasClientCredential(schedule.client)) continue;
         if (await canImport(schedule.actorProfileId, schedule.organizationId, schedule.clientId, ROLES_CONFIG)) {
+            if(!period){
+                const {organizationId,clientId,actorProfileId}=schedule;
+                const ym=scheduledPeriod(date);
+                const last=await prisma.period.findFirst({where:{organizationId,clientId},orderBy:[{year:"desc"},{month:"desc"}]});
+                if(destination(ym,null,last)!=="create")continue;
+                try {
+                    const id=await prisma.$transaction(tx=>newPeriod(tx,{clientId,organizationId,actorProfileId},ym),{maxWait:5000,timeout:10000});
+                    period={id};
+                } catch(error) {
+                    if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==="P2002")continue;
+                    if(error instanceof Error&&error.message.startsWith("Cambió el último período"))continue;
+                    throw error;
+                }
+            }
             await enqueueSync(period.id, schedule.organizationId, schedule.actorProfileId, date.key);
         }
     }
@@ -127,8 +180,10 @@ export async function runNextSyncTask(periodId?: string) {
     if (!config) return false;
     const now = new Date();
     const available = [{ status: "PENDING" }, { status: "RUNNING", leaseUntil: { lt: now } }];
+    // La carga del Libro IVA usa la misma sesión de ARCA: las descargas de ese cliente esperan.
+    const filing = await prisma.arcaFilingRun.findMany({ where: { status: "RUNNING", leaseUntil: { gt: now } }, select: { clientId: true } });
     const candidates = await prisma.arcaSyncTask.findMany({
-        where: { ...(periodId ? { periodId } : {}), OR: available, period: { status: "OPEN" } },
+        where: { ...(periodId ? { periodId } : {}), clientId: { notIn: filing.map((run) => run.clientId) }, OR: available, period: { status: "OPEN" } },
         orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: 4,
         include: { period: { select: { year: true, month: true, clientId: true, client: { select: { cuit: true } } } } },
     });

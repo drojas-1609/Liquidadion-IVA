@@ -2,7 +2,18 @@ import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activ
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { supplierAccountCuit } from "./supplier-purchase-account";
+import { purchaseText } from "./account-rules";
 import type { ArcaActivity, WithholdingsData } from "./counterparty-input";
+import { counterpartAccount } from "./bank-statements/match";
+
+/**
+ * Condición IVA de un cliente sin condición informada: con DNI (96) o sin
+ * identificar (99) es Consumidor Final (5), el mismo criterio que la
+ * clasificación automática de ventas. El resto queda sin informar.
+ */
+export function inferredVatCondition(category: "SALES" | "PURCHASES", docType: number | null): number | null {
+    return category === "SALES" && (docType === 96 || docType === 99) ? 5 : null;
+}
 
 /** Datos de la ficha para la pantalla (todo en texto, listo para el formulario). */
 export interface CounterpartyProfileView {
@@ -60,16 +71,17 @@ export async function loadCounterpartyProfile(
         ])
         : [null, null];
     const activities = fiscalRows(await db.clientActivity.findMany({ where: { organizationId, clientId }, select: { ...fiscalFields, client: { select: fiscalProfile }, description: true }, orderBy: { code: "asc" } }));
-    const accounts = await db.chartAccount.findMany({ where: { organizationId, clientId, imputable: true, active: true }, select: { code: true, name: true }, orderBy: { code: "asc" } });
+    const accounts = await db.chartAccount.findMany({ where: { organizationId, clientId, imputable: true, active: true }, select: { code: true, name: true, role: true }, orderBy: { code: "asc" } });
 
     const w = rec?.withholdings;
     const view: CounterpartyProfileView = {
         category, docType, docNumber, exists: rec !== null, updatedAt: rec?.updatedAt.toISOString() ?? null,
         name: rec?.name ?? (latest?.counterpartyName ?? "").trim(),
-        vatConditionCode: rec ? rec.vatConditionCode : latest?.counterpartyVatConditionCode ?? null,
+        vatConditionCode: (rec ? rec.vatConditionCode : latest?.counterpartyVatConditionCode) ?? inferredVatCondition(category, docType),
         address: rec?.address ?? "", province: rec?.province ?? "", locality: rec?.locality ?? "", phone: rec?.phone ?? "", email: rec?.email ?? "",
         dueDays: rec?.dueDays === null || rec?.dueDays === undefined ? "" : String(rec.dueDays),
-        contraAccountCode: rec?.contraAccountCode ?? "",
+        // Sin cuenta propia: la que usa el libro (Deudores por ventas / Proveedores), ya elegida en el formulario.
+        contraAccountCode: rec?.contraAccountCode || counterpartAccount({ category, contraAccountCode: null }, true, accounts) || "",
         withholdings: w && typeof w === "object" && !Array.isArray(w) ? (w as WithholdingsData) : {},
         purchaseAccount: account?.account ?? "",
         iibb: provider ? { activityCode: provider.activityCode, mode: provider.mode } : null,
@@ -79,7 +91,7 @@ export async function loadCounterpartyProfile(
     return {
         view,
         activities: activities.map((a) => ({ code: a.code, label: `${a.code} · ${a.description}` })),
-        accounts: accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}` })),
+        accounts: accounts.map((a) => ({ code: a.code, label: `${a.code} · ${a.name}`, text: purchaseText(a) })),
         supplierWithCuit: cuit !== null,
     };
 }

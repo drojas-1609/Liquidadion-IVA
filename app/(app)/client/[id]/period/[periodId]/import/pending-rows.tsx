@@ -14,7 +14,7 @@ type Check = { status: string; messages: string[]; warnings: string[]; taxedNet:
  * con el alta manual precargada, o descartándola con un motivo. El servidor
  * vuelve a validar todo con el motor de la importación.
  */
-export function PendingRows({ clientId, periodId, rows, alreadyLoaded }: { clientId: string; periodId: string; rows: PendingRowView[]; alreadyLoaded: number }) {
+export function PendingRows({ options, clientId, periodId, rows, alreadyLoaded }: { options:{id:string;month:number;year:number}[]; clientId: string; periodId: string; rows: PendingRowView[]; alreadyLoaded: number }) {
     return (
         <section id="pendientes" className="card" aria-labelledby="pendientes-titulo">
             <h2 id="pendientes-titulo">Pendientes de importación ({rows.length})</h2>
@@ -24,20 +24,20 @@ export function PendingRows({ clientId, periodId, rows, alreadyLoaded }: { clien
             </p>
             {rows.length === 0 ? <p>No hay filas pendientes en este período.</p> : (
                 <div className="stack-sm">
-                    {rows.map((r) => <PendingRow key={`${r.id}-${r.updatedAt}`} clientId={clientId} periodId={periodId} row={r} />)}
+                    {rows.map((r) => <PendingRow options={options} key={`${r.id}-${r.updatedAt}`} clientId={clientId} periodId={periodId} row={r} />)}
                 </div>
             )}
         </section>
     );
 }
 
-function PendingRow({ clientId, periodId, row }: { clientId: string; periodId: string; row: PendingRowView }) {
+function PendingRow({ options, clientId, periodId, row }: { options:{id:string;month:number;year:number}[]; clientId: string; periodId: string; row: PendingRowView }) {
     const router = useRouter();
     const [mode, setMode] = useState<"view" | "edit" | "discard">("view");
     const [voucher, setVoucher] = useState<Record<string, string>>(row.voucher);
     const [aliquots, setAliquots] = useState(row.aliquots);
-    const [acceptRounding, setAcceptRounding] = useState(false);
     const [acceptReportedVat, setAcceptReportedVat] = useState(false);
+    const [dest,setDest]=useState("");
     const [reason, setReason] = useState("");
     const [check, setCheck] = useState<Check | null>(null);
     const [busy, setBusy] = useState(false);
@@ -56,7 +56,7 @@ function PendingRow({ clientId, periodId, row }: { clientId: string; periodId: s
         }));
         return { ...(Object.keys(v).length ? { voucher: v } : {}), ...(Object.keys(a).length ? { aliquots: a } : {}) };
     }
-    const corrections = () => (acceptRounding || acceptReportedVat ? { ...(acceptRounding ? { acceptRounding: true } : {}), ...(acceptReportedVat ? { acceptReportedVat: true } : {}) } : undefined);
+    const corrections = () => (acceptReportedVat ? { acceptReportedVat: true } : undefined);
 
     async function send(action: "check" | "confirm" | "discard") {
         if (inFlight.current) return;
@@ -67,7 +67,7 @@ function PendingRow({ clientId, periodId, row }: { clientId: string; periodId: s
             const body = action === "discard"
                 ? { action, reason, expectedUpdatedAt: row.updatedAt }
                 : { action, edits: edits(), corrections: corrections(), ...(action === "confirm" ? { expectedUpdatedAt: row.updatedAt } : {}) };
-            const res = await fetch(`/api/import-pending/${encodeURIComponent(row.id)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+            const res = await fetch(`/api/import-pending/${encodeURIComponent(row.id)}?destino=${encodeURIComponent(dest)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
             const json = (await res.json().catch(() => null)) as { check?: Check; error?: { message?: string } } | null;
             if (!res.ok) {
                 setError(typeof json?.error?.message === "string" && res.status < 500 ? json.error.message : "No se pudo completar. Probá de nuevo.");
@@ -98,6 +98,11 @@ function PendingRow({ clientId, periodId, row }: { clientId: string; periodId: s
 
             {mode === "view" && (
                 <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap" }}>
+                    {!purchases && row.source === "PORTAL_CSV" && row.voucherCode === 6 && Number(row.voucher.docType) === 86 && !row.name && (
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setMode("edit"); void send("check"); }}>
+                            Revalidar con CUIL
+                        </button>
+                    )}
                     <button type="button" className="btn btn-primary" onClick={() => setMode("edit")}>Editar en la fila</button>
                     <Link href={manualHref} className="btn btn-secondary">Corregir y cargar (alta manual)</Link>
                     <button type="button" className="btn btn-secondary" onClick={() => setMode("discard")}>Descartar</button>
@@ -106,10 +111,14 @@ function PendingRow({ clientId, periodId, row }: { clientId: string; periodId: s
 
             {mode === "edit" && (
                 <div className="stack-sm">
+                    <label>Imputar al período<select value={dest} onChange={e=>{setDest(e.target.value);dirty()}}>
+                        <option value="">Período actual · elegir para confirmar un mes anterior faltante</option>
+                        {options.map(o=><option key={o.id} value={o.id}>{String(o.month).padStart(2,"0")}/{o.year}</option>)}
+                    </select></label>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "var(--spacing-sm)" }}>
                         {Object.keys(voucher).map((k) => (
                             <label key={k}>{EDITABLE_VOUCHER_FIELDS[k as keyof typeof EDITABLE_VOUCHER_FIELDS]?.label ?? k}
-                                <input value={voucher[k]} disabled={busy} onChange={(e) => { setVoucher({ ...voucher, [k]: e.target.value }); dirty(); }} style={{ width: "100%" }} />
+                                <input value={voucher[k]} disabled={busy||(k==="date"&&!!row.date)} onChange={(e) => { setVoucher({ ...voucher, [k]: e.target.value }); dirty(); }} style={{ width: "100%" }} />
                             </label>
                         ))}
                     </div>
@@ -131,7 +140,6 @@ function PendingRow({ clientId, periodId, row }: { clientId: string; periodId: s
                         </table>
                     )}
                     <p className="muted text-sm">Importes con punto decimal (por ejemplo 1234.56). Códigos de alícuota: 3 = 0 %, 4 = 10,5 %, 5 = 21 %, 6 = 27 %, 8 = 5 %, 9 = 2,5 %.</p>
-                    <label className="check"><input type="checkbox" checked={acceptRounding} disabled={busy} onChange={(e) => { setAcceptRounding(e.target.checked); dirty(); }} /> Aceptar diferencias de redondeo (hasta $0,02)</label>
                     <label className="check"><input type="checkbox" checked={acceptReportedVat} disabled={busy} onChange={(e) => { setAcceptReportedVat(e.target.checked); dirty(); }} /> Registrar el IVA informado (diferencia hasta $1 por alícuota)</label>
                     <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap" }}>
                         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => send("check")}>{busy ? "Validando…" : "Validar"}</button>

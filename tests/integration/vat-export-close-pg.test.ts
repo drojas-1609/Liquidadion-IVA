@@ -201,7 +201,9 @@ describe.skipIf(!raw)("presentación de IVA: clasificación, cierre versionado y
         expect([badOpCode.status, badOpCode.body.field]).toEqual([422, "operationCode"]);
         // La restricción de la base rechaza igual una clasificación cruzada escrita por fuera.
         await expect(db.invoice.update({ where: { id: ids.sale }, data: { purchaseCreditConcept: "GOODS" } })).rejects.toThrow();
-        expect(await db.invoice.count({ where: { periodId: period, activityCode: { not: null } } })).toBe(0);
+        // La importación completó la actividad (única ARCA de la ficha); el tipo de operación no tiene fundamento todavía.
+        expect(await db.invoice.count({ where: { periodId: period, activityCode: "620100" } })).toBe(2);
+        expect(await db.invoice.count({ where: { periodId: period, category: "SALES", saleOperationType: { not: null } } })).toBe(0);
 
         const ok = await classify(OPERATOR, period, [ids.sale, ids.saleNc], { activityCode: "620100", saleOperationType: "GOODS_SERVICES", buyerType: "RESPONSABLE_INSCRIPTO" });
         expect(ok).toEqual({ status: 200, body: { periodId: period, updated: 2 } });

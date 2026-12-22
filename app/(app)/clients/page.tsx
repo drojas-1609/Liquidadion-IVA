@@ -7,9 +7,10 @@ import {
     clientScopeWhere,
     guardPage,
 } from "@/lib/auth/authz";
-import { ROLES_READ, ROLES_CLIENT_CREATE, roleAllows } from "@/lib/auth/roles";
+import { ROLES_CREATE, ROLES_READ, ROLES_UPDATE, ROLES_CLIENT_CREATE, roleAllows } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
+import { CompleteAllArca } from "./_components/complete-all-arca";
 
 export const dynamic = "force-dynamic";
 
@@ -25,10 +26,15 @@ export default async function ClientsPage() {
         });
         const canCreate =
             roleAllows(ROLES_CLIENT_CREATE, access.role) && access.modules.includes("CLIENTS") && access.clientScope === "ALL";
-        return { clients, canCreate };
+        // Mismos permisos que «Completar datos desde ARCA» de cada cliente (arca-sync + canLookupArcaPadron).
+        const canComplete = roleAllows(ROLES_UPDATE, access.role) && roleAllows(ROLES_CREATE, access.role) && access.modules.includes("IVA") && access.modules.includes("ARCA_PADRON");
+        const withRecords = canComplete
+            ? new Set((await prisma.clientCounterparty.findMany({ where: { organizationId, docType: 80, clientId: { in: clients.map((c) => c.id) } }, distinct: ["clientId"], select: { clientId: true } })).map((r) => r.clientId))
+            : new Set<string>();
+        return { clients, canCreate, toComplete: clients.filter((c) => withRecords.has(c.id)).map((c) => ({ id: c.id, name: c.name })) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { clients, canCreate } = guard.data;
+    const { clients, canCreate, toComplete } = guard.data;
 
     return (
         <div className="container">
@@ -45,6 +51,8 @@ export default async function ClientsPage() {
                     </div>
                 )}
             </div>
+
+            {toComplete.length > 0 && <CompleteAllArca clients={toComplete} />}
 
             <div className="card" style={{ padding: 0, overflow: "hidden" }}>
                 <table className="table">

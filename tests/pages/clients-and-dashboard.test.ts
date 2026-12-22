@@ -64,7 +64,10 @@ const noticeOf = (el: any): string | null =>
 
 describe("app/clients/page — guardPage", () => {
   it("OWNER: renderiza (no AccessNotice) y consulta scoped por organización activa", async () => {
+    const fichas = vi.fn(async () => [{ clientId: "c_a" }]);
+    Object.assign(db, { clientCounterparty: { ...(db as unknown as { clientCounterparty?: object }).clientCounterparty, findMany: fichas } });
     const el = await ClientsPage();
+    expect(fichas).toHaveBeenCalledWith(expect.objectContaining({ where: { organizationId: ORG_A, docType: 80, clientId: { in: ["c_a"] } } }));
     expect(noticeOf(el)).toBeNull();
     expect(db.client.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { organizationId: ORG_A } }),

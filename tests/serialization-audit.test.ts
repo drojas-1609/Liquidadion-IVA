@@ -28,6 +28,7 @@ const EXPECTED = {
   "app/api/clients/route.ts": { models: ["Client"], serializer: "serializeClient" },
   // PATCH devuelve el Client actualizado serializado; DELETE responde 204 sin cuerpo.
   "app/api/clients/[id]/route.ts": { models: ["Client"], serializer: "serializeClient" },
+  "app/api/internal/dero/route.ts": { models: [], serializer: null },
   "app/api/invoices/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   // PATCH devuelve el Invoice corregido serializado; DELETE responde 204 sin cuerpo.
   "app/api/invoices/[id]/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
@@ -62,8 +63,13 @@ const EXPECTED = {
   "app/api/clients/[id]/fiscal-years/[fyId]/axi/route.ts": { models: [], serializer: null },
   // Bienes de uso: el papel (serializeFixedAssets) y el registro (assetView) salen con importes en texto (toFixed); GET ?format=xlsx devuelve el Excel.
   "app/api/clients/[id]/fiscal-years/[fyId]/fixed-assets/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/adjustments/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/inventory/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/investments/route.ts": { models: [], serializer: null },
+  // Estados básicos: el papel (serializeStatements) sale con importes en texto (toFixed); los renglones del comparativo se guardan como texto. GET ?format=xlsx devuelve el Excel.
+  "app/api/clients/[id]/fiscal-years/[fyId]/statements/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/journal/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/[assetId]/route.ts": { models: [], serializer: null },
   // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
@@ -126,6 +132,9 @@ const EXPECTED = {
   "app/api/periods/[id]/invoice-perceptions/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/other-taxes-rule/route.ts": { models: [], serializer: null },
   "app/api/internal/arca-sync/route.ts": { models: [], serializer: null },
+  // Carga del Libro IVA en ARCA: estado de la corrida; el cotejo ya guarda los importes como texto. La captura es JPEG.
+  "app/api/internal/arca-filing/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-sync/route.ts": { models: [], serializer: null },
   // Confirmar o descartar la vista previa: responde el estado de las fuentes; los importes del resumen ya son texto.
   "app/api/periods/[id]/arca-sync/decision/route.ts": { models: [], serializer: null },
@@ -140,6 +149,9 @@ const EXPECTED = {
   "app/api/periods/[id]/iibb-import/route.ts": { models: [], serializer: null },
   // Cierre / reapertura: responden { periodId, status, updatedAt } (sin Decimal ni la fila cruda).
   "app/api/periods/[id]/close/route.ts": { models: [], serializer: null },
+  // Lectura del PDF de la DDJJ presentada: lee Period (sin Decimal) y responde
+  // saldos como strings decimales; no expone modelos.
+  "app/api/periods/[id]/filing-pdf/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/reopen/route.ts": { models: [], serializer: null },
   // Importación del Libro IVA Digital: la vista previa expone importes como
   // strings (serializePreview); la confirmación responde sólo conteos.

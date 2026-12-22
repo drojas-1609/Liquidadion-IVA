@@ -2,8 +2,11 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
-import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
+import { Lots } from "../taxes/decision";
+import { FilingReview } from "../filing-review";
+import { ROLES_PERIOD_CLOSE, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { VAT_CREDIT_ADJUSTMENT_LABELS, VAT_CREDIT_ADJUSTMENT_REGIMES } from "@/lib/vat-position-input";
+import { closedBalances, vatCarry, vatUnloaded } from "@/lib/closed-balances";
 import { VatPositionForm } from "./vat-position-form";
 import { IibbPositionForm } from "./iibb-position-form";
 
@@ -33,8 +36,13 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             where: { id: periodId, organizationId },
             include: {
                 client: { select: { name: true, iibbRegistration:true, activities: { select: { code: true, description: true }, orderBy: { code: "asc" } } } },
-                iibbPosition: true,
-                vatSettings: { select: { previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
+                taxRecords: {
+                    where: { organizationId, review: "PENDING", type: { in: view === "IVA"
+                        ? ["PERCEPCION IVA", "RETENCION IVA"] : ["PERCEPCION IIBB", "RETENCION IIBB", "SIRTAC", "SIRCREB"] } },
+                    select: { amount: true, type: true, jurisdictionCode: true },
+                },
+                f931:true, iibbPosition: true,
+                vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
                 vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true } },
             },
         });
@@ -46,6 +54,10 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
         const iibbJurisdiction = liquidation.client.iibbJurisdiction ?? null;
         return {
             ...found,
+            prior: await closedBalances(prisma, found, iibbJurisdiction),
+            carry: await vatCarry(prisma, found),
+            annex: found.f931?.creditAmount.gt(0) && found.f931.annexIPercent.gt(0) ?
+                {base:s2(found.f931.contributionsBase),credit:s2(found.f931.creditAmount),zone:found.f931.zoneCode,rate:s2(found.f931.annexIPercent)} : null,
             liquidation,
             role,
             iibbJurisdictionLabel: iibbJurisdiction ? jurisdictionLabel(iibbJurisdiction) : null,
@@ -53,23 +65,34 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             f5680: iibbJurisdiction === "920",
             activities: (found.client.activities ?? []).map((a) => `${a.code} ${a.description}`),
             iibbFiled: pos && (pos.filedTaxAmount || pos.filedDeductionsAmount || pos.filedBalanceDgr || pos.filedBalanceTaxpayer)
-                ? { verifier: pos.filedVerifier, tax: pos.filedTaxAmount, deductions: pos.filedDeductionsAmount, balanceDgr: pos.filedBalanceDgr, balanceTaxpayer: pos.filedBalanceTaxpayer }
+                ? { verifier: pos.filedVerifier, note: pos.filedNote, tax: pos.filedTaxAmount, deductions: pos.filedDeductionsAmount, balanceDgr: pos.filedBalanceDgr, balanceTaxpayer: pos.filedBalanceTaxpayer }
                 : null,
             iibbPositionValues: {
-                previousBalance: pos ? s2(pos.previousBalance) : s2(liquidation.iibbPreviousBalanceAuto?.amount), paymentsOnAccount: s2(pos?.paymentsOnAccount),
+                previousBalance: pos ? s2(pos.previousBalance) : "", paymentsOnAccount: s2(pos?.paymentsOnAccount),
                 otherCredits: s2(pos?.otherCredits), otherDebits: s2(pos?.otherDebits), reference: pos?.reference ?? "",
                 filedVerifier: pos?.filedVerifier ?? "", filedDate: pos?.filedDate ? pos.filedDate.toISOString().slice(0, 10) : "",
                 filedTaxAmount: s2(pos?.filedTaxAmount), filedDeductionsAmount: s2(pos?.filedDeductionsAmount),
                 filedBalanceDgr: s2(pos?.filedBalanceDgr), filedBalanceTaxpayer: s2(pos?.filedBalanceTaxpayer),
+                filedNote: pos?.filedNote ?? "",
             },
         };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const period = guard.data;
-
+    const pending = (period.taxRecords ?? []).filter(t => view === "IVA" || !period.liquidation.client.iibbJurisdiction ||
+        !t.jurisdictionCode || t.jurisdictionCode === period.liquidation.client.iibbJurisdiction);
+    const pendingTypes = [...new Set(pending.map(t => t.type))];
+    const filing = period.status === "OPEN" && roleAllows(ROLES_PERIOD_CLOSE, period.role) ? (
+        <section className="card stack">
+            <h2>DDJJ de {view} presentada</h2>
+            <FilingReview key={periodId+view+period.updatedAt.toISOString()} periodId={periodId}
+                updatedAt={period.updatedAt.toISOString()} tax={view}/>
+            <Link href={`/client/${id}/period/${periodId}`}>Ir a Período para revisar el cierre</Link>
+        </section>
+    ) : null;
     if (view === "IIBB" && period.client.iibbRegistration === "CONVENIO_MULTILATERAL") {
         const { default: Sales } = await import("../iibb-activities/page");
-        return Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) });
+        return <>{await Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) })}<Lots period={periodId} dest="SIFERE"/>{filing}</>;
     }
     // Falla cerrada: con líneas sujetas a prorrateo global y sin coeficiente no
     // se muestra una liquidación parcial.
@@ -122,6 +145,14 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 </p>
             </div>
 
+            {pending.length > 0 && <aside className="card">
+                <strong>Pendientes de control · fuera del saldo</strong>
+                {pendingTypes.map(type => {
+                    const rows = pending.filter(t => t.type === type);
+                    return <p key={type}>{type} ({rows.length}) · ${m(rows.reduce((a,t) => a.plus(t.amount), new Prisma.Decimal(0)))}</p>;
+                })}
+                <Link href={`/client/${id}/period/${periodId}/taxes#control-documental`}>Revisar respaldos y decidir qué computar</Link>
+            </aside>}
             {view === "IVA" && (<>
             {/* IVA Section */}
             <div className="card" style={{ marginBottom: "var(--spacing-xl)" }}>
@@ -143,10 +174,36 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                         <span style={{ fontWeight: 500, whiteSpace: "nowrap" }}>${m(value as Prisma.Decimal)}</span>
                     </div>
                 ))}
+                {!r.iva.creditNoteRestitutions.isZero() && (
+                    <p role="note" className="muted text-sm" style={{ marginBottom: "var(--spacing-sm)" }}>
+                        Como lo muestra ARCA: débito ${m(r.iva.debit.plus(r.iva.creditNoteRestitutions))} · crédito ${m(r.iva.credit.plus(r.iva.creditNoteRestitutions))}. ARCA suma las restituciones por notas de crédito (${m(r.iva.creditNoteRestitutions)}) del lado contrario; el saldo es el mismo.
+                    </p>
+                )}
                 {r.iva.creditSocialSecurityArt91.lessThan(r.iva.creditSocialSecurityArt91Declared) && (
                     <p role="note" style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginBottom: "var(--spacing-sm)" }}>
                         Art. 91 Ley 27.467: se computan ${m(r.iva.creditSocialSecurityArt91)} de ${m(r.iva.creditSocialSecurityArt91Declared)} cargados (tope: débito fiscal del período).
                     </p>
+                )}
+                {(period.vatSettings?.creditProrationMode === "GLOBAL" || period.vatSettings?.creditProrationMode === "DIRECT_AND_GLOBAL") && (
+                    <section aria-labelledby="cf-global" style={{ border: "1px solid var(--border)", borderRadius: "var(--radius-md)", padding: "var(--spacing-md)", margin: "var(--spacing-sm) 0 var(--spacing-md)" }}>
+                        <h3 id="cf-global" style={{ fontSize: "1rem", marginBottom: "var(--spacing-xs)" }}>Prorrateo del crédito fiscal · para «Crédito Fiscal Computable Global» de ARCA</h3>
+                        <p className="muted text-sm" style={{ marginBottom: "var(--spacing-sm)" }}>
+                            Coeficiente aplicado: {period.vatSettings.globalCoefficient?.toFixed(6) ?? "sin cargar"} sobre ${m(r.iva.globalProrationVat.minus(r.iva.globalProrationVatCreditNotes))} de IVA sujeto a prorrateo. Mismos importes que el LEEME del paquete.
+                        </p>
+                        {/* Mismas fórmulas que lib/vat-export/package.ts (LEEME). */}
+                        {([
+                            ["Importe Crédito Fiscal Computable con Asignación Directa", r.iva.creditDirect],
+                            ["Importe Crédito Fiscal Computable determinado por Prorrateo", r.iva.creditProrated.minus(r.iva.globalProrationVatCreditNotes)],
+                            ["Importe Crédito Fiscal Computable Global", r.iva.creditDirect.plus(r.iva.creditProrated).minus(r.iva.globalProrationVatCreditNotes)],
+                            ["Importe Crédito Fiscal No Computable Global", r.iva.globalProrationVat.minus(r.iva.creditProrated)],
+                            ["Importe Crédito Fiscal Computable a Restituir", r.iva.globalProrationVatCreditNotes.negated()],
+                        ] as const).map(([label, value]) => (
+                            <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: "var(--spacing-md)", marginBottom: "var(--spacing-xs)" }}>
+                                <span>{label}</span>
+                                <span style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{value.toFixed(2)}</span>
+                            </div>
+                        ))}
+                    </section>
                 )}
 
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "var(--spacing-md)", padding: "var(--spacing-sm) 0", borderTop: "1px dashed var(--border)", borderBottom: "1px dashed var(--border)" }}>
@@ -168,7 +225,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     </div>
                 ))}
                 <p style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginBottom: "var(--spacing-sm)" }}>
-                    Sólo cancelan el saldo técnico a favor de ARCA. Se computan las retenciones y percepciones registradas; las informadas en los comprobantes de compra no se suman hasta registrarlas (ver Presentación ARCA).
+                    Sólo cancelan el saldo técnico a favor de ARCA. Las pendientes de control y las excluidas no se descuentan. La vinculación con una compra no duplica la percepción.
                 </p>
 
                 <div style={{ display: "flex", justifyContent: "space-between", marginTop: "var(--spacing-lg)", padding: "var(--spacing-md)", backgroundColor: "var(--surface-hover)", borderRadius: "var(--radius-md)" }}>
@@ -189,7 +246,8 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 )}
             </div>
 
-            <VatPositionForm
+            <VatPositionForm annex={period.annex} unloaded={vatUnloaded(period.vatSettings)}
+                carry={period.carry && (period.carry.status === "OPEN" ? period.carry : { ...period.carry, technical: period.carry.technical.toFixed(2), free: period.carry.free.toFixed(2) })}
                 periodId={periodId}
                 canEdit={roleAllows(ROLES_UPDATE, period.role) && period.status === "OPEN"}
                 previousTechnicalBalance={period.vatSettings?.previousTechnicalBalance.toFixed(2) ?? "0.00"}
@@ -227,7 +285,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     </p>
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "var(--spacing-sm)" }}>
-                    <span>Base imponible (ventas sin IVA: gravado + no gravado + exento)</span>
+                    <span>{r.iibb.byActivity?.some(line => line.difference || line.taxedOnly) ? "Base imponible de IIBB después de costos, ajustes y exclusiones" : "Base imponible (ventas sin IVA: gravado + no gravado + exento)"}</span>
                     <span style={{ fontWeight: 500 }}>${m(r.iibb.base)}</span>
                 </div>
                 {r.iibb.byActivity ? (
@@ -258,6 +316,11 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                                                     ventas ${m(l.difference.sales)} − prestadores ${m(l.difference.providers)}
                                                     {!l.difference.adjustment.isZero() && <> − ajuste ${m(l.difference.adjustment)}</>}
                                                     {l.difference.clamped && " (negativa: 0)"}
+                                                </small>
+                                            )}
+                                            {l.taxedOnly && (
+                                                <small style={{ display: "block" }} title={l.taxedOnly.basis}>
+                                                    ventas ${m(l.taxedOnly.sales)} − no gravado y exento ${m(l.taxedOnly.excluded)} · {l.taxedOnly.basis}
                                                 </small>
                                             )}
                                         </td>
@@ -370,20 +433,29 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                                 })}
                             </tbody>
                         </table>
+                        {period.iibbFiled.note && (
+                            <p style={{ marginTop: "var(--spacing-sm)", whiteSpace: "pre-line" }}>
+                                <strong>Observación:</strong> {period.iibbFiled.note}
+                            </p>
+                        )}
+                        <p style={{ color: "var(--secondary)", fontSize: "0.8125rem", marginTop: "var(--spacing-xs)" }}>
+                            El asiento de IIBB del período se registra sobre la DDJJ presentada.
+                        </p>
                     </div>
                 )}
 
                 {period.f5680 && <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap", marginTop: "var(--spacing-lg)" }}>
                     <span style={{ color: "var(--secondary)", fontSize: "0.875rem", alignSelf: "center" }}>Archivos para importar en el F.5680 (Mis Aplicaciones Web):</span>
                     {(["percepciones", "retenciones", "bancarias"] as const).map((kind) => (
-                        <a key={kind} className="btn btn-secondary" href={`/api/periods/${periodId}/iibb-export?kind=${kind}`}>
+                        <a key={kind} className="btn btn-secondary" href={`/api/periods/${periodId}/iibb-export?dest=F5680&kind=${kind}`}>
                             TXT {kind}
                         </a>
                     ))}
                 </div>}
             </div>
 
-            <IibbPositionForm
+            {period.liquidation.client.iibbJurisdiction==="901"&&<Lots period={periodId} dest="ESICOL"/>}
+            <IibbPositionForm suggested={period.prior[(period.liquidation.client.iibbJurisdiction??"")+" a favor"]}
                 periodId={periodId}
                 canEdit={roleAllows(ROLES_UPDATE, period.role) && period.status === "OPEN"}
                 initial={period.iibbPositionValues}
@@ -392,6 +464,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                 <Link href={`/client/${id}/period/${periodId}/liquidation`}>Ver la liquidación de IVA del período →</Link>
             </p>
             </>)}
+            {filing}
         </div>
     );
 }

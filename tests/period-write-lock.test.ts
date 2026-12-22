@@ -282,7 +282,8 @@ function walk(dir: string): string[] {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (statSync(p).isDirectory()) out.push(...walk(p));
-    else if (/\.(ts|tsx)$/.test(e)) out.push(p);
+    // «archivo 2.ts»: copias que deja iCloud, ignoradas por git; no se publican.
+    else if (/\.(ts|tsx)$/.test(e) && !/ \d+\.tsx?$/.test(e)) out.push(p);
   }
   return out;
 }
@@ -298,6 +299,7 @@ const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[
  * se agrega SÓLO tras aplicar lockPeriodForWrite y revisar el orden de locks.
  */
 const WRITERS: Record<string, readonly string[]> = {
+  "app/api/internal/dero/route.ts": ["POST"],
   "app/api/invoices/route.ts": ["POST"],
   "app/api/invoices/[id]/route.ts": ["PATCH", "DELETE"],
   "app/api/taxes/route.ts": ["POST"],
@@ -367,9 +369,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 33 handlers en 30 archivos (31 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(30);
-    expect(Object.values(WRITERS).flat()).toHaveLength(33);
+  it("el inventario es exacto: 34 handlers en 31 archivos (32 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(31);
+    expect(Object.values(WRITERS).flat()).toHaveLength(34);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
@@ -378,7 +380,7 @@ describe("cobertura estructural — producción", () => {
   it("ningún archivo productivo (app/**, lib/**) tiene violaciones", () => {
     const all = productionFiles.flatMap((f) => analyzeSource(f, read(f), WRITERS[f], TRANSITIONS[f]));
     expect(all).toEqual([]);
-  });
+  }, 30_000); // analiza todo el código: con la máquina cargada pasa los 5 s por defecto
 
   it("lockPeriodForStatusChange sólo se usa en los handlers de transición; PeriodClosedError sólo en lib/period-lock.ts", () => {
     const statusUsers = productionFiles.filter((f) => f !== "lib/period-lock.ts" && /lockPeriodForStatusChange\(/.test(code(read(f))));

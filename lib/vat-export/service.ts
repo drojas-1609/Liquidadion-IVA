@@ -37,13 +37,13 @@ function liquidate(data: PeriodExportData): { result: LiquidationResult | null; 
     }
 }
 
-export function readinessOf(data: PeriodExportData): Readiness {
+export function readinessOf(data: PeriodExportData, excludedPerceptions?: ReadonlySet<string>): Readiness {
     const { result, error } = liquidate(data);
-    return readinessFrom(data, result, error);
+    return readinessFrom(data, result, error, excludedPerceptions);
 }
 
-function readinessFrom(data: PeriodExportData, result: LiquidationResult | null, error: string | null): Readiness {
-    const issues = periodExportIssues(data.invoices, data.taxRecords, data.settings);
+function readinessFrom(data: PeriodExportData, result: LiquidationResult | null, error: string | null, excludedPerceptions?: ReadonlySet<string>): Readiness {
+    const issues = periodExportIssues(data.invoices, data.taxRecords, data.settings, excludedPerceptions);
     if (error) issues.unshift({ level: "LIQUIDATION", code: "LIQUIDATION_NOT_COMPUTABLE", message: error });
     const counts: Record<IssueLevel, number> = { LIQUIDATION: 0, EXPORT: 0, WARNING: 0, INFO: 0 };
     const by = new Map<string, { code: IssueCode; level: IssueLevel; count: number; example: string }>();
@@ -65,9 +65,11 @@ function readinessFrom(data: PeriodExportData, result: LiquidationResult | null,
     };
 }
 
-export async function loadReadiness(db: Db, scope: { organizationId: string; periodId: string }): Promise<{ data: PeriodExportData; readiness: Readiness } | null> {
+export async function loadReadiness(db: Db & Pick<PrismaClient, "taxRecord">, scope: { organizationId: string; periodId: string }): Promise<{ data: PeriodExportData; readiness: Readiness } | null> {
     const data = await loadPeriodExportData(db, scope);
-    return data ? { data, readiness: readinessOf(data) } : null;
+    if (!data) return null;
+    const excluded = await db.taxRecord.findMany({ where: { ...scope, type: "PERCEPCION IVA", fromInvoice: true, review: "REJECTED" }, select: { invoiceId: true } });
+    return { data, readiness: readinessOf(data, new Set(excluded.flatMap((t) => t.invoiceId ?? []))) };
 }
 
 export function packageFor(data: PeriodExportData, liquidation: LiquidationResult, mode: "DRAFT" | "FINAL", version: number | null, now: Date): PackageResult {

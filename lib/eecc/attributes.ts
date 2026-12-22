@@ -1,8 +1,10 @@
 import type { AccountRole } from "@/lib/accounting/chart-models";
 import {
-    ANNEXES, ASSET_GROUPS, CASH_FLOW_CLASSES, EMPTY_ATTRIBUTES, ER_GROUPS, ESP_GROUPS, EXPENSE_FUNCTIONS, EXPENSE_NATURES, LIABILITY_GROUPS, TERM_CLASSES,
+    ANNEXES, ANNEX_V_GROUPS, ASSET_GROUPS, ATTRIBUTE_KEYS, CASH_FLOW_CLASSES, EMPTY_ATTRIBUTES, ER_GROUPS, ESFL_ONLY_ER_GROUPS, ESFL_ONLY_ESP_GROUPS, ESP_GROUPS,
+    EXPENSE_DESTINATIONS, EXPENSE_FUNCTIONS, EXPENSE_NATURES, FOR_PROFIT_ONLY_ESP_GROUPS, LIABILITY_GROUPS, RESOURCE_TYPES, TERM_CLASSES,
     isEquityGroup,
-    type Annex, type CashFlowClass, type EeccAttributes, type ErGroup, type EspGroup, type ExpenseFunction, type ExpenseNature, type TermClass,
+    type Annex, type CashFlowClass, type EeccAttributes, type ErGroup, type EspGroup, type ExpenseDestination, type ExpenseFunction, type ExpenseNature,
+    type ResourceType, type TermClass,
 } from "./catalog";
 
 /**
@@ -21,9 +23,6 @@ const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 const has = (text: string, ...words: string[]) => words.some((w) => text.includes(w));
 /** Palabra entera (para términos cortos como «gas» o «luz», que aparecen dentro de otras palabras). */
 const hasWord = (text: string, ...words: string[]) => words.some((w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`).test(text));
-
-/** Rubros que exponen saldos con partes relacionadas en el Anexo V. */
-const ANNEX_V_GROUPS: EspGroup[] = ["TRADE_RECEIVABLES", "OTHER_RECEIVABLES", "TRADE_PAYABLES", "OTHER_PAYABLES", "LOANS"];
 
 type Chapter = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
 
@@ -110,7 +109,7 @@ function erFromNames(chapter: Chapter, rubro: string, name: string): ErGroup | n
     return null;
 }
 
-function natureFromName(name: string): ExpenseNature | null {
+export function natureFromName(name: string): ExpenseNature | null {
     const n = norm(name);
     const rules: [ExpenseNature, string[]][] = [
         ["DEPRECIATION", ["amortizaci", "depreciaci"]],
@@ -213,11 +212,16 @@ export type AttributesResult = { ok: true; value: EeccAttributes } | { ok: false
 const pick = <T extends string>(list: readonly T[], v: unknown): T | null | undefined =>
     v === null || v === undefined || v === "" ? null : (list as readonly unknown[]).includes(v) ? (v as T) : undefined;
 
-/** Valida los atributos que manda el editor del plan (coherencia entre ellos incluida). */
-export function validateAttributes(raw: unknown): AttributesResult {
+/**
+ * Valida los atributos que manda el editor del plan (coherencia entre ellos
+ * incluida). Con `entity` también controla que el rubro y el renglón sean del
+ * modelo de la entidad: CENCyA 27 (con fines de lucro) o CENCyA 28 (sin fines
+ * de lucro).
+ */
+export function validateAttributes(raw: unknown, entity?: { nonProfit: boolean }): AttributesResult {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, field: "attributes", error: "atributos inválidos" };
     const r = raw as Record<string, unknown>;
-    for (const k of Object.keys(r)) if (!["espGroup", "termClass", "monetary", "erGroup", "expenseFunction", "expenseNature", "annex", "cashFlow", "relatedParty"].includes(k)) return { ok: false, field: k, error: "campo no admitido" };
+    for (const k of Object.keys(r)) if (!(ATTRIBUTE_KEYS as readonly string[]).includes(k)) return { ok: false, field: k, error: "campo no admitido" };
     const espGroup = pick<EspGroup>(ESP_GROUPS, r.espGroup);
     const termClass = pick<TermClass>(TERM_CLASSES, r.termClass);
     const erGroup = pick<ErGroup>(ER_GROUPS, r.erGroup);
@@ -225,7 +229,9 @@ export function validateAttributes(raw: unknown): AttributesResult {
     const expenseNature = pick<ExpenseNature>(EXPENSE_NATURES, r.expenseNature);
     const annex = pick<Annex>(ANNEXES, r.annex);
     const cashFlow = pick<CashFlowClass>(CASH_FLOW_CLASSES, r.cashFlow);
-    for (const [field, v] of Object.entries({ espGroup, termClass, erGroup, expenseFunction, expenseNature, annex, cashFlow })) {
+    const resourceType = pick<ResourceType>(RESOURCE_TYPES, r.resourceType);
+    const expenseDestination = pick<ExpenseDestination>(EXPENSE_DESTINATIONS, r.expenseDestination);
+    for (const [field, v] of Object.entries({ espGroup, termClass, erGroup, expenseFunction, expenseNature, annex, cashFlow, resourceType, expenseDestination })) {
         if (v === undefined) return { ok: false, field, error: "valor no admitido" };
     }
     if (r.monetary !== undefined && r.monetary !== null && typeof r.monetary !== "boolean") return { ok: false, field: "monetary", error: "indicá sí o no" };
@@ -233,10 +239,18 @@ export function validateAttributes(raw: unknown): AttributesResult {
     const v: EeccAttributes = {
         espGroup: espGroup!, termClass: termClass!, monetary: (r.monetary as boolean | null | undefined) ?? null, erGroup: erGroup!,
         expenseFunction: expenseFunction!, expenseNature: expenseNature!, annex: annex!, cashFlow: cashFlow!, relatedParty: r.relatedParty === true,
+        resourceType: resourceType!, expenseDestination: expenseDestination!,
     };
+    if (entity) {
+        const esflOnly = (v.espGroup && ESFL_ONLY_ESP_GROUPS.includes(v.espGroup)) || (v.erGroup && ESFL_ONLY_ER_GROUPS.includes(v.erGroup)) || v.resourceType || v.expenseDestination;
+        if (!entity.nonProfit && esflOnly) return { ok: false, field: v.resourceType ? "resourceType" : v.expenseDestination ? "expenseDestination" : v.erGroup && ESFL_ONLY_ER_GROUPS.includes(v.erGroup) ? "erGroup" : "espGroup", error: "es del modelo para entidades sin fines de lucro (CENCyA 28) y esta entidad tiene fines de lucro" };
+        if (entity.nonProfit && v.espGroup && FOR_PROFIT_ONLY_ESP_GROUPS.includes(v.espGroup)) return { ok: false, field: "espGroup", error: "una entidad sin fines de lucro no tiene reserva legal: usá «superávits reservados»" };
+    }
+    if (v.resourceType && v.erGroup !== "SALES") return { ok: false, field: "resourceType", error: "el tipo de recurso es sólo para las cuentas de recursos" };
+    if (v.expenseDestination && v.erGroup !== "ORDINARY") return { ok: false, field: "expenseDestination", error: "el destino del gasto es sólo para los gastos ordinarios" };
     if (v.espGroup === "RESULT") {
         if (v.termClass) return { ok: false, field: "termClass", error: "una cuenta de resultado no se clasifica en corriente o no corriente" };
-        if ((v.expenseFunction || v.expenseNature) && !(["COST", "SELLING", "ADMIN", "FINANCING", "FIN_HOLDING"] as (ErGroup | null)[]).includes(v.erGroup)) {
+        if ((v.expenseFunction || v.expenseNature) && !(["COST", "SELLING", "ADMIN", "FINANCING", "FIN_HOLDING", "ORDINARY"] as (ErGroup | null)[]).includes(v.erGroup)) {
             return { ok: false, field: "expenseFunction", error: "la función y la naturaleza del gasto son para cuentas de costo o gastos" };
         }
     } else if (!v.espGroup) {
@@ -250,7 +264,7 @@ export function validateAttributes(raw: unknown): AttributesResult {
     if (v.annex === "III" && v.espGroup !== "INVENTORIES" && !(v.espGroup === "RESULT" && v.erGroup === "COST")) return { ok: false, field: "annex", error: "el Anexo III es para bienes de cambio y el costo de lo vendido" };
     if (v.annex === "VI" && v.espGroup !== "INVESTMENTS") return { ok: false, field: "annex", error: "el Anexo VI es para inversiones" };
     if (v.annex === "V" && !v.relatedParty) return { ok: false, field: "annex", error: "el Anexo V es para cuentas con partes relacionadas" };
-    if (v.annex === "V" && !(ANNEX_V_GROUPS as (EspGroup | null)[]).includes(v.espGroup)) return { ok: false, field: "annex", error: "el Anexo V es para créditos, deudas y préstamos con partes relacionadas" };
+    if (v.annex === "V" && !(v.espGroup !== null && ANNEX_V_GROUPS.includes(v.espGroup))) return { ok: false, field: "annex", error: "el Anexo V es para créditos, deudas y préstamos con partes relacionadas" };
     return { ok: true, value: v };
 }
 
@@ -258,13 +272,16 @@ export function validateAttributes(raw: unknown): AttributesResult {
  * Atributos que faltan para que la cuenta pueda entrar en los estados. Sólo
  * importa en cuentas imputables; la lista vacía significa «completa».
  */
-export function missingAttributes(a: EeccAttributes): string[] {
+export function missingAttributes(a: EeccAttributes, nonProfit = false): string[] {
     const out: string[] = [];
     if (!a.espGroup) return ["rubro"];
     if (a.espGroup === "RESULT") {
-        if (!a.erGroup) out.push("renglón del estado de resultados");
-        if (a.erGroup && ["SELLING", "ADMIN", "FINANCING"].includes(a.erGroup) && !a.expenseFunction) out.push("función del gasto (Anexo IV)");
-        if (a.erGroup && ["SELLING", "ADMIN", "FINANCING"].includes(a.erGroup) && !a.expenseNature) out.push("naturaleza del gasto (Anexo IV)");
+        const annex = nonProfit ? "Anexo VIII" : "Anexo IV";
+        if (!a.erGroup) out.push(nonProfit ? "renglón del estado de recursos y gastos" : "renglón del estado de resultados");
+        if (a.erGroup && ["SELLING", "ADMIN", "FINANCING"].includes(a.erGroup) && !a.expenseFunction) out.push(`función del gasto (${annex})`);
+        if (a.erGroup && ["SELLING", "ADMIN", "FINANCING", "ORDINARY"].includes(a.erGroup) && !a.expenseNature) out.push(`naturaleza del gasto (${annex})`);
+        if (a.erGroup === "ORDINARY" && !a.expenseDestination) out.push("destino del gasto (fines generales, específicos o diversos)");
+        if (nonProfit && a.erGroup === "SALES" && !a.resourceType) out.push("tipo de recurso (fines generales, específicos, diversos o subsidios)");
         return out;
     }
     if (a.monetary === null) out.push("monetaria sí/no");
@@ -277,11 +294,13 @@ export function missingAttributes(a: EeccAttributes): string[] {
 export function attributesFromRow(r: {
     eeccEspGroup: string | null; eeccTermClass: string | null; eeccMonetary: boolean | null; eeccErGroup: string | null; eeccExpenseFunction: string | null;
     eeccExpenseNature: string | null; eeccAnnex: string | null; eeccCashFlow: string | null; eeccRelatedParty: boolean;
+    eeccResourceType: string | null; eeccExpenseDestination: string | null;
 }): EeccAttributes {
     return {
         espGroup: r.eeccEspGroup as EspGroup | null, termClass: r.eeccTermClass as TermClass | null, monetary: r.eeccMonetary,
         erGroup: r.eeccErGroup as ErGroup | null, expenseFunction: r.eeccExpenseFunction as ExpenseFunction | null,
         expenseNature: r.eeccExpenseNature as ExpenseNature | null, annex: r.eeccAnnex as Annex | null, cashFlow: r.eeccCashFlow as CashFlowClass | null,
         relatedParty: r.eeccRelatedParty,
+        resourceType: r.eeccResourceType as ResourceType | null, expenseDestination: r.eeccExpenseDestination as ExpenseDestination | null,
     };
 }

@@ -120,6 +120,11 @@ describe.skipIf(!raw)("Fichas automáticas en PostgreSQL", () => {
         // LATE_SUP (pendiente, sin intento) y A fallan: corta por dos errores seguidos.
         const first = await refreshArcaActivities(db, scope, PROFILE, fake({ [LATE_SUP]: { kind: "ERROR" }, [A]: { kind: "ERROR" } }), { max: 8, budgetMs: 10_000 });
         expect(first).toMatchObject({ errors: 2, stopped: "UNAVAILABLE" });
+        // El resumen dice CUÁLES fallaron (B todavía no se intentó: no figura).
+        const failed = await arcaSyncSummary(db, scope);
+        expect(failed.problemCount).toBe(2);
+        expect(failed.problems.map((p) => p.docNumber).sort()).toEqual([LATE_SUP, A].sort());
+        expect(failed.problems.every((p) => p.reason === "ERROR" && p.checkedAt !== null)).toBe(true);
         // La tanda siguiente empieza por B (nunca intentada), no por las que fallaron.
         const second = fake({ [B]: { kind: "FOUND", activities: [{ code: "471110", description: "VENTA AL POR MENOR" }] } });
         await refreshArcaActivities(db, scope, PROFILE, second, { max: 1, budgetMs: 10_000 });
@@ -137,6 +142,40 @@ describe.skipIf(!raw)("Fichas automáticas en PostgreSQL", () => {
         }
         const notice = (await arcaSyncSummary(db, scope)).changes.find((c) => c.docNumber === B);
         expect(notice).toMatchObject({ previous: [{ code: "471110" }], current: [{ code: "631100" }] });
+    });
+
+    it("varias actividades guardadas sin el orden de ARCA: cuentan como pendientes, se vuelven a consultar una vez y no avisan cambio", async () => {
+        const M = cuit("3078888888");
+        const a = { code: "462131", description: "CEREALES" }, b = { code: "651220", description: "SEGUROS" };
+        await db.clientCounterparty.create({ data: { organizationId: ORG, clientId: CLIENT, docType: 80, docNumber: M, name: "PROVEEDOR SIN ORDEN", category: "PURCHASES", origin: "IMPORT", arcaStatus: "OK", arcaCheckedAt: new Date(), arcaActivities: [a, b] } });
+        const before = (await arcaSyncSummary(db, scope)).pending;
+        const answers = fake({ [M]: { kind: "FOUND", activities: [{ ...b, order: 1 }, { ...a, order: 2 }] } });
+        const r = await refreshArcaActivities(db, scope, PROFILE, answers, { max: 50, budgetMs: 10_000 });
+        expect(answers.calls.filter((c) => c === M)).toHaveLength(1);
+        expect(r.changed).toBe(0);
+        const rec = await db.clientCounterparty.findFirstOrThrow({ where: { clientId: CLIENT, docNumber: M }, select: { arcaActivities: true, arcaChange: true } });
+        expect(rec).toEqual({ arcaActivities: [{ ...b, order: 1 }, { ...a, order: 2 }], arcaChange: null });
+        expect((await arcaSyncSummary(db, scope)).pending).toBeLessThan(before);
+    });
+
+    it("completa condición IVA y domicilio vacíos sin pisar lo cargado; sin datos en ARCA no se repite en cada tanda", async () => {
+        const data = { name: "NOMBRE ARCA SA", vatConditionCode: 1, address: "CALLE ARCA 1", locality: "RIO GALLEGOS", province: "920" };
+        const old = new Date(Date.now() - 2 * 3_600_000);
+        const [E, L, N] = ["3061111111", "3062222222", "3063333333"].map(cuit);
+        const base = { organizationId: ORG, clientId: CLIENT, docType: 80, category: "SALES", origin: "IMPORT", arcaCheckedAt: old };
+        await db.clientCounterparty.createMany({ data: [
+            { ...base, docNumber: E, name: `CUIT ${E}`, arcaStatus: "OK" },
+            { ...base, docNumber: L, name: "CARGADO A MANO", arcaStatus: "PENDING", vatConditionCode: 6, locality: "CALETA OLIVIA" },
+            { ...base, docNumber: N, name: "SIN DATOS EN ARCA", arcaStatus: "OK" },
+        ] });
+        const found = (d?: typeof data) => ({ kind: "FOUND" as const, activities: [], ...(d ? { data: d } : {}) });
+        const answers = fake({ [E]: found(data), [L]: found(data), [N]: found() });
+        await refreshArcaActivities(db, scope, PROFILE, answers, { max: 50, budgetMs: 10_000 });
+        await refreshArcaActivities(db, scope, PROFILE, answers, { max: 50, budgetMs: 10_000 });
+        expect(answers.calls.filter((c) => [E, L, N].includes(c)).sort()).toEqual([E, L, N].sort());
+        const get = (docNumber: string) => db.clientCounterparty.findFirstOrThrow({ where: { clientId: CLIENT, docNumber }, select: { name: true, vatConditionCode: true, address: true, locality: true, province: true } });
+        expect(await get(E)).toEqual(data);
+        expect(await get(L)).toEqual({ name: "CARGADO A MANO", vatConditionCode: 6, address: null, locality: "CALETA OLIVIA", province: null });
     });
 
     it("el libro de compras aplica la regla por actividad de la ficha y avisa las pendientes", async () => {

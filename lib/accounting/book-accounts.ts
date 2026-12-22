@@ -6,12 +6,18 @@
  *  2. la cuenta de compras guardada para el proveedor (por CUIT);
  *  3. las reglas por actividad de ARCA de la ficha (regla del cliente o tabla
  *     predeterminada; no se usan historial ni palabras, que no son reglas);
+ *     Después de la regla del cliente va la marca «Es prestador» de la ficha;
  *  4. la cuenta con el uso «Compras / mercaderías» (rol PURCHASES);
  *  5. ninguna: el importe va a «Partidas pendientes de imputación» y se avisa.
  */
 import { suggestByRules, type ClientRule, type RuleActivity } from "../account-rules";
 
-export type PurchaseAccountSource = "INVOICE" | "SUPPLIER" | "ACTIVITY_RULE" | "ROLE" | "SUSPENSE";
+export type PurchaseAccountSource = "INVOICE" | "SUPPLIER" | "PROVIDER" | "ACTIVITY_RULE" | "ROLE" | "SUSPENSE";
+
+/** De dónde sale la cuenta, para las pantallas. */
+export const PURCHASE_SOURCE_LABEL: Record<PurchaseAccountSource, string> = {
+    INVOICE: "Elegida en el comprobante", SUPPLIER: "Asignada en la ficha", PROVIDER: "Por ser prestador", ACTIVITY_RULE: "Por la actividad de ARCA", ROLE: "Cuenta general del plan", SUSPENSE: "",
+};
 
 export interface PlanAccountLite {
     code: string;
@@ -27,6 +33,8 @@ export interface PurchaseAccountInput {
     /** Actividades de ARCA de la ficha del proveedor. */
     activities: RuleActivity[];
     clientRules: ClientRule[];
+    /** Marcado «Es prestador» (ClientIibbProvider). */
+    provider?: boolean;
     /** Cuentas imputables y activas del plan. */
     accounts: PlanAccountLite[];
 }
@@ -58,11 +66,11 @@ export function resolvePurchaseAccount(input: PurchaseAccountInput): PurchaseAcc
     if (fromSupplier && valid.has(fromSupplier)) return { code: fromSupplier, source: "SUPPLIER", reason: reasons[0] ?? null };
     if (fromSupplier) reasons.push(`la cuenta ${fromSupplier} del proveedor no existe, está inactiva o no es imputable`);
 
-    if (input.activities.length > 0) {
-        const s = suggestByRules({ category: "PURCHASES", activities: input.activities, accounts: input.accounts.map((a) => ({ code: a.code, name: a.name })), clientRules: input.clientRules, history: [] });
+    if (input.activities.length > 0 || input.provider) {
+        const s = suggestByRules({ category: "PURCHASES", activities: input.activities, accounts: input.accounts.map((a) => ({ code: a.code, name: a.name })), clientRules: input.clientRules, history: [], provider: input.provider });
         const pick = s.imputation;
-        if (pick && pick.code && valid.has(pick.code) && (pick.source === "CLIENT_RULE" || pick.source === "DEFAULT_TABLE")) {
-            return { code: pick.code, source: "ACTIVITY_RULE", reason: reasons[0] ?? (input.invoiceText ? null : "sin cuenta de compras en el comprobante") };
+        if (pick && pick.code && valid.has(pick.code) && (pick.source === "CLIENT_RULE" || pick.source === "PROVIDER" || pick.source === "DEFAULT_TABLE")) {
+            return { code: pick.code, source: pick.source === "PROVIDER" ? "PROVIDER" : "ACTIVITY_RULE", reason: reasons[0] ?? (input.invoiceText ? null : "sin cuenta de compras en el comprobante") };
         }
     } else if (!fromInvoice && !fromSupplier) {
         reasons.push("sin cuenta de compras y sin actividades de ARCA en la ficha");

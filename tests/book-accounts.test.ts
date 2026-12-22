@@ -19,6 +19,12 @@ describe("resolvePurchaseAccount", () => {
         const r = resolvePurchaseAccount({ ...base, activities: [{ code: "641930", description: "SERVICIOS FINANCIEROS" }] });
         expect([r.code, r.source]).toEqual(["5.04.01.01", "ACTIVITY_RULE"]);
     });
+    it("servicios y prestadores van a subcontratación, no a materiales; la cuenta de la ficha gana", () => {
+        const boat = [{ code: "501100", description: "SERVICIO DE TRANSPORTE MARÍTIMO DE PASAJEROS" }];
+        expect(resolvePurchaseAccount({ ...base, activities: boat })).toMatchObject({ code: "5.01.01.04", source: "ACTIVITY_RULE" });
+        expect(resolvePurchaseAccount({ ...base, provider: true })).toMatchObject({ code: "5.01.01.04", source: "PROVIDER" });
+        expect(resolvePurchaseAccount({ ...base, provider: true, supplierText: "5.03.01.06 Seguros" })).toMatchObject({ code: "5.03.01.06", source: "SUPPLIER" });
+    });
     it("sin nada usa el rol Compras y, si tampoco existe, la cuenta transitoria", () => {
         expect(resolvePurchaseAccount(base)).toMatchObject({ code: "1.05.01.01", source: "ROLE" });
         expect(resolvePurchaseAccount({ ...base, accounts: accounts.filter((a) => a.role !== "PURCHASES") })).toMatchObject({ code: null, source: "SUSPENSE" });

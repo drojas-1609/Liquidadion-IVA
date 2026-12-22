@@ -1,5 +1,7 @@
 # Automatización con ARCA — relevamiento (06/11/2026)
 
+> **Actualización 20/12/2026 (PRE-01).** El titular decidió que la app presente las declaraciones de IVA en ARCA mediante el navegador, con confirmación previa en cada caso. El plan y los resguardos están en `GUIA_PROYECTO.md`, sección «P1 · Presentación automática de IVA en ARCA». Este relevamiento sigue vigente: no hay web service oficial para cargar el Libro IVA ni para presentar el F.2051 del Portal IVA.
+
 **Alcance.** Sólo fuentes oficiales: el catálogo de web services de ARCA y los manuales que enlaza. No se ejecutó ninguna presentación ni se subió ningún archivo, y nada se habilitó en producción.
 
 ## Catálogo oficial consultado

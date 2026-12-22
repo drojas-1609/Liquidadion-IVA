@@ -41,10 +41,11 @@ describe("descarga TurIVA de ventas de Portal IVA", () => {
         expect(p.rows[0].notes.join(" ")).toMatch(/neto del reintegro/);
         expect(p.reconciliation.importable.TURIVA.turivaRefund.toFixed(2)).toBe("157500.00");
     });
-    it("redondeo de un centavo de ARCA: queda para revisar (se acepta con el ajuste de redondeo)", () => {
+    it("diferencia de un centavo de ARCA: se importa y queda la observación", () => {
         const { preview: p } = preview(csv([row({ "Importe Total": "4664649,30", "Importe Reintegro Decreto 1043/2016 (TurIVA)": "979576,35", "Neto Gravado IVA 21%": "4664649,29", "Importe IVA 21%": "979576,35", "Total Neto Gravado": "4664649,29", "Total IVA": "979576,40" })]));
-        expect(p.rows[0].status).toBe("REVIEW");
-        expect(p.rows[0].messages.join(" ")).toMatch(/diferencia 0\.01/);
+        expect(p.rows[0].status).toBe("OK");
+        expect(p.rows[0].observation).toBe("Importado con diferencia: el total informado por ARCA es 5644225.65 y la suma de sus componentes 5644225.64 (diferencia 0.01); se guardó la suma de componentes.");
+        expect(p.rows[0].notes).toContain(p.rows[0].observation);
     });
     it("período no incluido en TurIVA: error con el motivo; un comprobante general en el archivo TurIVA es error", () => {
         expect(preview(csv([row()]), false).preview.rows[0].messages.join(" ")).toMatch(/no está incluido en el Régimen TurIVA/);
@@ -54,12 +55,13 @@ describe("descarga TurIVA de ventas de Portal IVA", () => {
     });
 });
 
-describe("descarga TurIVA: redondeo aceptado", () => {
-    it("con la corrección de redondeo, la diferencia de un centavo se importa con nota", () => {
+describe("descarga TurIVA: diferencia de total", () => {
+    it("con o sin la corrección anterior de redondeo, la diferencia se importa con observación", () => {
         const p = parsePortalDownload(csv([row({ "Importe Total": "4664649,30", "Importe Reintegro Decreto 1043/2016 (TurIVA)": "979576,35", "Neto Gravado IVA 21%": "4664649,29", "Importe IVA 21%": "979576,35", "Total Neto Gravado": "4664649,29", "Total IVA": "979576,35" })]), "SALES");
         const pv = buildImportPreview({ ...ctx(true), corrections: { acceptRounding: true } }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.totalColumnNotes });
         expect(pv.rows[0].status).toBe("OK");
-        expect(pv.rows[0].notes.join(" ")).toMatch(/diferencia de redondeo aceptada/);
+        expect(pv.rows[0].notes.join(" ")).toMatch(/Importado con diferencia/);
+        expect(pv.rows[0].observation).toMatch(/se guardó la suma de componentes/);
     });
 });
 
@@ -75,11 +77,13 @@ describe("descarga de Portal IVA en otra moneda", () => {
 });
 
 describe("detección de la diferencia de redondeo en la vista previa", () => {
-    it("reconoce el mensaje real de build.ts (con el importe calculado entre medio)", async () => {
+    it("reconoce el mensaje de las filas pendientes guardadas antes del cambio (con el importe calculado entre medio)", async () => {
         const { hasRoundingDifference } = await import("@/lib/libro-iva-import/rounding");
         const p = parsePortalDownload(csv([row({ "Importe Total": "4664649,30", "Importe Reintegro Decreto 1043/2016 (TurIVA)": "979576,35", "Neto Gravado IVA 21%": "4664649,29", "Importe IVA 21%": "979576,35", "Total Neto Gravado": "4664649,29", "Total IVA": "979576,35" })]), "SALES");
         const pv = buildImportPreview(ctx(true), p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.totalColumnNotes });
-        expect(hasRoundingDifference(pv.rows[0].messages)).toBe(true);
+        // La vista previa ya no deja la fila pendiente por la diferencia.
+        expect(pv.rows[0].messages).toEqual([]);
+        expect(hasRoundingDifference(["el total informado 4664649.30 no coincide con la suma de sus componentes 4664649.29 (diferencia 0.01)"])).toBe(true);
         expect(hasRoundingDifference(["el total informado 100.00 no coincide con la suma de sus componentes 99.00 (diferencia 1.00)"])).toBe(false);
     });
 });

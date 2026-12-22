@@ -19,6 +19,16 @@ describe("PUT iibb-position: entrada", () => {
         expect(buildIibbPositionInput({ filedDate: "2026-02-30" })).toMatchObject({ ok: false, field: "filedDate" });
     });
 
+    it("observación de la DDJJ presentada: admite saltos de línea, recorta y limita a 1000", () => {
+        const r = buildIibbPositionInput({ filedNote: "  No se incluyeron dos FC T del 30/11.\r\nNo se rectifica.  " });
+        expect(r.ok && r.data.filedNote).toBe("No se incluyeron dos FC T del 30/11.\nNo se rectifica.");
+        expect(buildIibbPositionInput({ filedNote: "x".repeat(1001) })).toMatchObject({ ok: false, field: "filedNote" });
+        expect(buildIibbPositionInput({ filedNote: "a\u0007b" })).toMatchObject({ ok: false, field: "filedNote" });
+        const a = buildIibbPositionInput({ filedNote: "uno" }), b = buildIibbPositionInput({ filedNote: "dos" });
+        if (!a.ok || !b.ok) throw new Error();
+        expect(iibbPositionChangedFields(a.data, b.data)).toEqual(["filedNote"]);
+    });
+
     it("sin cambios respecto de lo guardado: no hay campos modificados", () => {
         const a = buildIibbPositionInput({ previousBalance: "10" });
         if (!a.ok) throw new Error();

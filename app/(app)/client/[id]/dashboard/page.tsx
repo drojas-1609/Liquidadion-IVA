@@ -1,3 +1,4 @@
+import {revalidatePath} from "next/cache";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -28,6 +29,27 @@ import { ClientActions } from "./client-actions";
 
 export const dynamic = "force-dynamic";
 
+
+async function assignDero(data: FormData) {
+    "use server";
+    const {profileId}=await requireAuthenticatedProfile();
+    const clientId=String(data.get("clientId")??"");
+    const {organizationId}=await requireClientAccess(profileId,clientId,ROLES_CREATE,{module:"IVA"});
+    const scope={organizationId,clientId};
+    if(data.get("confirm")!=="on")throw Error("Confirmá la imputación.");
+    await prisma.$transaction(async tx=>{
+        const row=await tx.deroReview.findFirst({where:{...scope,id:String(data.get("row")),invoiceId:null}});
+        const period=await tx.period.findFirst({where:{...scope,id:String(data.get("target")),status:"OPEN"}});
+        if(!period||!row)throw Error("Actualizá los pendientes.");
+        const [year,month]=row.date.split("-").map(Number);
+        if(period.year*12+period.month<=year*12+month||await tx.period.findFirst({where:{...scope,year,month}}))
+            throw Error("Revisá el período original.");
+        const change=await tx.deroReview.updateMany({where:{...scope,id:row.id,invoiceId:null,approvedAt:row.approvedAt},
+            data:{targetId:period.id,approvedAt:new Date(),approvedBy:profileId}});
+        if(change.count!==1)throw Error("El comprobante cambió.");
+    });
+    revalidatePath("/client/"+clientId+"/dashboard");
+}
 
 function urgency(days: number): string {
     if (days <= 0) return "Hoy";
@@ -66,7 +88,11 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
             loadChartFlag(prisma, scope),
             loadDriveFlag(prisma, organizationId),
         ]);
-        return { client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
+        const reviews=hasIva && roleAllows(ROLES_CREATE,role) ? await prisma.deroReview.findMany({
+            where:{...scope,invoiceId:null},orderBy:{createdAt:"asc"},
+            select:{id:true,date:true,label:true,amount:true,targetId:true}
+        }):[];
+        return { reviews, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, role, hasIva, hasClients, position, backups, activity, employer, chart, drive } = guard.data;
@@ -95,6 +121,26 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
 
     return (
         <div className="container client-dashboard">
+            {guard.data.reviews.length>0 && <section className="card stack">
+                <h2>Ventas de Dero Gestión para revisar</h2>
+                <p>El mes de emisión no estaba creado. Verificá la imputación antes de confirmar. Se conserva la fecha original. El conector completará la carga en su próximo reintento.</p>
+                {guard.data.reviews.map(row=>{
+                    const choices=client.periods.filter(p=>p.status==="OPEN" && String(p.year)+"-"+String(p.month).padStart(2,"0")>row.date.slice(0,7));
+                    return <form key={row.id} action={assignDero} className="stack">
+                        <strong>{row.date.split("-").reverse().join("/")} · {row.label} · $ {formatMoney(row.amount)}</strong>
+                        <input type="hidden" name="clientId" value={client.id}/>
+                        <input type="hidden" name="row" value={row.id}/>
+                        {row.targetId && <p role="status">{choices.some(p=>p.id===row.targetId)?"Confirmado, pendiente de sincronización":"Destino no disponible. Revisá la selección."}</p>}
+                        {choices.length ? <>
+                        <label>Período de imputación<select name="target" defaultValue={row.targetId??""} required>
+                            <option value="">Elegir período abierto</option>
+                            {choices.map(p=><option key={p.id} value={p.id}>{formatPeriodLabel(p)}</option>)}
+                        </select></label>
+                        <label><input type="checkbox" name="confirm" required/> Revisé la fecha y confirmo el período elegido</label>
+                        <button className="btn btn-primary">Confirmar imputación</button></>:<p>No hay períodos posteriores abiertos.</p>}
+                    </form>;
+                })}
+            </section>}
             <section className="card dash-head">
                 <div className="dash-head-main">
                     <small>Cliente seleccionado</small>

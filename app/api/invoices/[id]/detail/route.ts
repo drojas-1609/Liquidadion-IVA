@@ -25,7 +25,8 @@ import {
 import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
-import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
+import { isJurisdictionCode } from "@/lib/iibb/jurisdictions";
+import { IIBB_PERCEPTION_TYPE, IVA_PERCEPTION_TYPE, markAssignedPerception, reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -65,7 +66,16 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { organizationId } = await resolveActiveOrganization(profileId);
     await requireOrganizationRole(profileId, organizationId, ROLES_UPDATE);
 
-    const parsed = parseDetailedEditBody(await parseJsonBody(request));
+    const body = await parseJsonBody(request);
+    let choice: {code:string; version:string|null} | undefined;
+    if (body && typeof body === "object" && "iibbAssignment" in body) {
+        const item = body.iibbAssignment as Record<string, unknown> | null;
+        if (!item || !isJurisdictionCode(item.code) || !(item.version === null || typeof item.version === "string"))
+            throw new ValidationError("Jurisdicción inválida.");
+        choice = { code: item.code, version: item.version };
+        Reflect.deleteProperty(body, "iibbAssignment");
+    }
+    const parsed = parseDetailedEditBody(body);
     if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
     const input = parsed.data;
 
@@ -119,7 +129,7 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const { model } = built;
 
         // Percepción registrada a partir de este comprobante: debe seguir siendo la misma.
-        const linked = await tx.taxRecord.findFirst({ where: { invoiceId: id, organizationId }, select: { amount: true } });
+        const linked = await tx.taxRecord.findFirst({ where: { invoiceId: id, organizationId, periodId, type: IVA_PERCEPTION_TYPE }, select: { amount: true } });
         if (linked && !linked.amount.equals(model.vatPerceptionAmount)) {
             throw new ConflictError(`El comprobante tiene una percepción registrada a partir de él por ${linked.amount.toFixed(2)}: corregí o desvinculá esa percepción antes de cambiar la percepción de IVA del comprobante.`);
         }
@@ -134,6 +144,17 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
             vatLines: row.vatLines,
         };
         const changed = detailedChangedFields(before, input, model);
+        const taxScope = { invoiceId: id, periodId, organizationId, type: IIBB_PERCEPTION_TYPE };
+        if (choice) {
+            if (row.category !== "PURCHASES" || !model.iibbPerceptionAmount.gt(0) ||
+                !await tx.clientJurisdiction.findFirst({where:{clientId,organizationId,jurisdictionCode:choice.code}}))
+                throw new ValidationError("Verificá la percepción y las jurisdicciones de la ficha del cliente.");
+            const previous = await tx.taxRecord.findFirst({where: taxScope});
+            if ((previous?.updatedAt.toISOString() ?? null) !== choice.version ||
+                (previous && (!previous.fromInvoice || previous.importSource || previous.review === "REPORTED")))
+                throw new ConflictError("La percepción cambió o proviene de otra fuente. Revisá Retenciones y Percepciones.");
+            changed.push("iibbJurisdiction");
+        }
         if (changed.length === 0) {
             const unchanged = await tx.invoice.findFirst({ where: { id, organizationId } });
             if (!unchanged) throw new NotFoundError();
@@ -148,7 +169,7 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 date: legacy.date, type: legacy.type, entityName: legacy.entityName, entityCuit: legacy.entityCuit,
                 netAmount: legacy.netAmount, vatRate: legacy.vatRate, vatAmount: legacy.vatAmount, totalAmount: legacy.totalAmount,
                 // modelo contable (identidad, procedencia y clasificaciones sin cambios)
-                voucherDate: model.voucherDate, counterpartyName: model.counterpartyName,
+                voucherDate: model.voucherDate, counterpartyName: model.counterpartyName, counterpartyDocNumber: model.counterpartyDocNumber,
                 counterpartyVatConditionCode: input.counterpartyVatConditionCode, operationCode: model.operationCode,
                 taxedNetAmount: model.taxedNetAmount, totalVatAmount: model.totalVatAmount,
                 directComputableVatCreditAmount: model.directComputableVatCreditAmount,
@@ -189,7 +210,13 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 source: "IMPORT",
             },
         });
-        await reconcileInvoicePerceptions(tx, { organizationId, periodId, clientId, profileId });
+        await reconcileInvoicePerceptions(tx, { organizationId, periodId, clientId, profileId },
+            choice ? { assignment: { invoiceId: id, code: choice.code } } : {});
+        if (choice) {
+            const marked = await markAssignedPerception(tx, { organizationId, profileId }, taxScope, choice.code);
+            if (marked === "MISSING") throw new ConflictError("No se pudo conciliar la percepción. Revisá Retenciones y Percepciones.");
+            if (marked === "STALE") throw new ConflictError(STALE_MESSAGE);
+        }
         return { saved, warnings: built.warnings };
     }, { maxWait: 5000, timeout: 10000 });
 
