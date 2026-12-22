@@ -1,5 +1,6 @@
 "use client";
 
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -7,6 +8,7 @@ import { submitNewClient } from "@/lib/new-client-submit";
 import { submitClientUpdate } from "@/lib/client-mutations";
 import { CLIENT_CONDITIONS } from "@/lib/client-condition";
 import { JURISDICTIONS, jurisdictionLabel } from "@/lib/iibb/jurisdictions";
+import { ARBA_ART163_NOTICE, arbaArt163Codes } from "@/lib/iibb/special-regimes";
 import {
     IIBB_INFORMATIVE_NOTICE,
     IIBB_JURISDICTION_KIND_LABEL,
@@ -63,6 +65,9 @@ import type { RateAlternative } from "@/lib/iibb-rates/suggest";
 import { ErrorSummary, FieldError, fieldA11y, fieldStyle } from "./form-errors";
 import { ActivityCatalogSearch } from "./activity-catalog-search";
 import { RateSuggestionPanel } from "./rate-suggestion-panel";
+import { ConstanciaPanel } from "./constancia-panel";
+import type { Constancia } from "@/lib/arca-constancia/parse";
+import type { ConstanciaProposal } from "@/lib/arca-constancia/apply";
 
 /**
  * Formulario de alta y edición de clientes (ficha completa).
@@ -75,11 +80,7 @@ import { RateSuggestionPanel } from "./rate-suggestion-panel";
  * - Alícuotas informativas por actividad y jurisdicción: tasa, exención o sin
  *   informar; tasa manual del estudio o sugerencia de norma confirmada. No se
  *   usan en el cálculo.
- * - "Alícuota del cálculo actual (%)" (defaultIibbRate): editable en la ficha y
- *   enviada SÓLO si cambió (el alta sin cambios usa el valor predeterminado del
- *   contrato, 3; la edición sin cambios conserva el guardado). Se rotula como
- *   predeterminada pendiente de confirmación (alta) o «Sin constancia de
- *   revisión» (edición): no se registra si el estudio la revisó.
+ * - IIBB utiliza únicamente la configuración por actividad y jurisdicción.
  * - Errores: resumen con enlaces, mensaje junto a cada campo, aria-invalid y
  *   aria-describedby, foco en el primero. Claves estables por fila.
  *
@@ -96,7 +97,7 @@ export interface ClientProfileActivity {
     origin: ActivityOrigin;
     catalogId: string | null;
     catalogVersion: string | null;
-    rates: Array<{ jurisdiction: string; rate: string | null; treatment: RateTreatment; origin: RateOrigin | null; ruleRef: string | null }>;
+    rates: Array<{ jurisdiction: string; rate: string | null; treatment: RateTreatment; origin: RateOrigin | null; ruleRef: string | null; minimum?: string | null; additional?: { label: string; rate: string } | null }>;
 }
 
 export interface ClientProfileInitial {
@@ -112,8 +113,12 @@ export interface ClientProfileInitial {
     phone: string;
     contactEmail: string;
     iibbRegistration: string | null;
+    /** Actividad principal guardada (código); ausente o null = sin definir. */
+    iibbPrincipalActivityCode?: string | null;
     jurisdictions: Array<{ code: string; headquarters: boolean }>;
     activities: ClientProfileActivity[];
+    /** F2: ingresos brutos anuales cargados (año → monto "1234.56"), para precargar los tramos. */
+    grossIncomes?: Readonly<Record<number, string>>;
 }
 
 interface ActivityRow extends DraftActivity {
@@ -141,7 +146,7 @@ const ERROR_BOX = { padding: "var(--spacing-sm)", backgroundColor: "rgba(239, 68
 const SECTION = { display: "flex", flexDirection: "column", gap: "var(--spacing-md)", borderTop: "1px solid var(--border, rgba(127,127,127,0.25))", paddingTop: "var(--spacing-md)" } as const;
 const BADGE = { fontSize: "0.75rem", padding: "1px 6px", borderRadius: "999px", border: "1px solid currentColor", color: "var(--secondary)" } as const;
 
-const EMPTY_RATE: DraftRate = { associated: false, rate: "", treatment: "RATE", origin: null, ruleRef: null };
+const EMPTY_RATE: DraftRate = { associated: false, rate: "", treatment: "RATE", origin: null, ruleRef: null, minimum: "", additionalLabel: "", additionalRate: "" };
 
 function rowFromActivity(a: ClientProfileActivity, uid: number): ActivityRow {
     return {
@@ -157,12 +162,12 @@ function rowFromActivity(a: ClientProfileActivity, uid: number): ActivityRow {
         catalogId: a.catalogId,
         catalogVersion: a.catalogVersion,
         rates: Object.fromEntries(
-            a.rates.map((r) => [r.jurisdiction, { associated: true, rate: r.rate ?? "", treatment: r.treatment, origin: r.origin, ruleRef: r.ruleRef }]),
+            a.rates.map((r) => [r.jurisdiction, { associated: true, rate: r.rate ?? "", treatment: r.treatment, origin: r.origin, ruleRef: r.ruleRef, minimum: r.minimum ?? "", additionalLabel: r.additional?.label ?? "", additionalRate: r.additional?.rate ?? "" }]),
         ),
     };
 }
 
-export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; initial: ClientProfileInitial }) {
+export function ClientProfileForm({ mode, initial, canManageArca = false, arcaConfigured = false }: { mode: "create" | "edit"; initial: ClientProfileInitial; canManageArca?: boolean; arcaConfigured?: boolean }) {
     const router = useRouter();
     const baseId = useId();
     const nextUid = useRef(initial.activities.length + 1);
@@ -180,6 +185,7 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
     });
     const [registration, setRegistration] = useState<string>(initial.iibbRegistration ?? "");
     const [jurisdictions, setJurisdictions] = useState(initial.jurisdictions);
+    const [principalCode, setPrincipalCode] = useState<string>(initial.iibbPrincipalActivityCode ?? "");
     const [activities, setActivities] = useState<ActivityRow[]>(() => initial.activities.map((a, i) => rowFromActivity(a, i + 1)));
     // Lo guardado al abrir el formulario: base fija de las confirmaciones.
     const storedSummary = useMemo(() => summarizeStoredProfile(initial), [initial]);
@@ -189,6 +195,8 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
     const [stale, setStale] = useState(false);
     const [pending, setPending] = useState<PendingRemoval | null>(null);
     const [lookup, setLookup] = useState<LookupState>({ phase: "idle" });
+    // Alta: PDF de la constancia leído antes de crear el cliente; se guarda en Drive al crearlo.
+    const constanciaForCreate = useRef<string | null>(null);
     const [selection, setSelection] = useState<{ fields: Array<keyof ProposableFields>; confirmOverwrite: boolean; activityCodes: string[] }>({
         fields: [],
         confirmOverwrite: false,
@@ -250,7 +258,7 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
         setFormErrors((errs) => (errs.some((e) => e.key === key) ? errs.filter((e) => e.key !== key) : errs));
     }
 
-    const set = (k: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    const set = (k: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const value = e.target.value;
         setFields((f) => ({ ...f, [k]: value }));
         clearError(k);
@@ -327,6 +335,44 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
         if (value !== "CONVENIO_MULTILATERAL") setJurisdictions((js) => js.map((j) => ({ ...j, headquarters: false })));
     }
 
+    // ── Constancia de inscripción ──────────────────────────────────────────
+    function applyConstancia(c: Constancia, p: ConstanciaProposal) {
+        if (p.name || p.cuit || p.address) {
+            setFields((f) => ({
+                ...f,
+                ...(p.name ? { name: p.name.proposed } : {}),
+                ...(p.cuit ? { cuit: p.cuit } : {}),
+                ...(p.address ? { address: p.address.proposed } : {}),
+            }));
+            if (p.name) clearError("name");
+            if (p.cuit) clearError("cuit");
+            if (p.address) clearError("address");
+        }
+        if (p.principalCode) setPrincipalCode(p.principalCode);
+        if (p.registration) changeRegistration(p.registration);
+        if (p.addJurisdictions.length > 0) {
+            setJurisdictions((js) => [...js, ...p.addJurisdictions.filter((j) => !js.some((x) => x.code === j.code)).map((j) => ({ code: j.code, headquarters: false }))]);
+            clearError("jurisdictions");
+        }
+        if (p.headquarters) setJurisdictions((js) => js.map((j) => ({ ...j, headquarters: j.code === p.headquarters })));
+        // Actividades NAES asociadas a las jurisdicciones de la constancia (alícuota sin informar).
+        const juris = c.jurisdictions.map((j) => j.code);
+        for (const a of p.addActivities) {
+            addActivity({
+                entry: "manual",
+                nomenclator: "NAES",
+                nomenclatorJurisdiction: "",
+                nomenclatorReference: `Constancia de inscripción ARCA${a.article ? ` · art. ${a.article}` : ""}`,
+                code: a.code,
+                description: a.description,
+                origin: "MANUAL",
+                catalogId: null,
+                catalogVersion: null,
+                rates: Object.fromEntries(juris.map((code) => [code, { ...EMPTY_RATE, associated: true }])),
+            });
+        }
+    }
+
     // ── Actividades ─────────────────────────────────────────────────────────
     function addActivity(seed?: Partial<ActivityRow>) {
         const uid = nextUid.current++;
@@ -390,7 +436,7 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
     }
 
     /** Edición manual de la tasa o del tratamiento: origen "manual del estudio" (o sin origen si queda vacía). */
-    function setManualRate(uid: number, code: string, patch: Partial<Pick<DraftRate, "rate" | "treatment">>) {
+    function setManualRate(uid: number, code: string, patch: Partial<Pick<DraftRate, "rate" | "treatment" | "minimum" | "additionalLabel" | "additionalRate">>) {
         const row = activities.find((a) => a.uid === uid);
         const prev = row?.rates[code] ?? EMPTY_RATE;
         const next = { ...prev, ...patch };
@@ -399,13 +445,13 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
     }
 
     function confirmSuggestion(uid: number, code: string, alt: RateAlternative) {
-        setRate(uid, code, { associated: true, treatment: alt.treatment, rate: alt.rate ?? "", origin: "CONFIRMED_SUGGESTION", ruleRef: alt.ruleRef });
+        setRate(uid, code, { associated: true, treatment: alt.treatment, rate: alt.rate ?? "", origin: "CONFIRMED_SUGGESTION", ruleRef: alt.ruleRef, minimum: alt.minimumMonthly ?? "", additionalLabel: alt.additional?.label ?? "", additionalRate: alt.additional?.rate ?? "" });
         setSuggestFor(null);
     }
 
     /** Alternativa no acreditable: queda como decisión del estudio, sin referencia a la regla. */
-    function recordAsStudioDecision(uid: number, code: string, alt: Pick<RateAlternative, "treatment" | "rate">) {
-        setRate(uid, code, { associated: true, treatment: alt.treatment, rate: alt.rate ?? "", origin: "STUDIO_MANUAL", ruleRef: null });
+    function recordAsStudioDecision(uid: number, code: string, alt: Pick<RateAlternative, "treatment" | "rate" | "minimumMonthly" | "additional">) {
+        setRate(uid, code, { associated: true, treatment: alt.treatment, rate: alt.rate ?? "", origin: "STUDIO_MANUAL", ruleRef: null, minimum: alt.minimumMonthly ?? "", additionalLabel: alt.additional?.label ?? "", additionalRate: alt.additional?.rate ?? "" });
         setSuggestFor(null);
     }
 
@@ -465,7 +511,9 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
 
     // ── Envío ───────────────────────────────────────────────────────────────
     function buildIibbDraft() {
-        return { registration: reg, jurisdictions, activities: activities.map((a) => activityPayload(a, selectedCodes)) };
+        // Principal: sólo si la actividad sigue en la ficha (si se quitó, queda sin definir).
+        const principal = principalCode && fiscalActivities(activities, reg, [...selectedCodes]).some((a) => a.code === principalCode) ? principalCode : null;
+        return { registration: reg, jurisdictions, activities: activities.map((a) => activityPayload(a, selectedCodes)), principalCode: principal };
     }
 
     function askPendingRemoval(pendingRemovals: { jurisdictions: string[]; activities: string[] }) {
@@ -488,6 +536,16 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
         setErrorMessage(message);
         setFocusRequest((n) => n + 1);
     }
+
+    const [configureArca, setConfigureArca] = useState(false);
+    const [loginCuit, setLoginCuit] = useState("");
+    const [fiscalPassword, setFiscalPassword] = useState("");
+
+    // Perfil contable (sólo en el alta; después se edita en «Plan de cuentas»).
+    const [chartModel, setChartModel] = useState("");
+    const [mipymeCategory, setMipymeCategory] = useState("");
+    const [mipymeManufacturing, setMipymeManufacturing] = useState(false);
+    const [mipymeValidUntil, setMipymeValidUntil] = useState("");
 
     async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
@@ -527,9 +585,11 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
         // Alícuota del cálculo actual: se envía SÓLO si el usuario la cambió. Sin cambios, el alta
         // usa el valor predeterminado del contrato (3) y la edición conserva el valor guardado.
         const { name, cuit, condition, address, phone, contactEmail } = fields;
-        const legacyRate = fields.defaultIibbRate.trim();
-        const legacyChanged = legacyRate !== initial.defaultIibbRate;
-        const payload = { name, cuit, condition, address, phone, contactEmail, iibb, ...(legacyChanged ? { defaultIibbRate: legacyRate } : {}) };
+        const accounting = mode === "create"
+            ? { accounting: { chartModel: chartModel || null, mipymeCategory: mipymeCategory || null, mipymeManufacturing: mipymeCategory === "MEDIANA_T1" && mipymeManufacturing, mipymeValidUntil: mipymeCategory ? mipymeValidUntil || null : null } }
+            : {};
+        const payload = { name, cuit, condition, address, phone, contactEmail, iibb, ...accounting,
+            ...(configureArca && canManageArca ? { arcaCredential: { loginCuit: loginCuit.trim() || cuit, password: fiscalPassword } } : {}) };
         setLoading(true);
         try {
             const result =
@@ -547,6 +607,10 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                 }
                 showErrors(mapped.kind, mapped.errors, mapped.message);
                 return;
+            }
+            if (mode === "create" && result.ok && "id" in result && result.id && constanciaForCreate.current) {
+                // Guarda en Drive la constancia leída durante el alta (si falla, se puede volver a cargar desde la ficha).
+                await fetch("/api/arca-constancia", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: constanciaForCreate.current, clientId: result.id }) }).catch(() => null);
             }
             router.push(mode === "create" ? "/clients" : backHref);
             router.refresh();
@@ -568,7 +632,7 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                     &larr; Volver al cliente
                 </Link>
             )}
-            <h1 style={{ fontSize: "1.5rem", fontWeight: "bold", marginBottom: "var(--spacing-lg)" }}>
+            <h1 style={{ marginBottom: "var(--spacing-lg)" }}>
                 {mode === "create" ? "Nuevo Cliente" : "Editar Cliente"}
             </h1>
 
@@ -629,6 +693,14 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                     />
                 )}
 
+                <ConstanciaPanel
+                    clientId={initial.id ?? null}
+                    cuit={fields.cuit}
+                    current={{ registration, jurisdictions, activities: activities.map((a) => ({ nomenclator: a.nomenclator, code: a.code })), name: fields.name, cuit: fields.cuit, address: fields.address, principalCode }}
+                    onApply={applyConstancia}
+                    onFileForCreate={(b64) => { constanciaForCreate.current = b64; }}
+                />
+
                 <div>
                     <label htmlFor={a11y("condition").id} style={LABEL}>Condición Fiscal (IVA)</label>
                     <select {...a11y("condition")} name="condition" className="input" style={fieldStyle("condition", errorMap)} value={fields.condition} onChange={set("condition")}>
@@ -649,15 +721,17 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                 <div style={SECTION}>
                     <h2 style={{ fontSize: "1.125rem", fontWeight: 600 }}>Contacto</h2>
                     {contactPending && <p role="status" style={NOTICE}>{CONTACT_PENDING_NOTICE}</p>}
+                    <p id={id("contacts-help")} style={HINT}>Podés ingresar varios teléfonos y correos. Separalos con coma, punto y coma o un salto de línea.</p>
                     <div>
-                        <label htmlFor={a11y("phone").id} style={LABEL}>Teléfono</label>
-                        <input
-                            {...a11y("phone")}
+                        <label htmlFor={a11y("phone").id} style={LABEL}>Teléfonos</label>
+                        <textarea
+                            {...a11y("phone", id("contacts-help"))}
                             name="phone"
-                            type="tel"
+                            inputMode="tel"
+                            rows={2}
                             className="input"
                             style={fieldStyle("phone", errorMap)}
-                            placeholder="+54 11 5555-0000"
+                            placeholder="+54 11 5555-0000; 02902 123456"
                             aria-required={mode === "create" || initial.phone.trim() !== ""}
                             value={fields.phone}
                             onChange={set("phone")}
@@ -665,14 +739,17 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                         <FieldError baseId={baseId} fieldKey="phone" errors={errorMap} />
                     </div>
                     <div>
-                        <label htmlFor={a11y("contactEmail").id} style={LABEL}>Email de contacto</label>
-                        <input
+                        <label htmlFor={a11y("contactEmail").id} style={LABEL}>Correos de contacto</label>
+                        <textarea
                             {...a11y("contactEmail", id("contactEmail-hint"))}
                             name="contactEmail"
-                            type="email"
+                            inputMode="email"
+                            rows={2}
+                            autoCapitalize="none"
+                            spellCheck={false}
                             className="input"
                             style={fieldStyle("contactEmail", errorMap)}
-                            placeholder="contacto@ejemplo.com"
+                            placeholder="ventas@ejemplo.com; pagos@ejemplo.com"
                             aria-required={mode === "create" || initial.contactEmail.trim() !== ""}
                             value={fields.contactEmail}
                             onChange={set("contactEmail")}
@@ -681,6 +758,55 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                         <p id={id("contactEmail-hint")} style={HINT}>Dato de contacto confirmado por el estudio. No es el domicilio fiscal electrónico.</p>
                     </div>
                 </div>
+
+                {mode === "create" && <fieldset style={SECTION}>
+                    <legend>Contabilidad</legend>
+                    <label>
+                        Plan de cuentas modelo
+                        <select className="input" value={chartModel} onChange={(e) => setChartModel(e.target.value)}>
+                            <option value="">Según la actividad principal (comercio → comercializadora; resto → servicios)</option>
+                            <option value="COMMERCIAL">Empresa comercializadora</option>
+                            <option value="SERVICES">Empresa de servicios</option>
+                        </select>
+                    </label>
+                    <label>
+                        Certificado MiPyME
+                        <select className="input" value={mipymeCategory} onChange={(e) => setMipymeCategory(e.target.value)}>
+                            <option value="">No tiene</option>
+                            <option value="MICRO">Micro</option>
+                            <option value="PEQUENA">Pequeña</option>
+                            <option value="MEDIANA_T1">Mediana tramo 1</option>
+                            <option value="MEDIANA_T2">Mediana tramo 2</option>
+                        </select>
+                    </label>
+                    {mipymeCategory === "MEDIANA_T1" && (
+                        <label><input type="checkbox" checked={mipymeManufacturing} onChange={(e) => setMipymeManufacturing(e.target.checked)} /> Industria manufacturera</label>
+                    )}
+                    {mipymeCategory && (
+                        <label>Vigencia del certificado (hasta)<input className="input" type="date" value={mipymeValidUntil} onChange={(e) => setMipymeValidUntil(e.target.value)} /></label>
+                    )}
+                    <p style={HINT}>Define cuánto del impuesto a los débitos y créditos se computa en Ganancias: micro y pequeña 100 %, mediana tramo 1 industrial 60 %, resto 33 %.</p>
+                </fieldset>}
+
+                {canManageArca && <fieldset style={SECTION}>
+                    <legend>Acceso a ARCA</legend>
+                    <label>
+                        <input type="checkbox" checked={configureArca} onChange={(event) => {
+                            setConfigureArca(event.target.checked);
+                            if (!event.target.checked) setFiscalPassword("");
+                        }} />
+                        {" "}{arcaConfigured ? "Actualizar acceso y clave fiscal" : "Guardar acceso y clave fiscal"}
+                    </label>
+                    {configureArca && <>
+                        <label htmlFor={id("arca-login")} style={LABEL}>CUIT de ingreso del administrador</label>
+                        <input id={id("arca-login")} className="input" inputMode="numeric" value={loginCuit}
+                            onChange={(event) => setLoginCuit(event.target.value)} />
+                        <p style={HINT}>Para empresas, ingresá el CUIT del administrador autorizado a representar a la empresa en ARCA. Para acceso propio, dejalo vacío.</p>
+                        <label htmlFor={id("arca-password")} style={LABEL}>Clave fiscal</label>
+                        <input id={id("arca-password")} className="input" type="password" autoComplete="new-password"
+                            value={fiscalPassword} onChange={(event) => setFiscalPassword(event.target.value)} />
+                    </>}
+                </fieldset>}
 
                 {/* Ingresos Brutos */}
                 <div style={SECTION}>
@@ -806,6 +932,16 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                                 <div key={a.uid} className="card" role="group" aria-label={`Actividad ${idx + 1}`} style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-sm)" }}>
                                     <div style={{ display: "flex", gap: "var(--spacing-xs)", alignItems: "center", flexWrap: "wrap" }}>
                                         <strong>Actividad {idx + 1}</strong>
+                                        {a.code.trim() !== "" && fiscalActivities(activities, reg, [...selectedCodes]).includes(a) && (
+                                            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "var(--spacing-sm)" }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={principalCode === a.code}
+                                                    onChange={(e) => setPrincipalCode(e.target.checked ? a.code : "")}
+                                                />
+                                                Principal
+                                            </label>
+                                        )}
                                         <span {...a11y(k("origin"))} tabIndex={-1} style={BADGE}>
                                             {searching ? "Sin elegir" : ACTIVITY_ORIGIN_LABEL[a.origin]}
                                             {fromCatalog && a.catalogVersion ? ` · ${a.catalogVersion}` : ""}
@@ -924,7 +1060,9 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                                         </>
                                     )}
 
-                                    {selectedCodes.length > 0 ? (
+                                    {!fiscalActivities(activities, reg, selectedCodes).includes(a) ? (
+                                        <p style={HINT}>Esta actividad se conserva en la ficha y queda fuera de la clasificación y las alícuotas de IIBB.</p>
+                                    ) : selectedCodes.length > 0 ? (
                                         <div style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)" }}>
                                             {selectedCodes.map((code) => {
                                                 const r = a.rates[code] ?? EMPTY_RATE;
@@ -961,6 +1099,40 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                                                                             onChange={(e) => setManualRate(a.uid, code, { rate: e.target.value })}
                                                                         />
                                                                     )}
+                                                                    {r.treatment === "RATE" && r.rate.trim() !== "" && (
+                                                                        <input
+                                                                            className="input"
+                                                                            style={{ maxWidth: "150px" }}
+                                                                            inputMode="decimal"
+                                                                            aria-label={`Mínimo mensual ${a.code || `actividad ${idx + 1}`} en ${jurisdictionLabel(code)} ($)`}
+                                                                            placeholder="mínimo $/mes"
+                                                                            title="Impuesto mínimo mensual de la actividad (opcional)"
+                                                                            value={r.minimum ?? ""}
+                                                                            onChange={(e) => setManualRate(a.uid, code, { minimum: e.target.value })}
+                                                                        />
+                                                                    )}
+                                                                    {r.treatment === "RATE" && r.rate.trim() !== "" && (
+                                                                        <>
+                                                                            <input
+                                                                                className="input"
+                                                                                style={{ maxWidth: "90px" }}
+                                                                                aria-label={`Sigla del adicional ${a.code || `actividad ${idx + 1}`} en ${jurisdictionLabel(code)}`}
+                                                                                placeholder="adic. (FFSS)"
+                                                                                title="Alícuota adicional que se liquida aparte (opcional), p. ej. FFSS en Tierra del Fuego"
+                                                                                value={r.additionalLabel ?? ""}
+                                                                                onChange={(e) => setManualRate(a.uid, code, { additionalLabel: e.target.value.toUpperCase() })}
+                                                                            />
+                                                                            <input
+                                                                                className="input"
+                                                                                style={{ maxWidth: "90px" }}
+                                                                                inputMode="decimal"
+                                                                                aria-label={`Alícuota adicional ${a.code || `actividad ${idx + 1}`} en ${jurisdictionLabel(code)} (%)`}
+                                                                                placeholder="adic. %"
+                                                                                value={r.additionalRate ?? ""}
+                                                                                onChange={(e) => setManualRate(a.uid, code, { additionalRate: e.target.value })}
+                                                                            />
+                                                                        </>
+                                                                    )}
                                                                     {r.treatment === "EXEMPT" && (
                                                                         // Destino estable del error de la alícuota cuando es exención.
                                                                         <span {...a11y(rk, originId)} tabIndex={-1} style={fieldStyle(rk, errorMap)}>
@@ -983,9 +1155,12 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                                                                 {r.treatment === "RATE" && r.rate.trim() === ""
                                                                     ? "Sin informar"
                                                                     : r.origin
-                                                                      ? `${RATE_ORIGIN_LABEL[r.origin]}${r.ruleRef ? ` (${r.ruleRef})` : ""}`
+                                                                      ? `${RATE_ORIGIN_LABEL[r.origin]}${r.ruleRef ? ` (${r.ruleRef})` : ""}${r.minimum && r.minimum.trim() !== "" ? ` · mínimo $ ${r.minimum}/mes` : ""}${r.additionalLabel && r.additionalRate ? ` · adicional ${r.additionalLabel} ${r.additionalRate} %` : ""}`
                                                                       : "Sin origen registrado (carga anterior)"}
                                                             </span>
+                                                        )}
+                                                        {r.associated && arbaArt163Codes(code, [a.code]).length > 0 && (
+                                                            <span style={{ ...NOTICE, display: "block", marginTop: "var(--spacing-xs)" }}>{ARBA_ART163_NOTICE}</span>
                                                         )}
                                                         <FieldError baseId={baseId} fieldKey={rk} errors={errorMap} />
                                                         {suggestFor?.uid === a.uid && suggestFor.code === code && (
@@ -993,6 +1168,7 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                                                                 jurisdiction={code}
                                                                 activity={{ nomenclator: a.nomenclator, catalogId: a.origin === "CATALOG" ? a.catalogId : null, code: a.code }}
                                                                 registration={reg}
+                                                                grossIncomes={initial.grossIncomes}
                                                                 current={
                                                                     r.associated && !(r.treatment === "RATE" && r.rate.trim() === "")
                                                                         ? {
@@ -1023,33 +1199,7 @@ export function ClientProfileForm({ mode, initial }: { mode: "create" | "edit"; 
                         </div>
                     </div>
 
-                    {/* Alícuota del cálculo actual: única alícuota que usan hoy el cálculo y las exportaciones */}
-                    <section className="card" aria-labelledby={id("legacy-title")} style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-xs)" }}>
-                        <h3 id={id("legacy-title")} style={{ fontSize: "1rem", fontWeight: 600 }}>Cálculo actual</h3>
-                        <label htmlFor={a11y("defaultIibbRate").id} style={{ fontWeight: 500 }}>
-                            Alícuota del cálculo actual (%)
-                        </label>
-                        <input
-                            {...a11y("defaultIibbRate", id("legacy-status"))}
-                            name="defaultIibbRate"
-                            type="text"
-                            inputMode="decimal"
-                            className="input"
-                            style={fieldStyle("defaultIibbRate", errorMap, { maxWidth: "160px" })}
-                            value={fields.defaultIibbRate}
-                            onChange={set("defaultIibbRate")}
-                        />
-                        <span id={id("legacy-status")} style={{ ...HINT, marginTop: 0 }}>
-                            {mode === "create"
-                                ? fields.defaultIibbRate.trim() === initial.defaultIibbRate
-                                    ? `${initial.defaultIibbRate} %: valor predeterminado, pendiente de confirmación.`
-                                    : "Valor indicado en el alta."
-                                : "Sin constancia de revisión: el sistema no registra si el estudio revisó este valor."}{" "}
-                            El cálculo y las exportaciones todavía usan este único valor. No se obtiene automáticamente de las actividades ni de las alícuotas por jurisdicción de
-                            esta ficha, y no representa una liquidación por jurisdicción.
-                        </span>
-                        <FieldError baseId={baseId} fieldKey="defaultIibbRate" errors={errorMap} />
-                    </section>
+                    <p className="muted">IIBB se liquida por actividad y jurisdicción. Indicá una alícuota o exención en la ficha antes de liquidar.</p>
                 </div>
 
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--spacing-sm)", marginTop: "var(--spacing-md)" }}>

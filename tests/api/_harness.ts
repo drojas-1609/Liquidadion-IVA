@@ -221,6 +221,8 @@ export interface World {
   clientJurisdictions?: any[];
   clientActivities?: any[];
   clientActivityRates?: any[];
+  /** IIBB F2: alícuotas por año (ClientIibbRateYear). */
+  clientIibbRateYears?: any[];
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -251,17 +253,26 @@ export interface DbMock {
   membershipClient: { findUnique: Fn };
   client: { findMany: Fn; findUnique: Fn; findFirst: Fn; create: Fn; update: Fn; delete: Fn };
   period: { findUnique: Fn; findFirst: Fn; create: Fn; count: Fn; delete: Fn; update: Fn };
-  invoice: { findMany: Fn; findFirst: Fn; create: Fn; count: Fn; update: Fn; delete: Fn };
+  invoice: { findMany: Fn; findFirst: Fn; create: Fn; count: Fn; update: Fn; updateMany: Fn; delete: Fn };
+  supplierOtherTaxesRule: { findMany: Fn; upsert: Fn };
   invoiceVatLine: { findMany: Fn; deleteMany: Fn };
-  taxRecord: { findMany: Fn; findFirst: Fn; create: Fn; count: Fn; update: Fn; deleteMany: Fn };
+  bankMovement: { findMany: Fn };
+  deroReview: { findMany: Fn };
+  supplierPurchaseAccount: { findUnique: Fn };
+  taxRecord: { findMany: Fn; findFirst: Fn; create: Fn; createMany: Fn; count: Fn; update: Fn; updateMany: Fn; deleteMany: Fn };
   auditLog: { create: Fn };
   periodVatSettings: { findUnique: Fn; create: Fn; update: Fn };
   periodVatCreditAdjustment: { findMany: Fn; deleteMany: Fn; upsert: Fn };
   periodLiquidationVersion: { findFirst: Fn; create: Fn; update: Fn; count: Fn };
   invoiceImportDeletion: { upsert: Fn; findMany: Fn; deleteMany: Fn };
   clientJurisdiction: { findMany: Fn; deleteMany: Fn; createMany: Fn };
-  clientActivity: { findMany: Fn; deleteMany: Fn; create: Fn };
+  clientActivity: { findMany: Fn; deleteMany: Fn; create: Fn; createManyAndReturn: Fn };
   clientActivityRate: { findMany: Fn; deleteMany: Fn; createMany: Fn };
+  clientIibbRateYear: { findMany: Fn; deleteMany: Fn; createMany: Fn };
+  chartAccount: { count: Fn; createMany: Fn; findMany: Fn };
+  clientAccountRule: { findMany: Fn };
+  clientIibbProvider: { findFirst: Fn };
+  clientCounterparty: { findFirst: Fn };
   $transaction: Fn;
   /** Simula lockPeriodForWrite (lock_timeout + FOR UPDATE de Period) y los FOR UPDATE de Invoice y TaxRecord; no hay locks reales. */
   $queryRaw: Fn;
@@ -281,9 +292,15 @@ export function freshDbMock(): DbMock {
       delete: vi.fn(),
     },
     period: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), delete: vi.fn(), update: vi.fn() },
-    invoice: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    invoice: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 0 })), delete: vi.fn() },
+    supplierOtherTaxesRule: { findMany: vi.fn(async () => []), upsert: vi.fn() },
     invoiceVatLine: { findMany: vi.fn(), deleteMany: vi.fn() },
-    taxRecord: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
+    bankMovement: { findMany: vi.fn().mockResolvedValue([]) },
+    // Revisiones pendientes del tablero (Dero): sin filas en el harness.
+    deroReview: { findMany: vi.fn(async () => []) },
+    // Cuenta de compras por proveedor (CM-01): sin reglas en el harness.
+    supplierPurchaseAccount: { findUnique: vi.fn(async () => null) },
+    taxRecord: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), createMany: vi.fn(), count: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     auditLog: { create: vi.fn() },
     periodVatSettings: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     periodVatCreditAdjustment: { findMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
@@ -295,8 +312,14 @@ export function freshDbMock(): DbMock {
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     clientJurisdiction: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
-    clientActivity: { findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn() },
+    clientActivity: { findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn(), createManyAndReturn: vi.fn() },
     clientActivityRate: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
+    clientIibbRateYear: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
+    // Plan de cuentas modelo en el alta: sin cuentas previas, se copia el modelo.
+    clientAccountRule: { findMany: vi.fn(async () => []) },
+    clientIibbProvider: { findFirst: vi.fn(async () => null) },
+    clientCounterparty: { findFirst: vi.fn(async () => null) },
+    chartAccount: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
   };
@@ -435,7 +458,11 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     const { NOT, ...eq } = where ?? {};
     const hit = (world.invoices ?? []).find(
       (i) =>
-        Object.entries(eq).every(([k, v]) => i[k] === v) &&
+        Object.entries(eq).every(([k, v]) =>
+          // Filtro por relación `period: { ... }` (p. ej. { clientId }): contra la fila del período.
+          k === "period" && v && typeof v === "object"
+            ? Object.entries(v as Record<string, unknown>).every(([pk, pv]) => (world.periods.find((x) => x.id === i.periodId) as Record<string, unknown> | undefined)?.[pk] === pv)
+            : i[k] === v) &&
         (NOT?.id === undefined || i.id !== NOT.id),
     );
     if (!hit) return null;
@@ -446,7 +473,7 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
   });
   // Igualdad simple por cada clave de `where` (sin `where`: todas las filas).
   const taxRecordsWhere = (where: any) =>
-    (world.taxRecords ?? []).filter((t) => Object.entries(where ?? {}).every(([k, v]) => t[k] === v));
+    (world.taxRecords ?? []).filter((t) => Object.entries(where ?? {}).every(([k, v]) => (v && typeof v === "object" && Array.isArray((v as { in?: unknown[] }).in)) ? (v as { in: unknown[] }).in.includes(t[k]) : t[k] === v));
   const pick = (row: any, select: any) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k]])) : row);
   db.taxRecord.findMany.mockImplementation(async ({ where }: AnyArgs = {}) => taxRecordsWhere(where).map((t) => ({ ...t })));
   db.taxRecord.findFirst.mockImplementation(async ({ where, select }: AnyArgs) => {
@@ -694,6 +721,13 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     };
   });
 
+  db.taxRecord.createMany.mockImplementation(async ({ data }: AnyArgs) => {
+    const rows = Array.isArray(data) ? data : [data];
+    world.taxRecords = [...(world.taxRecords ?? []), ...rows.map((d: any) => ({ id: mkId("t"), ...d, amount: new Prisma.Decimal(String(d.amount)) }))];
+    rec.created.taxRecordCreateMany = rows;
+    return { count: rows.length };
+  });
+
   // update con where extendido { id, organizationId }; P2025 si no existe.
   db.taxRecord.update.mockImplementation(async ({ where, data }: AnyArgs) => {
     const rows = world.taxRecords ?? [];
@@ -703,6 +737,13 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     rows[idx] = next;
     rec.created.taxRecordUpdate = data;
     return { ...next };
+  });
+  // Desvincular / vincular / actualizar (lib/invoice-perceptions y baja de comprobantes).
+  db.taxRecord.updateMany.mockImplementation(async ({ where, data }: AnyArgs) => {
+    const hits = taxRecordsWhere(where);
+    for (const t of hits) Object.assign(t, data);
+    if (hits.length > 0) rec.created.taxRecordUpdateMany = { where, data };
+    return { count: hits.length };
   });
   db.taxRecord.deleteMany.mockImplementation(async ({ where }: AnyArgs) => {
     const before = world.taxRecords ?? [];
@@ -877,6 +918,7 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
   world.clientJurisdictions ??= [];
   world.clientActivities ??= [];
   world.clientActivityRates ??= [];
+  world.clientIibbRateYears ??= [];
   const matches = (row: any, where: any) => Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
   const removeWhere = (rows: any[], where: any) => {
     const keep = rows.filter((r) => !matches(r, where));
@@ -898,6 +940,21 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
   db.clientActivity.findMany.mockImplementation(async ({ where }: AnyArgs) =>
     world.clientActivities!.filter((r) => matches(r, where)).map((r) => ({ ...activityDefaults, ...r })),
   );
+  db.clientIibbRateYear.findMany.mockImplementation(async ({ where }: AnyArgs) => world.clientIibbRateYears!.filter((r) => matches(r, where)));
+  db.clientIibbRateYear.deleteMany.mockImplementation(async ({ where }: AnyArgs) => {
+    const ids: Set<string> | null = where?.id?.in ? new Set(where.id.in) : null;
+    const { id: _ignored, ...rest } = where ?? {};
+    const before = world.clientIibbRateYears!.length;
+    world.clientIibbRateYears!.splice(0, before, ...world.clientIibbRateYears!.filter((r) => !((ids ? ids.has(r.id) : true) && matches(r, rest))));
+    return { count: before - world.clientIibbRateYears!.length };
+  });
+  db.clientIibbRateYear.createMany.mockImplementation(async ({ data }: AnyArgs) => {
+    for (const d of data) {
+      if (world.clientIibbRateYears!.some((r) => r.clientId === d.clientId && r.fiscalYear === d.fiscalYear && r.jurisdictionCode === d.jurisdictionCode && r.activityCode === d.activityCode)) throw uniqueError();
+      world.clientIibbRateYears!.push({ id: mkId("ry"), ...d });
+    }
+    return { count: data.length };
+  });
   db.clientActivityRate.findMany.mockImplementation(async ({ where }: AnyArgs) =>
     world.clientActivityRates!.filter((r) => matches(r, where)).map((r) => ({ ...rateDefaults, ...r })),
   );
@@ -936,6 +993,17 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     const row = { id: mkId("ca"), ...activityDefaults, ...data };
     world.clientActivities!.push(row);
     return { id: row.id };
+  });
+  // createManyAndReturn: las mismas reglas que create, todas o ninguna (como una sentencia INSERT).
+  db.clientActivity.createManyAndReturn.mockImplementation(async ({ data, select }: AnyArgs) => {
+    const rows: Record<string, any>[] = (data as Record<string, any>[]).map((d) => ({ id: mkId("ca"), ...activityDefaults, ...d }));
+    for (const [i, d] of rows.entries()) {
+      if (!clientExists(d.clientId, d.organizationId)) throw fkError();
+      const same = (r: Record<string, any>) => r.clientId === d.clientId && r.nomenclator === d.nomenclator && r.nomenclatorJurisdiction === d.nomenclatorJurisdiction && r.code === d.code;
+      if (world.clientActivities!.some(same) || rows.slice(0, i).some(same)) throw uniqueError();
+    }
+    world.clientActivities!.push(...rows);
+    return rows.map((r) => (select ? Object.fromEntries(Object.keys(select).filter((k) => select[k]).map((k) => [k, r[k]])) : r));
   });
   db.clientActivityRate.createMany.mockImplementation(async ({ data }: AnyArgs) => {
     for (const d of data) {
@@ -981,6 +1049,7 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     const clientJurisdictionsBefore = world.clientJurisdictions!.slice();
     const clientActivitiesBefore = world.clientActivities!.slice();
     const clientActivityRatesBefore = world.clientActivityRates!.slice();
+    const clientIibbRateYearsBefore = world.clientIibbRateYears!.slice();
     try {
       return await fn(db);
     } catch (err) {
@@ -997,6 +1066,7 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
       world.clientJurisdictions!.splice(0, world.clientJurisdictions!.length, ...clientJurisdictionsBefore);
       world.clientActivities!.splice(0, world.clientActivities!.length, ...clientActivitiesBefore);
       world.clientActivityRates!.splice(0, world.clientActivityRates!.length, ...clientActivityRatesBefore);
+      world.clientIibbRateYears!.splice(0, world.clientIibbRateYears!.length, ...clientIibbRateYearsBefore);
       throw err;
     }
   };

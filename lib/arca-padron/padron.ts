@@ -4,7 +4,7 @@
  *
  * Fuente: WSDL oficial publicado por ARCA
  *   homologación: https://awshomo.arca.gob.ar/sr-padron/webservices/personaServiceA5?WSDL
- *   producción:   https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5?WSDL
+ *   producción:   https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5?WSDL
  * (namespace `http://a5.soap.ws.server.puc.sr/`; entrada token, sign,
  * cuitRepresentada, idPersona; salida personaReturn con datosGenerales,
  * datosRegimenGeneral, datosMonotributo, errorConstancia y metadata).
@@ -24,7 +24,7 @@ export const PADRON_SOURCE_LABEL = "ARCA — Padrón Constancia de Inscripción 
 
 export const PADRON_ENDPOINTS = {
     homologacion: "https://awshomo.arca.gob.ar/sr-padron/webservices/personaServiceA5",
-    produccion: "https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5",
+    produccion: "https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5",
 } as const;
 export type ArcaEnvironment = keyof typeof PADRON_ENDPOINTS;
 
@@ -113,7 +113,9 @@ function activitiesOf(nodes: XmlElement[]): PadronActivity[] {
             order: childText(a, "orden") === null ? null : Number(childText(a, "orden")),
             period: childText(a, "periodo"),
         }))
-        .filter((a) => /^\d{1,12}$/.test(a.code) && a.description !== "");
+        .filter((a) => /^\d{1,12}$/.test(a.code) && a.description !== "")
+        // ARCA las devuelve por código; `orden` dice cuál es la principal.
+        .sort((a, b) => (a.order || Infinity) - (b.order || Infinity) || 0);
 }
 
 function taxesOf(el: XmlElement | undefined): PadronTax[] {

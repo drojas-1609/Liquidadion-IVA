@@ -12,7 +12,7 @@ La consulta en producción exige **todas** estas capas. Si falta cualquiera, o u
 | Ambiente | `NODE_ENV=production` tomado del valor que Next inlinea en el build (no del entorno de runtime), `ARCA_PADRON_ENABLED=true`, `ARCA_PADRON_ENV=produccion` | `production-gate.ts`, `service.ts` |
 | Separación | Ninguna de `ARCA_HOMO_PREVIEW`, `ARCA_HOMO_HASTA`, `ARCA_LOCAL_HOMO`, `ARCA_LOCAL_BIND`; build de homologación ≠ `1` | `production-gate.ts` |
 | Base | `DATABASE_URL`/`DIRECT_URL` y `NEXT_PUBLIC_SUPABASE_URL` del proyecto PROD | `production-gate.ts` |
-| Destinos | Constantes fijas `https://wsaa.afip.gov.ar/ws/services/LoginCms` y `https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5`; sin perfil de transporte de homologación | `production-gate.ts`, `service.ts` |
+| Destinos | Constantes fijas `https://wsaa.afip.gov.ar/ws/services/LoginCms` y `https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5`; sin perfil de transporte de homologación | `production-gate.ts`, `service.ts` |
 | Certificado | Declarados por el operador y con coincidencia exacta: `ARCA_WSAA_CERT_SHA256` (huella del PEM) y `ARCA_WSAA_CERT_CN` (único CN del sujeto). Además: PEM legible, vigencia, `serialNumber=CUIT <11 dígitos válidos>`, pareja con la clave y RSA ≥ 2048 (`cms.ts`); cadena validada por WSAA (manual §10.2) | `productionCertificateCheck`, `config.ts` |
 | Configuración | Variables ARCA completas y válidas (`config.ts`), cupos válidos | `service.ts` |
 | Interruptor | Fila `ArcaPadronControl('global').enabled = true`, leída en cada consulta | `production-switch.ts` |
@@ -41,9 +41,9 @@ No son límites de ARCA: el manual v4.1 no publica cuotas. Valores por defecto, 
 
 | Clave | Cupo | Ventana | Variable |
 |---|---|---|---|
-| `u:<profileId>` | 10 | 1 minuto | `ARCA_QUOTA_PROFILE_PER_MINUTE` |
-| `o:<organizationId>` | 60 | 1 hora | `ARCA_QUOTA_ORGANIZATION_PER_HOUR` |
-| `c:<alcance del certificado>` | 300 | 1 hora | `ARCA_QUOTA_CERTIFICATE_PER_HOUR` |
+| `u:<profileId>` | 120 | 1 minuto | `ARCA_QUOTA_PROFILE_PER_MINUTE` |
+| `o:<organizationId>` | 600 | 1 hora | `ARCA_QUOTA_ORGANIZATION_PER_HOUR` |
+| `c:<alcance del certificado>` | 1000 | 1 hora | `ARCA_QUOTA_CERTIFICATE_PER_HOUR` |
 
 **Hora de referencia.** Todas las operaciones del cupo usan una única hora: `clock_timestamp()` de PostgreSQL, leída una vez dentro de la transacción y después de bloquear las filas. Como las filas bloqueadas serializan cada clave, el orden de las horas coincide con el de los commits. No se usa el reloj de la instancia, ni `now()`, que es la hora de inicio de la transacción y queda atrasada si se esperó un lock.
 

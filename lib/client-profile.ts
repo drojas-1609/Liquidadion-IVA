@@ -9,6 +9,7 @@
  * Nada de esto interviene en la liquidación: el cálculo sigue usando
  * `Client.defaultIibbRate`.
  */
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { isJurisdictionCode, jurisdictionLabel } from "./iibb/jurisdictions";
 import {
     IIBB_JURISDICTION_RULES,
@@ -17,7 +18,7 @@ import {
     isIibbRegistration,
     type IibbRegistration,
 } from "./iibb/registration";
-import { RATE_ORIGINS, RATE_TREATMENTS, parseRuleRef, type RateOrigin, type RateTreatment } from "./iibb-rates/types";
+import { ADDITIONAL_LABEL_RE, RATE_ORIGINS, RATE_TREATMENTS, parseRuleRef, type RateOrigin, type RateTreatment } from "./iibb-rates/types";
 
 export type FieldResult<T> = { ok: true; value: T } | { ok: false; field: string; error: string };
 
@@ -32,12 +33,37 @@ const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 /** Dígitos con separadores habituales y un "+" inicial opcional. */
 const PHONE_RE = /^\+?[\d\s().-]+$/;
 
+// Se conserva el contrato de texto de la ficha y se valida cada contacto por separado.
+function contactList(raw: unknown, validate: typeof singleEmail, label: string): ReturnType<typeof singleEmail> {
+    if (typeof raw !== "string") return validate(raw);
+    const entries = raw.split(/[,;\r\n]+/).map(part => part.trim()).filter(Boolean);
+    if (!entries.length) return validate("");
+    const values: string[] = [];
+    for (const [index, entry] of entries.entries()) {
+        const result = validate(entry);
+        if (!result.ok) {
+            if (entries.length === 1) return result;
+            return { ok: false, error: `${label} n.º ${index + 1} — ${result.error}` };
+        }
+        values.push(result.value);
+    }
+    return { ok: true, value: values.join("; ") };
+}
+
+export function normalizeContactEmail(raw: unknown) {
+    return contactList(raw, singleEmail, "Correo");
+}
+
+export function normalizeContactPhone(raw: unknown) {
+    return contactList(raw, singlePhone, "Teléfono");
+}
+
 /**
  * Email de CONTACTO (no domicilio fiscal electrónico). Formato válido no implica
  * titularidad verificada. Se conserva tal como se ingresó (sin espacios en los
  * extremos).
  */
-export function normalizeContactEmail(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+function singleEmail(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
     if (typeof raw !== "string" || raw.trim() === "") return { ok: false, error: "email de contacto requerido" };
     const value = raw.trim();
     if (value.length > CONTACT_EMAIL_MAX) return { ok: false, error: `email de contacto demasiado largo (máximo ${CONTACT_EMAIL_MAX})` };
@@ -50,7 +76,7 @@ export function normalizeContactEmail(raw: unknown): { ok: true; value: string }
  * espacios, guiones, puntos o paréntesis y "+" inicial opcional; entre 6 y 15
  * dígitos (máximo E.164). No se impone un formato argentino.
  */
-export function normalizeContactPhone(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+function singlePhone(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
     if (typeof raw !== "string" || raw.trim() === "") return { ok: false, error: "teléfono de contacto requerido" };
     const value = raw.trim().replace(/\s+/g, " ");
     if (value.length > CONTACT_PHONE_MAX) return { ok: false, error: `teléfono demasiado largo (máximo ${CONTACT_PHONE_MAX} caracteres)` };
@@ -64,6 +90,7 @@ export function normalizeContactPhone(raw: unknown): { ok: true; value: string }
 
 /** Etiqueta legible de los campos nuevos de la ficha (errores de la API); null si no es uno de ellos. */
 export function profileFieldLabel(field: string): string | null {
+    if (field === "arcaCredential") return "Acceso a ARCA";
     if (field === "phone") return "Teléfono";
     if (field === "contactEmail") return "Email de contacto";
     if (field === "iibb" || field.startsWith("iibb.")) return "Ingresos Brutos";
@@ -137,6 +164,10 @@ export interface IibbRateData {
     origin: RateOrigin | null;
     /** Regla confirmada ("<conjunto>#<regla>"), sólo con origen CONFIRMED_SUGGESTION. */
     ruleRef: string | null;
+    /** Impuesto mínimo mensual (pesos "1234.56"); se omite si no hay. Sólo con alícuota informada. */
+    minimum?: string | null;
+    /** Alícuota adicional que se liquida aparte (p. ej. FFSS); se omite si no hay. Sólo con alícuota informada. */
+    additional?: { label: string; rate: string } | null;
 }
 
 export const ACTIVITY_ORIGINS = ["CATALOG", "MANUAL"] as const;
@@ -163,6 +194,11 @@ export interface IibbProfileData {
     registration: IibbRegistration | null;
     jurisdictions: IibbJurisdictionData[];
     activities: IibbActivityData[];
+    /**
+     * Actividad principal (código de una actividad de la ficha; null = sin
+     * definir). Ausente: no se modifica la guardada (Client.iibbPrincipalActivityCode).
+     */
+    principalCode?: string | null;
     /**
      * Jurisdicciones guardadas con asociaciones que el usuario confirmó quitar,
      * con el conjunto EXACTO de asociaciones (activityKey) que vio en el aviso.
@@ -355,7 +391,7 @@ export function validateIibbProfile(raw: unknown): FieldResult<IibbProfileData> 
         for (const [k, x] of rawRates.entries()) {
             const fr = `${f}.rates[${k}]`;
             if (typeof x !== "object" || x === null) return fail(fr, "alícuota inválida");
-            const { jurisdiction, rate, treatment: rawTreatment, origin: rawOrigin, ruleRef: rawRuleRef } = x as Record<string, unknown>;
+            const { jurisdiction, rate, treatment: rawTreatment, origin: rawOrigin, ruleRef: rawRuleRef, minimum: rawMinimum, additional: rawAdditional } = x as Record<string, unknown>;
             if (!isJurisdictionCode(jurisdiction)) return fail(fr, "jurisdicción inexistente");
             if (!profileCodes.has(jurisdiction)) {
                 return fail(fr, `la jurisdicción ${jurisdictionLabel(jurisdiction)} no está registrada para el cliente`);
@@ -383,7 +419,31 @@ export function validateIibbProfile(raw: unknown): FieldResult<IibbProfileData> 
             } else if (rawRuleRef !== undefined && rawRuleRef !== null && rawRuleRef !== "") {
                 return fail(fr, "sólo una sugerencia confirmada lleva referencia de regla");
             }
-            rates.push({ jurisdiction, rate: value, treatment: treatment as RateTreatment, origin: origin as RateOrigin | null, ruleRef: ruleRefValue });
+            let minimum: string | null = null;
+            if (rawMinimum !== undefined && rawMinimum !== null && rawMinimum !== "") {
+                if (typeof rawMinimum !== "string") return fail(fr, "el mínimo debe enviarse como texto");
+                const raw = rawMinimum.trim().replace(/\s/g, "");
+                const normalized = /,/.test(raw) ? raw.replace(/\./g, "").replace(",", ".") : raw;
+                if (!/^\d{1,12}(\.\d{1,2})?$/.test(normalized)) return fail(fr, "mínimo mensual inválido: pesos, sin signo, hasta 2 decimales");
+                if (treatment !== "RATE" || value === null) return fail(fr, "el mínimo mensual sólo va con una alícuota informada");
+                minimum = String(Number(normalized));
+            }
+            let additional: { label: string; rate: string } | null = null;
+            if (rawAdditional !== undefined && rawAdditional !== null) {
+                if (typeof rawAdditional !== "object" || Array.isArray(rawAdditional)) return fail(fr, "adicional inválido");
+                const { label, rate: aRate } = rawAdditional as Record<string, unknown>;
+                const lab = typeof label === "string" ? label.trim().toUpperCase() : "";
+                const r = typeof aRate === "string" ? aRate.trim().replace(",", ".") : "";
+                if (lab !== "" || r !== "") {
+                    if (!ADDITIONAL_LABEL_RE.test(lab)) return fail(fr, "sigla del adicional inválida (2 a 10 letras, p. ej. FFSS)");
+                    const err = checkRateString(r);
+                    if (err) return fail(fr, `alícuota adicional: ${err}`);
+                    if (Number(r) <= 0) return fail(fr, "la alícuota adicional debe ser mayor que 0");
+                    if (treatment !== "RATE" || value === null) return fail(fr, "el adicional sólo va con una alícuota informada");
+                    additional = { label: lab, rate: r };
+                }
+            }
+            rates.push({ jurisdiction, rate: value, treatment: treatment as RateTreatment, origin: origin as RateOrigin | null, ruleRef: ruleRefValue, ...(minimum !== null ? { minimum } : {}), ...(additional !== null ? { additional } : {}) });
         }
 
         activities.push({
@@ -403,12 +463,18 @@ export function validateIibbProfile(raw: unknown): FieldResult<IibbProfileData> 
     if (cj === null) return fail("iibb.confirmRemovedJurisdictions", "confirmación de jurisdicciones inválida");
     const ca = confirmationList(b.confirmRemovedActivities, "key", "jurisdictions", isActivityKeyString, isJurisdictionCode, MAX_ACTIVITIES, MAX_JURISDICTIONS);
     if (ca === null) return fail("iibb.confirmRemovedActivities", "confirmación de actividades inválida");
+    let principalCode: string | null | undefined;
+    if (b.principalCode !== undefined) {
+        if (b.principalCode === null || b.principalCode === "") principalCode = null;
+        else if (typeof b.principalCode === "string" && fiscalActivities(activities, registration, jurisdictions.map(j=>j.code)).some((a) => a.code === b.principalCode)) principalCode = b.principalCode;
+        else return fail("iibb.principalCode", "la principal de IIBB debe pertenecer al nomenclador fiscal aplicable");
+    }
     const confirmRemovedJurisdictions = cj.map(({ id, set }) => ({ code: id, associations: set }));
     const confirmRemovedActivities = ca.map(({ id, set }) => ({ key: id, jurisdictions: set }));
 
     return {
         ok: true,
-        value: { registration, jurisdictions, activities, confirmRemovedJurisdictions, confirmRemovedActivities },
+        value: { registration, jurisdictions, activities, ...(principalCode !== undefined ? { principalCode } : {}), confirmRemovedJurisdictions, confirmRemovedActivities },
     };
 }
 

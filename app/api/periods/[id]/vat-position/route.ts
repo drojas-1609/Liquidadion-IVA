@@ -1,3 +1,5 @@
+import { buildF931Entry } from "@/lib/accounting/journal";
+import { saveJournalEntry, JournalAccountError } from "@/lib/accounting/journal-service";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { buildVatPositionInput } from "@/lib/vat-position-input";
@@ -79,6 +81,28 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if ((a || b) && !same(a, b)) changedFields.push(`adjustment.${regime}`);
         }
         if (changedFields.length === 0) return false;
+        if(changedFields.includes("adjustment.LEY_27541_ANEXO_I")){
+            const clientId=access.period.clientId;
+            const sourceKey="ANEXO:"+id;
+            const old=current.find(a=>a.regime==="LEY_27541_ANEXO_I");
+            const adj=next.adjustments.find(a=>a.regime==="LEY_27541_ANEXO_I");
+            const f=await tx.payrollF931.findFirst({where:{periodId:id,organizationId,clientId},include:{period:true}});
+            if(f && old && (!adj || !adj.computableAmount.equals(old.computableAmount)) &&
+                await tx.journalEntry.findFirst({where:{organizationId,clientId,sourceKey:{in:[sourceKey,"F931:"+id]}}}))
+                throw new ValidationError("Hay un asiento de F.931 vinculado. Revisá la rectificación contable antes de modificar el crédito.","adjustments");
+            if(adj?.reference?.startsWith("F.931 · zona ") && (!f || !adj.computableAmount.equals(f.creditAmount) ||
+                !adj.contributionsAmount.equals(f.contributionsBase) || adj.reference!=="F.931 · zona "+f.zoneCode))
+                throw new ValidationError("La sugerencia cambió. Actualizá la liquidación y revisá el F.931.","adjustments");
+            if(f && !old && adj?.computableAmount.gt(0) && await tx.chartAccount.count({where:{organizationId,clientId}})){
+                const draft=buildF931Entry({month:f.period.month,year:f.period.year,credit:adj.computableAmount,employerContributions:0});
+                try{
+                    await saveJournalEntry(tx,{organizationId,clientId,profileId},{...draft,description:"Anexo I · "+draft.description},{periodId:id,sourceKey});
+                }catch(e){
+                    if(e instanceof JournalAccountError)throw new ValidationError(e.message,e.field);
+                    throw e;
+                }
+            }
+        }
 
         if (settings) {
             await tx.periodVatSettings.update({

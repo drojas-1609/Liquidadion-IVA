@@ -1,5 +1,6 @@
 "use client";
 
+import { isIvaPerceptionsDownload } from "@/lib/tax-import/download-name";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -17,8 +18,8 @@ interface Row { line: number; status: Status; messages: string[]; regimeCode: nu
 interface Preview { kind: Kind; layout: string | null; fileErrors: string[]; counts: Record<Status, number>; importableTotal: string; excludedTotal: string; token: string; rows: Row[] }
 
 const STATUS_LABEL: Record<Status, string> = { OK: "Se importa", DUPLICATE: "Ya registrada", REVIEW: "Revisar", ERROR: "Error" };
-const LAYOUT_LABEL: Record<string, string> = { F2051_DESIGN: "diseño de importación del F.2051 (9 campos)", ARCA_DOWNLOAD: "descarga de ARCA (10 campos)", PERCEPTIONS_DOWNLOAD: "descarga de percepciones de ARCA (8 campos)" };
-const KIND_FILE: Record<Kind, string> = { RETENTIONS: "Retenciones-AAAAMM.csv o el archivo de importación del F.2051", PERCEPTIONS: "Percepciones-impositivas-AAAAMM.csv" };
+const LAYOUT_LABEL: Record<string, string> = { F2051_DESIGN: "diseño de importación del F.2051 (9 campos)", ARCA_DOWNLOAD: "descarga de ARCA (10 campos)", PERCEPTIONS_DOWNLOAD: "descarga de percepciones de ARCA (8 campos)", MIS_RETENCIONES_TEXT: "Mis Retenciones (Exportar a Texto)" };
+const KIND_FILE: Record<Kind, string> = { RETENTIONS: "Retenciones-AAAAMM.csv, TXT de Mis Retenciones o archivo del F.2051", PERCEPTIONS: "Percepciones-impositivas-AAAAMM.csv o TXT de Mis Retenciones" };
 
 async function toBase64(f: File): Promise<string> {
     const u = new Uint8Array(await f.arrayBuffer());
@@ -31,7 +32,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
     const router = useRouter();
     const [kind, setKind] = useState<Kind>("RETENTIONS");
     const [file, setFile] = useState<File | null>(null);
-    const [integerPesos, setIntegerPesos] = useState(false);
+    const [integerPesos, setIntegerPesos] = useState(true);
     const [preview, setPreview] = useState<Preview | null>(null);
     // Tras confirmar se conserva la respuesta (con las filas no importadas) sin
     // ofrecer importar de nuevo: las pendientes nunca desaparecen en silencio.
@@ -43,6 +44,10 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
 
     async function send(confirm: boolean) {
         if (!file || inFlight.current) return;
+        if (kind !== "PERCEPTIONS" && isIvaPerceptionsDownload(file.name)) {
+            setMessage({tone:"alert",text:"Seleccioná Percepciones en IVA para este CSV."});
+            return;
+        }
         inFlight.current = true;
         setBusy(true);
         setMessage(null);
@@ -94,7 +99,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
         <section className="card" aria-labelledby="tax-import" style={{ marginBottom: "var(--spacing-lg)" }}>
             <h2 id="tax-import" style={{ fontSize: "1.125rem", fontWeight: 600, marginBottom: "var(--spacing-sm)" }}>Importar retenciones o percepciones de IVA (ARCA)</h2>
             <p style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
-                Archivo <code>{KIND_FILE[kind]}</code> tal como se descarga. Se importan sólo las filas con fecha dentro del período; las ya registradas para el cliente (en cualquier período) se omiten.
+                Archivo <code>{KIND_FILE[kind]}</code> tal como se descarga. Se importan sólo las filas con fecha dentro del período; se omiten duplicados y se avisa si otra fecha de otro mes reutiliza la referencia de una percepción.
                 Para vincular una percepción a la compra que la informa, cargala desde «Nueva retención/percepción».
             </p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
@@ -104,10 +109,10 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
                         <option value="PERCEPTIONS">Percepciones</option>
                     </select>
                 </label>
-                <input key={kind} type="file" accept=".csv,text/csv,text/plain" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); reset(); }} aria-label="Archivo a importar" />
+                <input key={kind} type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setIntegerPesos(true); reset(); }} aria-label="Archivo a importar" />
                 <label style={{ fontSize: "0.875rem" }}>
                     <input type="checkbox" checked={integerPesos} disabled={busy} onChange={(e) => { setIntegerPesos(e.target.checked); reset(); }} />{" "}
-                    Confirmo que los importes sin decimales del archivo son pesos enteros
+                    Leer importes sin decimales como pesos enteros
                 </label>
                 <button type="button" className="btn btn-secondary" disabled={!file || busy} onClick={() => send(false)}>Vista previa</button>
                 {preview && !done && preview.fileErrors.length === 0 && preview.counts.OK > 0 && (

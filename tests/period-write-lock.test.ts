@@ -282,7 +282,8 @@ function walk(dir: string): string[] {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (statSync(p).isDirectory()) out.push(...walk(p));
-    else if (/\.(ts|tsx)$/.test(e)) out.push(p);
+    // «archivo 2.ts»: copias que deja iCloud, ignoradas por git; no se publican.
+    else if (/\.(ts|tsx)$/.test(e) && !/ \d+\.tsx?$/.test(e)) out.push(p);
   }
   return out;
 }
@@ -298,13 +299,24 @@ const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[
  * se agrega SÓLO tras aplicar lockPeriodForWrite y revisar el orden de locks.
  */
 const WRITERS: Record<string, readonly string[]> = {
+  "app/api/internal/dero/route.ts": ["POST"],
   "app/api/invoices/route.ts": ["POST"],
   "app/api/invoices/[id]/route.ts": ["PATCH", "DELETE"],
   "app/api/taxes/route.ts": ["POST"],
   "app/api/taxes/[id]/route.ts": ["PATCH", "DELETE"],
   "app/api/periods/[id]/vat-settings/route.ts": ["PATCH"],
+  "app/api/periods/[id]/credit-proration/route.ts": ["PUT"],
   // Posición de IVA (saldo técnico anterior y ajustes por contribuciones).
   "app/api/periods/[id]/vat-position/route.ts": ["PUT"],
+  // Posición de IIBB (saldo anterior, pagos a cuenta, DDJJ presentada).
+  "app/api/periods/[id]/iibb-position/route.ts": ["PUT"],
+  // F.931 (Sueldos): crédito Anexo I en el ajuste de crédito fiscal del período.
+  "app/api/periods/[id]/payroll-f931/route.ts": ["PUT"],
+  "app/(app)/client/[id]/period/[periodId]/iibb-activities/page.tsx": ["saveAction"],
+  "app/api/periods/[id]/cm-sales/route.ts": ["PUT"],
+  "app/api/periods/[id]/iibb-activities/route.ts": ["PUT"],
+  "app/api/periods/[id]/iibb-cost-adjustments/route.ts": ["PUT"],
+  "app/api/periods/[id]/iibb-cost-splits/route.ts": ["PUT"],
   "app/api/periods/[id]/route.ts": ["DELETE"],
   "app/api/periods/[id]/close/route.ts": ["POST"],
   "app/api/periods/[id]/reopen/route.ts": ["POST"],
@@ -312,10 +324,27 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/libro-iva-import/confirm/route.ts": ["POST"],
   // Clasificaciones para la presentación, por lote, bajo lockPeriodForWrite.
   "app/api/periods/[id]/invoice-classification/route.ts": ["PATCH"],
+  "app/api/periods/[id]/purchase-account/route.ts": ["PATCH"],
   // Importación de retenciones o percepciones de IVA (descargas de ARCA) bajo lockPeriodForWrite.
   "app/api/periods/[id]/tax-import/route.ts": ["POST"],
+  "app/api/periods/[id]/iibb-import/route.ts": ["POST", "PATCH"],
   // Corrección detallada de comprobantes importados bajo lockPeriodForWrite + lockInvoiceForUpdate.
   "app/api/invoices/[id]/detail/route.ts": ["PATCH"],
+  // Ficha de proveedor o cliente: corrige comprobantes de períodos abiertos bajo lockPeriodForWrite de cada uno (orden por id).
+  "app/api/clients/[id]/counterparties/route.ts": ["PUT"],
+  // Pendientes de importación (módulo Comprobantes, A2): confirmar o descartar una fila bajo lockPeriodForWrite.
+  "app/api/import-pending/[id]/route.ts": ["POST"],
+  // Cambio de período IVA de una compra (módulo Comprobantes): lockPeriodForWrite de los DOS períodos
+  // (orden por id) + lockInvoiceForUpdate; percepciones con los helpers inventariados.
+  "app/api/invoices/[id]/period/route.ts": ["POST"],
+  // Conciliación a pedido de las percepciones de las compras (helper inventariado, bajo lockPeriodForWrite).
+  "app/api/periods/[id]/invoice-perceptions/route.ts": ["POST"],
+  // Nota del papel de trabajo del comprobante, bajo lockPeriodForWrite.
+  "app/api/periods/[id]/invoice-note/route.ts": ["PATCH"],
+  // Regla por proveedor para «Otros tributos» y conciliación del período (helper inventariado).
+  "app/api/periods/[id]/other-taxes-rule/route.ts": ["PUT"],
+  // Tributos de compras según el Libro IVA Digital (helper inventariado), por tramos.
+  "app/api/periods/[id]/tribute-sync/route.ts": ["POST"],
 };
 
 /**
@@ -340,9 +369,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 15 handlers en 13 archivos (13 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(13);
-    expect(Object.values(WRITERS).flat()).toHaveLength(15);
+  it("el inventario es exacto: 34 handlers en 31 archivos (32 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(31);
+    expect(Object.values(WRITERS).flat()).toHaveLength(34);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
@@ -351,7 +380,7 @@ describe("cobertura estructural — producción", () => {
   it("ningún archivo productivo (app/**, lib/**) tiene violaciones", () => {
     const all = productionFiles.flatMap((f) => analyzeSource(f, read(f), WRITERS[f], TRANSITIONS[f]));
     expect(all).toEqual([]);
-  });
+  }, 30_000); // analiza todo el código: con la máquina cargada pasa los 5 s por defecto
 
   it("lockPeriodForStatusChange sólo se usa en los handlers de transición; PeriodClosedError sólo en lib/period-lock.ts", () => {
     const statusUsers = productionFiles.filter((f) => f !== "lib/period-lock.ts" && /lockPeriodForStatusChange\(/.test(code(read(f))));
@@ -856,7 +885,7 @@ describe("cobertura estructural — fuentes sintéticas: lockPeriodForWrite", ()
 
 /** Segmento de código de cada handler exportado (`export const METHOD = …`) y el preámbulo del archivo. */
 function splitHandlers(src: string): { prelude: string; handlers: Record<string, string> } {
-  const marks = [...src.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = /g)].map((m) => ({ method: m[1], at: m.index! }));
+  const marks = [...src.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = |async function (saveAction)\(/g)].map((m) => ({ method: m[1] ?? m[2], at: m.index! }));
   const handlers: Record<string, string> = {};
   marks.forEach((m, i) => (handlers[m.method] = src.slice(m.at, marks[i + 1]?.at ?? src.length)));
   return { prelude: src.slice(0, marks[0]?.at ?? src.length), handlers };
@@ -905,7 +934,7 @@ describe("cobertura estructural — helpers de bloqueo", () => {
 
   it("lockTaxRecordForUpdate sólo se usa en archivos del inventario (fuera de su definición)", () => {
     const users = productionFiles.filter((f) => f !== "lib/tax-record-lock.ts" && /lockTaxRecordForUpdate\(/.test(code(read(f))));
-    expect(users).toEqual(["app/api/taxes/[id]/route.ts"]);
+    expect(users).toEqual(["app/api/periods/[id]/iibb-import/route.ts", "app/api/taxes/[id]/route.ts"]);
     for (const f of users) expect(Object.keys(WRITERS), f).toContain(f);
   });
 
@@ -940,3 +969,40 @@ describe("cobertura estructural — helpers de bloqueo", () => {
  expect(codes(quota,moved)).toContain("RAW_NOT_INVENTORIED");
  });
  });
+
+describe("helpers de escritura inventariados (lib/invoice-perceptions)", () => {
+  const ROUTE = "app/api/x/route.ts";
+  const handler = (body: string) => `
+import { withApiAuthz } from "@/lib/auth/authz";
+import { lockPeriodForWrite } from "@/lib/period-lock";
+import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
+export const POST = withApiAuthz(async () => {
+  await prisma.$transaction(async (tx) => {
+${body}
+  }, { maxWait: 5000, timeout: 10000 });
+});`;
+
+  it("dentro de un handler inventariado y después del bloqueo: sin violaciones", () => {
+    const src = handler(`    await lockPeriodForWrite(tx, "p", "o");\n    await reconcileInvoicePerceptions(tx, scope);`);
+    expect(codes(ROUTE, src, ["POST"]).filter((c) => c.startsWith("HELPER"))).toEqual([]);
+  });
+
+  it("antes del bloqueo del período", () => {
+    const src = handler(`    await reconcileInvoicePerceptions(tx, scope);\n    await lockPeriodForWrite(tx, "p", "o");`);
+    expect(codes(ROUTE, src, ["POST"])).toContain("HELPER_CALL_BEFORE_LOCK");
+  });
+
+  it("en un archivo o handler no inventariado", () => {
+    const src = handler(`    await lockPeriodForWrite(tx, "p", "o");\n    await reconcileInvoicePerceptions(tx, scope);`);
+    expect(codes(ROUTE, src)).toContain("HELPER_CALL_OUTSIDE_INVENTORY");
+  });
+
+  it("el helper no escribe otros modelos ni fuera de sus funciones", () => {
+    const helperSrc = read("lib/invoice-perceptions.ts");
+    expect(codes("lib/invoice-perceptions.ts", helperSrc)).toEqual([]);
+    expect(codes("lib/invoice-perceptions.ts", helperSrc + "\nexport async function otra(tx: any) { await tx.taxRecord.create({ data: {} }); }")).toContain("HELPER_WRITE_OUTSIDE_FUNCTION");
+    const target = "await tx.taxRecord.deleteMany({ where: { id: { in: deletes.map((a) => a.recordId) }, organizationId: org, fromInvoice: true } });";
+    expect(helperSrc).toContain(target); // si cambia el helper, actualizar este ensayo
+    expect(codes("lib/invoice-perceptions.ts", helperSrc.replace(target, "await tx.invoiceVatLine.deleteMany({ where: {} });"))).toContain("HELPER_WRITE_OUTSIDE_FUNCTION");
+  });
+});

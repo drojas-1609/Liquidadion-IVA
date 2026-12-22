@@ -1,3 +1,5 @@
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
+import { parseClientCredential, saveClientCredential } from "@/lib/arca-sync/client-credential";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -69,7 +71,8 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
     await assertClientInScope(access, id);
 
     const body = await parseJsonBody(request);
-    const parsed = buildClientUpdateInput(body);
+    const credential = parseClientCredential(body, access.role);
+    const parsed = buildClientUpdateInput(body, { allowCredentialOnly: Boolean(credential) });
     if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
 
     try {
@@ -134,6 +137,18 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 }
             }
 
+            // Actividad principal: la que se marcó en la ficha; si se quitó esa actividad, queda sin definir.
+            if (iibb !== undefined) {
+                const stored = current.iibbPrincipalActivityCode ?? null;
+                const requested = iibb.principalCode !== undefined ? iibb.principalCode : stored;
+                const next = requested && fiscalActivities(iibb.activities, iibb.registration, iibb.jurisdictions.map(j=>j.code)).some((a) => a.code === requested) ? requested : null;
+                if (next !== stored) {
+                    changed.push("iibbPrincipalActivityCode");
+                    data.iibbPrincipalActivityCode = next;
+                }
+            }
+
+            if (credential) changed.push("arcaCredential");
             if (changed.length === 0) return current; // sin cambios: ni escritura ni AuditLog
 
             const client = await tx.client.update({
@@ -141,7 +156,8 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 // La versión avanza siempre, también si sólo cambió la ficha IIBB.
                 data: { ...data, updatedById: profileId, updatedAt: nextClientVersion(locked.updatedAt, Date.now()) },
             });
-            if (replaceProfile && iibb) await replaceIibbProfile(tx, { clientId: id, organizationId, profile: iibb });
+            if (credential) await saveClientCredential(tx, client, credential);
+            if (replaceProfile && iibb) await replaceIibbProfile(tx, { clientId: id, organizationId, profile: iibb, actorProfileId: profileId });
             await recordAudit(tx, {
                 organizationId,
                 actorProfileId: profileId,
@@ -153,7 +169,10 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 metadata: { changedFields: changed.join(","), condition: client.condition, iibbRegistration: client.iibbRegistration },
             });
             return client;
-        });
+        // Límite propio (no es un escritor del período, lib/period-lock.ts): el reemplazo
+        // de la ficha IIBB hace varias escrituras contra la base remota y el valor por
+        // defecto de Prisma (5 s) se agotaba en producción («Error interno»).
+        }, { maxWait: 5000, timeout: 15000 });
         return NextResponse.json(serializeClient(updated));
     } catch (err) {
         // La fila desapareció entre la lectura y la escritura.

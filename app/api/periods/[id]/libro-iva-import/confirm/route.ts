@@ -1,3 +1,8 @@
+import {routeMonths} from "@/lib/libro-iva-import/months";
+import { autoClassifyPeriodPurchases, autoClassifyPeriodSales, autoCompletePerceptionRegimes } from "@/lib/vat-export/auto-classification";
+import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
+import { ensureImportCounterparties, refreshArcaActivities, type RefreshResult } from "@/lib/counterparty-sync";
+import { arcaActivityLookup, canLookupArcaPadron } from "@/lib/arca-padron/activity-lookup";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -30,6 +35,9 @@ import {
     STALE_PREVIEW_MESSAGE,
 } from "@/lib/libro-iva-import/service";
 import { startConfirmTiming } from "@/lib/libro-iva-import/timing";
+import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
+import { backupAfterImport } from "@/lib/drive/backup-service";
+import { savePendingAfterImport } from "@/lib/libro-iva-import/pending-service";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -41,7 +49,8 @@ type Ctx = { params: Promise<{ id: string }> };
 // sin escribir) -> recálculo completo (sin escribir; si cambió: 409)
 // -> transacción: bloqueo de la fila Period (lockPeriodForWrite, primera
 // operación; cerrado: 409 PERIOD_CLOSED) -> operationId, TurIVA y duplicidad
-// releídos bajo ese bloqueo -> comprobantes y líneas (source IMPORT) + un
+// releídos bajo ese bloqueo -> comprobantes y líneas (source IMPORT) -> filas
+// ERROR/REVIEW guardadas como pendientes del período (ImportPendingRow) + un
 // AuditLog invoice.import con conteos, huellas y operationId. Si algo falla
 // después del acceso, se registra invoice.import.failed (ya revertido).
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
@@ -58,7 +67,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const access = await requirePeriodAccess(profileId, id, ROLES_CREATE, { expectClientId: input.clientId });
     if (access.organizationId !== organizationId) throw new NotFoundError();
     const scope = { organizationId, periodId: access.period.id, clientId: access.period.clientId };
-    const files = { category: input.category, format: input.format, vouchers: input.vouchers, aliquots: input.aliquots, reimportDeleted: input.reimportDeleted };
+    const files = { category: input.category, format: input.format, vouchers: input.vouchers, aliquots: input.aliquots, reimportDeleted: input.reimportDeleted, consumerFinalLegend: input.consumerFinalLegend, corrections: input.corrections };
 
     // Reintento de una operación que ya se aplicó (p. ej. la respuesta se cortó).
     const prior = await findImportOperation(prisma, scope, operationId);
@@ -68,6 +77,8 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     }
 
     const timing = startConfirmTiming(request, operationId);
+    let fichas: { created: number; touchedIds: string[] } = { created: 0, touchedIds: [] };
+    const startedAt = Date.now();
     try {
         const plan = await planConfirm(scope, files, { token: input.token as string, acceptPartial: input.acceptPartial });
         const data = importWriteData(plan, scope, profileId);
@@ -81,7 +92,9 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             // La misma operación confirmada en paralelo (doble envío tras un corte).
             const same = await findImportOperation(tx, scope, operationId);
             if (same.meta) return same.meta;
-            if (plan.result.turiva > 0) await assertTurivaIncludedUnderLock(tx, scope.periodId, organizationId);
+            const destinations = await routeMonths(tx,scope,profileId,plan.rows,data.invoices);
+            for(const id of destinations)if(data.invoices.some(i=>i.periodId===id&&i.lidSection==="TURIVA"))
+                await assertTurivaIncludedUnderLock(tx,id,organizationId);
             // Otra carga del mismo comprobante entre la vista previa y este bloqueo.
             const loaded = await importedVoucherKeys(tx, scope, files.category);
             if (plan.rows.some((r) => loaded.has(r.key))) throw new ConflictError(STALE_PREVIEW_MESSAGE);
@@ -90,8 +103,35 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             // Ventas: rangos de venta global diaria cargados después de la vista previa.
             await assertNoSalesRangeConflictsUnderLock(tx, scope, plan);
             timing.mark("lock");
-            await tx.invoice.createMany({ data: data.invoices });
+            if (files.category === "PURCHASES") {
+                const suppliers = data.invoices.map((invoice) => supplierAccountCuit(invoice.counterpartyDocType ?? null, invoice.counterpartyDocNumber ?? null));
+                const supplierCuits = [...new Set(suppliers.filter((cuit): cuit is string => cuit !== null))];
+                if (supplierCuits.length > 0) {
+                    const rules = await tx.supplierPurchaseAccount.findMany({
+                        where: { organizationId, clientId: scope.clientId, supplierCuit: { in: supplierCuits } },
+                        select: { supplierCuit: true, account: true },
+                    });
+                    const accounts = new Map(rules.map((rule) => [rule.supplierCuit, rule.account]));
+                    data.invoices.forEach((invoice, index) => {
+                        invoice.purchaseAccount = accounts.get(suppliers[index] ?? "") ?? null;
+                    });
+                }
+            }
+            if (data.invoices.length > 0) await tx.invoice.createMany({ data: data.invoices });
             if (data.vatLines.length > 0) await tx.invoiceVatLine.createMany({ data: data.vatLines });
+            // Fichas automáticas: cada CUIT nuevo recibe su ficha (las actividades de ARCA se completan después).
+            fichas = await ensureImportCounterparties(tx, { organizationId, clientId: scope.clientId }, files.category, data.invoices, profileId, "import");
+            // Filas que no entraron: quedan guardadas como pendientes del período (módulo Comprobantes, A2).
+            await savePendingAfterImport(tx, scope, files.category, plan.rows.map((r, i) => ({ key: r.key, invoiceId: data.invoices[i].id as string })), plan.pending, loaded, profileId);
+            // Percepciones de las compras importadas -> Retenciones/Percepciones (lib/invoice-perceptions).
+            if (files.category === "PURCHASES") for(const periodId of destinations) await reconcileInvoicePerceptions(tx, { organizationId, periodId, clientId: scope.clientId, profileId });
+            // Ventas: actividad, tipo de operación y sujeto completados con fundamento (lib/vat-export/auto-classification).
+            if (files.category === "SALES") for (const periodId of destinations) await autoClassifyPeriodSales(tx, { organizationId, periodId, profileId });
+            // Compras: concepto del crédito fiscal con fundamento (proveedor o cuenta imputada).
+            if (files.category === "PURCHASES") for (const periodId of destinations) {
+                await autoClassifyPeriodPurchases(tx, { organizationId, periodId, profileId });
+                await autoCompletePerceptionRegimes(tx, { organizationId, periodId, profileId });
+            }
             timing.mark("write");
             await recordAudit(tx, {
                 organizationId,
@@ -113,7 +153,21 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if (!sameOperation(replay, files)) throw new ConflictError(OPERATION_REUSED_MESSAGE);
             return NextResponse.json({ ...appliedResult(replay), operationId, replayed: true }, { status: 200 });
         }
-        return NextResponse.json({ ...plan.result, operationId }, { status: 201, headers: { "Server-Timing": timing.done() } });
+        // Respaldo en Drive de los archivos importados (nunca hace fallar la importación).
+        const cat = files.category === "PURCHASES" ? "IVA_COMPRAS" : "IVA_VENTAS";
+        const what = files.category === "PURCHASES" ? "COMPRAS" : "VENTAS";
+        const fmt = files.format === "LID_TXT" ? "LIBRO IVA DIGITAL" : "MIS COMPROBANTES";
+        await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} COMPROBANTES`, bytes: files.vouchers, profileId });
+        if (files.aliquots && files.aliquots.length > 0) await backupAfterImport(prisma, { organizationId, clientId: scope.clientId, periodId: scope.periodId, category: cat, source: "libro-iva-import", description: `${fmt} ${what} ALICUOTAS`, bytes: files.aliquots, profileId });
+        // Actividades de ARCA de las fichas nuevas o vencidas: una tanda corta (cupo y tiempo); nunca hace fallar la importación.
+        // Se omite si la importación no tocó CUIT, si ya se usó buena parte del límite de 60 s, o sin permiso del módulo ARCA_PADRON.
+        let arca: RefreshResult | null = null;
+        try {
+            if (fichas.touchedIds.length > 0 && Date.now() - startedAt < 35_000 && (await canLookupArcaPadron(profileId, organizationId))) arca = await refreshArcaActivities(prisma, { organizationId, clientId: scope.clientId }, profileId, arcaActivityLookup({ profileId, organizationId }), { max: 8, budgetMs: 4_000, onlyIds: fichas.touchedIds });
+        } catch (err) {
+            console.warn("[counterparty-sync] arca refresh after import failed", err instanceof Error ? err.name : "unknown");
+        }
+        return NextResponse.json({ ...plan.result, pendingSaved: plan.pending.length, operationId, counterparties: { created: fichas.created, arca } }, { status: 201, headers: { "Server-Timing": timing.done() } });
     } catch (err) {
         // La transacción no empezó o ya se revirtió: nada escrito para esta operación.
         await recordImportFailure(prisma, scope, profileId, files, operationId, err, input.attemptId);

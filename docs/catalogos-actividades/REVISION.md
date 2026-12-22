@@ -1,5 +1,34 @@
 # Revisión pendiente de datos oficiales (preparada el 27/10/2026)
 
+**Actualización del 26/11/2026:** Diego Rojas aprobó en el chat los conjuntos 2026 de Corrientes y Santa Cruz en los tres niveles (REVISADO). Las fichas S1 y R1 quedan como antecedentes; las reemplazan estas decisiones:
+
+| Tema | Decisión |
+|---|---|
+| Corrientes, fuente | RG DGR 293/2025, Anexo I (sha256 `ca8b99323b16…`), con los mínimos de la Ley Tarifaria 6249, art. 10. |
+| Corrientes, regímenes | Por menor (0003), por mayor (0004) y comisión (0005) son alternativas que exigen un hecho declarado; el régimen general exige el hecho contrario. |
+| Corrientes, retenidos | 16 códigos con fuente contradictoria (régimen duplicado) o mínimo distinto del art. 10 (p. ej. 551010 por habitación, 551021/551090 $ 3, 864000 $ 127,50) no se sugieren; se cargan a mano. |
+| Santa Cruz, fuente | Ley 3485, anexo de referencia publicado por ASIP (sha256 `92ab6caf…`), con la salvedad de que ASIP no acredita su fecha de actualización. |
+| Santa Cruz, nomenclador | Códigos ARCA (clae RG AFIP 3537/2013), habilitado sólo para la jurisdicción 920. |
+| Mínimos | El impuesto del mes es el mayor entre el calculado y el mayor mínimo de las actividades del cliente (decisión del 24/11/2026). |
+| ARBA, art. 163 Ley 15558 | Adicional extraordinario por tonelada para terminales portuarias (13 códigos NAIIB18; RN ARBA 35/2025): **no se calcula**; la ficha y la liquidación avisan si el cliente tiene alguno de esos códigos en ARBA. |
+| Tierra del Fuego (923) | El nomenclador vigente es el Anexo I de la Ley 1498/2023 (PDF escaneado del Tribunal de Cuentas, sha256 `6272117db2df…`; incluye adicionales FFSS/FOFISP). Se transcriben a mano sólo los códigos que usa el estudio. 26/11/2026: 791101, 791102, 791201 y 791202 (pág. 166 del PDF) → 0,50 % + FFSS 1,50 %, FOFISP no corresponde. Vigente 2026 con la salvedad de no haber hallado modificaciones posteriores en la normativa «Impositiva» de AREF. Conjunto `tierra-del-fuego-ley-1498-2026`, REVISADO por el estudio el 26/11/2026. |
+| Tierra del Fuego, FFSS | Se liquida como «Adicionales» aparte del impuesto (como en la DDJJ DJ2.1 de AREF), por actividad y sobre la misma base. |
+| Agencias de viajes, base | Criterio del estudio (26/11/2026): diferencia entre lo cobrado y lo pagado al prestador. El Código Fiscal de TDF (Ley 1075, t.o. Dec. 2408/22) no tiene base especial para agencias: el art. 199 enumera casos cerrados y el art. 204 (intermediarios: comisiones) excluye la compraventa por cuenta propia. La liquidación lo muestra como criterio del estudio. Implementación (26/11/2026): prestadores marcados en la ficha IIBB (CUIT y actividad); se restan sus compras del período netas de IVA (gravado + no gravado + exento + sin IVA discriminado, es decir facturas C por el total), con el signo del comprobante, más un ajuste manual por período con motivo obligatorio. Si el costo supera las ventas, la base queda en 0 con advertencia. |
+| Base por diferencia, alcance y prestadores mixtos (27/11/2026) | Sólo para la intermediación turística (p. ej. 791100, 791200, 960999); transporte y hotelería propios van por el total. Prestador que factura varias actividades en un mismo comprobante: modo «por alícuota de IVA» (p. ej. 21 % → turismo; 10,5 % y exento → no resta, transporte) o «reparto manual por factura»; sin repartir no resta (criterio conservador). ARCA no informa las líneas de detalle de la factura, sólo los netos por alícuota. Si la factura de venta discrimina la comisión (gravada) y lo de terceros (no gravado), usar el modo «sólo gravado» y no la diferencia (18/12/2026, DDJJ SC 11/2026; [respaldo normativo](../normativa/santa-cruz-codigo-fiscal-iibb.md)). |
+
+**Actualización del 24/11/2026:** Diego Rojas decidió en el chat las fichas C1 a C3 y B2 a B5 y aprobó los conjuntos de CABA 2026 y Provincia de Buenos Aires 2026 en los tres niveles (REVISADO). Resumen:
+
+| Ficha | Decisión |
+|---|---|
+| C1 | Ley 6948 vigente desde el 01/06/2026. |
+| C2 | La adecuación de planillas (art. 9°) cambia sólo los umbrales; mismos códigos. |
+| C3 | El 4 % residencial sigue **retenido**; se carga a mano. |
+| B2/B3 | `bonif_actiba` y `AlicuotaSUS`: tramos habilitados **con aviso** «verificar antes de confirmar». |
+| B4 | Arts. 22 (1,5 %, servicios a municipios) y 134 (2 %, art. 184 bis CF: no residentes) como alternativas excluyentes de los tramos, con hecho declarado. |
+| B5 | Hecho «no inició actividades en el ejercicio»; límite de Convenio Multilateral para la F4; errata del tramo 6 según el texto en letras. |
+
+Aplicado con `cli.ts -- caba-2026-decisiones` y `cli.ts -- arba-2026-decisiones` sobre los conjuntos generados el 27/10/2026 (los generadores aplican lo mismo en una regeneración).
+
 **Actualización del 28/10/2026:** aprobación expresa de Diego Rojas para los tres nomencladores cargados (NAES, CLAE y NAIIB-18). Se registraron `technical` y `validity` CONFORME y aprobación final REVISADO, sin cambiar códigos, descripciones ni vigencias. Las fichas siguientes conservan el análisis y sus incertidumbres como antecedentes. **Las decisiones sobre alícuotas e interpretaciones permanecen pendientes; la aprobación de nomencladores no las resuelve.**
 
 Los **checks** registrados en cada archivo (`manifest.review.levels.<nivel>.checks`) son resultados del preparador, cotejos y búsquedas, con su evidencia. **No son decisiones.**

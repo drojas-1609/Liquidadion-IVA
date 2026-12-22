@@ -97,6 +97,11 @@ describe("Percepciones de IVA: descarga de ARCA (forma observada, 8 campos, sin 
         [o.regime ?? "493", o.f2 ?? "0", o.agent ?? AGENT, o.inter ?? "", o.date ?? "2027-10-15", o.type ?? "1", o.nro ?? "0007000000012345", o.amount ?? "1234.56"].join(";");
     const file = (lines: string[]) => new TextEncoder().encode(lines.join("\n") + "\n");
 
+    it("nota de crédito (tipo 3) con importe negativo: se lee negativa; negativa con otro tipo, error", () => {
+        const p = parsePerceptionsCsv(file([line({ type: "3", amount: "-618.76" }), line({ nro: "0007000000012399", amount: "-10.00" })]));
+        expect(p.rows.map((r) => [r.status, r.amount?.toFixed(2) ?? null])).toEqual([["OK", "-618.76"], ["ERROR", null]]);
+    });
+
     it("lee la forma observada (punto decimal) y también la coma del diseño publicado", () => {
         const p = parsePerceptionsCsv(file([line(), line({ nro: "0007000000012346", amount: "10,50" })]));
         expect(p.fileErrors).toEqual([]);
@@ -253,4 +258,151 @@ describe("Importación de ventas frente a un rango de venta global diaria ya car
         expect(pv.rows.map((r) => r.status)).toEqual(["REVIEW", "OK"]);
         expect(pv.rows[0].messages.join()).toMatch(/dentro del rango de venta global diaria 100–180/);
     });
+});
+
+describe("Mis Comprobantes: ventas a consumidor final sin identificar (documento 99)", () => {
+    // Forma observada el 14/11/2026: Factura B, documento 99, número 0 y denominación vacía.
+    const finalB = (nro: number, total: string, r: Parameters<typeof rates>[0], extra: Parameters<typeof emitido>[5]) => {
+        const fields = emitido("2027-10-05", 6, nro, total, r, { ...extra, name: "" }).split(";");
+        fields[6] = "99"; fields[7] = "0";
+        return fields.join(";");
+    };
+    const file = utf8([
+        H_EMITIDOS,
+        finalB(1, "121,00", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }),
+        finalB(2, "300,00", {}, { exempt: "300,00", netTotal: "0,00", vat: "0,00" }),
+        finalB(3, "121,01", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }),
+        finalB(4, "50,00", { n0: "50,00" }, { netTotal: "50,00", vat: "0,00" }),
+        finalB(5, "300,00", {}, { netTotal: "0,00", vat: "0,00" }),
+        emitido("2027-10-06", 6, 6, "121,00", { r21: ["100,00", "21,00"] }, { name: "", netTotal: "100,00", vat: "21,00" }),
+    ]);
+    const preview = (consumerFinalLegend: boolean, category: "SALES" | "PURCHASES" = "SALES") => {
+        const p = parseMisComprobantes(file, "SALES", CLIENT);
+        return buildImportPreview({ ...CTX, category, consumerFinalLegend }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes });
+    };
+
+    it("sin confirmación quedan para revisar, con la sugerencia como motivo", () => {
+        const pv = preview(false);
+        expect(pv.rows.map((r) => r.status)).toEqual(["REVIEW", "REVIEW", "REVIEW", "REVIEW", "REVIEW", "REVIEW"]);
+        expect(pv.rows[0].messages).toEqual(["la consulta de Mis Comprobantes no informa la denominación de la contraparte (documento 99): se puede aplicar la leyenda «CONSUMIDOR FINAL»"]);
+        expect(pv.rows[0].name).toBe("");
+    });
+
+    it("con la leyenda sólo se completa la denominación: importes y alícuotas son los del archivo", () => {
+        const pv = preview(true);
+        // La fila 3 (diferencia de total) se importa con observación.
+        expect(pv.rows.map((r) => r.status)).toEqual(["OK", "REVIEW", "OK", "REVIEW", "REVIEW", "REVIEW"]);
+        expect(pv.rows[0].name).toBe("CONSUMIDOR FINAL");
+        expect(pv.rows[0].notes.join(" ")).toMatch(/«CONSUMIDOR FINAL» aplicada por confirmación/);
+        expect(pv.rows[0].model!.vatLines.map((l) => [l.vatRateCode, l.netAmount.toFixed(2), l.vatAmount.toFixed(2)])).toEqual([[5, "100.00", "21.00"]]);
+        expect(pv.rows[0].model!.voucherTotalAmount.toFixed(2)).toBe("121.00");
+        expect(pv.reconciliation.statusCounts).toEqual({ OK: 2, DUPLICATE: 0, REVIEW: 4, ERROR: 0 });
+    });
+
+    it("no cierra filas por inferencia: exenta sin código y neto al 0 % siguen pendientes; la diferencia de total entra con observación", () => {
+        const pv = preview(true);
+        expect(pv.rows[1].messages).toEqual(["venta B exenta o no gravada según la consulta de Mis Comprobantes (sin IVA): falta el código de operación, que la consulta no informa"]);
+        expect(pv.rows[2].messages).toEqual([]);
+        expect(pv.rows[2].observation).toMatch(/el total informado por ARCA es 121\.01 y la suma de sus componentes 121\.00 \(diferencia 0\.01\)/);
+        expect(pv.rows[3].messages.join(" ")).toMatch(/0 %.*código de operación/);
+        // Sin exento ni no gravado que expliquen el total, falta información.
+        expect(pv.rows[4].messages.join(" ")).toMatch(/venta B sin detalle de alícuotas: no se puede determinar el débito fiscal/);
+    });
+
+    it("no toca a un receptor identificado sin denominación ni a las compras", () => {
+        expect(preview(true).rows[5].messages).toEqual(["la consulta de Mis Comprobantes no informa la denominación de la contraparte: completarla antes de importar"]);
+        expect(preview(true).rows[5].name).toBe("");
+    });
+});
+
+describe("Mis Comprobantes: correcciones elegidas en la app para las filas pendientes", () => {
+    // Datos sintéticos; reproducen los tres motivos observados: venta B exenta sin
+    // código de operación, diferencia de redondeo y neto gravado al 0 % sin código.
+    const file = utf8([
+        H_EMITIDOS,
+        emitido("2027-10-05", 6, 1, "300,00", {}, { exempt: "300,00", netTotal: "0,00", vat: "0,00" }),
+        emitido("2027-10-05", 6, 2, "121,01", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }),
+        emitido("2027-10-05", 6, 3, "120,98", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }),
+        emitido("2027-10-05", 6, 4, "50,00", { n0: "50,00" }, { netTotal: "50,00", vat: "0,00" }),
+        emitido("2027-10-05", 1, 5, "9121,00", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }),
+    ]);
+    const preview = (corrections?: Parameters<typeof buildImportPreview>[0]["corrections"]) => {
+        const p = parseMisComprobantes(file, "SALES", CLIENT);
+        return buildImportPreview({ ...CTX, category: "SALES", corrections }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes });
+    };
+
+    it("sin correcciones: las diferencias de centavos entran con observación; la de $ 9.000 supera el tope y queda pendiente", () => {
+        const pv = preview();
+        expect(pv.rows.map((r) => r.status)).toEqual(["REVIEW", "OK", "OK", "REVIEW", "REVIEW"]);
+        expect(pv.rows[4].messages).toEqual(["el total informado 9121.00 no coincide con la suma de sus componentes 121.00 (diferencia 9000.00): supera el tope de 1.00 para Mis Comprobantes, que no detalla todos los tributos; corregí los importes de la línea o importala desde el Libro IVA Digital"]);
+        expect(pv.rows[4].observation).toBeNull();
+    });
+
+    it("tope de Mis Comprobantes: hasta $ 1,00 entra con observación; más, queda pendiente", () => {
+        const rows = (total: string) => {
+            const f = utf8([H_EMITIDOS, emitido("2027-10-05", 6, 9, total, { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" })]);
+            const p = parseMisComprobantes(f, "SALES", CLIENT);
+            return buildImportPreview({ ...CTX, category: "SALES" }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes }).rows[0];
+        };
+        expect(rows("122,00").status).toBe("OK");
+        expect(rows("122,00").observation).toMatch(/\(diferencia 1\.00\)/);
+        expect(rows("122,01").status).toBe("REVIEW");
+    });
+
+    it("la diferencia de total (en ambos sentidos) se importa guardando el total calculado, con observación", () => {
+        const pv = preview({ acceptRounding: true });
+        expect(pv.rows[1].status).toBe("OK");
+        expect(pv.rows[1].model!.voucherTotalAmount.toFixed(2)).toBe("121.00");
+        expect(pv.rows[1].observation).toBe("Importado con diferencia: el total informado por ARCA es 121.01 y la suma de sus componentes 121.00 (diferencia 0.01); se guardó la suma de componentes.");
+        // −0,02 también está dentro de la tolerancia acordada.
+        expect(pv.rows[2].status).toBe("OK");
+        expect(pv.rows[2].model!.voucherTotalAmount.toFixed(2)).toBe("121.00");
+    });
+
+    it("con diferencia mayor a $ 0,02 también se importa, con observación", () => {
+        const wide = utf8([H_EMITIDOS, emitido("2027-10-05", 6, 9, "121,03", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" })]);
+        const p = parseMisComprobantes(wide, "SALES", CLIENT);
+        const pv = buildImportPreview({ ...CTX, category: "SALES", corrections: { acceptRounding: true } }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes });
+        expect(pv.rows[0].status).toBe("OK");
+        expect(pv.rows[0].observation).toMatch(/\(diferencia 0\.03\)/);
+    });
+
+    it("asigna sólo el código de operación elegido a la venta exenta y al neto 0 %", () => {
+        const pv = preview({ exemptSaleOperationCode: "E", zeroRateOperationCode: "N" });
+        expect(pv.rows[0].status).toBe("OK");
+        expect(pv.rows[0].model!.operationCode).toBe("E");
+        expect(pv.rows[0].notes.join(" ")).toMatch(/código de operación E asignado en la app/);
+        expect(pv.rows[3].status).toBe("OK");
+        expect(pv.rows[3].notes.join(" ")).toMatch(/código de operación N asignado en la app al neto gravado al 0 %/);
+        // La diferencia de total entra igual, con su observación.
+        expect(pv.rows[1].status).toBe("OK");
+        expect(pv.rows[1].observation).toMatch(/diferencia 0\.01/);
+    });
+
+    it("corrige importes de cabecera de una línea elegida y deja constancia", () => {
+        const before = preview();
+        const line = before.rows[4].line;
+        expect(before.rows[4].status).toBe("REVIEW");
+        const pv = preview({ lineAmounts: { [String(line)]: { otherTaxes: "9000.00" } } });
+        expect(pv.rows[4].status).toBe("OK");
+        expect(pv.rows[4].model!.voucherTotalAmount.toFixed(2)).toBe("9121.00");
+        expect(pv.rows[4].notes.join(" ")).toMatch(/importes corregidos en la app/);
+        expect(pv.rows[4].observation).toBeNull();
+        // Las demás líneas no cambian.
+        expect(pv.rows.slice(0, 4).map((r) => r.status)).toEqual(before.rows.slice(0, 4).map((r) => r.status));
+    });
+});
+
+it("ARCA admite referencias de percepciones recurrentes y omite la reimportación mensual", async () => {
+    const { registeredTaxIdentities } = await import("@/lib/tax-identity");
+    const period={year:2027,month:10};
+    const AGENT2=cuit("3066666666");
+    const csv=Buffer.from("493;0;"+AGENT2+";;2027-10-12;5;0000000000123456;250.90");
+    const prior={id:"old",nature:"PERCEPTION",agentCuit:AGENT2,regimeCode:493,voucherTypeCode:5,voucherNumber:"0000000000123456",date:new Date("2027-09-12"),period:{year:2027,month:9},amount:new Prisma.Decimal("199.00")};
+    const records=[prior];
+    const db={taxRecord:{findMany:async()=>records}};
+    const preview=async()=>buildTaxImportPreview("PERCEPTIONS",csv,period,await registeredTaxIdentities(db as never,{organizationId:"o",clientId:"c"},["PERCEPTION"],period),"p",{integerAmountsArePesos:true});
+    expect((await preview()).importableTotal).toBe("250.90");
+    records.push({...prior,id:"new",period,date:new Date("2027-10-12"),amount:new Prisma.Decimal("250.90")});
+    expect((await preview()).counts.DUPLICATE).toBe(1);
 });

@@ -70,6 +70,7 @@ beforeEach(() => {
     ],
   });
   wireDb(db, world, rec);
+  Object.assign(db,{payrollF931:{findFirst:vi.fn().mockResolvedValue(null)}});
   H.db.current = db;
   H.claims.throw = null;
   H.claims.value = claimsFor(SUB_OWNER_A);

@@ -4,6 +4,8 @@ import { D, ZERO, sum, roundMoney, computeVatAmount } from "./decimal";
 import {
     VAT_RATES,
     VOUCHER_TYPES,
+    IMPORT_ONLY_VOUCHER_CODES,
+    importOnlyVoucherMessage,
     DOC_TYPE_CUIT,
     CURRENCY_PESOS,
     RULE_PURCHASES_BC_NO_VAT_LINES,
@@ -249,6 +251,17 @@ export interface VoucherAmounts {
 }
 
 /**
+ * Base imponible de IIBB de una venta: ingresos sin IVA ni tributos
+ * (gravado + neto sin discriminar + no gravado + exento). El exento y el no
+ * gravado de IVA integran la base de IIBB salvo exención propia del impuesto
+ * (criterio del estudio, verificado con la DDJJ F.5680 de Santa Cruz 10/2026:
+ * base = total − IVA). La exención de IIBB por actividad se carga aparte.
+ */
+export function iibbSalesBase(a: Pick<VoucherAmounts, "taxedNetAmount" | "netWithoutVatBreakdownAmount" | "nonTaxedAmount" | "exemptAmount">): Prisma.Decimal {
+    return sum([a.taxedNetAmount, a.netWithoutVatBreakdownAmount, a.nonTaxedAmount, a.exemptAmount]);
+}
+
+/**
  * Total del comprobante (positivo, en pesos):
  *   taxedNet + totalVat + netWithoutVatBreakdown + nonTaxed + exempt
  *   + vatPerception + nationalPerception + iibbPerception + municipalPerception
@@ -382,6 +395,7 @@ export interface VoucherModelInput {
 export function modelFromVoucher(input: VoucherModelInput): ManualModelResult {
     const vt = VOUCHER_TYPES.find((v) => v.code === input.voucherCode);
     if (!vt) return { ok: false, field: "voucherCode", error: "tipo de comprobante fuera del catálogo oficial" };
+    if (IMPORT_ONLY_VOUCHER_CODES.has(vt.code)) return { ok: false, field: "voucherCode", error: importOnlyVoucherMessage(vt.code) };
     const expectedSection: LidSection = vt.letter === "T" ? "TURIVA" : "GENERAL";
     if (input.lidSection !== expectedSection) {
         return {
@@ -457,9 +471,7 @@ export function modelFromVoucher(input: VoucherModelInput): ManualModelResult {
             exchangeRate: D(1),
             directComputableVatCreditAmount: directComputableOf(vatLines),
             reportedComputableVatCreditAmount: null,
-            // Preserva el criterio anterior (base = neto de ventas); corregible en la fase B.
-            grossIncomeTaxBaseAmount:
-                input.category === "SALES" ? amounts.taxedNetAmount.plus(amounts.netWithoutVatBreakdownAmount) : null,
+            grossIncomeTaxBaseAmount: input.category === "SALES" ? iibbSalesBase(amounts) : null,
             voucherTotalAmount: computeVoucherTotal(amounts),
             turivaRefundAmount: ZERO,
             lidSection: input.lidSection,
@@ -520,7 +532,8 @@ export interface NormalizedInvoice {
     grossIncomeTaxBase: Prisma.Decimal;
 }
 
-function isModeled(r: InvoiceRowLike): boolean {
+/** ¿Comprobante con el modelo completo? Si no, se liquida (y se asienta) como heredado. */
+export function isModeled(r: InvoiceRowLike): boolean {
     return (
         r.voucherCode != null &&
         r.taxedNetAmount != null &&

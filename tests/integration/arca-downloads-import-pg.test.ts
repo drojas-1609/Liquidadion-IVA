@@ -12,6 +12,15 @@ vi.mock("@/lib/prisma", () => ({
     },
 }));
 
+vi.mock("next/server", async (original) => ({
+    ...await original<typeof import("next/server")>(),
+    after: vi.fn(),
+}));
+
+import { POST as SYNC_CALLBACK } from "@/app/api/internal/arca-sync/route";
+import { POST as SYNC_DECISION } from "@/app/api/periods/[id]/arca-sync/decision/route";
+import { GET as SYNC_PENDING } from "@/app/api/periods/[id]/arca-sync/pending/route";
+import { PUT as SYNC_INITIAL_DATA } from "@/app/api/periods/[id]/arca-sync/initial-data/route";
 import { POST as PREVIEW } from "@/app/api/periods/[id]/libro-iva-import/preview/route";
 import { POST as CONFIRM } from "@/app/api/periods/[id]/libro-iva-import/confirm/route";
 import { POST as TAX_IMPORT } from "@/app/api/periods/[id]/tax-import/route";
@@ -56,18 +65,18 @@ describe.skipIf(!raw)("descargas de ARCA por las rutas (PostgreSQL)", () => {
     });
     afterAll(async () => { await db?.$disconnect(); });
 
-    it("Mis Comprobantes (recibidos) por la importación: tipos no admitidos para revisar; segunda carga, ya cargados", async () => {
+    it("Mis Comprobantes (recibidos) por la importación: 063 sin intermediario se importa; tipos no admitidos (064) para revisar; segunda carga, ya cargados", async () => {
         H.sub = OWNER;
-        const body = { clientId: "c_dl", category: "PURCHASES", format: "MIS_COMPROBANTES", vouchersFile: b64([H_RECIBIDOS, recibido(31), recibido(9, 63)].join("\n") + "\n") };
+        const body = { clientId: "c_dl", category: "PURCHASES", format: "MIS_COMPROBANTES", vouchersFile: b64([H_RECIBIDOS, recibido(31), recibido(8, 63), recibido(9, 64)].join("\n") + "\n") };
         const req = () => new Request(`http://localhost/api/periods/${period}/libro-iva-import/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const pv = await json(await PREVIEW(req(), ctx(period)));
-        expect((pv.reconciliation as { statusCounts: Record<string, number> }).statusCounts).toEqual({ OK: 1, DUPLICATE: 0, REVIEW: 1, ERROR: 0 });
+        expect((pv.reconciliation as { statusCounts: Record<string, number> }).statusCounts).toEqual({ OK: 2, DUPLICATE: 0, REVIEW: 1, ERROR: 0 });
         const c = await CONFIRM(new Request(`http://localhost/x`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, token: pv.token, acceptPartial: true, operationId: randomUUID() }) }), ctx(period));
         expect(c.status).toBe(201);
-        const inv = await db.invoice.findMany({ where: { periodId: period }, select: { voucherCode: true, totalVatAmount: true, directComputableVatCreditAmount: true, source: true } });
-        expect(inv.map((i) => [i.voucherCode, i.totalVatAmount?.toFixed(2), i.directComputableVatCreditAmount?.toFixed(2), i.source])).toEqual([[1, "210.00", "210.00", "IMPORT"]]);
+        const inv = await db.invoice.findMany({ where: { periodId: period }, orderBy: { voucherCode: "asc" }, select: { voucherCode: true, totalVatAmount: true, directComputableVatCreditAmount: true, source: true } });
+        expect(inv.map((i) => [i.voucherCode, i.totalVatAmount?.toFixed(2), i.directComputableVatCreditAmount?.toFixed(2), i.source])).toEqual([[1, "210.00", "210.00", "IMPORT"], [63, "210.00", "210.00", "IMPORT"]]);
         const again = await json(await PREVIEW(req(), ctx(period)));
-        expect((again.reconciliation as { statusCounts: Record<string, number> }).statusCounts.DUPLICATE).toBe(1);
+        expect((again.reconciliation as { statusCounts: Record<string, number> }).statusCounts.DUPLICATE).toBe(2);
         const audit = await db.auditLog.findFirst({ where: { action: "invoice.import", targetId: period } });
         expect((audit?.metadata as Record<string, unknown>).format).toBe("MIS_COMPROBANTES");
     });
@@ -159,6 +168,146 @@ describe.skipIf(!raw)("descargas de ARCA por las rutas (PostgreSQL)", () => {
             taxCode: 767, regimeCode: 499, agentCuit: cuit("3044444444"), voucherTypeCode: 6, voucherNumber: "000000000777", certificateNumber: "2027009999",
         }) }));
         expect(otherAgent.status).toBe(201);
+    });
+
+    it("la tarea automática autentica el envío y deja una vista previa; sólo la confirmación de una persona incorpora", async () => {
+        const target = await db.period.create({ data: { clientId: "c_dl", organizationId: ORG, month: 10, year: 2028 } });
+        const lease = new Date(Date.now() + 60000);
+        const task = await db.arcaSyncTask.create({ data: {
+            clientId: "c_dl", periodId: target.id, organizationId: ORG, actorProfileId: OWNER, runKey: "smoke-sync",
+            source: "PURCHASES", status: "RUNNING", leaseUntil: lease,
+        } });
+        const token = "t".repeat(48);
+        vi.stubEnv("ARCA_SYNC_CONNECTOR_TOKEN", token);
+        try {
+            H.sub = null;
+            const file = b64([H_RECIBIDOS, recibido(101).replace("2027-", "2028-"), recibido(102, 64).replace("2027-", "2028-")].join("\n") + "\n");
+            const callback = (auth: string, taskId = task.id) => SYNC_CALLBACK(new Request("http://localhost/api/internal/arca-sync", {
+                method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "import", targetCuit: CLIENT_CUIT, taskId, lease: lease.toISOString(), files: [{ format: "MIS_COMPROBANTES", file }] }),
+            }));
+            expect((await callback("Bearer invalid")).status).toBe(401);
+            expect((await callback(`Bearer ${token}`)).status).toBe(200);
+            expect((await callback(`Bearer ${token}`)).status).toBe(409);
+            // Descarga + vista previa: nada incorporado, archivo en espera.
+            const previewed = await db.arcaSyncTask.findUnique({ where: { id: task.id } });
+            expect(previewed).toMatchObject({ status: "PREVIEW", downloaded: 2, imported: null, duplicates: 0, pending: 1, leaseUntil: null });
+            expect(previewed!.preview).toMatchObject({ version: 1, counts: { OK: 1, DUPLICATE: 0, REVIEW: 1, ERROR: 0 }, invoices: { importable: { total: "1210.00", vat: "210.00" }, byRate: [{ code: "0005", net: "1000.00", vat: "210.00" }] } });
+            expect(JSON.stringify(previewed!.preview)).not.toContain(SELLER);
+            expect(await db.invoice.count({ where: { periodId: target.id } })).toBe(0);
+            expect(await db.arcaSyncFile.count({ where: { taskId: task.id } })).toBe(1);
+
+            const decide = (body: Record<string, unknown>) => SYNC_DECISION(new Request(`http://localhost/api/periods/${target.id}/arca-sync/decision`, {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+            }), ctx(target.id));
+            H.sub = VIEWER;
+            expect((await decide({ source: "PURCHASES", action: "confirm" })).status).toBe(403);
+            H.sub = OWNER;
+            expect((await decide({ source: "PURCHASES", action: "confirm", consumerFinalLegend: true })).status).toBe(400);
+            expect((await decide({ source: "PURCHASES", action: "confirm" })).status).toBe(200);
+            expect(await db.arcaSyncTask.findUnique({ where: { id: task.id } })).toMatchObject({ status: "REVIEW", downloaded: 2, imported: 1, duplicates: 0, pending: 1 });
+            expect(await db.invoice.count({ where: { periodId: target.id } })).toBe(1);
+            // Con filas pendientes el archivo se conserva para poder corregirlas.
+            expect(await db.arcaSyncFile.count({ where: { taskId: task.id } })).toBe(1);
+            // Ya resuelta: una segunda confirmación no vuelve a escribir.
+            expect((await decide({ source: "PURCHASES", action: "confirm" })).status).toBe(409);
+
+            // Otra corrida trae lo mismo: se ve como duplicado y se puede descartar.
+            H.sub = null;
+            const retry = await db.arcaSyncTask.create({ data: {
+                clientId: "c_dl", periodId: target.id, organizationId: ORG, actorProfileId: OWNER, runKey: "smoke-retry",
+                source: "PURCHASES", status: "RUNNING", leaseUntil: lease, createdAt: new Date(Date.now() + 1000),
+            } });
+            expect((await callback(`Bearer ${token}`, retry.id)).status).toBe(200);
+            expect(await db.arcaSyncTask.findUnique({ where: { id: retry.id } })).toMatchObject({ status: "PREVIEW", imported: null, duplicates: 1, pending: 1 });
+            H.sub = OWNER;
+            expect((await decide({ source: "PURCHASES", action: "discard" })).status).toBe(200);
+            expect(await db.arcaSyncTask.findUnique({ where: { id: retry.id } })).toMatchObject({ status: "DISCARDED" });
+            expect(await db.arcaSyncFile.count({ where: { taskId: retry.id } })).toBe(0);
+            expect(await db.invoice.count({ where: { periodId: target.id } })).toBe(1);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("pendientes: se listan, se corrigen con una decisión explícita y se incorporan sin duplicar lo ya incorporado", async () => {
+        const target = await db.period.create({ data: { clientId: "c_dl", organizationId: ORG, month: 11, year: 2028 } });
+        const lease = new Date(Date.now() + 60000);
+        const task = await db.arcaSyncTask.create({ data: {
+            clientId: "c_dl", periodId: target.id, organizationId: ORG, actorProfileId: OWNER, runKey: "smoke-correct",
+            source: "PURCHASES", status: "RUNNING", leaseUntil: lease,
+        } });
+        const token = "t".repeat(48);
+        vi.stubEnv("ARCA_SYNC_CONNECTOR_TOKEN", token);
+        try {
+            H.sub = null;
+            // Segunda fila: total informado con $ 0,01 de diferencia (redondeo).
+            const rounding = recibido(302).replace("2027-", "2028-").replace(/;1210,00$/, ";1210,01");
+            const file = b64([H_RECIBIDOS, recibido(301).replace("2027-", "2028-"), rounding].join("\n") + "\n");
+            const callback = await SYNC_CALLBACK(new Request("http://localhost/api/internal/arca-sync", {
+                method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "import", targetCuit: CLIENT_CUIT, taskId: task.id, lease: lease.toISOString(), files: [{ format: "MIS_COMPROBANTES", file }] }),
+            }));
+            expect(callback.status).toBe(200);
+            const decide = (body: Record<string, unknown>) => SYNC_DECISION(new Request(`http://localhost/api/periods/${target.id}/arca-sync/decision`, {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+            }), ctx(target.id));
+            const pending = (source = "PURCHASES") => SYNC_PENDING(new Request(`http://localhost/api/periods/${target.id}/arca-sync/pending?source=${source}`), ctx(target.id));
+            H.sub = OWNER;
+            expect((await decide({ source: "PURCHASES", action: "confirm" })).status).toBe(200);
+            expect(await db.arcaSyncTask.findUnique({ where: { id: task.id } })).toMatchObject({ status: "REVIEW", imported: 1, pending: 1 });
+
+            // Lista de pendientes: lee el archivo guardado y no escribe nada.
+            const listed = await json(await pending());
+            expect(listed).toMatchObject({ total: 1, truncated: false });
+            const rows = (listed as unknown as { rows: { messages: string[]; amounts: Record<string, string> | null }[] }).rows;
+            expect(rows[0].messages.join(" ")).toMatch(/el total informado 1210\.01 no coincide/);
+            expect(rows[0].amounts).toMatchObject({ otherTaxes: "0.00", exempt: "0.00" });
+            expect((await pending("RETENTIONS")).status).toBe(400);
+            H.sub = VIEWER;
+            expect((await pending()).status).toBe(403);
+            expect((await decide({ source: "PURCHASES", action: "revise", corrections: { acceptRounding: true } })).status).toBe(403);
+            H.sub = OWNER;
+            expect((await decide({ source: "PURCHASES", action: "revise", corrections: { exemptSaleOperationCode: "Q" } })).status).toBe(400);
+            expect((await decide({ source: "PURCHASES", action: "revise", corrections: {}, consumerFinalLegend: true })).status).toBe(400);
+            expect(await db.invoice.count({ where: { periodId: target.id } })).toBe(1);
+
+            // Corrección elegida: vista previa nueva, lo ya incorporado como duplicado.
+            expect((await decide({ source: "PURCHASES", action: "revise", corrections: { acceptRounding: true } })).status).toBe(200);
+            const revised = await db.arcaSyncTask.findUnique({ where: { id: task.id } });
+            expect(revised).toMatchObject({ status: "PREVIEW", imported: 1 });
+            expect(revised!.preview).toMatchObject({ counts: { OK: 1, DUPLICATE: 1, REVIEW: 0, ERROR: 0 }, importedBefore: 1, corrections: { acceptRounding: true } });
+            expect(await db.invoice.count({ where: { periodId: target.id } })).toBe(1);
+
+            expect((await decide({ source: "PURCHASES", action: "confirm" })).status).toBe(200);
+            expect(await db.arcaSyncTask.findUnique({ where: { id: task.id } })).toMatchObject({ imported: 2, pending: 0 });
+            expect(await db.invoice.count({ where: { periodId: target.id } })).toBe(2);
+            const corrected = await db.invoice.findFirst({ where: { periodId: target.id, number: 302 } });
+            expect(corrected?.voucherTotalAmount?.toFixed(2)).toBe("1210.00");
+            expect(await db.arcaSyncFile.count({ where: { taskId: task.id } })).toBe(0);
+            expect((await pending()).status).toBe(409);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("datos iniciales de IVA Simple: se guardan por período y, si se pide, como predeterminados del cliente", async () => {
+        const target = await db.period.create({ data: { clientId: "c_dl", organizationId: ORG, month: 12, year: 2028 } });
+        const put = (body: Record<string, unknown>) => SYNC_INITIAL_DATA(new Request(`http://localhost/api/periods/${target.id}/arca-sync/initial-data`, {
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        }), ctx(target.id));
+        const data = { nonTaxedOrExempt: true, creditComputation: "GLOBAL", definitiveImports: false, serviceImports: false, turiva: true, usedGoods: false };
+        H.sub = VIEWER;
+        expect((await put({ initialData: data })).status).toBe(403);
+        H.sub = OWNER;
+        expect((await put({ initialData: { ...data, creditComputation: null } })).status).toBe(400);
+        const saved = await json(await put({ initialData: data }));
+        expect(saved).toMatchObject({ initialData: { required: true, period: data } });
+        expect(await db.arcaPeriodSetting.findUnique({ where: { periodId: target.id } })).toMatchObject({ organizationId: ORG, initialData: data });
+        expect((await db.client.findUnique({ where: { id: "c_dl" } }))?.arcaInitialData).toBeNull();
+        await put({ initialData: { ...data, turiva: false }, saveAsClientDefault: true });
+        expect((await db.client.findUnique({ where: { id: "c_dl" } }))?.arcaInitialData).toMatchObject({ turiva: false });
+        expect((await db.arcaPeriodSetting.findUnique({ where: { periodId: target.id } }))?.initialData).toMatchObject({ turiva: false });
     });
 
     it("período cerrado: la confirmación se rechaza sin escribir", async () => {

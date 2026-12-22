@@ -80,6 +80,7 @@ export async function registeredTaxIdentities(
     db: Db,
     scope: { organizationId: string; clientId: string },
     natures: readonly TaxRecordNature[],
+    target?: {year:number; month:number},
 ): Promise<Map<string, RegisteredTaxIdentity>> {
     const rows = await db.taxRecord.findMany({
         where: { organizationId: scope.organizationId, period: { clientId: scope.clientId }, nature: { in: [...natures] } },
@@ -89,7 +90,9 @@ export async function registeredTaxIdentities(
     const out = new Map<string, RegisteredTaxIdentity>();
     for (const r of rows) {
         const k = taxIdentityKey(r);
-        if (k !== null && !out.has(k)) out.set(k, { id: r.id, period: periodLabel(r.period), amount: r.amount, date: r.date.toISOString().slice(0, 10) });
+        // Priorizar el mes de destino aun cuando la referencia se usó antes.
+        const current = target && periodLabel(r.period) === periodLabel(target);
+        if (k !== null && (!out.has(k) || current)) out.set(k, { id: r.id, period: periodLabel(r.period), amount: r.amount, date: r.date.toISOString().slice(0, 10) });
     }
     return out;
 }
@@ -98,7 +101,7 @@ export async function registeredTaxIdentities(
 export async function findTaxIdentityConflict(
     db: Db,
     scope: { organizationId: string; clientId: string },
-    record: TaxIdentityFields,
+    record: TaxIdentityFields & {date?: Date},
     excludeId?: string,
 ): Promise<RegisteredTaxIdentity | null> {
     const key = taxIdentityKey(record);
@@ -113,7 +116,10 @@ export async function findTaxIdentityConflict(
         select: TAX_IDENTITY_SELECT,
         orderBy: { createdAt: "asc" },
     });
-    const other = rows.find((r) => taxIdentityKey(r) === key);
+    const other = rows.find((r) => taxIdentityKey(r) === key &&
+        !(excludeId && record.nature === "PERCEPTION" && record.date &&
+          r.date.toISOString().slice(0,7) !== record.date.toISOString().slice(0,7) &&
+          (r.period.month !== record.date.getUTCMonth()+1 || r.period.year !== record.date.getUTCFullYear())));
     return other ? { id: other.id, period: periodLabel(other.period), amount: other.amount, date: other.date.toISOString().slice(0, 10) } : null;
 }
 
@@ -145,7 +151,7 @@ export async function lockClientTaxIdentity(tx: ClientLockTx, organizationId: st
 export async function assertTaxIdentityFree(
     tx: Pick<Prisma.TransactionClient, "$queryRaw" | "taxRecord">,
     scope: { organizationId: string; clientId: string },
-    record: Partial<TaxIdentityFields>,
+    record: Partial<TaxIdentityFields> & {date?:Date},
     excludeId?: string,
 ): Promise<void> {
     const fields: TaxIdentityFields = {
@@ -159,6 +165,6 @@ export async function assertTaxIdentityFree(
     };
     if (taxIdentityKey(fields) === null || fields.nature === null) return;
     await lockClientTaxIdentity(tx, scope.organizationId, scope.clientId);
-    const hit = await findTaxIdentityConflict(tx, scope, fields, excludeId);
+    const hit = await findTaxIdentityConflict(tx, scope, {...fields,date:record.date}, excludeId);
     if (hit) throw new ConflictError(taxIdentityConflictMessage(fields.nature, hit));
 }

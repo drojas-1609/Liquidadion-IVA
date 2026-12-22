@@ -1,3 +1,4 @@
+import {syncFiscal} from "@/lib/bank-statements/fiscal-service";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
@@ -14,6 +15,8 @@ import {
 import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_CREATE } from "@/lib/auth/roles";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
+import { reconcileInvoicePerceptions } from "@/lib/invoice-perceptions";
+import { backupAfterImport } from "@/lib/drive/backup-service";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -63,7 +66,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (!confirm) {
         const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { month: true, year: true } });
         if (!period) throw new NotFoundError();
-        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(prisma, clientScope, kind), id, opts);
+        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(prisma, clientScope, kind, period), id, opts);
         return NextResponse.json(serialize(preview), { status: 200 });
     }
 
@@ -75,18 +78,18 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         // retenciones/percepciones del MISMO cliente (otro período incluido)
         // antes de releer lo registrado.
         await lockClientTaxIdentity(tx, organizationId, period.clientId);
-        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(tx, { organizationId, clientId: period.clientId }, kind), id, opts);
+        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(tx, { organizationId, clientId: period.clientId }, kind, period), id, opts);
         if (preview.token !== body.token) throw new ConflictError("La vista previa ya no coincide con el período o con el archivo: generala de nuevo.");
         if (preview.fileErrors.length > 0) throw new ValidationError(preview.fileErrors[0], "file");
         const ok = preview.rows.filter((r) => r.status === "OK");
         if (ok.length > 0) {
             await tx.taxRecord.createMany({
                 data: ok.map((r) => ({
-                    organizationId, periodId: id,
+                    organizationId, periodId: id, importSource: "ARCA_IVA",
                     type: kind === "RETENTIONS" ? "RETENCION IVA" : "PERCEPCION IVA",
                     nature: kind === "RETENTIONS" ? ("RETENTION" as const) : ("PERCEPTION" as const),
                     date: new Date(`${r.date}T00:00:00.000Z`), amount: r.amount!,
-                    description: kind === "RETENTIONS" ? "Importada (retenciones de ARCA)" : "Importada (descarga de percepciones de ARCA)",
+                    description: [kind === "RETENTIONS" ? "Importada (retenciones de ARCA)" : "Importada (descarga de percepciones de ARCA)", ...r.messages].join(" · ").slice(0, 240),
                     taxCode: kind === "RETENTIONS" ? (r.taxCode ?? null) : null,
                     regimeCode: r.regimeCode, agentCuit: r.agentCuit, intermediaryCuit: r.intermediaryCuit,
                     voucherTypeCode: r.voucherTypeCode, voucherNumber: r.voucherNumber,
@@ -95,6 +98,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
                 })),
             });
         }
+        // Percepciones informadas por ARCA: se vinculan a sus comprobantes y
+        // reemplazan a las tomadas del comprobante (lib/invoice-perceptions).
+        if (kind === "PERCEPTIONS") await reconcileInvoicePerceptions(tx, { organizationId, periodId: id, clientId: period.clientId, profileId });
+        if(ok.length)await syncFiscal(tx,{organizationId,clientId:period.clientId,profileId},{id,...period});
         await recordAudit(tx, {
             organizationId,
             actorProfileId: profileId,
@@ -106,6 +113,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         return { preview, imported: ok.length };
     }, { maxWait: 5000, timeout: 10000 });
 
+    await backupAfterImport(prisma, { organizationId, clientId: access.period.clientId, periodId: id, category: "IVA_RET_PERC", source: "tax-import", description: kind === "RETENTIONS" ? "RETENCIONES IVA ARCA" : "PERCEPCIONES IVA ARCA", bytes: file, profileId });
     return NextResponse.json({ ...serialize(result.preview), imported: result.imported }, { status: 201 });
 });
 

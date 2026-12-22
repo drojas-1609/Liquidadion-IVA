@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { voucherSign } from "../invoice-model";
+import { globalCoefficientOf, voucherSign } from "../invoice-model";
 import type { LiquidationResult } from "../liquidation-calc";
 import { invoiceIssues, perceptionControl, taxRecordIssues, type ExportIssue } from "./classification";
 import { writeF2051Files, type F2051Result } from "./f2051-csv";
@@ -92,11 +92,15 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const utf8 = (s: string) => new Uint8Array(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(s.replaceAll("\n", "\r\n"), "utf8")]));
 
 /** Todos los controles del período (sin generar archivos). */
-export function periodExportIssues(invoices: ExportInvoice[], taxRecords: ExportTaxRecord[], settings: ExportSettings): ExportIssue[] {
+export function periodExportIssues(invoices: ExportInvoice[], taxRecords: ExportTaxRecord[], settings: ExportSettings, excludedPerceptions?: ReadonlySet<string>): ExportIssue[] {
     return [
         ...invoices.flatMap((i) => invoiceIssues(i, settings)),
         ...taxRecords.flatMap((t) => taxRecordIssues(t)),
-        ...perceptionControl(invoices, taxRecords),
+        ...perceptionControl(invoices, taxRecords, excludedPerceptions),
+        // Un solo aviso por período: es una regla del período, no un dato que falte en cada compra.
+        ...(invoices.some((i) => i.category === "PURCHASES" && i.vatLines.some((l) => l.creditAllocation === "GLOBAL_PRORATION"))
+            ? [{ level: "WARNING" as const, code: "GLOBAL_PRORATION_APERTURA" as const, message: "prorrateo global: la apertura por concepto aplica el coeficiente del período a cada renglón; cotejar el total computable con la pestaña «CF Computable Global» de ARCA" }]
+            : []),
     ];
 }
 
@@ -137,12 +141,12 @@ export function buildPackage(input: PackageInput): PackageResult {
         }
     };
 
-    const lid = attempt("Libro IVA Digital", ["LIBRO_IVA_DIGITAL_*.txt"], () => writeLidFiles(input.invoices, input.settings));
+    const lid = attempt("Libro IVA Digital", ["LIBRO_IVA_DIGITAL_*.txt"], () => writeLidFiles(input.invoices, input.settings, { cuit: identity.clientCuit, name: identity.clientName }));
     if (lid) {
         files.push(...lid.files);
         omitted.push(...lid.omitted);
     }
-    const simple: IvaSimpleResult | null = attempt("Apertura de IVA Simple", ["IVA_SIMPLE_*.csv"], () => writeIvaSimpleFiles(input.invoices));
+    const simple: IvaSimpleResult | null = attempt("Apertura de IVA Simple", ["IVA_SIMPLE_*.csv"], () => writeIvaSimpleFiles(input.invoices, globalCoefficientOf({ creditProrationMode: input.settings.creditProrationMode as Prisma.PeriodVatSettingsGetPayload<object>["creditProrationMode"], globalCoefficient: input.settings.globalCoefficient ?? null })));
     if (simple) {
         files.push(...simple.files);
         omitted.push(...simple.omitted);
@@ -197,6 +201,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         `  Crédito fiscal por compras: ${money(det.creditPurchases)}`,
         `  Crédito Fiscal Contrib. Seg. Soc. – Anexo I Ley 27.541 (computable): ${money(det.creditSocialSecurityAnnexI)}`,
         `  Crédito Fiscal Contrib. Seg. Soc. – Art. 91 Ley 27.467 (aplicado): ${money(det.creditSocialSecurityArt91)}`,
+        `  Crédito Fiscal por TurIVA: ${money(det.creditTurIva)}`,
         `  Total del crédito fiscal: ${money(det.credit)}`,
         `  Saldo técnico a favor del contribuyente del período anterior: ${money(det.previousTechnicalBalance)}`,
         `  Saldo técnico a favor de ARCA: ${money(det.technicalBalanceArca)}`,
@@ -205,6 +210,14 @@ export function buildPackage(input: PackageInput): PackageResult {
         `  Retenciones: ${money(det.withholdings)} · Percepciones: ${money(det.perceptions)} · Percepciones aduaneras: ${money(det.customsPerceptions)}`,
         `  Saldo de impuesto a favor de ARCA: ${money(det.balanceToPay)}`,
         `  Saldo de libre disponibilidad a favor del contribuyente: ${money(det.freeBalanceInFavor)}`,
+        "",
+        "CÓMO LO MUESTRA ARCA («Débito y crédito fiscal» y «Determinación del impuesto»)",
+        `  Total del débito fiscal del período: ${money(det.debit.plus(det.creditNoteRestitutions))}`,
+        `  Total del crédito fiscal del período: ${money(det.credit.plus(det.creditNoteRestitutions))}`,
+        ...(det.creditNoteRestitutions.isZero() ? [] : [
+            `  ARCA suma las restituciones por notas de crédito (${money(det.creditNoteRestitutions)}) del lado contrario: la de crédito al débito y la de débito al crédito. El saldo es el mismo.`,
+        ]),
+        "  Si el crédito de ARCA no coincide, revisá primero lo que se carga a mano (Seguridad Social: crédito fiscal y computable del F.931, no los saldos del período anterior).",
         "",
         "CONCILIACIÓN DE LOS ARCHIVOS CONTRA EL MOTOR",
         ...rec.map((r) => `  [${r.ok ? "OK" : "REVISAR"}] ${r.label}: motor ${r.engine} · archivos ${r.files}${r.note ? ` (${r.note})` : ""}`),
@@ -248,10 +261,10 @@ export function buildPackage(input: PackageInput): PackageResult {
             ? [
                 "Libro Compras → CF Computable Global (prorrateo):",
                 `  Crédito computable con asignación directa: ${money(det.creditDirect)}`,
-                `  Crédito computable determinado por prorrateo: ${money(det.creditProrated)}`,
-                `  Crédito computable global: ${money(det.creditDirect.plus(det.creditProrated))}`,
+                `  Crédito computable determinado por prorrateo (facturas y notas de débito): ${money(det.creditProrated.minus(det.globalProrationVatCreditNotes))}`,
+                `  Crédito computable global: ${money(det.creditDirect.plus(det.creditProrated).minus(det.globalProrationVatCreditNotes))}`,
                 `  Crédito no computable global: ${money(det.globalProrationVat.minus(det.creditProrated))}`,
-                "  Crédito computable a restituir: revisar en ARCA (la aplicación no lo determina).",
+                `  Crédito computable a restituir global (notas de crédito, IVA completo): ${money(det.globalProrationVatCreditNotes.negated())}`,
                 "",
             ]
             : []),
@@ -274,7 +287,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         "5. Retenciones y percepciones: importar F2051_*.csv o validar las precargadas, sin duplicar.",
         "6. Verificar que el saldo del Portal IVA coincida con RESUMEN.txt antes de presentar.",
         "",
-        "Esta aplicación no presenta declaraciones ni sube archivos a ARCA.",
+        "Esta aplicación no presenta declaraciones en ARCA.",
         "",
     ].join("\n");
 

@@ -92,7 +92,10 @@ export type ViolationCode =
   | "PERIOD_UPDATE_OUTSIDE_TRANSITION"
   | "STATUS_LOCK_OUTSIDE_TRANSITION"
   | "CLOSED_OUTSIDE_HELPER"
-  | "CLOSED_CHECK";
+  | "CLOSED_CHECK"
+  | "HELPER_WRITE_OUTSIDE_FUNCTION"
+  | "HELPER_CALL_OUTSIDE_INVENTORY"
+  | "HELPER_CALL_BEFORE_LOCK";
 
 export interface Violation {
   code: ViolationCode;
@@ -100,7 +103,7 @@ export interface Violation {
 }
 
 /** Modelos del contenido del período: toda operación de escritura cuenta. */
-const CONTENT_MODELS = new Set(["invoice", "invoiceVatLine", "taxRecord", "periodVatSettings", "periodVatCreditAdjustment"]);
+const CONTENT_MODELS = new Set(["cmWorkpaper", "cmSalesRule", "invoice", "invoiceVatLine", "taxRecord", "periodVatSettings", "periodVatCreditAdjustment", "periodIibbPosition", "periodIibbCostAdjustment", "invoiceIibbCostSplit", "payrollF931"]);
 const WRITE_OPS = new Set([
   "create",
   "createMany",
@@ -117,7 +120,7 @@ const PERIOD_WRITE_OPS = new Set(["delete", "deleteMany", "update", "updateMany"
 /** Operaciones de Period que pueden anidar escrituras del contenido. */
 const PERIOD_NESTING_OPS = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert"]);
 /** Relaciones de Period hacia el contenido. */
-const PERIOD_CONTENT_RELATIONS = new Set(["invoices", "invoicesByClient", "taxRecords", "vatSettings", "vatCreditAdjustments"]);
+const PERIOD_CONTENT_RELATIONS = new Set(["invoices", "invoicesByClient", "taxRecords", "vatSettings", "vatCreditAdjustments", "iibbCostAdjustments"]);
 /** Identificadores que designan un cliente Prisma (o la transacción). */
 const CLIENT_NAMES = new Set(["prisma", "tx", "db"]);
 const BANNED_RAW = new Set(["$executeRaw", "$executeRawUnsafe", "$queryRawUnsafe"]);
@@ -155,6 +158,27 @@ export const HANDLER_TX_TIMEOUT_OVERRIDES: Readonly<Record<string, string>> = {
  * después del bloqueo del Period. Ninguna otra ruta ni módulo las modifica.
  */
 const LIQUIDATION_VERSION_MODEL = "periodLiquidationVersion";
+
+/**
+ * Helpers de escritura del contenido del período (inventario CERRADO). Su
+ * función exportada sólo escribe los modelos listados, y sólo se la llama
+ * dentro de un handler inventariado, DESPUÉS de lockPeriodForWrite: corre en la
+ * transacción del handler y con el Period bloqueado, que serializa todas las
+ * escrituras del contenido del período (las ediciones y bajas manuales de
+ * TaxRecord también toman ese bloqueo antes que el de la fila).
+ *  - lib/invoice-perceptions.ts: percepciones tomadas de los comprobantes de
+ *    compra -> Retenciones/Percepciones (crear, vincular, actualizar, borrar las
+ *    propias) y separación de «Otros tributos» de esas compras (Invoice: sólo
+ *    los importes de percepciones, impuestos internos y otros tributos).
+ */
+export const CONTENT_WRITE_HELPERS: Readonly<Record<string, { fns: readonly string[]; models: readonly string[] }>> = {
+  "lib/bank-statements/fiscal-service.ts": { fns: ["syncFiscal"], models: ["taxRecord"] },
+  "lib/invoice-perceptions.ts": { fns: ["reconcileInvoicePerceptions", "releaseInvoicePerceptions", "markAssignedPerception"], models: ["taxRecord", "invoice"] },
+  // Tributos de compras llevados a lo declarado en el Libro IVA Digital (sólo esos importes; el total no cambia).
+  "lib/libro-iva-import/tribute-sync-service.ts": { fns: ["applyTributeSync"], models: ["invoice"] },
+  // Clasificación automática de las ventas (sólo completa actividad, tipo de operación y sujeto vacíos).
+  "lib/vat-export/auto-classification.ts": { fns: ["autoClassifyPeriodSales", "autoClassifyPeriodPurchases", "autoCompletePerceptionRegimes"], models: ["invoice", "taxRecord"] },
+};
 
 // ── SQL inventariado ───────────────────────────────────────────────────────
 
@@ -456,6 +480,13 @@ function collectRaw(ctx: Ctx): RawQuery[] {
 }
 
 function checkRawInventory(ctx: Ctx, raws: RawQuery[]): void {
+  if (ctx.file === "lib/drive/weekly.ts") {
+    const names="Organization Client ClientPosActivity ClientIibbProvider ClientIibbRateYear ClientGrossIncomeYear Period Invoice InvoiceVatLine PeriodVatSettings PeriodVatCreditAdjustment PeriodIibbCostAdjustment ImportPendingRow InvoiceIibbCostSplit PeriodIibbPosition TaxRecord InvoiceImportDeletion PeriodLiquidationVersion ChartAccount JournalEntry FiscalYear JournalLine PayrollF931 PayrollUnionSlip ClientJurisdiction ClientActivity ClientActivityRate SupplierPurchaseAccount SupplierOtherTaxesRule ArcaPeriodSetting ClientCounterparty ClientAccountRule FinancialAccount BankStatement BankMovement MovementRule ClientCorporate ClientPartner ClientOfficer ClientMinute ClientCapitalEvent ClientContribution ClientPartnerLoan StudioAuditor FacpceIndex FacpceIndexImport EeccAxiRun FixedAsset EeccFixedAssetRun EeccInventoryItem EeccInventoryRun EeccInvestmentItem EeccInvestmentRun CmSalesRule ClientCmPoint BillingDraft PaymentReceipt CmWorkpaper InvoicePayment".split(" ");
+    const expected=names.map(t=>`SELECT '${t}' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."${t}" r`).join(" UNION ALL ");
+    if(raws.length!==1||raws[0].params.length!==0||raws[0].sql!==expected)
+      add(ctx,"RAW_NOT_INVENTORIED",null,"Respaldo semanal fuera del inventario de lectura");
+    return;
+  }
   if (ctx.file === "lib/arca-padron/ticket-store.ts") {
     // Excepción acotada al almacén técnico: SQL y parámetros exactos, sin tablas de negocio.
     // Ninguna sentencia borra el ticket cifrado: sólo se reemplaza al emitir otro.
@@ -702,6 +733,11 @@ function checkLockHelper(ctx: Ctx, raws: RawQuery[]): void {
 /** `export const METHOD = withApiAuthz(...)` -> nodo del handler. */
 function findHandlers(sf: ts.SourceFile): Map<string, ts.Node> {
   const out = new Map<string, ts.Node>();
+  function visit(node:ts.Node){
+    if(ts.isFunctionDeclaration(node) && node.name && node.body?.statements[0]?.getText(sf).match(/^["']use server["'];?$/)) out.set(node.name.text,node);
+    ts.forEachChild(node,visit);
+  }
+  visit(sf);
   for (const st of sf.statements) {
     if (!ts.isVariableStatement(st) || !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
     for (const d of st.declarationList.declarations) {
@@ -834,7 +870,9 @@ function checkHandler(ctx: Ctx, method: string, handler: ts.Node, transition: bo
   }
 
   const writes = writesIn(ctx, handler);
-  if (writes.length === 0) add(ctx, "NO_WRITES", handler, `${method}: sin escrituras (¿sobra en el inventario?)`);
+  // Una llamada a un helper de escritura inventariado cuenta como escritura.
+  const helperCalls = [...calls(handler)].filter((c) => Object.values(CONTENT_WRITE_HELPERS).some((h) => h.fns.includes(calleeName(c) ?? "")));
+  if (writes.length === 0 && helperCalls.length === 0) add(ctx, "NO_WRITES", handler, `${method}: sin escrituras (¿sobra en el inventario?)`);
   for (const w of writes) {
     const mc = modelCall(ctx, w)!;
     const periodUpdate = mc.model === "period" && PERIOD_UPDATE_OPS.has(mc.op);
@@ -940,7 +978,33 @@ export function analyzeSource(file: string, src: string, methods?: readonly stri
     }
   }
 
+  // Llamadas a helpers de escritura: dentro de un handler inventariado y después de su lockPeriodForWrite.
+  const helperFns = new Map(Object.entries(CONTENT_WRITE_HELPERS).flatMap(([f, h]) => h.fns.map((fn) => [fn, f] as const)));
+  for (const c of calls(sf)) {
+    const name = calleeName(c);
+    if (name === null || !helperFns.has(name) || helperFns.get(name) === file) continue;
+    const owner = [...handlers.entries()].find(([, h]) => within(sf, c, h));
+    if (!owner || !methods?.includes(owner[0])) {
+      add(ctx, "HELPER_CALL_OUTSIDE_INVENTORY", c, `${name} fuera de un handler inventariado`);
+      continue;
+    }
+    const lock = [...calls(owner[1])].find((k) => calleeName(k) === WRITE_LOCK_FN);
+    if (!lock || lock.getStart(sf) > c.getStart(sf)) add(ctx, "HELPER_CALL_BEFORE_LOCK", c, `${owner[0]}: ${name} antes de ${WRITE_LOCK_FN}`);
+  }
+
   const writes = writesIn(ctx, sf);
+  const helper = CONTENT_WRITE_HELPERS[file];
+  if (helper) {
+    const fnNodes: ts.Node[] = [];
+    forEachNode(sf, (n) => { if (ts.isFunctionDeclaration(n) && n.name && helper.fns.includes(n.name.text)) fnNodes.push(n); });
+    for (const w of writes) {
+      const mc = modelCall(ctx, w);
+      if (!fnNodes.some((f) => within(sf, w, f)) || !mc || !helper.models.includes(mc.model)) {
+        add(ctx, "HELPER_WRITE_OUTSIDE_FUNCTION", w, `escritura no inventariada en el helper: ${text(sf, w.expression)}`);
+      }
+    }
+    return ctx.v;
+  }
   if (!methods) {
     for (const w of writes) add(ctx, "WRITE_OUTSIDE_INVENTORY", w, `escritura del contenido del período fuera del inventario: ${text(sf, w.expression)}`);
     return ctx.v;

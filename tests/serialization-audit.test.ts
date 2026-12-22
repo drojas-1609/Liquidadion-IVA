@@ -28,10 +28,61 @@ const EXPECTED = {
   "app/api/clients/route.ts": { models: ["Client"], serializer: "serializeClient" },
   // PATCH devuelve el Client actualizado serializado; DELETE responde 204 sin cuerpo.
   "app/api/clients/[id]/route.ts": { models: ["Client"], serializer: "serializeClient" },
+  "app/api/internal/dero/route.ts": { models: [], serializer: null },
   "app/api/invoices/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   // PATCH devuelve el Invoice corregido serializado; DELETE responde 204 sin cuerpo.
   "app/api/invoices/[id]/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
   "app/api/invoices/[id]/detail/route.ts": { models: ["Invoice"], serializer: "serializeInvoice" },
+  // Ficha de proveedor o cliente: devuelve token y conteos (sin decimales).
+  // Reglas de sugerencia de cuentas: devuelve sólo el id (sin decimales).
+  "app/api/clients/[id]/account-rules/route.ts": { models: [], serializer: null },
+  // Pagos y conciliación: la vista previa devuelve importes ya formateados con toFixed(2); confirmar, imputar y generar el asiento devuelven ids y conteos.
+  "app/api/clients/[id]/bank-statements/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/bank-movements/[movementId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/bank-entries/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/counterparties/route.ts": { models: [], serializer: null },
+  // Sugerencia de cuentas con IA: devuelve códigos y nombres de cuentas (sin decimales).
+  "app/api/clients/[id]/counterparties/suggest-account/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/counterparties/arca-sync/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/bank-movements/bulk/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/card-statements/[statementId]/fx/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/conciliacion-report/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/export/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/import/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/journal/export/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/opening/route.ts": { models: [], serializer: null },
+  // EECC (E1): GET devuelve importes de capital, aportes y préstamos ya en texto (toString en loadEeccData);
+  // altas, cambios y bajas devuelven id, ok o los valores validados (strings), sin Decimal.
+  "app/api/clients/[id]/eecc/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/eecc/[kind]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/eecc/[kind]/[recordId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/eecc/chart-attributes/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/eecc/route.ts": { models: [], serializer: null },
+  // Ajuste por inflación: el papel de trabajo sale con importes y coeficientes ya en texto (serializeAxi, toFixed); GET ?format=xlsx devuelve el Excel.
+  "app/api/clients/[id]/fiscal-years/[fyId]/axi/route.ts": { models: [], serializer: null },
+  // Bienes de uso: el papel (serializeFixedAssets) y el registro (assetView) salen con importes en texto (toFixed); GET ?format=xlsx devuelve el Excel.
+  "app/api/clients/[id]/fiscal-years/[fyId]/fixed-assets/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/adjustments/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/inventory/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/investments/route.ts": { models: [], serializer: null },
+  // Estados básicos: el papel (serializeStatements) sale con importes en texto (toFixed); los renglones del comparativo se guardan como texto. GET ?format=xlsx devuelve el Excel.
+  "app/api/clients/[id]/fiscal-years/[fyId]/statements/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/journal/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fiscal-years/[fyId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fixed-assets/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fixed-assets/[assetId]/route.ts": { models: [], serializer: null },
+  // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
+  "app/api/organization/auditors/route.ts": { models: [], serializer: null },
+  "app/api/organization/auditors/[auditorId]/route.ts": { models: [], serializer: null },
+  // Índices FACPCE: los valores salen como texto con Decimal.toString() en loadIndexOverview (sin redondeo); el resto son conteos y meses.
+  "app/api/facpce-index/route.ts": { models: [], serializer: null },
+  // Tarea diaria de índices FACPCE: devuelve estado, conteos y el último mes (sin decimales).
+  "app/api/internal/facpce-index/route.ts": { models: [], serializer: null },
+  // Pendientes de importación: check devuelve importes ya en texto (toFixed); confirm/discard, id y resolución.
+  "app/api/import-pending/[id]/route.ts": { models: [], serializer: null },
+  // Cambio de período IVA de una compra: devuelve sólo id, periodId y updatedAt (sin decimales).
+  "app/api/invoices/[id]/period/route.ts": { models: [], serializer: null },
   "app/api/taxes/route.ts": { models: ["TaxRecord"], serializer: "serializeTaxRecord" },
   // PATCH devuelve el TaxRecord corregido serializado; DELETE responde 204 sin cuerpo.
   "app/api/taxes/[id]/route.ts": { models: ["TaxRecord"], serializer: "serializeTaxRecord" },
@@ -42,14 +93,65 @@ const EXPECTED = {
   "app/api/periods/[id]/route.ts": { models: [], serializer: null },
   // PATCH de la inclusión TurIVA: responde { periodId, turivaIncluded } (sin Decimal).
   "app/api/periods/[id]/vat-settings/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/credit-proration/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/vat-position/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/iibb-position/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/iibb-export/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/tribute-sync/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/[accountId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/[accountId]/subaccounts/route.ts": { models: [], serializer: null },
+  "app/api/arca-constancia/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/iibb-activities/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/gross-income/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/iibb-annual-review/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/cm-points/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/cm-sales/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/iibb-activities/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/iibb-cost-adjustments/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/iibb-cost-splits/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounts/apply-model/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/journal/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/journal/tax-payment/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/journal/[entryId]/route.ts": { models: [], serializer: null },
+  "app/api/drive/route.ts": { models: [], serializer: null },
+  "app/api/drive/connect/route.ts": { models: [], serializer: null },
+  "app/api/drive/callback/route.ts": { models: [], serializer: null },
+  "app/api/internal/drive-backup/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/backups/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/backups/retry/route.ts": { models: [], serializer: null },
+  // Sueldos: responden importes como texto (toFixed) o identificadores.
+  "app/api/periods/[id]/payroll-f931/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/payroll-zone/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/union-slips/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/union-slips/[slipId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/accounting-profile/route.ts": { models: [], serializer: null },
   // Clasificación por lote: responde sólo el conteo. Paquete: binario ZIP (sin JSON con importes).
   "app/api/periods/[id]/invoice-classification/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/invoice-note/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/invoice-perceptions/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/other-taxes-rule/route.ts": { models: [], serializer: null },
+  "app/api/internal/arca-sync/route.ts": { models: [], serializer: null },
+  // Carga del Libro IVA en ARCA: estado de la corrida; el cotejo ya guarda los importes como texto. La captura es JPEG.
+  "app/api/internal/arca-filing/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/arca-sync/route.ts": { models: [], serializer: null },
+  // Confirmar o descartar la vista previa: responde el estado de las fuentes; los importes del resumen ya son texto.
+  "app/api/periods/[id]/arca-sync/decision/route.ts": { models: [], serializer: null },
+  // Filas pendientes recalculadas con el importador: importes como texto, sin modelos de Prisma.
+  "app/api/periods/[id]/arca-sync/pending/route.ts": { models: [], serializer: null },
+  // Datos iniciales de IVA Simple: devuelve el estado de la sincronización (booleanos y enums).
+  "app/api/periods/[id]/arca-sync/initial-data/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/purchase-account/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/vat-package/route.ts": { models: [], serializer: null },
   // Vista previa / confirmación de percepciones: importes como string con toFixed(2) en la ruta.
   "app/api/periods/[id]/tax-import/route.ts": { models: [], serializer: null },
+  "app/api/periods/[id]/iibb-import/route.ts": { models: [], serializer: null },
   // Cierre / reapertura: responden { periodId, status, updatedAt } (sin Decimal ni la fila cruda).
   "app/api/periods/[id]/close/route.ts": { models: [], serializer: null },
+  // Lectura del PDF de la DDJJ presentada: lee Period (sin Decimal) y responde
+  // saldos como strings decimales; no expone modelos.
+  "app/api/periods/[id]/filing-pdf/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/reopen/route.ts": { models: [], serializer: null },
   // Importación del Libro IVA Digital: la vista previa expone importes como
   // strings (serializePreview); la confirmación responde sólo conteos.

@@ -1,5 +1,7 @@
 "use client";
 
+import { hasExemptSaleWithoutCode, hasRoundingDifference, hasSmallReportedVatDifference, hasZeroRateWithoutCode } from "@/lib/libro-iva-import/rounding";
+import { OPERATION_CODES } from "@/lib/arca/catalogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { readApiError } from "@/lib/new-client-submit";
@@ -169,6 +171,9 @@ async function toBase64(file: File): Promise<string> {
     return btoa(bin);
 }
 
+
+/** Correcciones elegidas por la persona en la importación manual (las mismas que admite la automática). */
+type ManualCorrections = { acceptRounding?: true; acceptReportedVat?: true; zeroRateOperationCode?: string; exemptSaleOperationCode?: string };
 export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMode }: { clientId: string; periodId: string; turivaIncluded: boolean; prorationMode: string }) {
     const router = useRouter();
     const [category, setCategory] = useState<Category>("SALES");
@@ -179,6 +184,8 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
     const [acceptPartial, setAcceptPartial] = useState(false);
     // Volver a importar los importados eliminados de la app: confirmación expresa (por defecto quedan para revisar).
     const [reimportDeleted, setReimportDeleted] = useState(false);
+    // Diferencias de redondeo de ARCA (hasta $0,02) entre el total y la suma de componentes.
+    const [corrections, setCorrections] = useState<ManualCorrections>({});
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [done, setDone] = useState<string>("");
@@ -294,8 +301,16 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
         setTracking(op);
     }
 
-    async function send(kind: "preview" | "confirm", overrides: { reimportDeleted?: boolean } = {}) {
+    function applyCorrections(next: ManualCorrections) {
+        const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as ManualCorrections;
+        setCorrections(clean);
+        // Las correcciones cambian qué se importa: se vuelve a generar la vista previa.
+        void send("preview", { corrections: clean });
+    }
+
+    async function send(kind: "preview" | "confirm", overrides: { reimportDeleted?: boolean; corrections?: ManualCorrections } = {}) {
         const reimport = overrides.reimportDeleted ?? reimportDeleted;
+        const chosen = overrides.corrections ?? corrections;
         if (inFlight.current || !vouchers || (format === "LID_TXT" && !aliquots)) return;
         inFlight.current = true;
         setBusy(true);
@@ -307,6 +322,7 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
         let op: PendingOp | null = null;
         try {
             const body: Record<string, unknown> = { clientId, category, format, vouchersFile: await toBase64(vouchers), reimportDeleted: reimport };
+            if (Object.keys(chosen).length > 0) body.corrections = chosen;
             if (format === "LID_TXT" && aliquots) body.aliquotsFile = await toBase64(aliquots);
             if (kind === "confirm" && preview) {
                 // Mismo operationId si se reintenta lo mismo después de un corte: si ya se aplicó, la API devuelve ese resultado.
@@ -378,45 +394,51 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
 
     const counts = preview?.reconciliation.statusCounts;
     const partial = counts ? counts.ERROR + counts.REVIEW > 0 : false;
-    const canConfirm = !tracking && !!preview && preview.periodOpen && preview.fileErrors.length === 0 && (counts?.OK ?? 0) > 0 && (!partial || acceptPartial);
+    const canConfirm = !tracking && !!preview && preview.periodOpen && preview.fileErrors.length === 0 && ((counts?.OK ?? 0) > 0 || partial) && (!partial || acceptPartial);
 
     return (
         <div>
-            <div className="card" style={{ marginBottom: "var(--spacing-lg)" }}>
-                <p style={{ color: "var(--secondary)", marginBottom: "var(--spacing-sm)" }}>
+            <div className="card stack" style={{ marginBottom: "var(--spacing-lg)" }}>
+                <div className="section-head" style={{ marginBottom: 0 }}>
+                    <div>
+                        <h2>Importación manual de archivos</h2>
+                        <p>Para subir un archivo descargado a mano o del Libro IVA Digital.</p>
+                    </div>
+                </div>
+                <p className="muted text-sm">
                     {format === "LID_TXT"
                         ? <>Archivos TXT del Libro IVA Digital (R.G. 4597): el de comprobantes y el de alícuotas del <strong>mismo período y libro</strong>, en ANSI, hasta 2 MB cada uno.</>
                         : format === "PORTAL_CSV"
                             ? <>Descarga de comprobantes del período de Portal IVA: el ZIP <code>comprobantes_periodo_AAAAMM_…</code> tal como se descarga, o el CSV que contiene (montos expresados en pesos), hasta 2 MB.</>
                             : <>Consulta de Mis Comprobantes exportada como CSV: el ZIP <code>comprobantes_consulta_csv_emitidos_…</code> (ventas) o <code>…_recibidos_…</code> (compras), o el CSV que contiene, hasta 2 MB. No informa percepciones de IVA (van agrupadas en «Otros Tributos»): registralas como retención/percepción.</>}
-                    Régimen TurIVA del período: <strong>{turivaIncluded ? "incluido" : "no incluido"}</strong>. Prorrateo del crédito: <strong>{prorationMode}</strong>.
+                    {" "}Régimen TurIVA del período: <strong>{turivaIncluded ? "incluido" : "no incluido"}</strong>. Prorrateo del crédito: <strong>{prorationMode}</strong>.
                 </p>
-                <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "flex-end" }}>
-                    <label>Formato<br />
-                        <select value={format} onChange={(e) => { setFormat(e.target.value as Format); setPreview(null); setReimportDeleted(false); setVouchers(null); setAliquots(null); }} disabled={busy}>
+                <div className="manual-form">
+                    <label className="field">Formato
+                        <select value={format} onChange={(e) => { setFormat(e.target.value as Format); setPreview(null); setReimportDeleted(false); setCorrections({}); setVouchers(null); setAliquots(null); }} disabled={busy}>
                             <option value="LID_TXT">Libro IVA Digital (par de TXT)</option>
                             <option value="PORTAL_CSV">Descarga de Portal IVA (ZIP o CSV)</option>
                             <option value="MIS_COMPROBANTES">Mis Comprobantes (ZIP o CSV)</option>
                         </select>
                     </label>
-                    <label>Libro<br />
-                        <select value={category} onChange={(e) => { setCategory(e.target.value as Category); setPreview(null); setReimportDeleted(false); }} disabled={busy}>
+                    <label className="field">Libro
+                        <select value={category} onChange={(e) => { setCategory(e.target.value as Category); setPreview(null); setReimportDeleted(false); setCorrections({}); }} disabled={busy}>
                             <option value="SALES">Ventas</option>
                             <option value="PURCHASES">Compras</option>
                         </select>
                     </label>
                     {format === "LID_TXT" ? (
                         <>
-                            <label>Comprobantes (CBTE)<br />
-                                <input key="cbte" type="file" accept=".txt,text/plain" disabled={busy} onChange={(e) => { setVouchers(e.target.files?.[0] ?? null); setPreview(null); setReimportDeleted(false); }} />
+                            <label className="field">Comprobantes (CBTE)
+                                <input key="cbte" type="file" accept=".txt,text/plain" disabled={busy} onChange={(e) => { setVouchers(e.target.files?.[0] ?? null); setPreview(null); setReimportDeleted(false); setCorrections({}); }} />
                             </label>
-                            <label>Alícuotas<br />
-                                <input key="ali" type="file" accept=".txt,text/plain" disabled={busy} onChange={(e) => { setAliquots(e.target.files?.[0] ?? null); setPreview(null); setReimportDeleted(false); }} />
+                            <label className="field">Alícuotas
+                                <input key="ali" type="file" accept=".txt,text/plain" disabled={busy} onChange={(e) => { setAliquots(e.target.files?.[0] ?? null); setPreview(null); setReimportDeleted(false); setCorrections({}); }} />
                             </label>
                         </>
                     ) : (
-                        <label>{format === "PORTAL_CSV" ? "Descarga de Portal IVA" : "Consulta de Mis Comprobantes"}<br />
-                            <input key="portal" type="file" accept=".zip,.csv,application/zip,text/csv" disabled={busy} onChange={(e) => { setVouchers(e.target.files?.[0] ?? null); setPreview(null); setReimportDeleted(false); }} />
+                        <label className="field">{format === "PORTAL_CSV" ? "Descarga de Portal IVA" : "Consulta de Mis Comprobantes"}
+                            <input key="portal" type="file" accept=".zip,.csv,application/zip,text/csv" disabled={busy} onChange={(e) => { setVouchers(e.target.files?.[0] ?? null); setPreview(null); setReimportDeleted(false); setCorrections({}); }} />
                         </label>
                     )}
                     <button type="button" className="btn btn-primary" disabled={busy || !vouchers || (format === "LID_TXT" && !aliquots)} onClick={() => send("preview")}>
@@ -425,14 +447,14 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                 </div>
             </div>
 
-            {error && <div role="alert" className="card" style={{ border: "1px solid var(--error)", marginBottom: "var(--spacing-md)" }}>{error}</div>}
-            {done && <div role="status" className="card" style={{ marginBottom: "var(--spacing-md)" }}>{done}</div>}
+            {error && <div role="alert" className="callout callout-error" style={{ marginBottom: "var(--spacing-md)" }}>{error}</div>}
+            {done && <div role="status" className="callout callout-success" style={{ marginBottom: "var(--spacing-md)" }}>{done}</div>}
             {done && donePending.length > 0 && (
                 <div className="card" style={{ marginBottom: "var(--spacing-md)" }}>
                     <h3 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "var(--spacing-xs)" }}>No importados en esta confirmación ({donePending.length})</h3>
                     <p style={{ fontSize: "0.85rem", color: "var(--secondary)" }}>Quedan fuera de los totales importados. Corregí el archivo o cargalos a mano.</p>
-                    <table aria-label="No importados en esta confirmación" style={{ width: "100%", fontSize: "0.875rem" }}>
-                        <thead><tr><th style={{ textAlign: "left" }}>Línea</th><th style={{ textAlign: "left" }}>Estado</th><th style={{ textAlign: "left" }}>Comprobante</th><th style={{ textAlign: "left" }}>Fecha</th><th style={{ textAlign: "left" }}>Motivo</th></tr></thead>
+                    <table aria-label="No importados en esta confirmación" className="data-table">
+                        <thead><tr><th>Línea</th><th>Estado</th><th>Comprobante</th><th>Fecha</th><th>Motivo</th></tr></thead>
                         <tbody>
                             {donePending.map((r) => (
                                 <tr key={r.line}><td>{r.line}</td><td>{r.status === "REVIEW" ? "Revisar" : r.status === "ERROR" ? "Error" : "Ya cargado"}</td><td>{r.voucher}</td><td>{r.date ?? "—"}</td><td>{r.reason}</td></tr>
@@ -441,9 +463,9 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                     </table>
                 </div>
             )}
-            {tracking && <div role="status" data-tracking className="card" style={{ marginBottom: "var(--spacing-md)" }}>{trackingNote || "Verificando el resultado de la confirmación…"}</div>}
+            {tracking && <div role="status" data-tracking className="callout callout-info" style={{ marginBottom: "var(--spacing-md)" }}>{trackingNote || "Verificando el resultado de la confirmación…"}</div>}
             {unconfirmed && (
-                <div role="alert" data-unconfirmed className="card" style={{ border: "1px solid var(--accent)", marginBottom: "var(--spacing-md)" }}>
+                <div role="alert" data-unconfirmed className="card" style={{ borderLeft: "3px solid var(--warning)", marginBottom: "var(--spacing-md)" }}>
                     <strong>Resultado sin confirmar</strong>
                     <p style={{ margin: "var(--spacing-sm) 0" }}>
                         Operación <code data-operation-id>{unconfirmed.op.operationId}</code>. Pasaron más de {Math.round(RESULT_WAIT_MS / 1000)} s desde el último envío y {unconfirmed.reached
@@ -460,18 +482,18 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
             {preview && counts && (
                 <div>
                     {preview.fileErrors.length > 0 && (
-                        <div role="alert" className="card" style={{ border: "1px solid var(--error)", marginBottom: "var(--spacing-md)" }}>
+                        <div role="alert" className="callout callout-error" style={{ marginBottom: "var(--spacing-md)" }}>
                             <strong>No se puede confirmar:</strong>
                             <ul>{preview.fileErrors.map((e) => <li key={e}>{e}</li>)}</ul>
                         </div>
                     )}
                     <div className="card" style={{ marginBottom: "var(--spacing-md)" }}>
-                        <h2 style={{ fontSize: "1.25rem", marginBottom: "var(--spacing-sm)" }}>Conciliación {preview.turivaFile ? "(archivo TurIVA)" : ""}</h2>
+                        <h2 style={{ marginBottom: "var(--spacing-sm)" }}>Conciliación {preview.turivaFile ? "(archivo TurIVA)" : ""}</h2>
                         <p>
                             Registros: {preview.reconciliation.files.voucherRecords} comprobantes, {preview.reconciliation.files.aliquotRecords} alícuotas.
                             Se importan {counts.OK} · ya cargados {counts.DUPLICATE} · revisar {counts.REVIEW} · error {counts.ERROR}.
                         </p>
-                        <p style={{ color: "var(--secondary)" }}>
+                        <p className="muted">
                             Sumas del archivo, de todas las filas leídas y <strong>sin signo</strong> (las notas de crédito suman): total {preview.reconciliation.informed.voucherTotal} · neto de alícuotas {preview.reconciliation.informed.aliquotNet} · IVA de alícuotas {preview.reconciliation.informed.aliquotVat}.
                         </p>
                         <table className="table" style={{ marginBottom: "var(--spacing-sm)" }}>
@@ -537,9 +559,10 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                         Se importan <strong>{preview.reconciliation.importable.CONSOLIDATED.count}</strong> comprobantes con IVA <strong>{preview.reconciliation.importable.CONSOLIDATED.vat}</strong>
                         {counts.REVIEW > 0 && <>; quedan para revisar <strong>{counts.REVIEW}</strong> con IVA <strong>{preview.reconciliation.notImported.REVIEW.vat}</strong></>}
                         {counts.ERROR > 0 && <>; con error <strong>{counts.ERROR}</strong></>}.
+                        {partial && <> Las filas para revisar y con error quedan guardadas en <a href="#pendientes">Pendientes de importación</a> para corregirlas después.</>}
                     </p>
                     {(preview.deletedCount > 0 || reimportDeleted) && (
-                        <label style={{ display: "block", marginBottom: "var(--spacing-sm)" }}>
+                        <label className="check" style={{ marginBottom: "var(--spacing-sm)" }}>
                             <input
                                 type="checkbox"
                                 checked={reimportDeleted}
@@ -554,8 +577,46 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                             Volver a importar los comprobantes eliminados de la app ({preview.deletedCount}). Sin esta marca quedan para revisar y no se importan.
                         </label>
                     )}
+                    {(corrections.acceptRounding || preview.rows.some((r) => hasRoundingDifference(r.messages))) && (
+                        <label className="check" style={{ marginBottom: "var(--spacing-sm)" }}>
+                            <input type="checkbox" checked={corrections.acceptRounding === true} disabled={busy}
+                                onChange={(e) => applyCorrections({ ...corrections, acceptRounding: e.target.checked || undefined })} />{" "}
+                            Aceptar diferencias de redondeo de hasta $0,02 entre el total informado y la suma de sus componentes (se guarda el total calculado y queda la nota en el comprobante).
+                        </label>
+                    )}
+                    {(corrections.acceptReportedVat || preview.rows.some((r) => hasSmallReportedVatDifference(r.messages))) && (
+                        <label className="check" style={{ marginBottom: "var(--spacing-sm)" }}>
+                            <input type="checkbox" checked={corrections.acceptReportedVat === true} disabled={busy}
+                                onChange={(e) => applyCorrections({ ...corrections, acceptReportedVat: e.target.checked || undefined })} />{" "}
+                            Registrar el IVA informado en el comprobante cuando difiere del calculado (neto × alícuota) en hasta $1 por alícuota (queda la nota en el comprobante).
+                        </label>
+                    )}
+                    {(corrections.exemptSaleOperationCode || preview.rows.some((r) => hasExemptSaleWithoutCode(r.messages))) && (
+                        <label className="field" style={{ display: "block", marginBottom: "var(--spacing-sm)" }}>
+                            Código de operación para las ventas B exentas o no gravadas sin código:{" "}
+                            <select value={corrections.exemptSaleOperationCode ?? ""} disabled={busy}
+                                onChange={(e) => applyCorrections({ ...corrections, exemptSaleOperationCode: e.target.value || undefined })}>
+                                <option value="">Sin asignar (siguen para revisar)</option>
+                                {OPERATION_CODES.filter((c) => c.code !== "0").map((c) => (
+                                    <option key={c.code} value={c.code}>{`${c.code} — ${c.salesLabel}`}</option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+                    {(corrections.zeroRateOperationCode || preview.rows.some((r) => hasZeroRateWithoutCode(r.messages))) && (
+                        <label className="field" style={{ display: "block", marginBottom: "var(--spacing-sm)" }}>
+                            Código de operación para el neto gravado al 0 % sin código:{" "}
+                            <select value={corrections.zeroRateOperationCode ?? ""} disabled={busy}
+                                onChange={(e) => applyCorrections({ ...corrections, zeroRateOperationCode: e.target.value || undefined })}>
+                                <option value="">Sin asignar (siguen para revisar)</option>
+                                {OPERATION_CODES.filter((c) => c.code !== "0").map((c) => (
+                                    <option key={c.code} value={c.code}>{`${c.code} — ${category === "SALES" ? c.salesLabel : c.purchasesLabel}`}</option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
                     {partial && (
-                        <label style={{ display: "block", marginBottom: "var(--spacing-sm)" }}>
+                        <label className="check" style={{ marginBottom: "var(--spacing-sm)" }}>
                             <input type="checkbox" checked={acceptPartial} onChange={(e) => setAcceptPartial(e.target.checked)} /> Importar sólo las {counts.OK} filas «Se importa»; las de «Revisar» y «Error» quedan fuera.
                         </label>
                     )}
@@ -567,7 +628,7 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
 
             {recent.length > 0 && (
                 <div className="card" style={{ marginTop: "var(--spacing-lg)", overflowX: "auto" }} data-recent-imports>
-                    <h2 style={{ fontSize: "1.1rem", marginBottom: "var(--spacing-sm)" }}>Confirmaciones registradas en este período</h2>
+                    <h2 style={{ marginBottom: "var(--spacing-sm)" }}>Confirmaciones registradas en este período</h2>
                     <table className="table">
                         <thead><tr><th>Fecha</th><th>Libro</th><th>Formato</th><th>Resultado</th><th>Importados</th><th>Ya cargados</th><th>No importados</th><th>Operación</th></tr></thead>
                         <tbody>

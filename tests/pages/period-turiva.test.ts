@@ -35,6 +35,8 @@ vi.mock("@/lib/liquidation-totals", () => ({
     return { invoices, taxRecords: p.taxRecords ?? [], client: p.client, vatSettings: p.vatSettings ?? null, invoiceCount: invoices.length };
   },
 }));
+// El coeficiente sugerido tiene su propia prueba (tests/credit-proration-coefficient*).
+vi.mock("@/lib/credit-proration-coefficient", () => ({ loadProrationSuggestion: async () => null }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`REDIRECT:${url}`);
@@ -137,7 +139,7 @@ describe("página del período — tarjeta TurIVA", () => {
   it("la lectura del período filtra por organizationId (selecciona vatSettings.turivaIncluded)", async () => {
     await call();
     expect(db.period.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "p_a", organizationId: ORG_A }, select: expect.objectContaining({ vatSettings: { select: { turivaIncluded: true } } }) }),
+      expect.objectContaining({ where: { id: "p_a", organizationId: ORG_A }, select: expect.objectContaining({ vatSettings: { select: { turivaIncluded: true, creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true } } }) }),
     );
   });
 

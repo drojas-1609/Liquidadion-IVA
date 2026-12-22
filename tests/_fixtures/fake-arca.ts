@@ -1,0 +1,507 @@
+import type { BrowserContext, Route } from "playwright-core";
+
+/**
+ * ARCA simulado para probar el conector sin tocar el organismo. Todas las
+ * personas, CUIT e importes son SINTÉTICOS. Las pantallas reproducen la
+ * estructura observada el 14/11/2026 (sólo lo que el conector usa):
+ *  - Mis Comprobantes (fes.afip.gob.ar/mcmp): selector de persona, consulta por
+ *    rango de fechas (Enter cierra el calendario sin enviar la consulta), panel
+ *    «Filtro Aplicado» y «Exportar como CSV»;
+ *  - Portal IVA → IVA Simple (siapweb / liva, observado el 15/11/2026): elección
+ *    de representado, período, bloqueo por borrador de otro período con
+ *    «Descartar borrador», «Datos iniciales» con casillas ocultas tras su
+ *    rótulo, menú con accesos sin nombre, «Importar → Importar desde ARCA…»
+ *    con historial que pasa de «En proceso» a «Procesada» y exportación CSV;
+ *  - carga del Libro IVA (observada el 21/12/2026): «Importar Archivos…», ajustes
+ *    al crédito fiscal, apertura de otros conceptos y vista previa, cuyo botón
+ *    «Finalizar registración y continuar» presenta el libro;
+ *  - versión anterior de Mis Retenciones (seti.afip.gob.ar/misret): rótulos con
+ *    espacios duros, radios que el propio formulario oculta según el impuesto,
+ *    botón cuyo valor es «Consultar», resultado sin encabezado cuando no hay
+ *    datos y «Exportar a Texto» que abre el contenido en la misma pestaña.
+ */
+export interface FakeArcaOptions {
+    loginCuit: string;
+    loginName: string;
+    /** Personas que el usuario puede representar (además de sí mismo). */
+    represented: Array<{ cuit: string; name: string }>;
+    /** Persona que cada servicio muestra como activa; por defecto, la elegida. */
+    activeOverride?: string;
+    /** Rango que Mis Comprobantes dice haber aplicado; por defecto, el pedido. */
+    appliedRangeOverride?: string;
+    vouchers?: { emitidos?: Uint8Array | null; recibidos?: Uint8Array | null };
+    /** Texto de la exportación por impuesto y tipo ("216:Retencion"); sin clave no hay datos. */
+    taxExports?: Record<string, Uint8Array>;
+    /** "inline": el texto se abre en la pestaña (observado). "download": llega como descarga. */
+    taxExportMode?: "inline" | "download";
+    /** La sesión de la versión anterior figura vencida. */
+    legacySessionExpired?: boolean;
+    /** Portal IVA / IVA Simple. */
+    portal?: {
+        stuck?: boolean;
+        /** Borrador sin presentar de otro período ("MM/AAAA") que bloquea la entrada. */
+        otherDraft?: string;
+        draftNotice?: string;
+        confirmPeriod?: string;
+        resume?: boolean;
+        /** Si el borrador del período ya existe, no se piden los datos iniciales. */
+        draftExists?: boolean;
+        iconsOnly?: boolean;
+        /** Comprobantes que «Importar desde ARCA» encuentra, por libro. */
+        found?: { ventas?: number; compras?: number };
+        /** Contenido de la exportación CSV por libro. */
+        books?: { ventas?: Uint8Array; compras?: Uint8Array };
+        /** Carga del Libro IVA hasta la vista previa. */
+        filing?: {
+            /** Comprobantes que ya estaban en el borrador y no están en los archivos. */
+            extra?: { ventas?: number; compras?: number };
+            state?: string;
+            reject?: "book" | "csv";
+            debit?: string;
+            credit?: string;
+            /** Lo que ARCA muestra en «Importe Crédito Fiscal Computable Global». */
+            computableGlobal?: string;
+        };
+    };
+}
+
+export interface FakeArcaLog {
+    voucherQueries: Array<{ kind: string; range: string; cuit: string }>;
+    taxQueries: Array<Record<string, string>>;
+    taxExports: Array<Record<string, string>>;
+    discardedDrafts: string[];
+    initialData: Array<Record<string, unknown>>;
+    portalImports: Array<{ book: string; keep: string; from: string; to: string }>;
+    portalExports: string[];
+    uploads: Array<{ screen: string; files: string[]; keep?: string; currency?: string }>;
+    adjustments: string[][];
+    proration: string[][];
+    /** Clics que llegaron a «Finalizar registración y continuar»: debe quedar siempre vacío. */
+    filed: string[];
+}
+
+const dashed = (cuit: string) => `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}`;
+const html = (body: string, head = "") => `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>ARCA simulado</title>${head}</head><body>${body}</body></html>`;
+
+export function fakeArca(options: FakeArcaOptions) {
+    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [], uploads: [], adjustments: [], proration: [], filed: [] };
+    const people = [{ cuit: options.loginCuit, name: options.loginName }, ...options.represented];
+    let voucherPerson = options.loginCuit;
+
+    const loginPage = () => html(`
+        <div id="uno"><label>CUIT <input type="number" id="cuit"></label><button type="button" id="sig">Siguiente</button></div>
+        <div id="dos" hidden><label>Clave <input type="password" id="clave"></label><button type="button" id="ing">Ingresar</button></div>
+        <script>
+            document.getElementById("sig").onclick = () => { document.getElementById("uno").hidden = true; document.getElementById("dos").hidden = false; };
+            document.getElementById("ing").onclick = () => { location.href = "https://portalcf.cloud.afip.gob.ar/portal/app/"; };
+        </script>`);
+
+    const portalPage = () => html(`
+        <header>${options.loginName} [${dashed(options.loginCuit)}]</header>
+        <input type="text" placeholder="¿Qué necesitás? | Buscá trámites y servicios">
+        <nav>
+            <a target="_blank" href="https://fes.afip.gob.ar/mcmp/jsp/index.do">Mis Comprobantes</a>
+            <a target="_blank" href="https://mirequa-web.arca.gob.ar/">Mis Retenciones</a>
+            <a target="_blank" href="https://siapweb.cloud.afip.gob.ar/iva/">Portal IVA</a>
+        </nav>`);
+
+    // ---- Mis Comprobantes ----
+    const voucherHeader = () => {
+        const shown = options.activeOverride ?? voucherPerson;
+        const person = people.find((p) => p.cuit === shown) ?? { cuit: shown, name: "OTRA PERSONA" };
+        const representing = shown === options.loginCuit ? "" : `<span class="nombre-activo"><small>REPRESENTANDO A: <b>${person.name}</b> [${dashed(person.cuit)}]</small></span>`;
+        return `<div id="usernav"><span>${options.loginName} [${dashed(options.loginCuit)}]</span>${representing}</div>`;
+    };
+    const chooserPage = () => html(`
+        <h2>Elegí una persona para ingresar</h2>
+        <a class="panel actual" href="#" onclick="return false"><h3>${options.loginName} <small>${dashed(options.loginCuit)}</small></h3></a>
+        <h4>REPRESENTAR A:</h4>
+        ${people.map((p, i) => `<a class="panel panel-default hoverazul" href="#" onclick="location.href='setearContribuyente.do?idContribuyente=${i}';return false"><h3>${p.name} <small>${dashed(p.cuit)}</small></h3></a>`).join("")}`);
+    const voucherMenu = () => html(`${voucherHeader()}
+        <a href="comprobantesEmitidos.do"><h3>Emitidos</h3><p>Comprobantes Emitidos</p></a>
+        <a href="comprobantesRecibidos.do"><h3>Recibidos</h3><p>Comprobantes Recibidos</p></a>`);
+    const voucherQuery = (kind: "emitidos" | "recibidos") => {
+        const file = options.vouchers?.[kind];
+        const role = kind === "emitidos" ? "Emisor" : "Receptor";
+        return html(`${voucherHeader()}
+        <ul class="nav nav-tabs"><li class="active"><a href="#tabConsulta">Consulta</a></li><li><a href="#tabResultados">Resultados</a></li></ul>
+        <div id="tabConsulta"><form onsubmit="return false">
+            <label for="fechaEmision">Fecha del Comprobante</label><input type="text" id="fechaEmision" value="13/11/2026 - 13/11/2026" onkeydown="if (event.key === 'Enter') event.preventDefault()">
+            <button type="submit" id="buscarComprobantes">Buscar</button>
+        </form></div>
+        <div id="tabResultados" hidden>
+            <div class="panel panel-primary"><div class="panel-heading">Filtro Aplicado</div><ul><li id="filtroFecha"></li><li>${role}: <b>${voucherPerson}</b></li></ul></div>
+            <button type="button" title="Exportar como CSV" id="csv">CSV</button>
+            <table id="tablaDataTables"><tbody>${file ? "<tr><td>01/10/2026</td></tr>" : `<tr><td class="dataTables_empty">No existe información para los filtros ingresados</td></tr>`}</tbody></table>
+            <div class="dataTables_info">${file ? "Mostrando registros 1 al 1 de un total de 1" : "Mostrando 0 registros de un total de 0"}</div>
+        </div>
+        <script>
+            const override = ${JSON.stringify(options.appliedRangeOverride ?? null)};
+            document.getElementById("buscarComprobantes").onclick = () => {
+                const range = override || document.getElementById("fechaEmision").value;
+                const [from, to] = range.split(" - ");
+                document.getElementById("filtroFecha").innerHTML = "Fecha del Comprobante: <b>" + from + "</b>" + (to && to !== from ? " a <b>" + to + "</b>" : "");
+                fetch("consulta.do?kind=${kind}&range=" + encodeURIComponent(document.getElementById("fechaEmision").value)).then(() => {
+                    document.getElementById("tabConsulta").hidden = true;
+                    document.getElementById("tabResultados").hidden = false;
+                });
+            };
+            document.getElementById("csv").onclick = () => { location.href = "exportar.do?kind=${kind}"; };
+        </script>`);
+    };
+
+    // ---- Mis Retenciones, versión anterior ----
+    const legacyChrome = (content: string) => `<!doctype html><html><head><meta charset="windows-1252"><title>Mis Retenciones</title>
+        <style>.inputbutton { text-transform: uppercase; }</style></head><body>
+        <div>Usuario: ${dashed(options.loginCuit)} Autenticante: ARCA</div>${content}</body></html>`;
+    const legacyForm = () => legacyChrome(`
+        <form name="formulario" method="post" action="consultaMisRetenciones.do">
+        <table>
+            <tr><td>CUIT del retenido&nbsp; :&nbsp; </td><td><select name="cuitRetenido" id="cuitRetenido">
+                <option value="">Seleccione una CUIT...</option>${people.map((p) => `<option value="${p.cuit}">${p.cuit}</option>`).join("")}</select></td></tr>
+            <tr><td>Impuesto retenido&nbsp; :&nbsp; </td><td><input type="text" name="impuesto" size="3" onchange="setRetencionPercepcion(formulario, impuesto.value)">
+                <select id="impuestos" onchange="formulario.impuesto.value = this.value; setRetencionPercepcion(formulario, this.value)">
+                    <option value=""></option><option value="216">216 - SIRE - IVA</option><option value="217">217 - SICORE-IMPTO.A LAS GANANCIAS</option>
+                    <option value="767">767 - SICORE - RETENCIONES Y PERCEPC</option></select></td></tr>
+            <tr><td>Retenci&oacute;n&nbsp; :&nbsp; <input type="radio" name="retencionPercepcion" value="Retencion"> &nbsp; Percepci&oacute;n&nbsp; <input type="radio" name="retencionPercepcion" value="Percepcion"></td>
+                <td>Retenci&oacute;n y/o Percepci&oacute;n&nbsp; :&nbsp; <input type="radio" name="retencionPercepcion" value="RetencionPercepcion" checked></td></tr>
+            <tr><td>Fecha Ret./Perc.&nbsp; :&nbsp; </td><td>Desde : <input type="text" name="fechaRetencionDesde" value="01012026"> Hasta : <input type="text" name="fechaRetencionHasta" value="14112026"> (ddMMaaaa)</td></tr>
+            <tr><td>Fecha Comprobante&nbsp; :&nbsp; </td><td>Desde : <input type="text" name="fechaComprobanteDesde"> Hasta : <input type="text" name="fechaComprobanteHasta"></td></tr>
+        </table>
+        <input class="inputbutton" type="submit" title="Consultar Mis Retenciones" value="Consultar">
+        </form>
+        <script>
+            // Mismo criterio que el formulario real: según el impuesto, oculta radios.
+            function setRetencionPercepcion(frm, value) {
+                const r = frm.retencionPercepcion;
+                if (["217", "219", "767", "787", ""].includes(value)) { r[2].checked = true; for (const x of r) x.style.visibility = ""; }
+                else { r[0].checked = true; r[0].style.visibility = ""; r[1].style.visibility = "hidden"; r[2].style.visibility = "hidden"; }
+            }
+        </script>`);
+    const taxLabel: Record<string, string> = { "216": "216 - SIRE - IVA", "767": "767 - SICORE - RETENCIONES Y PERCEPCIONES - IMPUESTO AL VALOR AGRE" };
+    const display = (value: string) => `${value.slice(0, 2)}/${value.slice(2, 4)}/${value.slice(4)}`;
+    const legacyResult = (query: Record<string, string>) => {
+        const key = `${query.impuesto}:${query.retencionPercepcion}`;
+        if (!options.taxExports?.[key]) {
+            return legacyChrome(`<p>No se han encontrado datos para esta consulta o los par&aacute;metros ingresados corresponden a retenciones /percepciones con importe en cero</p><input type="button" value="Volver">`);
+        }
+        const params = new URLSearchParams({ method: "exportTexto", ...query }).toString();
+        return legacyChrome(`
+            <table><tr><td>CUIT del Retenido&nbsp; :&nbsp; </td><td>${options.activeOverride ?? query.cuitRetenido}</td></tr>
+            <tr><td>Impuesto retenido&nbsp; :&nbsp; </td><td>${taxLabel[query.impuesto] ?? query.impuesto}</td></tr>
+            <tr><td>Fecha desde de la ret./perc.&nbsp; :&nbsp; </td><td>${display(query.fechaRetencionDesde)}</td></tr>
+            <tr><td>Fecha hasta de la ret./perc.&nbsp; :&nbsp; </td><td>${display(query.fechaRetencionHasta)}</td></tr></table>
+            <a href="javascript:go('consultaMisRetenciones.do?${params}')">Exportar a Texto</a>
+            <script>function go(url) { location.href = url; }</script>`);
+    };
+
+    // ---- Portal IVA / IVA Simple ----
+    let portalPerson = options.loginCuit;
+    let otherDraft = options.portal?.otherDraft ?? null;
+    let draftOpened = options.portal?.draftExists ?? false;
+    let requested = "";
+    const imported = new Set<string>();
+    const filing = options.portal?.filing;
+    const uploaded = { ventas: 0, compras: 0, turiva: 0 };
+    const portalSpa = () => {
+        const person = people.find((p) => p.cuit === portalPerson)!;
+        return html(`
+        <header>${options.loginName} [CUIT ${dashed(options.loginCuit)}]
+            <div>REPRESENTANDO A: <b>${person.name}</b> [CUIT ${dashed(person.cuit)}]</div><a href="#/changeRelation">cambio relación</a></header>
+        <main id="app"></main>
+        <script>
+            const people = ${JSON.stringify(people.map((p) => ({ name: p.name, cuit: dashed(p.cuit) })))};
+            function render() {
+                const hash = location.hash.split("?")[0];
+                const app = document.getElementById("app");
+                if (hash === "#/changeRelation") {
+                    app.innerHTML = people.map((p, i) => '<div class="panel" title="Representar a..." data-i="' + i + '"><h3>' + p.name + '<small>[CUIT ' + p.cuit + ']</small></h3></div>').join("");
+                    app.querySelectorAll(".panel").forEach((el) => el.onclick = () => fetch("relacion?i=" + el.dataset.i).then(() => { location.hash = "#/init"; location.reload(); }));
+                } else if (hash === "#/nueva.declaracion.jurada") {
+                    app.innerHTML = '<h2>Nueva declaración jurada</h2><select><option></option><option value="202611">11/2026</option><option value="202610">10/2026</option></select>'
+                        + '<button type="button" aria-label="Sin texto (iva.btn.home.validar.periodo.alt)" id="validar">Continuar</button><div id="dj"></div>';
+                    document.getElementById("validar").onclick = () => {
+                        const p = app.querySelector("select").value;
+                        document.getElementById("dj").innerHTML = '<h3>Registración y declaración</h3><button type="button" aria-label="Sin texto (iva.btn.home.liva.alt)" id="liva">Ingresar</button>';
+                        document.getElementById("liva").onclick = () => { location.href = "https://liva.afip.gob.ar/liva/jsp/mostrarMenu.do?p=" + p; };
+                    };
+                } else {
+                    app.innerHTML = '<h2>Portal IVA</h2><button type="button" aria-label="Sin texto (iva.home.btn.nueva.declaracion.alt)" id="nueva">Ingresar</button>';
+                    document.getElementById("nueva").onclick = () => { location.hash = "#/nueva.declaracion.jurada"; };
+                }
+            }
+            window.onhashchange = render; render();
+        </script>`);
+    };
+    const livaChrome = (body: string) => html(`<header>REPRESENTANDO A: [${dashed(portalPerson)}]</header>${body}`);
+    const blockedPage = (draft: string) => livaChrome(`
+        <div class="panel-danger"><h3>Error</h3><p>${options.portal?.draftNotice ?? `Tiene un borrador sin presentar, correspondiente a otro período (${draft}). Debe presentar o eliminar el borrador existente antes de comenzar una nueva presentación para otro período.`}</p></div>
+        ${options.portal?.resume ? `<button onclick="location.href='menuPresentacion.do'">Continuar borrador</button>` : ""}
+        <button type="button" onclick="history.back()">Volver</button>
+        <button type="button" aria-label="Descartar el borrador de Libro IVA" id="desc">Descartar borrador</button>
+        <div role="dialog" id="dlg" hidden><h4>Descartar Borrador</h4><p>¿Desea descartar el borrador ${options.portal?.confirmPeriod ?? draft} y la información cargada en el mismo?</p>
+            <button type="button" onclick="document.getElementById('dlg').hidden = true">Cancelar</button>
+            <button type="button" onclick="location.href='borradorEliminado.jsp'">Descartar Borrador</button></div>
+        <script>document.getElementById("desc").onclick = () => { document.getElementById("dlg").hidden = false; };</script>`);
+    const initialPage = () => livaChrome(`
+        <h1>Datos Iniciales</h1><p>Período ${requested.slice(4)}/${requested.slice(0, 4)}</p>
+        <style>.oculta { position: absolute; opacity: 0; width: 1px; height: 1px; }</style>
+        <input type="radio" class="oculta" name="mov" id="con" checked><label for="con">Con Movimientos</label>
+        <input type="radio" class="oculta" name="mov" id="sin"><label for="sin">Sin Movimientos</label>
+        ${[["ng", "Operaciones No Gravadas o Exentas"], ["ib", "Importación definitiva de bienes"], ["is", "Importación de servicios"], ["tu", "Incluido en el régimen TurIVA"], ["bu", "Compras de bienes usados o material reciclable"], ["no", "No realizo ninguna actividad anterior"]]
+            .map(([id, label]) => `<div><input type="checkbox" class="oculta" id="${id}"><label for="${id}">${label}</label></div>`).join("")}
+        <div id="credito" hidden><label>Forma de Cómputo del Crédito Fiscal</label>
+            <select id="forma" style="display:none"><option value="1">Con prorrateo por asignación directa</option><option value="2">Con prorrateo global</option><option value="3">Con prorrateo por asignación directa y global</option></select>
+            <button type="button">Con prorrateo por asignación directa</button></div>
+        <button type="button" id="cont" disabled>Continuar</button>
+        <script>
+            const boxes = ["ng", "ib", "is", "tu", "bu"].map((id) => document.getElementById(id));
+            const none = document.getElementById("no"), cont = document.getElementById("cont");
+            function sync() {
+                document.getElementById("credito").hidden = !boxes[0].checked;
+                cont.disabled = !(none.checked || boxes.some((b) => b.checked));
+            }
+            boxes.forEach((b) => b.onchange = () => { if (b.checked) none.checked = false; sync(); });
+            none.onchange = () => { if (none.checked) boxes.forEach((b) => b.checked = false); sync(); };
+            cont.onclick = () => {
+                const data = { con: document.getElementById("con").checked, ops: boxes.map((b) => b.checked), none: none.checked, forma: boxes[0].checked ? document.getElementById("forma").selectedOptions[0].text : null };
+                fetch("guardarDatosIniciales.do?d=" + encodeURIComponent(JSON.stringify(data))).then(() => { location.href = "menuPresentacion.do"; });
+            };
+        </script>`);
+    const menuPage = () => livaChrome(`
+        ${options.portal?.iconsOnly?"":"<h3>Libro Ventas</h3>"}<a href="verVentas.do?t=31"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>
+        ${options.portal?.iconsOnly?"":"<h3>Libro Compras</h3>"}<a href="verCompras.do?t=21"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>`);
+    const bookPage = (book: "ventas" | "compras", turiva = false) => {
+        const total = filing ? turiva ? uploaded.turiva : uploaded[book] + (filing.extra?.[book] ?? 0) : imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
+        const month = requested.slice(4), year = requested.slice(0, 4);
+        const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+        return livaChrome(`
+        <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
+        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
+        <div class="dropdown"><button type="button" id="imp">Importar</button>
+            <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
+        <button type="button" class="btn btn-default" id="csv">CSV</button>
+        <div class="dataTables_info">${total ? `Mostrando registros 1 al ${Math.min(total, 5)} de un total de ${total}` : "Mostrando 0 registros de un total de 0"}</div>
+        <div role="dialog" id="dlg" hidden><h4>Importar desde ARCA</h4><ul><li>Fecha del Comprobante: <b>01/${month}/${year}</b> a <b>${last}/${month}/${year}</b></li></ul>
+            <select id="keep" style="display:none"><option value="1">Conservar el comprobante previamente incluído</option><option value="2">Reemplazar el comprobante previamente incluído por el que se está importando</option></select>
+            <button type="button" onclick="document.getElementById('dlg').hidden = true">Cancelar</button><button type="button" id="go">Importar</button></div>
+        <div role="dialog" id="hist" hidden><h4>Historial de Importaciones</h4><p id="estado"></p>
+            <button type="button" id="act">Actualizar</button><button type="button" onclick="document.getElementById('hist').hidden = true">Cerrar</button></div>
+        <a href="${book === "ventas" ? "verCompras.do?t=21" : "menuAjustes.jsp"}">${book === "ventas" ? "Continuar al Libro Compras" : "Continuar a Ajustes"}</a>
+        <div role="dialog" id="up" hidden><h4>Importar Archivos</h4><input type="file" id="f1"><input type="file" id="f2">
+            <select id="upkeep" style="display:none"><option>Conservar el comprobante previamente incluído</option><option>Reemplazar el comprobante previamente incluído por el que se está importando</option></select>
+            <select id="upcur" style="display:none"><option>Los importes están expresados en la moneda original del comprobante</option><option>Los Importes están expresados en Pesos Argentinos</option></select>
+            <button type="button" id="upgo">Importar</button></div>
+        <p id="toast" hidden>Archivos enviados</p>
+        <div role="dialog" id="uphist" hidden><h4>Historial de Importaciones</h4><table><tbody><tr id="nueva"></tr><tr><td>15/12/2026</td><td>Importación desde ARCA</td><td>Procesada</td></tr></tbody></table>
+            <button type="button" id="upact">Actualizar</button></div>
+        <script>
+            document.getElementById("archivos").onclick = (e) => { e.preventDefault(); document.getElementById("up").hidden = false; };
+            document.getElementById("upgo").onclick = async () => {
+                const files = [...document.querySelectorAll("#up input")].flatMap((i) => [...i.files]);
+                const lines = (await files[0].text()).split("\\r\\n").filter(Boolean).length;
+                const text = (id) => document.getElementById(id).selectedOptions[0].text;
+                await fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${turiva ? "turiva" : book}", files: files.map((f) => f.name), keep: text("upkeep"), currency: text("upcur"), lines })));
+                document.getElementById("up").hidden = true;
+                document.getElementById("toast").hidden = false;
+                document.getElementById("nueva").innerHTML = "<td>21/12/2026</td><td>Importación de Archivo</td><td>Procesando</td>";
+                document.getElementById("uphist").hidden = false;
+            };
+            document.getElementById("upact").onclick = () => { document.getElementById("nueva").lastChild.textContent = "${filing?.reject === "book" ? "Rechazada" : "Procesada"}"; };
+            let polls = 0;
+            document.getElementById("imp").onclick = () => { document.getElementById("menu").hidden = false; };
+            document.getElementById("arca").onclick = (e) => { e.preventDefault(); document.getElementById("menu").hidden = true; document.getElementById("dlg").hidden = false; };
+            document.getElementById("go").onclick = () => {
+                const keep = document.getElementById("keep").selectedOptions[0].text;
+                fetch("importar.do?book=${book}&keep=" + encodeURIComponent(keep) + "&from=01/${month}/${year}&to=${last}/${month}/${year}").then(() => {
+                    document.getElementById("dlg").hidden = true;
+                    document.getElementById("estado").textContent = "Importación desde ARCA En proceso";
+                    document.getElementById("hist").hidden = false;
+                });
+            };
+            document.getElementById("act").onclick = () => {
+                if (++polls >= 1) document.getElementById("estado").textContent = "Importación desde ARCA Procesada Comprobantes Electrónicos encontrados: ${options.portal?.found?.[book] ?? 0} Agregados: ${options.portal?.found?.[book] ?? 0}";
+            };
+            document.getElementById("csv").onclick = () => { location.href = "exportar.do?book=${book}"; };
+        </script>`);
+    };
+
+    const prorationPage = () => livaChrome(`${["con Asignación Directa", "determinado por Prorrateo", "Global", "No", "a Restituir"].map((l) =>
+            `<div class="form-group"><label>Importe Crédito Fiscal ${l === "No" ? "No Computable Global" : `Computable ${l}`}</label><div><input${l === "Global" ? " readonly" : ""}></div></div>`).join("")}
+        <a href="verCompras.do?t=21">Libro Compras</a><button type="button" id="g">Guardar</button>
+        <script>
+            document.getElementById("g").onclick = (e) => {
+                const inputs = [...document.querySelectorAll("input")];
+                fetch("prorratear.do?d=" + encodeURIComponent(JSON.stringify(inputs.map((i) => i.value)))).then(() => { inputs[2].value = "${filing?.computableGlobal ?? ""}"; e.target.textContent = "Guardado"; });
+            };
+        </script>`);
+    const adjustMenu = () => livaChrome(`<a href="verAjustesCredito.do">Ajustes al Crédito Fiscal</a><a href="#">Ajustes al Débito Fiscal</a><a href="menuInfoAdicional.jsp">Apertura de otros
+        conceptos</a><a href="menuPresentacion.do">Volver al libro</a>`);
+    const adjustPage = () => livaChrome(`<h1>Ajustes al Crédito Fiscal</h1><h4 id="acc">Crédito Fiscal por Contribuciones a la Seguridad Social</h4>
+        <table id="t" hidden>${["Anexo I Ley 27.541", "Art. 91 Ley 27.467"].map((l) => `<tr><td>Crédito Fiscal por Contribuciones a la Seguridad Social - ${l}</td><td><input></td><td><input></td></tr>`).join("")}</table>
+        <a href="menuAjustes.jsp">Volver</a><button type="button" id="g">Guardar</button>
+        <script>
+            document.getElementById("acc").onclick = () => { document.getElementById("t").hidden = false; };
+            document.getElementById("g").onclick = (e) => fetch("ajustar.do?d=" + encodeURIComponent(JSON.stringify([...document.querySelectorAll("tr")].map((r) => [...r.querySelectorAll("input")].map((i) => i.value))))).then(() => { e.target.textContent = "Guardado"; });
+        </script>`);
+    const openings = [["verInfoAdicionalCreditoFiscal.do", "Continuar a Op. Rest. Créd. Fiscal"], ["verInfoAdicionalRestCreditoFiscal.do", "Continuar a Op. Déb. Fiscal"],
+        ["verInfoAdicionalDebitoFiscal.do", "Continuar a Op. Rest. Déb. Fiscal"], ["verInfoAdicionalRestDebitoFiscal.do", "Continuar a Vista Previa"]];
+    const openingPage = (index: number) => livaChrome(`<button type="button" id="csv">Importar CSV...</button>
+        <div role="dialog" id="dlg" hidden><h4>Importar CSV</h4><input type="file" id="f"><button type="button" id="go">Importar</button></div><p id="msg"></p>
+        <button type="button" id="g">Guardar</button><a href="${openings[index + 1]?.[0] ?? "verVistaPrevia.do"}">${openings[index][1]}</a>
+        <script>
+            document.getElementById("csv").onclick = () => { document.getElementById("dlg").hidden = false; };
+            document.getElementById("go").onclick = () => fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${openings[index][0]}", files: [document.getElementById("f").files[0].name] }))).then(() => {
+                document.getElementById("dlg").hidden = true;
+                document.getElementById("msg").textContent = "${filing?.reject === "csv" ? "Archivo inválido" : "Datos importados correctamente"}";
+            });
+            document.getElementById("g").onclick = (e) => { e.target.textContent = "Guardado"; };
+        </script>`);
+    const previewPage = () => livaChrome(`<h1>Vista Previa | ${requested.slice(4)}/${requested.slice(0, 4)}</h1><p>Original - Borrador</p>
+        <table><tr><td>Total del Débito Fiscal</td><td>${filing?.debit}</td></tr><tr><td>Total del Crédito Fiscal</td><td>${filing?.credit}</td></tr></table>
+        <button type="button" onclick="fetch('presentar.do')">Finalizar registración y continuar</button>`);
+
+    async function handle(route: Route) {
+        const request = route.request();
+        const url = new URL(request.url());
+        const page = (body: string, contentType = "text/html; charset=utf-8") => route.fulfill({ status: 200, contentType, body });
+        if (url.hostname === "auth.afip.gob.ar") return page(loginPage());
+        if (url.hostname === "portalcf.cloud.afip.gob.ar") return page(portalPage());
+        if (url.hostname === "siapweb.cloud.afip.gob.ar" && url.pathname.startsWith("/iva/")) {
+            if (url.pathname.endsWith("/relacion")) {
+                portalPerson = people[Number(url.searchParams.get("i"))]?.cuit ?? options.loginCuit;
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            return page(portalSpa());
+        }
+        if (url.hostname === "liva.afip.gob.ar") {
+            const name = url.pathname.split("/").pop();
+            if (name === "mostrarMenu.do") {
+                requested = url.searchParams.get("p") ?? requested;
+                const asked = `${requested.slice(4)}/${requested.slice(0, 4)}`;
+                if (otherDraft && (otherDraft !== asked || options.portal?.resume)) return page(blockedPage(otherDraft));
+                if (options.portal?.stuck) return page(html("<p>Cargando...</p>"));
+                if (draftOpened) return page(menuPage());
+                // ARCA lleva a los datos iniciales cuando el borrador es nuevo.
+                return page(html(`<script>location.replace("verDatosInicialesPresentacion.do")</script>`));
+            }
+            if (name === "verDatosInicialesPresentacion.do") return page(initialPage());
+            if (name === "borradorEliminado.jsp") {
+                if (otherDraft) log.discardedDrafts.push(otherDraft);
+                otherDraft = null;
+                return page(livaChrome(`<p>Listo, tu borrador fue eliminado</p><button type="submit" onclick="location.href='https://siapweb.cloud.afip.gob.ar/iva/#/init'">Continuar</button>`));
+            }
+            if (name === "guardarDatosIniciales.do") {
+                log.initialData.push(JSON.parse(url.searchParams.get("d") ?? "{}"));
+                draftOpened = true;
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "menuPresentacion.do") return page(menuPage());
+            if (name === "verVentas.do") {
+                const turiva = url.searchParams.get("t") === "32";
+                // Demora real de ARCA: la pestaña general sigue a la vista mientras carga la otra.
+                if (turiva) await new Promise((resolve) => setTimeout(resolve, 800));
+                return page(bookPage("ventas", turiva));
+            }
+            if (name === "verComprasCreditoFiscalComputableGlobal.do") return page(prorationPage());
+            if (name === "prorratear.do") {
+                log.proration.push(JSON.parse(url.searchParams.get("d")!));
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "verCompras.do") return page(bookPage("compras"));
+            if (name === "subir.do") {
+                const { lines, ...upload } = JSON.parse(url.searchParams.get("d")!);
+                log.uploads.push(upload);
+                if (upload.screen in uploaded) uploaded[upload.screen as keyof typeof uploaded] = lines;
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "ajustar.do") {
+                log.adjustments.push(...JSON.parse(url.searchParams.get("d")!));
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "presentar.do") {
+                log.filed.push(requested);
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "menuAjustes.jsp") return page(adjustMenu());
+            if (name === "verAjustesCredito.do") return page(adjustPage());
+            if (name === "menuInfoAdicional.jsp") return page(livaChrome(`<a href="verInfoAdicionalProgreso.do">Editar</a><a href="#">Editar</a>`));
+            if (name === "verInfoAdicionalProgreso.do") return page(html(`<p>Calculando Totales y Subtotales...</p><script>setTimeout(() => location.replace("${openings[0][0]}"), 200)</script>`));
+            const opening = openings.findIndex(([path]) => path === name);
+            if (opening >= 0) return page(openingPage(opening));
+            if (name === "verVistaPrevia.do") return page(previewPage());
+            if (name === "importar.do") {
+                const book = url.searchParams.get("book")!;
+                imported.add(book);
+                log.portalImports.push({ book, keep: url.searchParams.get("keep")!, from: url.searchParams.get("from")!, to: url.searchParams.get("to")! });
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "exportar.do") {
+                const book = url.searchParams.get("book") as "ventas" | "compras";
+                log.portalExports.push(book);
+                return route.fulfill({
+                    status: 200, contentType: "text/csv", body: Buffer.from(options.portal?.books?.[book] ?? new Uint8Array()),
+                    headers: { "Content-Disposition": `attachment; filename="${book}.csv"` },
+                });
+            }
+        }
+        if (url.hostname === "mirequa-web.arca.gob.ar") {
+            return page(html(`<h1>Mis retenciones</h1><div role="alert">Podés acceder a la versión anterior del servicio haciendo
+                <button type="button" onclick="location.href='https://seti.afip.gob.ar/misret/consultaMisRetenciones.do?method=getForm'">click aquí</button></div>`));
+        }
+        if (url.hostname === "fes.afip.gob.ar") {
+            const name = url.pathname.split("/").pop();
+            if (name === "index.do") return page(chooserPage());
+            if (name === "setearContribuyente.do") {
+                voucherPerson = people[Number(url.searchParams.get("idContribuyente"))]?.cuit ?? options.loginCuit;
+                return page(voucherMenu());
+            }
+            if (name === "comprobantesEmitidos.do") return page(voucherQuery("emitidos"));
+            if (name === "comprobantesRecibidos.do") return page(voucherQuery("recibidos"));
+            if (name === "consulta.do") {
+                log.voucherQueries.push({ kind: url.searchParams.get("kind")!, range: url.searchParams.get("range")!, cuit: voucherPerson });
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
+            if (name === "exportar.do") {
+                const file = options.vouchers?.[url.searchParams.get("kind") as "emitidos" | "recibidos"];
+                return route.fulfill({
+                    status: 200, contentType: "application/zip", body: Buffer.from(file ?? new Uint8Array()),
+                    headers: { "Content-Disposition": `attachment; filename="comprobantes_consulta_csv_${url.searchParams.get("kind")}.zip"` },
+                });
+            }
+        }
+        if (url.hostname === "seti.afip.gob.ar" && url.pathname === "/misret/consultaMisRetenciones.do") {
+            if (options.legacySessionExpired) return page(legacyChrome("<p>Usted no se encuentra logueado</p>"), "text/html; charset=windows-1252");
+            const method = url.searchParams.get("method");
+            if (request.method() === "POST") {
+                const query = Object.fromEntries(new URLSearchParams(request.postData() ?? ""));
+                log.taxQueries.push(query);
+                return route.fulfill({ status: 200, contentType: "text/html; charset=windows-1252", body: Buffer.from(legacyResult(query), "latin1") });
+            }
+            if (method === "exportTexto") {
+                const query = Object.fromEntries(url.searchParams);
+                log.taxExports.push(query);
+                const body = Buffer.from(options.taxExports?.[`${query.impuesto}:${query.retencionPercepcion}`] ?? new Uint8Array());
+                return route.fulfill({
+                    status: 200, contentType: "text/plain; charset=windows-1252", body,
+                    headers: options.taxExportMode === "download" ? { "Content-Disposition": `attachment; filename="consultaMisRetenciones.txt"` } : {},
+                });
+            }
+            return route.fulfill({ status: 200, contentType: "text/html; charset=windows-1252", body: Buffer.from(legacyForm(), "latin1") });
+        }
+        return route.fulfill({ status: 404, contentType: "text/plain", body: "sin simular" });
+    }
+
+    return { log, install: (context: BrowserContext) => context.route("**/*", handle) };
+}
+
+/** Exportación sintética de «Exportar a Texto»: tabulada, con relleno y en windows-1252. */
+export function syntheticTaxText(rows: Array<{ agent: string; tax: string; regime: string; date: string; certificate: string; operation: string; amount: string; number: string }>): Uint8Array {
+    const header = ["CUIT Agente Ret./Perc.", "Denominación o Razón Social".padEnd(60), "Impuesto", "Descripción Impuesto".padEnd(60), "Rgimen",
+        "Descripción Régimen".padEnd(60), "Fec. Ret./Perc.", "Nro. Certificado", "Desc. Operación", "Imp. Ret./Perc.", "Nro. Comprobante",
+        "Fec. Comprobante", "Desc. Comprobante".padEnd(40), "Fec. Registración DJ Ag.Ret.", ""].join("\t");
+    const lines = rows.map((r) => [r.agent.padEnd(22), "AGENTE SINTETICO SA".padEnd(60), r.tax.padStart(8), "IMPUESTO DE PRUEBA".padEnd(60), r.regime.padStart(7),
+        "REGIMEN DE PRUEBA".padEnd(60), r.date.padStart(15), r.certificate.padStart(25), r.operation.padEnd(15), r.amount.padStart(15), r.number.padStart(16),
+        r.date.padStart(16), "FACTURA".padEnd(40), "06/11/2026".padStart(28), ""].join("\t"));
+    return Buffer.from([header, ...lines].join("\n") + "\n", "latin1");
+}

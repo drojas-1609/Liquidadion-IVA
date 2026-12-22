@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { KNOWN_LATE_MIGRATIONS } from "./known-migrations";
 
 /**
  * Revisión estática de la migración de la ficha de clientes (contactos,
@@ -38,7 +39,9 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
   it("no cambia las previas, ella misma no cambia (aplicada en PROD) y sólo la siguen migraciones posteriores conocidas", () => {
     // Posteriores, revisadas en su propio test (tests/schema/*).
     const LATER = ["20261027120000_activity_catalog_rate_origin", "20261028120000_arca_wsaa_ticket_cache", "20261102120000_arca_production_controls", "20261104120000_studio_users_permissions", "20261104230000_add_operator_role", "20261106120000_vat_credit_adjustments", "20261107120000_vat_export_close_versions", "20261108120000_invoice_import_deletions"];
-    const dirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const allDirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+        expect(allDirs.slice(-KNOWN_LATE_MIGRATIONS.length)).toEqual(KNOWN_LATE_MIGRATIONS);
+        const dirs = allDirs.slice(0, -KNOWN_LATE_MIGRATIONS.length);
     expect(dirs).toEqual([...Object.keys(PRIOR_SHA256), MIGRATION, ...LATER]);
     const own = createHash("sha256").update(readFileSync(migrationsDir + MIGRATION + "/migration.sql")).digest("hex");
     expect(own).toBe("9a8be750cc3f6e73b508b02b3087678c4d201c461181558db4cd7b1d07e71293");
@@ -106,7 +109,7 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
   });
 
   it("schema.prisma conserva defaultIibbRate (alícuota usada por el cálculo actual)", () => {
-    expect(schema).toMatch(/defaultIibbRate\s+Decimal\s+@default\(3\.000000\) @db\.Decimal\(9, 6\)/);
+    expect(schema).toMatch(/defaultIibbRate\s+Decimal\s+@default\(0\.000000\) @db\.Decimal\(9, 6\)/);
     expect(schema).toMatch(/phone\s+String\?/);
     expect(schema).toMatch(/contactEmail\s+String\?/);
     expect(schema).toMatch(/iibbRegistration\s+ClientIibbRegistration\?/);
@@ -120,8 +123,8 @@ describe("formulario de la ficha — revisión estática", () => {
     expect(select.length).toBeLessThan(form.length);
     expect(select.match(/<option[^>]*>[^<]*<\/option>/)?.[0]).toBe('<option value="">Sin clasificar</option>');
   });
-  it("la alícuota legada se muestra en la sección secundaria rotulada", () => {
-    expect(form).toContain("Alícuota del cálculo actual (%)");
+  it("la alícuota legada queda fuera de la ficha", () => {
+    expect(form).not.toContain("Alícuota del cálculo actual (%)");
   });
   it("versión obsoleta: conserva el borrador, bloquea el reenvío y ofrece recuperación explícita", () => {
     expect(form).toContain("expectedUpdatedAt: initial.expectedUpdatedAt");

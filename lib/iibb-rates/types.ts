@@ -59,14 +59,35 @@ export interface RateRule {
      * el conjunto esté aprobado; se habilita sólo regenerando el conjunto sin la marca.
      */
     pendingInterpretation?: string;
+    /**
+     * Aviso que acompaña a la regla habilitada (decisión del estudio): un dato de
+     * la fuente que no se modeló y debe verificarse antes de confirmar la tasa.
+     */
+    caveat?: string;
+    /**
+     * Impuesto mínimo MENSUAL de la actividad según la norma (pesos, string
+     * decimal). Cómo se aplica con varias actividades lo decide el estudio
+     * (24/11/2026: el mayor mínimo contra el impuesto total del mes).
+     */
+    minimumMonthly?: string;
+    /**
+     * Alícuota ADICIONAL que la norma fija para la actividad y que se liquida
+     * aparte del impuesto (p. ej. Tierra del Fuego: FFSS, Anexo I Ley 1498).
+     * `label` corto (A–Z, 2 a 10), `rate` en % como string decimal.
+     */
+    additional?: { label: string; rate: string };
 }
+
+/** Etiqueta válida de un adicional (p. ej. «FFSS», «FOFISP»). */
+export const ADDITIONAL_LABEL_RE = /^[A-Z]{2,10}$/;
 
 export interface RateRuleSetManifest {
     id: string;
     /** Jurisdicción CM 901–924. */
     jurisdiction: string;
     /** Nomenclador de los códigos de las reglas. */
-    nomenclator: "NAES" | "PROVINCIAL";
+    /** ARCA sólo donde la ley provincial adopta los códigos de AFIP (ver ARCA_NOMENCLATOR_JURISDICTIONS). */
+    nomenclator: "NAES" | "PROVINCIAL" | "ARCA";
     /** Catálogos (ids) cuyos códigos usa la norma. */
     catalogIds: string[];
     organism: string;

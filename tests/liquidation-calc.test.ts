@@ -55,15 +55,15 @@ describe("lib/liquidation-calc", () => {
     expect(r.sales.vat.toFixed(2)).toBe("15.00");
   });
 
-  it("defaultIibbRate null -> usa 3 por defecto", () => {
+  it("defaultIibbRate null -> no inventa alícuota", () => {
     const period: PeriodForCalc = {
       client: { defaultIibbRate: null },
       invoices: [inv("SALES", "1000.00", "21")],
       taxRecords: [],
     };
     const r = computeLiquidation(period);
-    expect(r.iibb.rate.toString()).toBe("3");
-    expect(r.iibb.tax.toFixed(2)).toBe("30.00");
+    expect(r.iibb.rate.toString()).toBe("0");
+    expect(r.iibb.tax.toFixed(2)).toBe("0.00");
   });
 });
 
@@ -109,6 +109,7 @@ describe("lib/liquidation-calc — Fase A: modelo contable", () => {
     expect(r.iva.debit.toFixed(2)).toBe("189.00");
     expect(r.iibb.base.toFixed(2)).toBe("900.00");
     expect(r.sales.total.toFixed(2)).toBe("1089.00");
+    expect(r.iva.creditNoteRestitutions.toFixed(2)).toBe("21.00"); // ARCA la muestra en el crédito
   });
 
   it("NC de compra (código 8) resta crédito", () => {
@@ -166,7 +167,7 @@ describe("lib/liquidation-calc — Fase A: modelo contable", () => {
   });
 
   it("código fuera del catálogo en una fila modelada -> falla cerrado", () => {
-    expect(() => computeLiquidation(period([modeled("SALES", 201, "1", "0")]))).toThrow(/catálogo oficial/);
+    expect(() => computeLiquidation(period([modeled("SALES", 998, "1", "0")]))).toThrow(/catálogo oficial/);
   });
 });
 
@@ -221,7 +222,7 @@ describe("lib/liquidation-calc — asignación directa y prorrateo global", () =
     expect(r.iva.credit.toFixed(2)).toBe("61.01");
   });
 
-  it("una NC con líneas globales resta de la base del prorrateo", () => {
+  it("una NC con líneas globales restituye su IVA completo, sin coeficiente (como el Portal IVA)", () => {
     const r = computeLiquidation(
       withSettings(
         [purchase(1, [["100.00", "GLOBAL_PRORATION", null]]), purchase(3, [["40.00", "GLOBAL_PRORATION", null]])],
@@ -229,7 +230,50 @@ describe("lib/liquidation-calc — asignación directa y prorrateo global", () =
       ),
     );
     expect(r.iva.globalProrationVat.toFixed(2)).toBe("60.00");
-    expect(r.iva.creditProrated.toFixed(2)).toBe("15.00");
+    expect(r.iva.globalProrationVatCreditNotes.toFixed(2)).toBe("-40.00");
+    expect(r.iva.creditProrated.toFixed(2)).toBe("-15.00"); // 0,25 × 100 − 40
+    expect(r.iva.creditNoteRestitutions.toFixed(2)).toBe("40.00"); // ARCA la suma al débito
+  });
+
+  it("período 10/2026 (totales anonimizados del Portal IVA): reproduce el saldo técnico presentado", () => {
+    // Compras: facturas 37.028.479,84 de IVA y NC 76.355,18, todo con prorrateo global.
+    // Ventas: débito 26.142.478,41 (incluye 1.740.156,60 de clase «T») y NC 32.550,00.
+    const sale = (code: number, vat: string) => ({
+      category: "SALES", voucherCode: code, taxedNetAmount: D(vat).times(5), totalVatAmount: D(vat),
+      netWithoutVatBreakdownAmount: Z(), directComputableVatCreditAmount: Z(), grossIncomeTaxBaseAmount: D(vat).times(5),
+      voucherTotalAmount: D(vat).times(6), vatLines: [{ vatAmount: D(vat), creditAllocation: "NOT_APPLICABLE" }],
+      netAmount: D("0"), vatAmount: D("0"), totalAmount: D("0"),
+    });
+    const r = computeLiquidation({
+      client: { defaultIibbRate: D("3") },
+      invoices: [
+        purchase(1, [["37028479.84", "GLOBAL_PRORATION", null]]),
+        purchase(3, [["76355.18", "GLOBAL_PRORATION", null]]),
+        sale(6, "24402321.81"), sale(195, "1740156.60"), sale(3, "32550.00"),
+      ],
+      taxRecords: [],
+      vatSettings: { creditProrationMode: "GLOBAL", globalCoefficient: D("0.5132462848"), turivaIncluded: true, previousTechnicalBalance: D("8275384.82") },
+      vatCreditAdjustments: [{ regime: "LEY_27541_ANEXO_I", computableAmount: D("1036659.57") }],
+    } as PeriodForCalc);
+    expect(r.iva.creditTurIva.toFixed(2)).toBe("1740156.60");
+    expect(r.iva.creditProrated.toFixed(2)).toBe("18928374.53"); // 19.004.729,71 − 76.355,18
+    expect(r.iva.technicalBalanceInFavor.toFixed(2)).toBe("3870647.11");
+  });
+
+  it("TurIVA: el IVA de los comprobantes clase «T» es crédito sólo con el período incluido en el régimen", () => {
+    const sale = (code: number, vat: string) => ({
+      category: "SALES", voucherCode: code, taxedNetAmount: D(vat).times(5), totalVatAmount: D(vat),
+      netWithoutVatBreakdownAmount: Z(), directComputableVatCreditAmount: Z(), grossIncomeTaxBaseAmount: D(vat).times(5),
+      voucherTotalAmount: D(vat).times(6), vatLines: [{ vatAmount: D(vat), creditAllocation: "NOT_APPLICABLE" }],
+      netAmount: D("0"), vatAmount: D("0"), totalAmount: D("0"),
+    });
+    const invoices = [sale(1, "100.00"), sale(195, "21.00"), sale(197, "5.00")];
+    const on = computeLiquidation(withSettings(invoices, { creditProrationMode: "NONE", globalCoefficient: null, turivaIncluded: true }));
+    expect(on.iva.debit.toFixed(2)).toBe("116.00");
+    expect(on.iva.creditTurIva.toFixed(2)).toBe("16.00"); // 21 − 5 de la NC «T»
+    expect(on.iva.credit.toFixed(2)).toBe("16.00");
+    const off = computeLiquidation(withSettings(invoices, { creditProrationMode: "NONE", globalCoefficient: null, turivaIncluded: false }));
+    expect(off.iva.creditTurIva.toFixed(2)).toBe("0.00");
   });
 
   it.each([
@@ -252,5 +296,52 @@ describe("lib/liquidation-calc — asignación directa y prorrateo global", () =
   it("compra modelada sin sus líneas cargadas -> falla cerrada (no asume que no hay prorrateo)", () => {
     const p = { ...purchase(1, [["21.00", "DIRECT_COMPUTABLE", "21.00"]]), vatLines: undefined };
     expect(() => computeLiquidation(withSettings([p], undefined))).toThrow(/vatLines no cargadas/);
+  });
+});
+
+describe("lib/liquidation-calc — IIBB con la estructura de la DDJJ (F.5680)", () => {
+  const sales = (base: string) => ({
+    category: "SALES", voucherCode: 6, taxedNetAmount: D(base), totalVatAmount: D("0"), netWithoutVatBreakdownAmount: D("0"),
+    directComputableVatCreditAmount: D("0"), grossIncomeTaxBaseAmount: D(base), voucherTotalAmount: D(base),
+    vatLines: [{ vatAmount: D("0"), creditAllocation: "NOT_APPLICABLE" }], netAmount: D(base), vatAmount: D("0"), totalAmount: D(base),
+  });
+  const rec = (type: string, amount: string, jurisdictionCode: string | null = "920") => ({ type, amount: D(amount), jurisdictionCode });
+
+  it("separa retenciones (incl. SIRTAC), percepciones y bancarias; suma saldo anterior y pagos a cuenta", () => {
+    const r = computeLiquidation({
+      client: { defaultIibbRate: D("3"), iibbJurisdiction: "920" },
+      invoices: [sales("100000")],
+      taxRecords: [rec("RETENCION IIBB", "400"), rec("SIRTAC", "100"), rec("PERCEPCION IIBB", "250"), rec("PERCEPCION IIBB", "-50"), rec("SIRCREB", "30")],
+      iibbPosition: { previousBalance: D("1000"), paymentsOnAccount: D("200"), otherCredits: D("0"), otherDebits: D("0") },
+    });
+    expect(r.iibb.tax.toFixed(2)).toBe("3000.00");
+    expect([r.iibb.withholdings, r.iibb.perceptions, r.iibb.bankCollections, r.iibb.customsPerceptions].map((x) => x.toFixed(2)))
+      .toEqual(["500.00", "200.00", "30.00", "0.00"]);
+    expect(r.iibb.totalDeductions.toFixed(2)).toBe("1930.00");
+    expect(r.iibb.balanceDgr.toFixed(2)).toBe("1070.00");
+    expect(r.iibb.balanceTaxpayer.toFixed(2)).toBe("0.00");
+  });
+
+  it("deducciones > impuesto: saldo a favor del contribuyente; otros débitos suman al impuesto", () => {
+    const r = computeLiquidation({
+      client: { defaultIibbRate: D("3"), iibbJurisdiction: null },
+      invoices: [sales("10000")],
+      taxRecords: [rec("RETENCION IIBB", "500")],
+      iibbPosition: { previousBalance: D("0"), paymentsOnAccount: D("0"), otherCredits: D("20"), otherDebits: D("100") },
+    });
+    // 300 + 100 − (500 + 20) = −120
+    expect(r.iibb.payable.toFixed(2)).toBe("-120.00");
+    expect([r.iibb.balanceDgr, r.iibb.balanceTaxpayer].map((x) => x.toFixed(2))).toEqual(["0.00", "120.00"]);
+  });
+
+  it("cliente local: una deducción de otra jurisdicción no se computa (queda informada aparte)", () => {
+    const r = computeLiquidation({
+      client: { defaultIibbRate: D("3"), iibbJurisdiction: "920" },
+      invoices: [sales("10000")],
+      taxRecords: [rec("PERCEPCION IIBB", "100", "920"), rec("PERCEPCION IIBB", "40", "901"), rec("PERCEPCION IIBB", "5", null)],
+    });
+    expect(r.iibb.perceptions.toFixed(2)).toBe("105.00");
+    expect(r.iibb.excludedOtherJurisdictions.toFixed(2)).toBe("40.00");
+    expect(r.iibb.balanceDgr.toFixed(2)).toBe("195.00");
   });
 });

@@ -36,6 +36,15 @@ const FOUND = personaResponse(
         `</datosRegimenGeneral><metadata><fechaHora>2026-10-25T10:00:00-03:00</fechaHora><servidor>sintetico</servidor></metadata>`,
 );
 
+describe("actividades del padrón", () => {
+    it("la principal (orden 1) va primera aunque ARCA las devuelva por código; sin orden, al final", () => {
+        const act = (code: string, order: string) => `<actividad><descripcionActividad>ACT ${code}</descripcionActividad><idActividad>${code}</idActividad>${order}</actividad>`;
+        const xml = FOUND.replace(/<actividad>.*<\/actividad>/, act("462131", "<orden>2</orden>") + act("551010", "") + act("651220", "<orden>1</orden>"));
+        const r = parseGetPersonaV2Response(xml, CUIT);
+        expect(r.kind === "FOUND" && r.person.activities.map((a) => a.code)).toEqual(["651220", "462131", "551010"]);
+    });
+});
+
 describe("xml — parser restrictivo", () => {
     it("entidades, CDATA, prefijos y autocierre", () => {
         const doc = parseXml(`<?xml version="1.0"?><a:r xmlns:a="x"><b>1 &lt; 2 &amp; &#65;&#x42;</b><c><![CDATA[<crudo>]]></c><d/></a:r>`);
@@ -70,7 +79,7 @@ describe("padrón ws_sr_constancia_inscripcion — getPersona_v2", () => {
         expect(PADRON_SERVICE).toBe("ws_sr_constancia_inscripcion");
         expect(PADRON_ENDPOINTS).toEqual({
             homologacion: "https://awshomo.arca.gob.ar/sr-padron/webservices/personaServiceA5",
-            produccion: "https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5",
+            produccion: "https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5",
         });
     });
     it("request: escapa token/sign y exige CUITs de 11 dígitos", () => {
@@ -297,7 +306,7 @@ describe("servicio lookupCuit (red simulada)", () => {
         expect(await lookupCuit(CUIT, d)).toMatchObject({ status: "FOUND" });
         expect((d.fetchImpl as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([
             "https://wsaa.afip.gov.ar/ws/services/LoginCms",
-            "https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5",
+            "https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5",
         ]);
     });
     it("homologación web rechaza otro CUIT antes de autenticar",async()=>{

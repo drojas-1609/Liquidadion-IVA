@@ -7,12 +7,14 @@ import { formatPeriodLabel } from "@/lib/period";
 import { TURIVA_SECTION_ID } from "@/lib/turiva-setting";
 import { resolveInvoiceFormOptions, type InvoiceFormContext, type Option } from "@/lib/invoice-form-options";
 import { CounterpartyArcaLookup } from "./counterparty-arca-lookup";
+import { CounterpartyRecordLookup } from "./counterparty-record-lookup";
 import {
     INITIAL_FORM_STATE,
     INVOICE_EDIT_TEXT,
     INVOICE_FORM_TEXT,
     applyFieldChange,
     applySelectionChange,
+    restorePreferred,
     buildInvoiceUpdateBody,
     buildInvoiceV2Body,
     docNumberLabel,
@@ -33,6 +35,7 @@ import {
     UNIDENTIFIED_LEGENDS,
     type UnidentifiedSaleState,
 } from "@/lib/invoice-form-client";
+import type { InvoiceFormState } from "@/lib/invoice-form-client";
 
 export interface InvoiceFormProps {
     direction: "SALES" | "PURCHASES";
@@ -46,6 +49,8 @@ export interface InvoiceFormProps {
     turivaIncluded: boolean;
     /** Presente sólo en la edición (PATCH); ausente = alta (POST). */
     edit?: InvoiceEditFormProps;
+    /** Alta precargada desde una fila pendiente de importación. */
+    prefill?: { state: InvoiceFormState; note: string };
 }
 
 const LABEL_STYLE = { display: "block", marginBottom: "var(--spacing-xs)", fontWeight: 500 } as const;
@@ -76,7 +81,7 @@ const ID: Record<SelectionKey | FieldKey, string> = {
 };
 
 export function InvoiceForm(props: InvoiceFormProps) {
-    const { direction, clientId, periodId, clientName, period, clientConditionCode, turivaIncluded, edit } = props;
+    const { direction, clientId, periodId, clientName, period, clientConditionCode, turivaIncluded, edit, prefill } = props;
     const router = useRouter();
     const text = edit ? { ...INVOICE_FORM_TEXT[direction], ...INVOICE_EDIT_TEXT[direction] } : INVOICE_FORM_TEXT[direction];
     const listHref = invoiceListHref(direction, clientId, periodId);
@@ -86,7 +91,7 @@ export function InvoiceForm(props: InvoiceFormProps) {
         () => ({ direction, clientConditionCode, turivaIncluded, period: { month: period.month, year: period.year } }),
         [direction, clientConditionCode, turivaIncluded, period.month, period.year],
     );
-    const [state, setState] = useState(() => (edit ? initialEditState(ctx, edit.initial) : INITIAL_FORM_STATE));
+    const [state, setState] = useState(() => (edit ? initialEditState(ctx, edit.initial) : prefill ? initialEditState(ctx, prefill.state) : INITIAL_FORM_STATE));
     const options = useMemo(() => resolveInvoiceFormOptions(ctx, state.selection), [ctx, state.selection]);
     const [loading, setLoading] = useState(false);
     const [feedback, setFeedback] = useState<InvoiceErrorFeedback | null>(null);
@@ -104,7 +109,10 @@ export function InvoiceForm(props: InvoiceFormProps) {
 
     function onSelect(key: SelectionKey, raw: string) {
         setState((prev) => {
-            const next = applySelectionChange(ctx, prev, key, raw).state;
+            const changed = applySelectionChange(ctx, prev, key, raw).state;
+            // Lo precargado (fila pendiente o comprobante en edición) vuelve cuando sigue siendo válido.
+            const preferred = edit?.initial ?? prefill?.state;
+            const next = preferred ? restorePreferred(ctx, changed, preferred, key) : changed;
             // Documento 99: el modo se elige de nuevo cada vez (nunca queda uno por defecto).
             const is99 = next.selection.docType === DOC_TYPE_UNIDENTIFIED;
             return { ...next, unidentified: is99 ? (prev.selection.docType === DOC_TYPE_UNIDENTIFIED ? prev.unidentified : EMPTY_UNIDENTIFIED) : undefined };
@@ -239,7 +247,7 @@ export function InvoiceForm(props: InvoiceFormProps) {
             <Link href={listHref} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
                 &larr; Volver
             </Link>
-            <h1 style={{ fontSize: "1.5rem", fontWeight: "bold", marginBottom: "var(--spacing-xs)" }}>{text.title}</h1>
+            <h1 style={{ marginBottom: "var(--spacing-xs)" }}>{text.title}</h1>
             <p style={{ color: "var(--secondary)", marginBottom: "var(--spacing-lg)" }}>
                 {clientName} · Período {formatPeriodLabel(period)}
             </p>
@@ -251,6 +259,7 @@ export function InvoiceForm(props: InvoiceFormProps) {
                 noValidate
                 style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--spacing-md)" }}
             >
+                {prefill && <div role="status" style={INFO_STYLE}>{prefill.note}</div>}
                 {clientBlocked && (
                     <div role="alert" style={ALERT_STYLE}>
                         No se pueden cargar comprobantes para este cliente: su condición fiscal no es una de las admitidas
@@ -337,6 +346,17 @@ export function InvoiceForm(props: InvoiceFormProps) {
                     textField("docNumber", docNumberLabel(sel.docType), { autoComplete: "off" }, sel.docType === null ? "Elegí primero el tipo de documento." : null)
                 )}
 
+                {/* Ficha del proveedor o cliente (módulo Comprobantes): nombre y condición frente al IVA. */}
+                <CounterpartyRecordLookup
+                    clientId={clientId}
+                    docType={sel.docType}
+                    docNumber={state.fields.docNumber}
+                    disabled={loading || clientBlocked}
+                    onApply={(rec) => {
+                        onField("counterpartyName", rec.name);
+                        if (rec.vatConditionCode !== null && sel.counterpartyCondition === null) onSelect("counterpartyCondition", String(rec.vatConditionCode));
+                    }}
+                />
                 {/* Consulta de ARCA: sólo con documento 80 y CUIT válido (el componente no se muestra en otro caso). */}
                 <CounterpartyArcaLookup
                     docType={sel.docType}
@@ -439,7 +459,7 @@ export function InvoiceEditUnavailable(props: {
             <Link href={listHref} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
                 &larr; Volver
             </Link>
-            <h1 style={{ fontSize: "1.5rem", fontWeight: "bold", marginBottom: "var(--spacing-xs)" }}>{INVOICE_EDIT_TEXT[direction].title}</h1>
+            <h1 style={{ marginBottom: "var(--spacing-xs)" }}>{INVOICE_EDIT_TEXT[direction].title}</h1>
             <p style={{ color: "var(--secondary)", marginBottom: "var(--spacing-lg)" }}>
                 {clientName} · Período {formatPeriodLabel(period)}
             </p>

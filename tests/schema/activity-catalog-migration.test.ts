@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { KNOWN_LATE_MIGRATIONS } from "./known-migrations";
 
 /**
  * Revisión estática de la migración de origen de actividades (catálogo/manual)
@@ -37,7 +38,9 @@ const schema = readFileSync(repo + "prisma/schema.prisma", "utf8");
 
 describe(`migración ${MIGRATION} — revisión estática`, () => {
   it("es la última y no cambia las aplicadas (checksums de PROD)", () => {
-    const dirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const allDirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+        expect(allDirs.slice(-KNOWN_LATE_MIGRATIONS.length)).toEqual(KNOWN_LATE_MIGRATIONS);
+        const dirs = allDirs.slice(0, -KNOWN_LATE_MIGRATIONS.length);
     expect(dirs).toEqual([...Object.keys(APPLIED_SHA256), MIGRATION, "20261028120000_arca_wsaa_ticket_cache", "20261102120000_arca_production_controls", "20261104120000_studio_users_permissions", "20261104230000_add_operator_role", "20261106120000_vat_credit_adjustments", "20261107120000_vat_export_close_versions", "20261108120000_invoice_import_deletions"]);
     for (const [name, sha] of Object.entries(APPLIED_SHA256)) {
       expect(createHash("sha256").update(readFileSync(migrationsDir + name + "/migration.sql")).digest("hex"), name).toBe(sha);
@@ -82,7 +85,7 @@ describe(`migración ${MIGRATION} — revisión estática`, () => {
     expect(schema).toMatch(/origin\s+ActivityOrigin\s+@default\(MANUAL\)/);
     expect(schema).toMatch(/treatment\s+RateTreatment\s+@default\(RATE\)/);
     expect(schema).toMatch(/rateOrigin\s+RateOrigin\?/);
-    expect(schema).toMatch(/defaultIibbRate\s+Decimal\s+@default\(3\.000000\) @db\.Decimal\(9, 6\)/);
+    expect(schema).toMatch(/defaultIibbRate\s+Decimal\s+@default\(0\.000000\) @db\.Decimal\(9, 6\)/);
   });
 });
 
@@ -90,16 +93,9 @@ describe("formulario de la ficha — alícuota heredada y accesibilidad (revisi�
   const form = readFileSync(repo + "app/(app)/clients/_components/client-profile-form.tsx", "utf8");
   const errorsUi = readFileSync(repo + "app/(app)/clients/_components/form-errors.tsx", "utf8");
 
-  it("alícuota del cálculo actual: editable en la ficha, enviada sólo si cambió, con su alcance y estado de revisión", () => {
-    expect(form).toContain("Alícuota del cálculo actual (%)");
-    expect(form).toMatch(/name="defaultIibbRate"/);
-    expect(form).toContain("const legacyChanged = legacyRate !== initial.defaultIibbRate;");
-    expect(form).toContain("...(legacyChanged ? { defaultIibbRate: legacyRate } : {})");
-    expect(form).toContain("valor predeterminado, pendiente de confirmación.");
-    expect(form).toContain("Sin constancia de revisión");
-    expect(form).toContain("El cálculo y las exportaciones todavía usan este único valor.");
-    expect(form).toContain("No se obtiene automáticamente de las actividades");
-    expect(form).toContain("no representa una liquidación por jurisdicción");
+  it("la ficha no permite ingresar una tasa global", () => {
+    expect(form).not.toMatch(/name="defaultIibbRate"/);
+    expect(form).toContain("IIBB se liquida por actividad y jurisdicción");
   });
   it("sin pantalla separada para la alícuota del cálculo actual", () => {
     expect(existsSync(repo + "app/(app)/client/[id]/calculo-heredado/page.tsx")).toBe(false);

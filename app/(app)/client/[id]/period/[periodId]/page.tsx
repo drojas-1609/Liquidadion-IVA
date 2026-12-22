@@ -1,3 +1,5 @@
+import type { Workpaper } from "@/lib/iibb/cm-workpaper";
+import { Position } from "./position";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
@@ -13,6 +15,9 @@ import { isPeriodClosed, periodStatusLabel, PERIOD_CLOSE_IIBB_NOTICE, PERIOD_CLO
 import { PeriodActions } from "./period-actions";
 import { PeriodStatusActions } from "./period-status-actions";
 import { TurivaSetting } from "./turiva-setting";
+import { CreditProrationSetting } from "./credit-proration-setting";
+import { loadProrationSuggestion } from "@/lib/credit-proration-coefficient";
+import type { CoefficientStatus, ProrationMode } from "@/lib/credit-proration-input";
 
 export const dynamic = "force-dynamic";
 
@@ -29,15 +34,21 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         // comprobante (con 18.002 la carga completa respondía 500 en la Preview).
         const found = await prisma.period.findFirst({
             where: { id: periodId, organizationId },
-            select: { id: true, month: true, year: true, status: true, updatedAt: true, vatSettings: { select: { turivaIncluded: true } } },
+            select: { cmDraft:true, client: { select: { iibbRegistration: true } }, id: true, month: true, year: true, status: true, updatedAt: true, vatSettings: { select: { turivaIncluded: true, creditProrationMode: true, globalCoefficient: true, globalCoefficientStatus: true } } },
         });
         if (!found) throw new NotFoundError();
         const liquidation = await loadPeriodLiquidationInput(prisma, { organizationId, periodId: found.id });
         if (!liquidation) throw new NotFoundError();
-        return { period: found, liquidation, role };
+        const mode = found.vatSettings?.creditProrationMode;
+        const s = mode === "GLOBAL" || mode === "DIRECT_AND_GLOBAL" ? await loadProrationSuggestion(prisma, { organizationId, periodId: found.id }) : null;
+        const suggestion = s && {
+            coefficient: s.coefficient?.toFixed(10) ?? null, taxed: s.taxed.toFixed(2), total: s.total.toFixed(2), from: s.from, to: s.to, notes: s.notes, lastMonth: s.lastMonth,
+            annual: s.annual && { adjustment: s.annual.adjustment?.toFixed(2) ?? null, annualCredit: s.annual.annualCredit?.toFixed(2) ?? null, applied: s.annual.applied?.toFixed(2) ?? null, missing: s.annual.missing },
+        };
+        return { period: found, liquidation, role, suggestion };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { period, liquidation, role } = guard.data;
+    const { period, liquidation, role, suggestion } = guard.data;
     // Período cerrado: consulta y exportación; ninguna acción de modificación o
     // baja (la API las rechaza igual con 409 PERIOD_CLOSED).
     const closed = isPeriodClosed(period.status);
@@ -48,13 +59,27 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
     // sólo llegan dos booleanos (nada de organización, rol ni configuración).
     // key: tras router.refresh() con otro valor del servidor, se reinicia el estado.
     const turivaIncluded = period.vatSettings?.turivaIncluded === true;
+    const vs = period.vatSettings;
+    const prorationMode = (vs?.creditProrationMode ?? "NONE") as ProrationMode;
+    const coefficient = vs?.globalCoefficient ? vs.globalCoefficient.toString() : null;
     const turivaCard = (
-        <TurivaSetting
-            key={String(turivaIncluded)}
-            periodId={period.id}
-            turivaIncluded={turivaIncluded}
-            canEdit={roleAllows(ROLES_UPDATE, role) && !closed}
-        />
+        <>
+            <TurivaSetting
+                key={String(turivaIncluded)}
+                periodId={period.id}
+                turivaIncluded={turivaIncluded}
+                canEdit={roleAllows(ROLES_UPDATE, role) && !closed}
+            />
+            <CreditProrationSetting
+                key={`${prorationMode}|${coefficient}|${vs?.globalCoefficientStatus ?? ""}`}
+                periodId={period.id}
+                suggestion={suggestion}
+                mode={prorationMode}
+                coefficient={coefficient}
+                status={(vs?.globalCoefficientStatus ?? null) as CoefficientStatus | null}
+                canEdit={roleAllows(ROLES_UPDATE, role) && !closed}
+            />
+        </>
     );
 
     // Estado del período: etiqueta, cerrar / reabrir según rol y aviso de alcance.
@@ -62,6 +87,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
     // cuando falta el coeficiente de prorrateo global.
     const statusActions = (
         <PeriodStatusActions
+            taxesHref={`/client/${id}/period/${periodId}/taxes`}
             periodId={period.id}
             periodLabel={formatPeriodLabel(period)}
             closed={closed}
@@ -99,7 +125,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         <div role="status" className="card" style={{ marginBottom: "var(--spacing-xl)" }}>
             <h3 style={{ fontSize: "1.125rem", marginBottom: "var(--spacing-sm)" }}>Período cerrado</h3>
             <p style={{ color: "var(--secondary)", marginBottom: "var(--spacing-sm)" }}>{PERIOD_CLOSE_SCOPE_NOTICE}</p>
-            <p style={{ color: "var(--secondary)" }}>{PERIOD_CLOSE_IIBB_NOTICE}</p>
+            <p className="muted">{PERIOD_CLOSE_IIBB_NOTICE}</p>
         </div>
     ) : null;
     const manageText = closed ? "Ver" : "Gestionar";
@@ -116,7 +142,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         return (
             <div className="container">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--spacing-md)", flexWrap: "wrap", marginBottom: "var(--spacing-xl)" }}>
-                    <h1 style={{ fontSize: "2rem", fontWeight: "bold" }}>
+                    <h1>
                         Período {formatPeriodLabel(period)}
                         {statusBadge}
                     </h1>
@@ -146,7 +172,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
                     <Link href={`/client/${id}/dashboard`} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
                         &larr; Volver al Cliente
                     </Link>
-                    <h1 style={{ fontSize: "2rem", fontWeight: "bold" }}>
+                    <h1>
                         Período {formatPeriodLabel(period)}
                         {statusBadge}
                     </h1>
@@ -156,7 +182,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
 
             {closedNotice}
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "var(--spacing-lg)", marginBottom: "var(--spacing-xl)" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(300px, 40%)), 1fr))", gap: "var(--spacing-lg)", marginBottom: "var(--spacing-xl)" }}>
                 {/* Sales Card */}
                 <div className="card">
                     <h3 style={{ fontSize: "1.25rem", marginBottom: "var(--spacing-md)", color: "var(--success)" }}>Ventas</h3>
@@ -195,12 +221,20 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
                         {vatPositionLabel}
                     </div>
                     <Link href={`/client/${id}/period/${periodId}/liquidation`} className="btn btn-primary" style={{ width: "100%" }}>
-                        Ver Liquidación Completa
+                        Ver liquidación de IVA
                     </Link>
                     <Link href={`/client/${id}/period/${periodId}/presentation`} className="btn btn-secondary" style={{ width: "100%", marginTop: "var(--spacing-sm)" }}>
                         Presentación ARCA (archivos y controles)
                     </Link>
                 </div>
+                <Position saved={(period.cmDraft?.data as Workpaper|null)?.balances} href={`/client/${id}/period/${periodId}/iibb-liquidation`}
+                    cm={period.client?.iibbRegistration === "CONVENIO_MULTILATERAL"}
+                    pending={!!r.iibb?.pending}
+                    local={liquidation.client?.iibbJurisdiction && r.iibb ? {
+                        code: liquidation.client.iibbJurisdiction,
+                        payable: BigInt(r.iibb.balanceDgr.times(100).toFixed(0)),
+                        favor: BigInt(r.iibb.balanceTaxpayer.times(100).toFixed(0)),
+                    } : null} />
             </div>
 
             <div className="card">

@@ -62,10 +62,10 @@ describe("lib/api-input", () => {
     if (!bad.ok) expect(bad.field).toBe("amount");
   });
 
-  it("clients: defaultIibbRate ausente -> 3; presente inválido -> 422", () => {
+  it("clients: defaultIibbRate ausente -> 0; presente inválido -> 422", () => {
     const ok = buildClientInput({ name: "X SA", cuit: "30-11111111-8", condition: "Responsable Inscripto", phone: "+54 11 5555-0100", contactEmail: "contacto@estudio.test" });
     expect(ok.ok).toBe(true);
-    if (ok.ok) expect(ok.data.defaultIibbRate.toString()).toBe("3");
+    if (ok.ok) expect(ok.data.defaultIibbRate.toString()).toBe("0");
 
     const ok2 = buildClientInput({ name: "X SA", cuit: "30-11111111-8", condition: "Responsable Inscripto", phone: "+54 11 5555-0100", contactEmail: "contacto@estudio.test", defaultIibbRate: "3.5" });
     if (ok2.ok) expect(ok2.data.defaultIibbRate.toString()).toBe("3.5");
@@ -225,7 +225,7 @@ describe("buildInvoiceInputV2 — forma del contrato v2", () => {
     for (const body of [null, 5, "x", [v2]]) expect(buildInvoiceInputV2(body)).toMatchObject({ ok: false, field: "body" });
   });
 
-  it.each([[63], [4], [999], [0], ["1"], [1.5], [null]])("voucherCode %s fuera del catálogo o no numérico -> 422 voucherCode", (voucherCode) => {
+  it.each([[63], [64], [4], [999], [0], ["1"], [1.5], [null]])("voucherCode %s sólo por importación, fuera del catálogo o no numérico -> 422 voucherCode", (voucherCode) => {
     expect(buildInvoiceInputV2({ ...v2, voucherCode })).toMatchObject({ ok: false, field: "voucherCode" });
   });
 
@@ -430,5 +430,24 @@ describe("buildInvoiceUpdateInput — contrato v2 completo + expectedUpdatedAt",
 
   it.each([[null], [5], ["x"], [[]]])("cuerpo no objeto %j -> 422 body", (body) => {
     expect(buildInvoiceUpdateInput(body)).toMatchObject({ ok: false, field: "body" });
+  });
+});
+
+describe("Varios contactos por cliente", () => {
+  const contacts = { phone: " +54  11 5555-0100, (02902) 444444\n 11223344", contactEmail: "a@ejemplo.com; b@ejemplo.com, c@ejemplo.com\r\n" };
+  const canonical = { phone: "+54 11 5555-0100; (02902) 444444; 11223344", contactEmail: "a@ejemplo.com; b@ejemplo.com; c@ejemplo.com" };
+  const edit = (fields: typeof contacts) => buildClientUpdateInput({ ...fields, expectedUpdatedAt: "2026-01-01T00:00:00.000Z" });
+  it("acepta listas en el alta y conserva todos los datos al editar", () => {
+    expect(buildClientInput({name:"X SA", cuit:"30-11111111-8",condition:"Responsable Inscripto",...contacts})).toMatchObject({ok:true,data:canonical});
+    expect(edit(contacts)).toMatchObject({ok:true,data:canonical});
+    expect(edit(canonical)).toMatchObject({ok:true,data:canonical});
+  });
+  it("señala la posición del contacto inválido", () => {
+    for (const field of ["phone","contactEmail"] as const) {
+      const result = edit({...contacts,[field]:canonical[field]+"; mal"});
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).toContain("n.º 4");
+      expect(edit({...contacts,[field]:"; ,\n"}).ok).toBe(false);
+    }
   });
 });

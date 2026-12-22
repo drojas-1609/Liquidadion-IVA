@@ -1,6 +1,6 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
-import { voucherSign } from "../invoice-model";
+import { computeProratedCredit, voucherSign } from "../invoice-model";
 import { EXEMPT_OPERATION_CODES, effectiveBuyerType, isExportVoucher } from "./classification";
 import { ExportFormatError, crlfJoin, csvAmount, encodeAnsi } from "./text";
 import type { ExportFile, ExportInvoice, OmittedFile } from "./types";
@@ -28,6 +28,11 @@ import type { ExportFile, ExportInvoice, OmittedFile } from "./types";
  *  2) Restitución de Débito Fiscal (notas de crédito emitidas): tipo 1 (incluye
  *     bienes de uso) o 2 (no gravadas o exentas); sin dación en pago.
  *  3) Crédito Fiscal: concepto · alícuota · neto · crédito facturado · computable.
+ *     Con prorrateo global, el computable de cada renglón es el coeficiente del
+ *     período × su IVA: la ley no distingue por concepto, la proporción es la
+ *     misma para todo el crédito de uso indistinto (Ley de IVA, art. 13). El
+ *     total es el del motor (redondeado una sola vez); los centavos de
+ *     diferencia van al renglón de mayor IVA prorrateado.
  *  4) Restitución de Crédito Fiscal (notas de crédito recibidas): concepto ·
  *     alícuota · neto · crédito facturado.
  *
@@ -104,7 +109,7 @@ function csvFile(name: string, header: readonly string[], rows: string[][]): Exp
  * Genera los CSV. Exige comprobantes ya clasificados: ante un dato faltante
  * lanza ExportFormatError (los controles de classification.ts lo informan antes).
  */
-export function writeIvaSimpleFiles(invoices: ExportInvoice[]): IvaSimpleResult {
+export function writeIvaSimpleFiles(invoices: ExportInvoice[], globalCoefficient: Prisma.Decimal | null = null): IvaSimpleResult {
     const debit = new Acc(), debitExempt = new Acc(), restDebit = new Acc(), restDebitExempt = new Acc(), credit = new Acc(), restCredit = new Acc();
     let exportsTotal = ZERO;
     for (const inv of invoices) {
@@ -141,14 +146,25 @@ export function writeIvaSimpleFiles(invoices: ExportInvoice[]): IvaSimpleResult 
         } else if (inv.category === "PURCHASES") {
             for (const l of inv.vatLines) {
                 if (l.netAmount.isZero() && l.vatAmount.isZero()) continue;
-                if (l.creditAllocation === "GLOBAL_PRORATION") throw new ExportFormatError("crédito con prorrateo global en la apertura");
+                const global = l.creditAllocation === "GLOBAL_PRORATION";
+                if (global && !nc && globalCoefficient === null) throw new ExportFormatError("crédito con prorrateo global sin coeficiente");
                 if (inv.purchaseCreditConcept === null) throw new ExportFormatError("compra sin concepto del crédito");
                 const key = `${CONCEPT_CODE[inv.purchaseCreditConcept]};${rate(l.vatRateCode)}`;
                 const computable = l.creditAllocation === "DIRECT_COMPUTABLE" ? z(l.computableVatAmount) : ZERO;
                 if (nc) restCredit.add(key, [l.netAmount, l.vatAmount]);
-                else credit.add(key, [l.netAmount, l.vatAmount, computable]);
+                else credit.add(key, [l.netAmount, l.vatAmount, computable, global ? l.vatAmount : ZERO]);
             }
         }
+    }
+
+    // [neto, facturado, computable directo, IVA sujeto a prorrateo] -> [neto, facturado, computable]
+    const creditEntries = credit.entries();
+    if (globalCoefficient !== null) {
+        const prorated = creditEntries.map(([, v]) => computeProratedCredit(globalCoefficient, v[3]));
+        const target = computeProratedCredit(globalCoefficient, creditEntries.reduce((s, [, v]) => s.plus(v[3]), ZERO));
+        const largest = creditEntries.reduce((m, [, v], i) => (v[3].greaterThan(creditEntries[m][1][3]) ? i : m), 0);
+        if (prorated.length > 0) prorated[largest] = prorated[largest].plus(target.minus(prorated.reduce((s, x) => s.plus(x), ZERO)));
+        creditEntries.forEach((e, i) => { e[1] = [e[1][0], e[1][1], e[1][2].plus(prorated[i])]; });
     }
 
     const a = (d: Prisma.Decimal) => csvAmount(d, MAX_INT);
@@ -160,7 +176,7 @@ export function writeIvaSimpleFiles(invoices: ExportInvoice[]): IvaSimpleResult 
         ...restDebit.entries().map(([k, [net, vat]]) => [...k.split(";"), a(net), a(vat), ""]),
         ...restDebitExempt.entries().map(([act, [ex]]) => [act, "2", "", "", "", "", a(ex)]),
     ];
-    const creditRows = credit.entries().map(([k, [net, vat, comp]]) => [...k.split(";"), a(net), a(vat), a(comp)]);
+    const creditRows = creditEntries.map(([k, [net, vat, comp]]) => [...k.split(";"), a(net), a(vat), a(comp)]);
     const restCreditRows = restCredit.entries().map(([k, [net, vat]]) => [...k.split(";"), a(net), a(vat)]);
 
     const sumCol = (acc: Acc, i: number) => acc.entries().reduce((s, [, v]) => s.plus(v[i]), ZERO);
@@ -170,7 +186,7 @@ export function writeIvaSimpleFiles(invoices: ExportInvoice[]): IvaSimpleResult 
         debitExempt: sumCol(debitExempt, 0),
         debitRestitutionVat: sumCol(restDebit, 1),
         creditVat: sumCol(credit, 1),
-        creditComputable: sumCol(credit, 2),
+        creditComputable: creditEntries.reduce((s, [, v]) => s.plus(v[2]), ZERO),
         creditRestitutionVat: sumCol(restCredit, 1),
         exportsTotal,
     };

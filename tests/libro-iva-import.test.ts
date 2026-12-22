@@ -97,10 +97,11 @@ describe("vista previa: vínculo comprobante–alícuotas, errores por fila y co
         expect(p.rows[0].model?.grossIncomeTaxBaseAmount?.toFixed(2)).toBe("1000.00");
     });
     it("compra con varias alícuotas (21 % y 10,5 %): dos líneas, crédito y totales por alícuota", () => {
-        // Total de cabecera que no cierra con las dos alícuotas (1000+210+1000+105 = 2315): REVIEW.
+        // Total de cabecera que no cierra con las dos alícuotas (1000+210+1000+105 = 2315): se importa con la suma y la observación.
         const p = purchasesPreview([purchase({ total: "1316.00", aliquotCount: 2, computableCredit: "315.00" })], [pAli(), pAli({ rate: 4, vat: "105.00" })]);
-        expect(p.rows[0].status).toBe("REVIEW");
-        expect(p.rows[0].messages.join(" ")).toMatch(/no coincide con la suma de sus componentes 2315\.00/);
+        expect(p.rows[0].status).toBe("OK");
+        expect(p.rows[0].observation).toMatch(/total informado por ARCA es 1316\.00 y la suma de sus componentes 2315\.00 \(diferencia -999\.00\)/);
+        expect(money(p.rows[0].model!.voucherTotalAmount)).toBe("2315.00");
         const okV = purchase({ total: "2315.00", aliquotCount: 2, computableCredit: "315.00" });
         const q = purchasesPreview([okV], [pAli(), pAli({ rate: 4, vat: "105.00" })]);
         expect(q.rows[0].status).toBe("OK");
@@ -127,10 +128,10 @@ describe("vista previa: vínculo comprobante–alícuotas, errores por fila y co
         expect(p.rows[0].messages.join(" ")).toMatch(/declarada 2 y encontradas 1/);
         expect(p.fileErrors[0]).toMatch(/1 alícuota\(s\) sin comprobante/);
     });
-    it("total que no cierra y IVA que no corresponde a la alícuota: REVIEW con el detalle", () => {
+    it("total que no cierra: se importa con observación; IVA que no corresponde a la alícuota: REVIEW con el detalle", () => {
         const p = salesPreview([sale({ total: "1211.00" }), sale({ number: 102, total: "1215.00" })], [sAli(), sAli({ number: 102, vat: "215.00" })]);
-        expect(p.rows[0].status).toBe("REVIEW");
-        expect(p.rows[0].messages.join(" ")).toMatch(/diferencia 1\.00/);
+        expect(p.rows[0].status).toBe("OK");
+        expect(p.rows[0].observation).toMatch(/diferencia 1\.00/);
         expect(p.rows[1].status).toBe("REVIEW");
         expect(p.rows[1].messages.join(" ")).toMatch(/IVA informado 215\.00 y calculado 210\.00/);
     });
@@ -166,10 +167,10 @@ describe("vista previa: vínculo comprobante–alícuotas, errores por fila y co
     });
     it("datos faltantes o ambiguos quedan para revisión: código no admitido, moneda extranjera, rango agrupado, despacho", () => {
         // 082 (Tique Factura B) sigue fuera del catálogo.
-        const p = salesPreview([sale({ code: 82, number: 1, aliquotCount: 1 }), sale({ number: 2, currency: "DOL", exchangeRate: "1000000000" }), sale({ number: 3, numberTo: 9 })],
-            [sAli({ code: 82, number: 1 }), sAli({ number: 2 }), sAli({ number: 3 })]);
+        const p = salesPreview([sale({ code: 997, number: 1, aliquotCount: 1 }), sale({ number: 2, currency: "DOL", exchangeRate: "1000000000" }), sale({ number: 3, numberTo: 9 })],
+            [sAli({ code: 997, number: 1 }), sAli({ number: 2 }), sAli({ number: 3 })]);
         expect(p.rows.map((r) => r.status)).toEqual(["REVIEW", "REVIEW", "REVIEW"]);
-        expect(p.rows[0].messages[0]).toMatch(/082 no admitido/);
+        expect(p.rows[0].messages[0]).toMatch(/997 no admitido/);
         const q = purchasesPreview([purchase({ customsDispatch: "26001IC04000001A" })], [pAli()]);
         expect(q.rows[0].status).toBe("REVIEW");
     });
@@ -183,7 +184,11 @@ describe("vista previa: vínculo comprobante–alícuotas, errores por fila y co
         const two = purchasesPreview([purchase({ total: "2315.00", aliquotCount: 2, computableCredit: "100.00" })], [pAli(), pAli({ rate: 4, vat: "105.00" })], direct);
         expect(two.rows[0].status).toBe("REVIEW");
         const global = purchasesPreview([purchase()], [pAli()], ctx({ category: "PURCHASES", settings: { creditProrationMode: "GLOBAL", globalCoefficient: new Prisma.Decimal("0.5") } }));
-        expect(global.rows[0].status).toBe("REVIEW");
+        // Prorrateo global (criterio del estudio, 27/11/2026): todo el IVA va al prorrateo, sin computable propio.
+        expect(global.rows[0].status).toBe("OK");
+        expect(global.rows[0].model!.vatLines[0].creditAllocation).toBe("GLOBAL_PRORATION");
+        const mixed = purchasesPreview([purchase()], [pAli()], ctx({ category: "PURCHASES", settings: { creditProrationMode: "DIRECT_AND_GLOBAL", globalCoefficient: new Prisma.Decimal("0.5") } }));
+        expect(mixed.rows[0].status).toBe("REVIEW");
         const over = purchasesPreview([purchase({ computableCredit: "300.00" })], [pAli()]);
         expect(over.rows[0].status).toBe("ERROR");
     });
@@ -246,7 +251,7 @@ describe("TurIVA (Ventas por TURIVA 281 / Compras por TURIVA 340)", () => {
     it("período no incluido en el Régimen TurIVA, clase T en el archivo general o clase A en el de TurIVA: ERROR", () => {
         expect(salesPreview([tur], [sAli({ code: 195, number: 11 })], ctx(), true).rows[0].status).toBe("ERROR");
         const inc = ctx({ settings: { creditProrationMode: "NONE", globalCoefficient: null, turivaIncluded: true } });
-        expect(salesPreview([tur], [sAli({ code: 195, number: 11 })], inc, false).rows[0].messages.join(" ")).toMatch(/van en el archivo de TurIVA/);
+        expect(salesPreview([tur], [sAli({ code: 195, number: 11 })], inc, false).rows[0].messages.join(" ")).toMatch(/^Factura clase T \(TurIVA\): El archivo general del Libro IVA Digital no informa el reintegro ni los datos del turista\.[^|]*$/);
         expect(salesPreview([sale()], [sAli()], inc, true).rows[0].messages.join(" ")).toMatch(/sólo admite comprobantes clase T/);
     });
     it("compras TurIVA: 063 (liquidación) queda para revisión", () => {

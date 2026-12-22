@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { KNOWN_LATE_MIGRATIONS } from "./known-migrations";
 
 /**
  * Revisión estática de 20261106120000_vat_credit_adjustments (ADITIVA). La
@@ -23,7 +24,9 @@ const code = sql
 
 describe(`migración ${MIGRATION} — revisión estática`, () => {
   it("sigue a la del rol Operador sin cambiarla; sólo la sigue la de exportación y cierre (y ella misma no cambia: aplicada en DEV)", () => {
-    const dirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const allDirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+        expect(allDirs.slice(-KNOWN_LATE_MIGRATIONS.length)).toEqual(KNOWN_LATE_MIGRATIONS);
+        const dirs = allDirs.slice(0, -KNOWN_LATE_MIGRATIONS.length);
     expect(dirs.at(-1)).toBe("20261108120000_invoice_import_deletions");
     expect(dirs.at(-2)).toBe("20261107120000_vat_export_close_versions");
     expect(dirs.at(-3)).toBe(MIGRATION);

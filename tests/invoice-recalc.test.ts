@@ -368,7 +368,18 @@ describe("secuencias con TurIVA", () => {
     setWorld([stored("inv_t", saleT)], { turivaIncluded: true });
     expect((await patchInvoice("inv_t", { ...saleT, netAmount: "1500" })).status).toBe(200);
     expect(lockTargets()).toEqual(["Period:p_a", "Invoice:inv_t"]);
-    expectParity();
+    // Paridad salvo el crédito fiscal por TurIVA: sólo el modelo nuevo conoce la clase «T».
+    expect(liquidate()).toMatchObject({ debit: "315.00", credit: "315.00", balance: "0.00" });
+    expect(money(computeLiquidation(periodFromWorld(true) as any))).toEqual({ ...liquidate(), credit: "0.00", balance: "315.00" });
   });
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+describe("iibbSalesBase: base de IIBB de una venta", () => {
+  it("gravado + sin discriminar + no gravado + exento (sin IVA ni tributos)", async () => {
+    const { iibbSalesBase } = await import("@/lib/invoice-model");
+    const { Prisma } = await import("@prisma/client");
+    const D = (v: string) => new Prisma.Decimal(v);
+    expect(iibbSalesBase({ taxedNetAmount: D("1000"), netWithoutVatBreakdownAmount: D("10"), nonTaxedAmount: D("5"), exemptAmount: D("200") }).toFixed(2)).toBe("1215.00");
+  });
+});

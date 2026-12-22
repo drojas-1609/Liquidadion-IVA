@@ -233,6 +233,7 @@ describe("dashboard del período — cerrar / reabrir según estado y rol", () =
     H.claims.value = claimsFor(sub);
     const el = await call("p_empty");
     expect(findType(el, PeriodStatusActions).props).toEqual({
+      taxesHref: "/client/c_a/period/p_empty/taxes",
       periodId: "p_empty",
       periodLabel: "04/2026",
       closed: false,

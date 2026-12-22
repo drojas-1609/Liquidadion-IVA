@@ -119,13 +119,13 @@ Concurrencia optimista sobre el cliente **completo**: campos generales, contacto
 | | Homologación | Producción |
 |---|---|---|
 | WSAA | `https://wsaahomo.afip.gov.ar/ws/services/LoginCms` | `https://wsaa.afip.gov.ar/ws/services/LoginCms` |
-| Padrón | `https://awshomo.arca.gob.ar/sr-padron/webservices/personaServiceA5` | `https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5` |
+| Padrón | `https://awshomo.arca.gob.ar/sr-padron/webservices/personaServiceA5` | `https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5` |
 
 **Endpoint: `POST /api/arca/cuit-lookup`.** El cuerpo es `{ "cuit": "..." }`.
 - **Acceso:**
   - Pide sesión, organización activa y un rol que pueda crear clientes (OWNER/ADMIN/ACCOUNTANT).
   - El CUIT se normaliza con el helper existente.
-- **Límites de uso:** 10 consultas por minuto por usuario y 60 por hora por organización (429 con `Retry-After`).
+- **Límites de uso:** 120 consultas por minuto por usuario y 600 por hora por organización (429 con `Retry-After`).
 - **Timeout:** 8 s por llamada.
 - **Respuestas:**
   - 200 `FOUND` / `NOT_FOUND` / `NOT_CONFIGURED`;

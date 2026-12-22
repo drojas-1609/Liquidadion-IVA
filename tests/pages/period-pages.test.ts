@@ -63,6 +63,7 @@ import PurchasesPage from "@/app/(app)/client/[id]/period/[periodId]/purchases/p
 import SalesPage from "@/app/(app)/client/[id]/period/[periodId]/sales/page";
 import TaxesPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/page";
 import LiquidationPage from "@/app/(app)/client/[id]/period/[periodId]/liquidation/page";
+import IibbLiquidationPage from "@/app/(app)/client/[id]/period/[periodId]/iibb-liquidation/page";
 
 type PageFn = (a: { params: Promise<{ id: string; periodId: string }> }) => Promise<unknown>;
 const PAGES: Array<[string, PageFn]> = [
@@ -71,6 +72,7 @@ const PAGES: Array<[string, PageFn]> = [
   ["sales", SalesPage as PageFn],
   ["taxes", TaxesPage as PageFn],
   ["liquidation", LiquidationPage as PageFn],
+  ["iibb-liquidation", IibbLiquidationPage as PageFn],
 ];
 
 let db: ReturnType<typeof freshDbMock>;
@@ -159,7 +161,12 @@ describe("consultas scoped por organizationId", () => {
     await call(PeriodDashboard as PageFn, "c_a", "p_a");
     await call(LiquidationPage as PageFn, "c_a", "p_a");
     for (const c of db.period.findFirst.mock.calls) {
-      expect(c[0].where).toEqual({ id: "p_a", organizationId: ORG_A });
+      if(c[0].where.status==="CLOSED"){
+        expect(c[0].where).toEqual({organizationId:ORG_A,clientId:"c_a",year:2026,month:4,status:"CLOSED"});
+      }else if(c[0].where.month!==undefined){
+        // Arrastre de saldos de IVA: mes anterior del mismo cliente y organización.
+        expect(c[0].where).toEqual({organizationId:ORG_A,clientId:"c_a",year:2026,month:4});
+      }else expect(c[0].where).toEqual({ id: "p_a", organizationId: ORG_A });
     }
   });
 });
@@ -199,20 +206,37 @@ describe("liquidation — sección IIBB", () => {
   }
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
-  it("'Base Imponible IIBB' muestra iibb.base (no las ventas netas) y no queda el rótulo 'Ventas Netas'", async () => {
+  it("IVA e IIBB en módulos separados: cada pantalla muestra sólo su impuesto", async () => {
     db.period.findFirst.mockImplementation(async ({ where }: { where: { id: string; organizationId: string } }) =>
       where.id === "p_a" && where.organizationId === ORG_A
         ? { ...periodRow("p_a", "c_a", ORG_A), invoices: [sale], taxRecords: [], client: clientRow("c_a", ORG_A), vatSettings: null, vatCreditAdjustments: [] }
         : null,
     );
-    const r = rows(await call(LiquidationPage as PageFn, "c_a", "p_a"));
+    const iva = text(await call(LiquidationPage as PageFn, "c_a", "p_a"));
+    const iibb = text(await call(IibbLiquidationPage as PageFn, "c_a", "p_a"));
+    expect(iva).toContain("Liquidación de IVA");
+    expect(iva).not.toContain("Ingresos Brutos (IIBB)");
+    expect(iibb).toContain("Liquidación de Ingresos Brutos");
+    expect(iibb).toContain("Ingresos Brutos (IIBB)");
+    expect(iibb).not.toContain("Presentación ARCA");
+  });
+
+  it("la base imponible de IIBB muestra iibb.base (no las ventas netas), con los rótulos de la DDJJ", async () => {
+    db.period.findFirst.mockImplementation(async ({ where }: { where: { id: string; organizationId: string } }) =>
+      where.id === "p_a" && where.organizationId === ORG_A
+        ? { ...periodRow("p_a", "c_a", ORG_A), invoices: [sale], taxRecords: [], client: clientRow("c_a", ORG_A), vatSettings: null, vatCreditAdjustments: [] }
+        : null,
+    );
+    const r = rows(await call(IibbLiquidationPage as PageFn, "c_a", "p_a"));
     const labels = r.map(([l]) => l);
 
-    expect(r).toContainEqual(["Base Imponible IIBB", `$${formatMoney("120000.00")}`]);
-    expect(r).toContainEqual(["Impuesto Determinado (3%)", `$${formatMoney("3600.00")}`]);
-    expect(labels.indexOf("Impuesto Determinado (3%)")).toBe(labels.indexOf("Base Imponible IIBB") + 1);
+    const BASE = "Base imponible (ventas sin IVA: gravado + no gravado + exento)";
+    const TAX = "Total liquidación del impuesto (3%)";
+    expect(r).toContainEqual([BASE, `$${formatMoney("120000.00")}`]);
+    expect(r).toContainEqual([TAX, `$${formatMoney("3600.00")}`]);
+    expect(labels.indexOf(TAX)).toBe(labels.indexOf(BASE) + 1);
     // Aclaración de alcance junto a la alícuota (sólo texto).
-    expect(text(await call(LiquidationPage as PageFn, "c_a", "p_a"))).toContain("No se obtiene automáticamente de las actividades y no representa una liquidación por jurisdicción.");
+    expect(text(await call(IibbLiquidationPage as PageFn, "c_a", "p_a"))).toContain("No se obtiene automáticamente de las actividades y no representa una liquidación por jurisdicción.");
     expect(labels).not.toContain("Ventas Netas");
     expect(r.map(([, v]) => v)).not.toContain(`$${formatMoney("150000.00")}`);
   });

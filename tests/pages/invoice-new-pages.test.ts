@@ -255,7 +255,7 @@ describe("fuentes de UI del formulario compartido", () => {
   it("las páginas son Server Components (sin 'use client') que usan guardPage y el formulario compartido", () => {
     for (const p of pages) {
       expect(p).not.toMatch(/["']use client["']/);
-      expect(p).toMatch(/guardPage\(\(\) => loadInvoiceFormContext\(id, periodId\)\)/);
+      expect(p).toMatch(/guardPage\(\(\) => loadInvoiceFormContext\(id, periodId(, \{ pendingId, direction: "(SALES|PURCHASES)" \})?\)\)/);
       expect(p).toMatch(/<InvoiceForm direction="(SALES|PURCHASES)"/);
     }
   });

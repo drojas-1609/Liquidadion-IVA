@@ -52,6 +52,36 @@ function positive(v: Prisma.Decimal): string {
 function signed(v: Prisma.Decimal): string {
     return (v.isNegative() ? "-" : "") + csvAmount(v.abs(), MAX_INT);
 }
+/** Largo máximo de los tipos de texto libre (XXX… en la tabla del F.2051). */
+const FREE_TEXT_MAX: Record<number, number> = { 5: 17, 6: 14, 9: 17, 11: 17 };
+
+/** Tipos de comprobante con formato 99999-99999999 (tabla del F.2051). */
+const PV_NUMBER_TYPES = new Set([1, 2, 3, 4, 17, 18, 19, 20, ...Array.from({ length: 18 }, (_, i) => 27 + i), ...Array.from({ length: 14 }, (_, i) => 47 + i)]);
+
+/**
+ * Número en el formato que exige la tabla de tipos de comprobante. ARCA
+ * descarta sin aviso las filas de factura (tipo 1) sin guion (importación real
+ * del 21/12/2026). Los dígitos sueltos se parten en los últimos 8 (número) y
+ * el resto sin ceros a la izquierda (punto de venta, hasta 5). Lo que no entra
+ * queda como está.
+ */
+export function f2051VoucherNumber(typeCode: number | null, raw: string | null): string | null {
+    if (raw === null || typeCode === null) return raw;
+    const maxLen = FREE_TEXT_MAX[typeCode];
+    if (maxLen !== undefined) {
+        // Tipo 6 admite 14 caracteres: ARCA descartó «0000512002526242» (16). Se quitan ceros a la izquierda.
+        const trimmed = raw.length > maxLen && /^0+\d/.test(raw) ? raw.replace(/^0+(?=\d)/, "") : raw;
+        return trimmed.length <= maxLen ? trimmed : raw;
+    }
+    if (!PV_NUMBER_TYPES.has(typeCode)) return raw;
+    const dashed = /^(\d{1,5})-(\d{1,8})$/.exec(raw);
+    if (dashed) return `${dashed[1].padStart(5, "0")}-${dashed[2].padStart(8, "0")}`;
+    const digits = /^(\d+)(\d{8})$/.exec(raw);
+    if (!digits) return raw;
+    const pv = digits[1].replace(/^0+/, "");
+    return pv.length >= 1 && pv.length <= 5 ? `${pv.padStart(5, "0")}-${digits[2]}` : raw;
+}
+
 function date(iso: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new ExportFormatError("fecha inválida");
     return iso;
@@ -72,11 +102,13 @@ export function writeF2051Files(records: ExportTaxRecord[]): F2051Result {
         if (r.nature === "RETENTION") {
             if (r.taxCode !== 767 && r.taxCode !== 216) throw new ExportFormatError("impuesto de la retención: 767 o 216");
             ret.push([String(r.taxCode), int(r.regimeCode, "régimen"), cuit(r.agentCuit, "CUIT del agente"), cuit(r.intermediaryCuit, "CUIT intermediario", true),
-                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(r.voucherNumber, "número de comprobante"), text(r.certificateNumber, "certificado"), positive(r.amount)].join(";"));
+                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(f2051VoucherNumber(r.voucherTypeCode, r.voucherNumber), "número de comprobante"), text(r.certificateNumber, "certificado"), positive(r.amount)].join(";"));
             tr = tr.plus(r.amount);
         } else if (r.nature === "PERCEPTION") {
             per.push([int(r.regimeCode, "régimen"), cuit(r.agentCuit, "CUIT del agente"), cuit(r.intermediaryCuit, "CUIT intermediario", true),
-                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(r.voucherNumber, "número de comprobante"), positive(r.amount)].join(";"));
+                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(f2051VoucherNumber(r.voucherTypeCode, r.voucherNumber), "número de comprobante"),
+                // Percepción de una nota de crédito (tipo 3): negativa, como la informa ARCA en su CSV.
+                r.voucherTypeCode === 3 && r.amount.isNegative() ? signed(r.amount) : positive(r.amount)].join(";"));
             tp = tp.plus(r.amount);
         } else if (r.nature === "CUSTOMS_PERCEPTION") {
             if (r.customsDocument === null || !CUSTOMS_RE.test(r.customsDocument)) throw new ExportFormatError("liquidación o despacho con formato 99-999-XXXX-999999-X");

@@ -138,3 +138,19 @@ describe("editabilidad detallada", () => {
         expect(detailedEditability({ ...row, counterpartyDocNumber: null }).ok).toBe(false);
     });
 });
+
+describe("pasaporte que ARCA no informa (ventas TurIVA)", () => {
+    const sale = { category: "SALES" as const, voucherCode: 195, counterpartyDocType: 94, counterpartyDocNumber: "0", lidSection: "TURIVA" as const };
+    const lines = [{ vatRateCode: 5, netAmount: "1000.00", vatAmount: "210.00", creditAllocation: "NOT_APPLICABLE", computableVatAmount: null }];
+    const saleBody = (o: Record<string, unknown> = {}) => parse({ counterpartyName: "TURISTA SINTETICO", amounts: { ...zeroAmounts, turivaRefundAmount: "210.00" }, reportedComputableVatCreditAmount: null, vatLines: lines, ...o });
+    const TURIVA = { ...NONE, turivaIncluded: true };
+    it("se completa sólo en ventas con pasaporte sin número; sólo dígitos", () => {
+        const r = buildDetailedModel(idOf(sale), saleBody({ passportNumber: "123456789" }), P, TURIVA);
+        if (!r.ok) throw new Error(r.error);
+        expect(r.model.counterpartyDocNumber).toBe("123456789");
+        expect(parseDetailedEditBody(body({ passportNumber: "AB-12" })).ok).toBe(false);
+        expect(parseDetailedEditBody(body({ passportNumber: "ab123" }))).toMatchObject({ ok: true, data: { passportNumber: "AB123" } });
+        expect(buildDetailedModel(idOf({ ...sale, counterpartyDocNumber: "555" }), saleBody({ passportNumber: "123" }), P, TURIVA).ok).toBe(false);
+        expect(buildDetailedModel(idOf(), parse({ passportNumber: "123" }), P, NONE).ok).toBe(false);
+    });
+});

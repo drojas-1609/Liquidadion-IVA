@@ -82,10 +82,10 @@ describe("081 Tique Factura A — importación", () => {
         expect(txtPreview([tique(), tique()], [tAli()]).rows.map((r) => r.status)).toEqual(["OK", "ERROR"]);
     });
 
-    it("082 (Tique Factura B) y 083 (Tique) siguen fuera del catálogo: quedan para revisión", () => {
+    it("082 (Tique Factura B) y 083 (Tique) son clase B: si traen alícuotas quedan para revisión", () => {
         const p = txtPreview([tique({ code: 82, number: 1 }), tique({ code: 83, number: 2 })], [tAli({ code: 82, number: 1 }), tAli({ code: 83, number: 2 })]);
         expect(p.rows.map((r) => r.status)).toEqual(["REVIEW", "REVIEW"]);
-        expect(p.rows[0].messages[0]).toMatch(/082 no admitido/);
+        expect(p.rows[0].messages.join(" ")).toMatch(/no discrimina IVA/);
     });
 });
 

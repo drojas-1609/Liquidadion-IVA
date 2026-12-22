@@ -1,3 +1,5 @@
+import {deroEnvelope} from "@/lib/dero-auth";
+import {driveCronPath,driveAuthorized} from "@/lib/drive/cron-auth";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { localHomoRequestAllowed } from "@/lib/arca-padron/preview-gate";
@@ -5,6 +7,8 @@ import { resolveProxySession } from "@/lib/supabase/proxy-session";
 import { isSupabaseConfigError } from "@/lib/supabase/env";
 import { isPublicPath } from "@/lib/auth/proxy-matcher";
 import { sanitizeNext } from "@/lib/auth/origin";
+import { ARCA_WORKER_PATH, syncAuthorized } from "@/lib/arca-sync/auth";
+import { FACPCE_INDEX_CRON_PATH, facpceCronAuthorized } from "@/lib/eecc/facpce-cron-auth";
 import { applySecurityHeaders } from "@/lib/security-headers";
 
 /**
@@ -47,6 +51,26 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   // En el ensayo local sólo se permite consulta: ningún POST de negocio ni Server Action.
   if(process.env.ARCA_LOCAL_HOMO==='1'&&!localHomoRequestAllowed(request.method,pathname,request.headers.get('host')??'')){
     return jsonDeny(403,'LOCAL_HOMO_READ_ONLY','Prueba local: guardar y modificar datos está deshabilitado.');
+  }
+
+  if (pathname === "/api/internal/arca-sync" || pathname === "/api/internal/arca-filing" || pathname === ARCA_WORKER_PATH) {
+    return syncAuthorized(request.headers.get("authorization"))
+      ? NextResponse.next()
+      : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
+  }
+
+  if(pathname==="/api/internal/dero"){
+    return deroEnvelope(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
+  }
+  if(pathname===driveCronPath){
+    return driveAuthorized(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
+  }
+
+  // Tarea diaria de índices FACPCE: sin sesión, sólo con su token.
+  if (pathname === FACPCE_INDEX_CRON_PATH) {
+    return facpceCronAuthorized(request.headers.get("authorization"))
+      ? NextResponse.next()
+      : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
   }
 
   // Defensa en profundidad por si el matcher deja pasar una ruta pública.

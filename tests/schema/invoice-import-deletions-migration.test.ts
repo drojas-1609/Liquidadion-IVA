@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { KNOWN_LATE_MIGRATIONS } from "./known-migrations";
 
 /**
  * Revisión estática de 20261108120000_invoice_import_deletions (ADITIVA: una
@@ -25,7 +26,9 @@ const code = sql
 
 describe(`migración ${MIGRATION} — revisión estática`, () => {
   it("es la última y sigue a la de exportación y cierre sin cambiarla", () => {
-    const dirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const allDirs = readdirSync(migrationsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+        expect(allDirs.slice(-KNOWN_LATE_MIGRATIONS.length)).toEqual(KNOWN_LATE_MIGRATIONS);
+        const dirs = allDirs.slice(0, -KNOWN_LATE_MIGRATIONS.length);
     expect(dirs.at(-1)).toBe(MIGRATION);
     expect(dirs.at(-2)).toBe(PREVIOUS);
     expect(createHash("sha256").update(readFileSync(migrationsDir + PREVIOUS + "/migration.sql")).digest("hex")).toBe(PREVIOUS_SHA256);

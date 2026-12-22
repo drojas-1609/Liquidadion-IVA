@@ -13,8 +13,8 @@ export interface RateLimitRule {
 }
 
 export const ARCA_LOOKUP_LIMITS = {
-    perProfile: { limit: 10, windowMs: 60_000 },
-    perOrganization: { limit: 60, windowMs: 60 * 60_000 },
+    perProfile: { limit: 120, windowMs: 60_000 },
+    perOrganization: { limit: 600, windowMs: 60 * 60_000 },
 } as const;
 
 export class SlidingWindowLimiter {

@@ -58,6 +58,7 @@ import {
 } from "@/app/(app)/client/[id]/period/[periodId]/_components/invoice-form";
 import { InvoiceRowActions } from "@/app/(app)/client/[id]/period/[periodId]/_components/invoice-row-actions";
 import { Prisma } from "@prisma/client";
+import { PurchaseAccountForm } from "@/app/(app)/client/[id]/period/[periodId]/_components/purchase-account-form";
 import { ImportedInvoiceForm } from "@/app/(app)/client/[id]/period/[periodId]/_components/imported-invoice-form";
 import {
   DeletableInvoiceRow,
@@ -161,8 +162,24 @@ const EDIT_PAGES = [
   ["compras", EditPurchasePage, "PURCHASES", "inv_p", "inv_s"],
 ] as const;
 
+it("compras: la cuenta contable se elige del plan y la automática dice cuál usa el libro", async () => {
+  db.chartAccount.findMany.mockResolvedValue([{ code: "1.05.01.01", name: "Materiales e insumos", role: "PURCHASES" }, { code: "5.03.01.06", name: "Seguros", role: null }]);
+  const props = async () => findAll(await EditPurchasePage({ params: Promise.resolve({ id: "c_a", periodId: "p_a", invoiceId: "inv_p" }) }), PurchaseAccountForm)[0].props;
+  expect(await props()).toMatchObject({ automatic: "1.05.01.01 Materiales e insumos (cuenta general del plan)", accounts: [{ code: "1.05.01.01" }, { code: "5.03.01.06" }] });
+  db.supplierPurchaseAccount.findUnique.mockResolvedValue({ account: "5.03.01.06 Seguros" });
+  expect((await props()).automatic).toBe("5.03.01.06 Seguros (asignada en la ficha)");
+});
+
 describe.each(EDIT_PAGES)("página de edición (%s)", (_name, Page, direction, ownId, otherCategoryId) => {
-  const call = (invoiceId: string = ownId, id = "c_a", periodId = "p_a") => Page({ params: Promise.resolve({ id, periodId, invoiceId }) });
+  const call = async (invoiceId: string = ownId, id = "c_a", periodId = "p_a") => {
+    const page = await Page({ params: Promise.resolve({ id, periodId, invoiceId }) });
+    const forms = [...findAll(page, InvoiceForm), ...findAll(page, ImportedInvoiceForm)];
+    if (forms.length) {
+      expect(forms).toHaveLength(1);
+      return forms[0];
+    }
+    return page;
+  };
 
   it.each([
     ["OWNER", SUB_OWNER_A],
@@ -173,7 +190,8 @@ describe.each(EDIT_PAGES)("página de edición (%s)", (_name, Page, direction, o
     const el: any = await call();
     expect(noticeOf(el)).toBeNull();
     expect(el.type).toBe(InvoiceForm);
-    expect(el.key).toBe(T0);
+    // Compras: la key incluye el comprobante porque la página suma la nota y la cuenta de compras (CM-01).
+    expect(el.key).toBe(direction === "PURCHASES" ? `manual-${ownId}-${T0}` : T0);
     expect(el.props).toEqual({
       direction,
       clientId: "c_a",
@@ -414,7 +432,7 @@ describe.each(LISTS)("lista de %s — acciones por rol", (_name, Page, direction
   const actionsOf = async () => findAll(await call(), InvoiceRowActions).map((e) => e.props);
   const headers = async () => findAll(await call(), "th").map((e) => textOf(e.props.children));
 
-  it("lee sólo los códigos de alícuota, filtrando por período, organización y categoría", async () => {
+  it("lee alícuotas y el desglose de compras, filtrando por período, organización y categoría", async () => {
     rows();
     await call();
     expect(db.invoice.findMany).toHaveBeenCalledWith({
@@ -422,7 +440,7 @@ describe.each(LISTS)("lista de %s — acciones por rol", (_name, Page, direction
       orderBy: [{ date: "desc" }, { id: "desc" }],
       skip: 0,
       take: 100,
-      include: { vatLines: { select: { vatRateCode: true } } },
+      include: { vatLines: { select: { vatRateCode: true, ...(direction === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
     });
     expect(db.invoice.count).toHaveBeenCalledWith({ where: { periodId: "p_a", organizationId: ORG_A, category: direction } });
   });
@@ -636,7 +654,9 @@ describe("fuentes de UI de edición y baja", () => {
     ] as const) {
       expect(p).not.toMatch(/["']use client["']/);
       expect(p).toContain(`guardPage(() => loadInvoiceEditContext(id, periodId, invoiceId, "${dir}"))`);
-      expect(p).toContain(`<InvoiceForm key={edit.form.updatedAt} direction="${dir}"`);
+      expect(p).toContain(dir === "PURCHASES"
+        ? `<InvoiceForm key={\`manual-\${invoiceId}-\${edit.form.updatedAt}\`} direction="${dir}"`
+        : `<InvoiceForm key={edit.form.updatedAt} direction="${dir}"`);
     }
   });
 });
