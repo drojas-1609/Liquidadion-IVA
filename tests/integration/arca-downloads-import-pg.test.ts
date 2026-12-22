@@ -89,9 +89,21 @@ describe.skipIf(!raw)("descargas de ARCA por las rutas (PostgreSQL)", () => {
         const pv = await json(await call(OWNER, { file }));
         expect(pv.counts).toEqual({ OK: 1, DUPLICATE: 0, REVIEW: 1, ERROR: 0 });
         expect((await call(OWNER, { file, confirm: true, token: "0".repeat(64) })).status).toBe(409);
-        const ok = await call(OWNER, { file, confirm: true, token: pv.token });
+        // Ninguna corresponde a una compra del cliente: hace falta confirmar que el archivo es suyo.
+        expect(pv.ownerUnverified).toBe(true);
+        expect((await call(OWNER, { file, confirm: true, token: pv.token })).status).toBe(422);
+        expect(await db.taxRecord.count({ where: { periodId: period } })).toBe(0);
+        const ok = await call(OWNER, { file, confirm: true, token: pv.token, ownerConfirmed: true });
         expect(ok.status).toBe(201);
         expect((await json(ok)).imported).toBe(1);
+        // El mismo archivo en OTRO cliente del estudio: se rechaza entero, aun confirmando el titular.
+        await db.client.create({ data: { id: "c_dl2", organizationId: ORG, name: "OTRO CLIENTE SINTETICO", cuit: "27-00000001-4", condition: "Responsable Inscripto" } });
+        const other = (await db.period.create({ data: { clientId: "c_dl2", organizationId: ORG, month: 10, year: 2027 } })).id;
+        const foreign = (body: Record<string, unknown>) => TAX_IMPORT(new Request("http://localhost/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "PERCEPTIONS", file, ...body }) }), ctx(other));
+        const fp = await json(await foreign({}));
+        expect((fp.fileErrors as string[])[0]).toMatch(/no es de este cliente: 1 de 2/);
+        expect((await foreign({ confirm: true, token: fp.token, ownerConfirmed: true })).status).toBe(422);
+        expect(await db.taxRecord.count({ where: { periodId: other } })).toBe(0);
         const rec = await db.taxRecord.findMany({ where: { periodId: period }, select: { type: true, nature: true, regimeCode: true, agentCuit: true, voucherTypeCode: true, voucherNumber: true, amount: true } });
         expect(rec.map((r) => [r.type, r.nature, r.regimeCode, r.agentCuit, r.voucherTypeCode, r.voucherNumber, r.amount.toFixed(2)])).toEqual([["PERCEPCION IVA", "PERCEPTION", 493, AGENT, 1, "0007000000012345", "1234.56"]]);
         // Reimportar el mismo archivo: la vista previa la marca como ya registrada y no escribe nada.

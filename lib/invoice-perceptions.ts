@@ -464,7 +464,7 @@ export async function reconcileInvoicePerceptions(
             select: {
                 id: true, voucherCode: true, pointOfSale: true, number: true, voucherDate: true, date: true,
                 counterpartyDocType: true, counterpartyDocNumber: true, vatPerceptionAmount: true, iibbPerceptionAmount: true,
-                otherTaxesAmount: true, internalTaxesAmount: true,
+                otherTaxesAmount: true, internalTaxesAmount: true, period: { select: { month: true, year: true } },
             },
         }),
         tx.taxRecord.findMany({
@@ -493,6 +493,23 @@ export async function reconcileInvoicePerceptions(
     const decRecords = records.map((r) => ({ ...r, amount: new Prisma.Decimal(r.amount) }));
     const ruleMap = new Map((rules ?? []).filter((r) => (OTHER_TAXES_KINDS as readonly string[]).includes(r.kind)).map((r) => [r.supplierCuit, r.kind as OtherTaxesKind]));
 
+    // Compra de un mes anterior cuya percepción ARCA ya informó en otro período: no se computa de nuevo.
+    const month = (d: Date) => d.toISOString().slice(0, 7);
+    const late = purchases.filter((i) => {
+        const date = i.voucherDate ?? i.date;
+        return i.period && date && i.counterpartyDocType === 80 && positive(i.vatPerceptionAmount) && month(date) < `${i.period.year}-${String(i.period.month).padStart(2, "0")}`;
+    });
+    const informedBefore = late.length === 0 ? [] : await tx.taxRecord.findMany({
+        where: {
+            organizationId: scope.organizationId, periodId: { not: scope.periodId }, period: { clientId: scope.clientId }, type: IVA_PERCEPTION_TYPE,
+            fromInvoice: false, review: { not: "REJECTED" }, agentCuit: { in: late.map((i) => i.counterpartyDocNumber!) },
+        },
+        select: { agentCuit: true, voucherNumber: true, date: true },
+    });
+    const computed = new Set(late.filter((i) => informedBefore.some((r) => r.agentCuit === i.counterpartyDocNumber
+        && month(r.date) === month((i.voucherDate ?? i.date)!) && sameVoucherNumber(r.voucherNumber, i.pointOfSale, i.number))).map((i) => i.id));
+    const toPlan = () => purchases.map((i) => (computed.has(i.id) ? { ...i, vatPerceptionAmount: null } : i));
+
     // 1) «Otros tributos» -> percepción de IVA (ARCA), percepción de IIBB o impuestos internos.
     const splits = planOtherTaxesSplit(purchases, decRecords, ruleMap);
     const splitsNow: OtherTaxesSplit[] = [];
@@ -513,11 +530,11 @@ export async function reconcileInvoicePerceptions(
     }
     // Las percepciones dependen de la separación completa: si faltan tramos, siguen después.
     if (splitsNow.length < splits.length || !canWrite()) {
-        return { changes: splitsNow.length, pending: splitsNow.length < splits.length || planInvoicePerceptions(purchases, decRecords, headquarters, opts.assignment).length > 0 };
+        return { changes: splitsNow.length, pending: splitsNow.length < splits.length || planInvoicePerceptions(toPlan(), decRecords, headquarters, opts.assignment).length > 0 };
     }
 
     // 2) Percepciones del comprobante -> Retenciones/Percepciones.
-    const plan = planPerceptions(purchases, decRecords, headquarters, opts.assignment);
+    const plan = planPerceptions(toPlan(), decRecords, headquarters, opts.assignment);
     const actions = plan.actions;
     const by = scope.profileId;
     const org = scope.organizationId;
