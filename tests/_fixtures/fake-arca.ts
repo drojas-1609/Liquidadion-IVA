@@ -71,6 +71,8 @@ export interface FakeArcaOptions {
                 previewRows?: Array<[string, string]>;
                 /** ARCA no responde después de «Aceptar». */
                 present?: "stuck";
+                /** El Libro ya está presentado: Portal IVA ofrece la declaración en borrador. «popup»: la abre en otra pestaña. */
+                draft?: true | "popup";
             };
         };
     };
@@ -236,6 +238,14 @@ export function fakeArca(options: FakeArcaOptions) {
                         + '<button type="button" aria-label="Sin texto (iva.btn.home.validar.periodo.alt)" id="validar">Continuar</button><div id="dj"></div>';
                     document.getElementById("validar").onclick = () => {
                         const p = app.querySelector("select").value;
+                        ${filing?.declaration?.draft ? `{
+                            // Al validar, ARCA reemplaza el selector por la tarjeta del borrador (22/12/2026).
+                            app.innerHTML = '<h2>Nueva declaración jurada</h2><div><p>Declaración</p><button id="eliminar">Eliminar</button><button id="seguir">Continuar</button><p>Estado BORRADOR</p><p>Período Fiscal: ' + p.slice(4) + "/" + p.slice(0, 4) + ' - Vence el: 22/12/2026</p></div><button>Volver</button>';
+                            document.getElementById("eliminar").onclick = () => fetch("eliminar");
+                            const url = "https://siapweb-f2051.afip.gob.ar/f2051/index.html?p=" + p + "#/datosIniciales";
+                            document.getElementById("seguir").onclick = () => { ${filing.declaration.draft === "popup" ? "window.open(url)" : "location.href = url"}; };
+                            return;
+                        }` : ""}
                         document.getElementById("dj").innerHTML = '<h3>Registración y declaración</h3><button type="button" aria-label="Sin texto (iva.btn.home.liva.alt)" id="liva">Ingresar</button>';
                         document.getElementById("liva").onclick = () => { location.href = "https://liva.afip.gob.ar/liva/jsp/mostrarMenu.do?p=" + p; };
                     };
@@ -414,7 +424,7 @@ export function fakeArca(options: FakeArcaOptions) {
                     app.innerHTML = head("Determinación del impuesto") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l + "</td><td>$ " + v + "</td></tr>").join("") + "</table>" + back;
                 } else if (at === "vistaPrevia") {
                     const rows = ${JSON.stringify(d.previewRows ?? d.rows ?? [])};
-                    app.innerHTML = head("Vista Previa") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l + "</td><td>$ " + v + "</td></tr>").join("") + '</table><button id="p">Presentar</button>'
+                    app.innerHTML = head("Vista Previa") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l.replace("Total retenciones y percepciones en el período", "Total de retenciones, percepciones y pagos a cuenta neto de restituciones") + "</td><td>$ " + v + "</td></tr>").join("") + '</table><button id="p">Presentar</button>'
                         + '<div role="dialog" id="dlg" hidden><h2>Presentar declaración jurada</h2><button>Cancelar</button><button id="ok">Aceptar</button></div>';
                     document.getElementById("p").onclick = () => { document.getElementById("dlg").hidden = false; };
                     document.getElementById("ok").onclick = () => fetch("presentar").then(() => { ${d.present === "stuck" ? "" : 'go("resultado");'} });
@@ -512,6 +522,7 @@ export function fakeArca(options: FakeArcaOptions) {
             }
         }
         if (url.hostname === "siapweb-f2051.afip.gob.ar") {
+            requested = url.searchParams.get("p") ?? requested;
             if (url.pathname.endsWith("/registro")) log.declaration.push(url.searchParams.get("d")!);
             else if (url.pathname.endsWith("/presentar")) log.presented.push(requested);
             else return page(declarationSpa());

@@ -360,11 +360,16 @@ function verifiedLedger(text: string, url: string, cuit: string) {
         ids.every(id => id.replace(/-/g, "") === cuit);
 }
 
-export async function openLedger(page: Page, task: ArcaPortalTask, retried=false) {
-    const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
+/** Portal IVA → Nueva declaración jurada → período. */
+export async function openPeriod(page: Page, period: string) {
     await traceStep("portal-open-periods", () => page.getByRole("button", { name: /nueva\.declaracion\.alt|^ingresar$/i }).first().click());
     await traceStep("portal-select-period", () => page.getByRole("combobox").selectOption({ label: period }));
     await traceStep("portal-validate-period", () => page.getByRole("button", { name: /validar\.periodo|^continuar$/i }).click());
+}
+
+export async function openLedger(page: Page, task: ArcaPortalTask, retried=false) {
+    const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
+    await openPeriod(page, period);
     await traceStep("portal-open-ledger", () => page.getByRole("button", { name: /btn\.home\.liva|^libro iva digital$/i }).click());
     await traceStep("portal-wait-ledger", () => observe(page, "LEDGER", timeout => page.waitForURL((url) => url.origin === LIVA_ORIGIN, { timeout })));
     await page.waitForLoadState("domcontentloaded");

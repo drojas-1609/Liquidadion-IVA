@@ -5,7 +5,7 @@ import { progressLabel } from "@/lib/arca-sync/progress";
 import type { FilingLine } from "@/lib/arca-sync/filing-plan";
 import { formatMoney } from "@/lib/format";
 
-type Run = { id: string; action: string; active: boolean; declaration: string | null; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string };
+type Run = { id: string; action: string; active: boolean; declaration: string | null; screenshotId: string; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string };
 
 const ERRORS: Record<string, string> = {
     ARCA_FILING_NOT_ORIGINAL: "ARCA no muestra el borrador original del período: puede estar presentado o ser una rectificativa. No se cargó nada.",
@@ -31,6 +31,10 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
     const running = !!run && (run.status === "RUNNING" || run.active);
     const book = run?.action === "BOOK";
     const submitted = run?.status === "SUBMITTED" || run?.status === "VERIFY_IN_ARCA";
+
+    // Libro presentado y declaración en borrador en ARCA: se puede retomar.
+    const declared = run?.declaration === "SUBMITTED" || run?.declaration === "VERIFY_IN_ARCA";
+    const pending = run?.status === "SUBMITTED" && !declared;
 
     useEffect(() => {
         let live = true;
@@ -78,17 +82,20 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
             {canLoad
                 ? <div className="toolbar">
                     <button type="button" className="btn btn-secondary" onClick={() => void start()} disabled={busy || running || submitted}>{running && !book ? "Cargando en ARCA…" : "Cargar y comparar, sin presentar"}</button>
-                    {enabled && <button type="button" className="btn btn-primary" onClick={() => setConfirming(true)} disabled={busy || running || submitted || confirming}>{running && book ? "Presentando en ARCA…" : "Presentar IVA completo"}</button>}
+                    {enabled && <button type="button" className="btn btn-primary" onClick={() => setConfirming(true)} disabled={busy || running || (submitted && !pending) || confirming}>
+                        {running && book ? "Presentando en ARCA…" : pending ? "Continuar con la declaración jurada" : "Presentar IVA completo"}</button>}
                 </div>
                 : <p className="muted">Sólo un titular o administrador puede iniciar la carga.</p>}
-            {enabled && confirming && !running && !submitted &&
+            {enabled && confirming && !running && (!submitted || pending) &&
                 <div role="group" aria-label="Confirmar la presentación" className="stack">
                     <p role="note" className="callout callout-warning">
-                        El robot carga el Libro IVA y, si coincide todo al centavo, lo presenta. Sigue con la declaración jurada (IVA Simple) y, si también coincide todo, la presenta, aunque dé saldo a pagar.
+                        {pending
+                            ? "El Libro IVA ya está presentado. El robot retoma la declaración jurada (IVA Simple) que quedó en borrador, carga percepciones y saldos y, si coincide todo al centavo, la presenta, aunque dé saldo a pagar."
+                            : "El robot carga el Libro IVA y, si coincide todo al centavo, lo presenta. Sigue con la declaración jurada (IVA Simple) y, si también coincide todo, la presenta, aunque dé saldo a pagar."}
                         <strong> No se puede deshacer</strong>: después sólo se corrige con una rectificativa. Si algo difiere, se detiene ahí y te lo muestra. El VEP lo generás vos.
                     </p>
                     <div className="toolbar">
-                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void start({ submit: "IVA", confirmed: true, contentHash })}>Sí, presentar en ARCA</button>
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void start({ submit: pending ? "F2051" : "IVA", confirmed: true, contentHash })}>Sí, presentar en ARCA</button>
                         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirming(false)}>Cancelar</button>
                     </div>
                 </div>}
@@ -104,8 +111,8 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
                 {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA{run.declaration === "SUBMITTED" ? " y la declaración jurada. Descargá el formulario presentado de Portal IVA y cerrá el período con ese PDF." : "."}</p>}
                 {run?.declaration === "SUBMITTED" && toPay && Number(toPay.arca) > 0 && <p role="note" className="callout callout-warning">Saldo a pagar: <strong>${formatMoney(toPay.arca)}</strong>. Generá el VEP desde Portal IVA.</p>}
                 {run?.declaration === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió la declaración jurada. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
-                {run?.status === "SUBMITTED" && !run.declaration && !running && <p role="alert" className="callout callout-error">
-                    <strong>La declaración jurada no se presentó.</strong> {run.errorCode ? `El robot no pudo completarla (${run.errorCode}).` : "No coincide con la app: revisá los renglones marcados."} Terminala y presentala en Portal IVA.</p>}
+                {run && pending && !running && <p role="alert" className="callout callout-error">
+                    <strong>La declaración jurada no se presentó.</strong> {run.errorCode ? `El robot no pudo completarla (${run.errorCode}).` : "No coincide con la app: revisá los renglones marcados."} {" "}Corregí la diferencia y tocá «Continuar con la declaración jurada», o terminala en Portal IVA.</p>}
                 {(run?.status === "FAILED" || run?.status === "AUTH_REQUIRED") && <p role="alert" className="callout callout-error">{ERRORS[run.errorCode ?? ""] ?? INTERRUPTED}</p>}
                 {run && run.lines.length > 0 && (
                     <>
@@ -121,7 +128,7 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
                             </table>
                         </div>
                         <p className="muted">ARCA suma cada nota de crédito al total contrario, por eso el débito y el crédito pueden diferir de la determinación de abajo. El saldo es el mismo.</p>
-                        <div><a className="btn btn-secondary" href={`${url}?screenshot=${encodeURIComponent(run.id)}`} target="_blank" rel="noreferrer">Ver la captura de ARCA</a></div>
+                        <div><a className="btn btn-secondary" href={`${url}?screenshot=${encodeURIComponent(run.screenshotId)}`} target="_blank" rel="noreferrer">Ver la captura de ARCA</a></div>
                     </>
                 )}
             </div>

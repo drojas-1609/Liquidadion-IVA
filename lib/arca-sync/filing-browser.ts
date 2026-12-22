@@ -1,6 +1,6 @@
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import {
-    atStage, dashedCuit, fail, markMutated, observe, openLedger, openService, runInArca, selectRepresentedClient, traceStep, verifySession,
+    atStage, dashedCuit, fail, markMutated, observe, openLedger, openPeriod, openService, runInArca, selectRepresentedClient, traceStep, verifySession,
     type ArcaDownloadOptions, type ArcaPortalTask,
 } from "./browser";
 import { determinationRows } from "./determination";
@@ -46,6 +46,8 @@ export interface ArcaFilingTask extends ArcaPortalTask {
     expected: { debit: string; credit: string };
     /** Sólo en una corrida confirmada: presentar el Libro IVA y la declaración. */
     declaration?: FilingDeclaration | null;
+    /** El Libro IVA ya está presentado: retoma la declaración que quedó en borrador. */
+    resume?: boolean;
 }
 export interface ArcaFilingResult { lines: FilingLine[]; screenshot: string }
 
@@ -219,10 +221,11 @@ const AMOUNT = "\\s*\\$?\\s*(-?\\d{1,3}(?:\\.\\d{3})*,\\d{2})";
 
 /** Texto de la pantalla cuando deja de cambiar: la aplicación muestra ceros mientras consulta. */
 async function settled(page: Page, ready: RegExp) {
-    const until = Date.now() + 60_000;
+    const until = Date.now() + 60_000, busy = Date.now() + 15_000;
     for (let last = ""; ;) {
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-        if (ready.test(text) && text === last) return text;
+        // «Procesando» tapa la pantalla mientras consulta; con límite, por si el texto queda en la página.
+        if (ready.test(text) && text === last && (!/\bprocesando\b/i.test(text) || Date.now() > busy)) return text;
         last = text;
         if (Date.now() >= until) throw Object.assign(new Error("ARCA_WAIT_LIMIT"), { name: "TimeoutError" });
         await page.waitForTimeout(1500);
@@ -325,9 +328,31 @@ async function determination(page: Page, task: ArcaFilingTask, d: FilingDeclarat
         rest = rest.replace(new RegExp(`${pattern}${AMOUNT}`, "gi"), " ");
         return [label, app, found ? money(found[1]) : "0.00"];
     });
-    // Pagos a cuenta, reducciones u otro renglón que la app no calcula: con importe, no coincide.
+    // Beneficio que ARCA calcula sola y la app no: se nombra para que se entienda la diferencia.
+    const reduction = /reducci[oó]n del saldo t[eé]cnico[^$]*\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})/i.exec(rest);
+    if (reduction && Number(money(reduction[1]))) return [...rows, ["Reducción del saldo técnico (beneficio art. 12)", "0.00", money(reduction[1])]];
+    // Pagos a cuenta u otro renglón que la app no calcula: con importe, no coincide.
     const other = [...rest.matchAll(/\$\s*(-?\d{1,3}(?:\.\d{3})*,\d{2})/g)].map((m) => money(m[1])).find((v) => Number(v));
     return other ? [...rows, ["Otro importe que ARCA suma y la app no", "0.00", other]] : rows;
+}
+
+/** Portal IVA → período → tarjeta «Declaración · Estado BORRADOR» → CONTINUAR. Al lado está ELIMINAR: el bloqueo lo anula. */
+async function openDeclaration(page: Page, task: ArcaFilingTask, timeout: number) {
+    const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
+    await openPeriod(page, period);
+    await traceStep("declaration-draft-card", () => page.getByText(/estado\s+borrador/i).filter({ visible: true }).first().waitFor());
+    const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    if (!text.includes(task.cuit) && !text.includes(dashedCuit(task.cuit))) fail("REPRESENTATION_REQUIRED", "declaration-draft-taxpayer");
+    if (!new RegExp(`per[ií]odo fiscal\\s*:\\s*${period}`, "i").test(text)) fail("ARCA_PERIOD", "declaration-draft-period");
+    if (/rectificativ/i.test(text)) fail("ARCA_FILING_NOT_ORIGINAL", "declaration-draft-amended");
+    // ARCA puede seguir en la misma pestaña o abrir otra.
+    const popup = page.context().waitForEvent("page", { timeout });
+    popup.catch(() => undefined);
+    await traceStep("declaration-draft-continue", () => control(page, /^\s*continuar\s*$/i).click({ noWaitAfter: true }));
+    const next = await traceStep("declaration-draft-open", () => Promise.any([page.waitForURL(inDeclaration, { waitUntil: "commit" }).then(() => page), popup])
+        .catch((error: AggregateError) => { throw error.errors[0]; }));
+    next.setDefaultTimeout(timeout);
+    return next;
 }
 
 /** Presenta la declaración jurada: vuelve a leer la vista previa y hace un solo intento, reservado antes en el servidor. */
@@ -351,25 +376,40 @@ async function submitDeclaration(page: Page, task: ArcaFilingTask, d: FilingDecl
     await hooks.submitted("F2051");
 }
 
+const evidence = async (page: Page, lines: FilingLine[]): Promise<ArcaFilingResult> => ({
+    lines, screenshot: (await page.screenshot({ fullPage: true, type: "jpeg", quality: 60 })).toString("base64"),
+});
+
+/** Carga, coteja y presenta la declaración. Una sola diferencia, aunque sea de un centavo, la deja en borrador. */
+async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: FilingDeclaration, hooks: SubmissionHooks, lines: FilingLine[]) {
+    await atStage("DECLARATION", () => loadDeclaration(page, task, declaration, lines));
+    if (lines.every((line) => line.ok)) await atStage("DECLARE", () => submitDeclaration(page, task, declaration, hooks, lines));
+    return evidence(page, lines);
+}
+
 async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask, loginCuit: string, ledgerTimeout: number, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {
     // Última barrera: ningún clic llega a un botón que presente (salvo el reservado) ni a «Generar VEP».
-    await context.addInitScript(() => /^(liva|siapweb-f2051)/.test(location.hostname) && document.addEventListener("click", (event) => {
+    await context.addInitScript(() => /^(liva|siapweb-f2051|siapweb\.cloud)/.test(location.hostname) && document.addEventListener("click", (event) => {
         const target = (event.target as Element | null)?.closest?.("a,button,input,[role=button]");
         const text = `${target?.textContent ?? ""} ${(target as HTMLInputElement | null)?.value ?? ""}`;
         const once = window as { arcaPresentar?: boolean };
         if (once.arcaPresentar && (location.hostname.startsWith("liva") ? /finalizar registraci/i : /^\s*presentar\s*$/i).test(text)) { once.arcaPresentar = false; return; }
-        if (/finalizar registraci|\bpresentar\b|generar vep/i.test(text)) { event.preventDefault(); event.stopImmediatePropagation(); }
+        if (/finalizar registraci|\bpresentar\b|generar vep/i.test(text) || (location.hostname.startsWith("siapweb.cloud") && /^\s*eliminar\s*$/i.test(text))) { event.preventDefault(); event.stopImmediatePropagation(); }
     }, true));
-    const page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
+    let page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
     page.setDefaultTimeout(ledgerTimeout);
+    if (task.resume) {
+        if (!task.declaration || !hooks) fail("ARCA_PAGE", "declaration-resume-task");
+        const declaration = task.declaration, resumed: FilingLine[] = [];
+        page = await atStage("LEDGER", () => openDeclaration(page, task, ledgerTimeout));
+        return fileDeclaration(page, task, declaration, hooks, resumed);
+    }
     // Nunca descarta el borrador de otro período para hacer lugar a la carga.
     await atStage("LEDGER", () => openLedger(page, { ...task, keepDrafts: "ALL", originalOnly: true }));
 
     const lines: FilingLine[] = [];
-    const result = async (): Promise<ArcaFilingResult> => ({
-        lines, screenshot: (await page.screenshot({ fullPage: true, type: "jpeg", quality: 60 })).toString("base64"),
-    });
+    const result = () => evidence(page, lines);
     const complete = await atStage("UPLOAD", async () => {
         const sales = page.locator('a[href*="verVentas.do"]').filter({ visible: true }).first();
         await traceStep("filing-open-sales", () => sales.click());
@@ -423,10 +463,7 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
     if (!task.declaration || !hooks || lines.some((line) => !line.ok)) return preview;
     const declaration = task.declaration;
     await atStage("SUBMIT", () => submitBook(page, hooks, lines));
-    await atStage("DECLARATION", () => loadDeclaration(page, task, declaration, lines));
-    // Una sola diferencia, aunque sea de un centavo, deja la declaración en borrador.
-    if (lines.every((line) => line.ok)) await atStage("DECLARE", () => submitDeclaration(page, task, declaration, hooks, lines));
-    return result();
+    return fileDeclaration(page, task, declaration, hooks, lines);
 }
 
 export function loadFiling(task: ArcaFilingTask, options: ArcaDownloadOptions = {}, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {

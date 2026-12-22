@@ -17,7 +17,7 @@ import { connectorConfig, hasClientCredential } from "./service";
  * cierre exige el PDF de la DDJJ presentada, así que cargar es un paso anterior.
  */
 const LEASE_MS = 12 * 60_000;
-const AUDIT = { LOAD: "vat.filing.load", BOOK: "vat.filing.submit" } as const;
+const AUDIT = { LOAD: "vat.filing.load", BOOK: "vat.filing.submit", F2051: "vat.filing.submit" } as const;
 type Scope = { organizationId: string; periodId: string };
 
 /** Archivos listos para presentar, o un ConflictError con el motivo. */
@@ -46,41 +46,55 @@ async function readyPackage(scope: Scope) {
     return { data, determination: liquidation.iva, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
 }
 
-export async function filingStatus(scope: Scope) {
-    const run = await prisma.arcaFilingRun.findFirst({
-        where: { ...scope, action: { not: "F2051" } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: { id: true, action: true, contentHash: true, status: true, progress: true, errorCode: true, lines: true, leaseUntil: true, createdAt: true, updatedAt: true },
-    });
-    if (!run) return { run: null };
-    const { leaseUntil, lines, ...rest } = run;
-    const interrupted = run.status === "RUNNING" && (!leaseUntil || leaseUntil <= new Date());
-    // Presentado el Libro, la corrida sigue activa mientras carga la declaración.
+const RUN = { id: true, action: true, contentHash: true, status: true, progress: true, errorCode: true, lines: true, leaseUntil: true, createdAt: true } as const;
+const current = <T extends { status: string; errorCode: string | null; leaseUntil: Date | null }>({ leaseUntil, ...run }: T) => {
     const active = !!leaseUntil && leaseUntil > new Date();
-    // La declaración jurada tiene su propia fila: el clic que la presenta se reserva aparte.
-    const declaration = run.action === "BOOK" ? await prisma.arcaFilingRun.findFirst({ where: { ...scope, action: "F2051" }, select: { status: true } }) : null;
-    return { run: { ...rest, active, declaration: declaration?.status ?? null, lines: lines as unknown as FilingLine[], ...(interrupted ? { status: "FAILED", errorCode: "INTERRUPTED" } : {}) } };
+    return { ...run, active, ...(run.status === "RUNNING" && !active ? { status: "FAILED", errorCode: "INTERRUPTED" } : {}) };
+};
+
+/** Última carga o presentación. La declaración jurada tiene su propia fila: su clic se reserva aparte y se puede retomar. */
+export async function filingStatus(scope: Scope) {
+    const orderBy = [{ createdAt: "desc" as const }, { id: "desc" as const }];
+    const last = await prisma.arcaFilingRun.findFirst({ where: { ...scope, action: { not: "F2051" } }, orderBy, select: RUN });
+    if (!last) return { run: null };
+    const run = current(last);
+    const found = run.action === "BOOK" ? await prisma.arcaFilingRun.findFirst({ where: { ...scope, action: "F2051" }, orderBy, select: RUN }) : null;
+    if (!found) return { run: { ...run, lines: run.lines as unknown as FilingLine[], declaration: null, screenshotId: run.id } };
+    const f = current(found);
+    // Presentada de corrido, la captura final queda en la fila del Libro.
+    const own = await prisma.arcaFilingRun.count({ where: { id: f.id, screenshot: { not: null } } });
+    return { run: {
+        ...run, active: run.active || f.active, declaration: f.status, contentHash: f.contentHash, createdAt: f.createdAt, errorCode: f.errorCode,
+        progress: f.active ? f.progress : run.progress, lines: ((f.lines as unknown[]).length ? f.lines : run.lines) as unknown as FilingLine[], screenshotId: own ? f.id : run.id,
+    } };
 }
 
 /**
- * Inicia una corrida. Sin `confirmedHash` sólo carga y compara. Con `confirmedHash` (la huella del período que
- * confirmó un titular o administrador) presenta de corrido el Libro IVA y la declaración, cada uno sólo si todo coincide.
+ * Inicia una corrida. Sin `confirmed` sólo carga y compara. Con `confirmed` (la huella del período que confirmó un
+ * titular o administrador) presenta: BOOK, el Libro IVA y la declaración de corrido; F2051, retoma la declaración que
+ * quedó en borrador con el Libro ya presentado. Cada parte, sólo si todo coincide.
  */
-export async function startFiling(scope: Scope, clientId: string, actorProfileId: string, confirmedHash?: string) {
+export async function startFiling(scope: Scope, clientId: string, actorProfileId: string, confirmed?: { target: FilingTarget; contentHash: string }) {
     const config = connectorConfig();
     const client = await prisma.client.findUniqueOrThrow({
         where: { id: clientId }, select: { id: true, cuit: true, condition: true, arcaSubmissionEnabled: true, arcaCredentials: { select: { targetCuit: true } } },
     });
     if (!usesPortalIva(client.condition)) throw new ConflictError("Un monotributista no presenta el Libro IVA.");
     if (!config || !hasClientCredential(client)) throw new ConflictError("Falta configurar el acceso a ARCA de este cliente.");
-    if (await prisma.arcaFilingRun.count({ where: { ...scope, clickReservedAt: { not: null } } }))
+    const resume = confirmed?.target === "F2051";
+    if (resume && !await prisma.arcaFilingRun.count({ where: { ...scope, action: "BOOK", status: "SUBMITTED" } }))
+        throw new ConflictError("El Libro IVA de este período no figura presentado desde la app.");
+    if (await prisma.arcaFilingRun.count({ where: { ...scope, clickReservedAt: { not: null }, ...(resume && { action: "F2051" }) } }))
         throw new ConflictError("Ya se inició la presentación de este período. Verificá su estado en ARCA.");
-    if (confirmedHash && !client.arcaSubmissionEnabled) throw new ConflictError("La presentación automática requiere habilitación del cliente.");
-    const action = confirmedHash ? "BOOK" : "LOAD";
+    if (confirmed && !client.arcaSubmissionEnabled) throw new ConflictError("La presentación automática requiere habilitación del cliente.");
+    const action = confirmed?.target ?? "LOAD";
     const { data, contentHash } = await readyPackage(scope);
-    if (confirmedHash && confirmedHash !== contentHash) throw new ConflictError("El período cambió. Actualizá la página y revisá los importes antes de presentar.");
+    if (confirmed && confirmed.contentHash !== contentHash) throw new ConflictError("El período cambió. Actualizá la página y revisá los importes antes de presentar.");
     const now = new Date();
     if (await prisma.arcaSyncTask.count({ where: { clientId, organizationId: scope.organizationId, status: "RUNNING", leaseUntil: { gt: now } } }))
         throw new ConflictError("Hay una importación de ARCA en curso para este cliente. Esperá a que termine.");
+    if (await prisma.arcaFilingRun.count({ where: { clientId, organizationId: scope.organizationId, leaseUntil: { gt: now } } }))
+        throw new ConflictError("Ya hay una carga en curso para este cliente.");
     const leaseUntil = new Date(now.getTime() + LEASE_MS);
     const audit = { periodId: scope.periodId, clientId, month: data.period.month, year: data.period.year, contentHash };
     let run: { id: string };
@@ -93,7 +107,7 @@ export async function startFiling(scope: Scope, clientId: string, actorProfileId
             const created = await tx.arcaFilingRun.create({
                 data: { ...scope, clientId, actorProfileId, contentHash, leaseUntil, action }, select: { id: true },
             });
-            await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId, action: AUDIT[action], targetType: "Period", targetId: scope.periodId, metadata: { ...audit, status: "RUNNING" } });
+            await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId, action: AUDIT[action], targetType: "Period", targetId: scope.periodId, metadata: { ...audit, status: "RUNNING", ...(confirmed && { target: confirmed.target }) } });
             return created;
         });
     } catch (error) {
@@ -130,7 +144,8 @@ export async function filingTask(id: string, lease: Date): Promise<ArcaFilingTas
         ...filingPlan({
             files, info, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration,
         }),
-        declaration: run.action === "BOOK" ? declarationPlan(files, info, determination) : null,
+        declaration: run.action === "LOAD" ? null : declarationPlan(files, info, determination),
+        resume: run.action === "F2051",
         storedCredential: await prisma.arcaClientCredential.findUnique({
             where: { clientId_organizationId: { clientId, organizationId } }, select: { envelope: true, targetCuit: true },
         }),
@@ -145,8 +160,8 @@ export async function filingProgress(id: string, lease: Date, item: { stage: str
 
 type RunRow = { organizationId: string; actorProfileId: string; periodId: string; clientId: string; contentHash: string; errorCode: string | null; period: { month: number; year: number } };
 const auditRun = (tx: Prisma.TransactionClient, run: RunRow, action: string, status: string, target = action) => recordAudit(tx, {
-    organizationId: run.organizationId, actorProfileId: run.actorProfileId, action: action === "BOOK" ? AUDIT.BOOK : AUDIT.LOAD, targetType: "Period", targetId: run.periodId,
-    metadata: { periodId: run.periodId, clientId: run.clientId, month: run.period.month, year: run.period.year, contentHash: run.contentHash, status, errorCode: run.errorCode, ...(action === "BOOK" && { target }) },
+    organizationId: run.organizationId, actorProfileId: run.actorProfileId, action: action === "LOAD" ? AUDIT.LOAD : AUDIT.BOOK, targetType: "Period", targetId: run.periodId,
+    metadata: { periodId: run.periodId, clientId: run.clientId, month: run.period.month, year: run.period.year, contentHash: run.contentHash, status, errorCode: run.errorCode, ...(action !== "LOAD" && { target }) },
 });
 const withPeriod = { period: { select: { month: true, year: true } } } as const;
 
@@ -157,7 +172,9 @@ const submittedBook = (id: string, lease: Date) => ({ id, action: "BOOK", status
  * figura «verificar en ARCA» hasta que el robot confirme: un corte nunca se lee como «no presentado».
  */
 export async function reserveSubmission(id: string, lease: Date, target: FilingTarget, lines: FilingLine[]) {
-    const run = await prisma.arcaFilingRun.findFirst({ where: target === "BOOK" ? { ...activeRun(id, lease), action: "BOOK" } : submittedBook(id, lease), include: withPeriod });
+    // La declaración se reserva desde la corrida que recién presentó el Libro o desde la que la retoma.
+    const own = { ...activeRun(id, lease), action: target, clickReservedAt: null };
+    const run = await prisma.arcaFilingRun.findFirst({ where: target === "BOOK" ? own : { OR: [own, submittedBook(id, lease)] }, include: withPeriod });
     if (!run) return false;
     // El período pudo cambiar mientras el robot cargaba: no se presenta algo distinto de lo confirmado.
     const { organizationId, periodId, clientId, actorProfileId } = run;
@@ -165,17 +182,17 @@ export async function reserveSubmission(id: string, lease: Date, target: FilingT
     const client = await prisma.client.findFirst({ where: { id: clientId, organizationId }, select: { arcaSubmissionEnabled: true } });
     if (contentHash !== run.contentHash || !client?.arcaSubmissionEnabled) return false;
     const plan = filingPlan({ files, info, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration });
-    if (!comparisonMatches(lines, plan, target === "F2051" ? declarationPlan(files, info, determination) : null)) return false;
+    if (!comparisonMatches(lines, plan, { book: run.action === "BOOK", declaration: target === "F2051" ? declarationPlan(files, info, determination) : null })) return false;
     const compared = { lines: lines as unknown as Prisma.InputJsonValue };
     const reservation = { status: "VERIFY_IN_ARCA", clickReservedAt: new Date() };
     try {
         return await prisma.$transaction(async (tx) => {
-            const updated = target === "BOOK"
-                ? await tx.arcaFilingRun.updateMany({ where: { ...activeRun(id, lease), action: "BOOK", clickReservedAt: null }, data: { ...compared, ...reservation } })
+            const updated = run.action === target
+                ? await tx.arcaFilingRun.updateMany({ where: own, data: { ...compared, ...reservation } })
                 : await tx.arcaFilingRun.updateMany({ where: submittedBook(id, lease), data: compared });
             if (!updated.count) return false;
-            if (target === "F2051") await tx.arcaFilingRun.create({ data: { organizationId, periodId, clientId, actorProfileId, contentHash, action: "F2051", ...reservation } });
-            await auditRun(tx, run, "BOOK", "VERIFY_IN_ARCA", target);
+            if (run.action !== target) await tx.arcaFilingRun.create({ data: { organizationId, periodId, clientId, actorProfileId, contentHash, action: target, ...compared, ...reservation } });
+            await auditRun(tx, run, run.action, "VERIFY_IN_ARCA", target);
             return true;
         });
     } catch (error) {
@@ -187,11 +204,11 @@ export async function reserveSubmission(id: string, lease: Date, target: FilingT
 /** ARCA confirmó en pantalla la presentación. Repetirlo no cambia nada. */
 export async function confirmSubmission(id: string, lease: Date, target: FilingTarget) {
     return prisma.$transaction(async (tx) => {
-        const run = await tx.arcaFilingRun.findFirst({ where: { id, action: "BOOK", status: { in: RESERVED }, leaseUntil: lease }, include: withPeriod });
-        if (!run) return false;
-        const row = target === "BOOK" ? { id } : { organizationId: run.organizationId, periodId: run.periodId, action: "F2051" };
+        const run = await tx.arcaFilingRun.findFirst({ where: { id, status: { in: RESERVED }, leaseUntil: lease }, include: withPeriod });
+        if (!run || (target === "BOOK" && run.action !== "BOOK")) return false;
+        const row = target === run.action ? { id } : { organizationId: run.organizationId, periodId: run.periodId, action: "F2051" };
         const updated = await tx.arcaFilingRun.updateMany({ where: { ...row, status: "VERIFY_IN_ARCA" }, data: { status: "SUBMITTED" } });
-        if (updated.count) await auditRun(tx, run, "BOOK", "SUBMITTED", target);
+        if (updated.count) await auditRun(tx, run, run.action, "SUBMITTED", target);
         return !!updated.count || !!await tx.arcaFilingRun.count({ where: { ...row, status: "SUBMITTED" } });
     });
 }
