@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, withApiAuthz } from "@/lib/auth/authz";
 import { NotFoundError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_READ } from "@/lib/auth/roles";
-import { filingStatus, startFiling } from "@/lib/arca-sync/filing";
+import { filingStatus, reviewLoadedBook, startFiling } from "@/lib/arca-sync/filing";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -11,6 +11,10 @@ type Context = { params: Promise<{ id: string }> };
 export const GET = withApiAuthz(async (request: Request, context: Context) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
+    if (new URL(request.url).searchParams.get("review") === "book") {
+        const { organizationId } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
+        return NextResponse.json(await reviewLoadedBook({ organizationId, periodId: id }), { headers: { "Cache-Control": "private, no-store" } });
+    }
     const { organizationId } = await requirePeriodAccess(profileId, id, ROLES_READ);
     const screenshot = new URL(request.url).searchParams.get("screenshot");
     if (screenshot === null) return NextResponse.json(await filingStatus({ organizationId, periodId: id }));

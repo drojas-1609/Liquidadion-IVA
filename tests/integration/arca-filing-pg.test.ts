@@ -120,6 +120,11 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect((await worker({ action: "finish", errorCode: "ARCA_PAGE" })).status).toBe(409);
         const { run } = (await read()).body;
         expect(run).toMatchObject({ status: "LOADED", errorCode: null, lines: lines() });
+        const review = () => GET(new Request("http://localhost/x?review=book"), ctx(period));
+        expect(await (await review()).json()).toMatchObject({ runId: run.id, contentHash: run.contentHash });
+        H.sub = OPERATOR;
+        expect((await review()).status).toBe(403);
+        H.sub = OWNER;
         const image = await GET(new Request(`http://localhost/x?screenshot=${run.id}`), ctx(period));
         expect(image.headers.get("content-type")).toBe("image/jpeg");
         const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.load" }, orderBy: { createdAt: "asc" } });
@@ -132,6 +137,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         const six = [...lines().slice(0, 2), { label: "Ventas por TurIVA", app: "1", arca: "1", ok: true }, { label: "Crédito Fiscal Computable Global", app: "5.00", arca: "5.00", ok: true, money: true }, ...lines().slice(2)];
         expect((await worker({ action: "finish", lines: six, screenshot: JPEG })).status).toBe(200);
         expect((await read()).body.run.status).toBe("LOADED");
+        expect((await GET(new Request("http://localhost/x?review=book"), ctx(period))).status).toBe(409);
         expect((await start(OWNER)).status).toBe(202);
         await worker({ action: "finish", lines: lines("304.05"), screenshot: JPEG });
         const { run } = (await read()).body;

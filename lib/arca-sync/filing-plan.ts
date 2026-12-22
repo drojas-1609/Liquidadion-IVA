@@ -70,3 +70,26 @@ export function filingPlan(input: PlanInput): FilingPlan {
         },
     };
 }
+
+/** Compara la evidencia de la última carga con el paquete ACTUAL antes de ofrecer una presentación. */
+export function loadedBookMatches(
+    run: { status: string; contentHash: string; lines: unknown } | null,
+    contentHash: string,
+    plan: FilingPlan,
+): boolean {
+    if (run?.status !== "LOADED" || run.contentHash !== contentHash || !Array.isArray(run.lines)) return false;
+    const expected = new Map([
+        ["Comprobantes de ventas", String(plan.sales?.records ?? 0)],
+        ["Comprobantes de compras", String(plan.purchases?.records ?? 0)],
+        ["Total del Débito Fiscal", plan.expected.debit],
+        ["Total del Crédito Fiscal", plan.expected.credit],
+    ]);
+    if (plan.salesTurIva) expected.set("Ventas por TurIVA", String(plan.salesTurIva.records));
+    if (plan.proration) expected.set("Crédito Fiscal Computable Global", plan.proration.global);
+    for (const row of run.lines) {
+        if (!row || typeof row.label !== "string" || !expected.has(row.label) || row.ok !== true ||
+            row.app !== expected.get(row.label) || row.arca !== row.app) return false;
+        expected.delete(row.label);
+    }
+    return expected.size === 0;
+}

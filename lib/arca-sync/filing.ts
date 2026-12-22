@@ -7,7 +7,7 @@ import { computeLiquidation } from "../liquidation-calc";
 import { loadReadiness, packageFor } from "../vat-export/service";
 import { readZip } from "../vat-export/zip";
 import type { ArcaFilingTask } from "./filing-browser";
-import { filingPlan, filingUnsupported, type FilingLine } from "./filing-plan";
+import { filingPlan, filingUnsupported, loadedBookMatches, type FilingLine } from "./filing-plan";
 import { storedInitialData, usesPortalIva } from "./initial-data";
 import { connectorConfig, hasClientCredential } from "./service";
 
@@ -42,6 +42,18 @@ async function readyPackage(scope: Scope) {
         restitute: notes.negated().toFixed(2),
     } : null;
     return { data, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
+}
+
+/** Verificación de sólo lectura para OWNER/ADMIN antes de confirmar el Libro. */
+export async function reviewLoadedBook(scope: Scope) {
+    const { data, contentHash, files, info, creditArt91Applied, proration } = await readyPackage(scope);
+    const plan = filingPlan({ files, info, creditArt91Applied, proration,
+        creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments });
+    const run = await prisma.arcaFilingRun.findFirst({ where: scope, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true, status: true, contentHash: true, lines: true } });
+    if (!run || !loadedBookMatches(run, contentHash, plan))
+        throw new ConflictError("Volvé a cargar el Libro IVA y cotejá todos los renglones antes de presentar.");
+    return { runId: run.id, contentHash, expected: plan.expected };
 }
 
 export async function filingStatus(scope: Scope) {
