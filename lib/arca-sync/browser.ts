@@ -279,7 +279,7 @@ const EXPORT_WAIT_MIN_MS = 45_000;
 const EXPORT_WAIT_MAX_MS = 180_000;
 const exportWait = () => exportWaitMs(Date.now(), execution.getStore()?.options.deadline ?? Infinity);
 
-async function exportedFile(context: BrowserContext, page: Page, click: () => Promise<unknown>) {
+async function exportedFile(context: BrowserContext, page: Page, click: (download: Promise<Download>) => Promise<unknown>) {
     // Algunos exportadores abren otra pestaña. Capturamos el archivo en ambas.
     let resolveDownload!: (download: Download) => void;
     const downloadPromise = new Promise<Download>((resolve) => { resolveDownload = resolve; });
@@ -289,7 +289,7 @@ async function exportedFile(context: BrowserContext, page: Page, click: () => Pr
     context.on("page", onPage);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-        await click();
+        await click(downloadPromise);
         const download = await Promise.race([
             downloadPromise,
             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ArcaBrowserError("ARCA_TIMEOUT_EXPORT")), exportWait()); }),
@@ -685,7 +685,15 @@ async function legacyTaxFiles(context: BrowserContext, page: Page, task: ArcaDow
 
 async function taxFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string): Promise<ArcaDownloadResult> {
     const page = await atStage("SERVICE", () => openService(context, portal, "Mis Retenciones"));
-    if (task.cuit !== loginCuit || isLegacyTaxPage(new URL(page.url()))) {
+    let legacyAvailable = task.cuit !== loginCuit || isLegacyTaxPage(new URL(page.url()));
+    if (!legacyAvailable && task.source === "PERCEPTIONS") {
+        // El mismo recorrido de la consulta manual sirve también para el titular.
+        const previous = page.getByText(/^(?:click|clic) aqu[ií]$/i);
+        const modern = page.getByRole("combobox", { name: "Impuesto *" });
+        await atStage("SERVICE", () => previous.or(modern).filter({ visible: true }).first().waitFor());
+        legacyAvailable = await previous.isVisible();
+    }
+    if (legacyAvailable) {
         const legacy = await atStage("SERVICE", () => openLegacyTaxPage(context, page));
         return legacyTaxFiles(context, legacy, task);
     }
@@ -714,10 +722,15 @@ async function taxFiles(context: BrowserContext, portal: Page, task: ArcaDownloa
         await verifySession(page);
         if (await noResults.isVisible()) continue;
         // Elegimos el formato de aplicativo, que conserva certificado y régimen.
-        const file = await atStage("EXPORT", () => exportedFile(context, page, async () => {
+        const file = await atStage("EXPORT", () => exportedFile(context, page, async (download) => {
             await exportButton.click();
             const application = page.getByText(/Exportar para Aplicativo|IVA SIMPLE/i).last();
-            if (await application.isVisible()) await application.click();
+            // La descarga directa y el menú asincrónico son dos resultados válidos del clic.
+            const next = await Promise.race([
+                download.then(() => "download"),
+                application.waitFor({ state: "visible", timeout: exportWait() }).then(() => "menu"),
+            ]);
+            if (next === "menu") await application.click();
         }));
         files.push({ file });
     }
