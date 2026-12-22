@@ -49,9 +49,9 @@ export interface FakeArcaOptions {
         draftExists?: boolean;
         iconsOnly?: boolean;
         /** Comprobantes que «Importar desde ARCA» encuentra, por libro. */
-        found?: { ventas?: number; compras?: number };
+        found?: { ventas?: number; compras?: number; turiva?: number };
         /** Contenido de la exportación CSV por libro. */
-        books?: { ventas?: Uint8Array; compras?: Uint8Array };
+        books?: { ventas?: Uint8Array; compras?: Uint8Array; turiva?: Uint8Array };
         /** Carga del Libro IVA hasta la vista previa. */
         filing?: {
             /** Comprobantes que ya estaban en el borrador y no están en los archivos. */
@@ -273,12 +273,13 @@ export function fakeArca(options: FakeArcaOptions) {
         ${options.portal?.iconsOnly?"":"<h3>Libro Ventas</h3>"}<a href="verVentas.do?t=31"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>
         ${options.portal?.iconsOnly?"":"<h3>Libro Compras</h3>"}<a href="verCompras.do?t=21"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>`);
     const bookPage = (book: "ventas" | "compras", turiva = false) => {
-        const total = filing ? turiva ? uploaded.turiva : uploaded[book] + (filing.extra?.[book] ?? 0) : imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
+        const section = turiva ? "turiva" : book;
+        const total = filing ? turiva ? uploaded.turiva : uploaded[book] + (filing.extra?.[book] ?? 0) : imported.has(section) ? options.portal?.found?.[section] ?? 0 : 0;
         const month = requested.slice(4), year = requested.slice(0, 4);
         const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
         return livaChrome(`
         <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
-        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
+        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verCompras.do?t=22">Compras por TurIVA</a><a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
         <div class="dropdown"><button type="button" id="imp">Importar</button>
             <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
         <button type="button" class="btn btn-default" id="csv">CSV</button>
@@ -314,16 +315,16 @@ export function fakeArca(options: FakeArcaOptions) {
             document.getElementById("arca").onclick = (e) => { e.preventDefault(); document.getElementById("menu").hidden = true; document.getElementById("dlg").hidden = false; };
             document.getElementById("go").onclick = () => {
                 const keep = document.getElementById("keep").selectedOptions[0].text;
-                fetch("importar.do?book=${book}&keep=" + encodeURIComponent(keep) + "&from=01/${month}/${year}&to=${last}/${month}/${year}").then(() => {
+                fetch("importar.do?book=${section}&keep=" + encodeURIComponent(keep) + "&from=01/${month}/${year}&to=${last}/${month}/${year}").then(() => {
                     document.getElementById("dlg").hidden = true;
                     document.getElementById("estado").textContent = "Importación desde ARCA En proceso";
                     document.getElementById("hist").hidden = false;
                 });
             };
             document.getElementById("act").onclick = () => {
-                if (++polls >= 1) document.getElementById("estado").textContent = "Importación desde ARCA Procesada Comprobantes Electrónicos encontrados: ${options.portal?.found?.[book] ?? 0} Agregados: ${options.portal?.found?.[book] ?? 0}";
+                if (++polls >= 1) document.getElementById("estado").textContent = "Importación desde ARCA Procesada Comprobantes Electrónicos encontrados: ${options.portal?.found?.[section] ?? 0} Agregados: ${options.portal?.found?.[section] ?? 0}";
             };
-            document.getElementById("csv").onclick = () => { location.href = "exportar.do?book=${book}"; };
+            document.getElementById("csv").onclick = () => { location.href = "exportar.do?book=${section}"; };
         </script>`);
     };
 
@@ -409,7 +410,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 log.proration.push(JSON.parse(url.searchParams.get("d")!));
                 return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
             }
-            if (name === "verCompras.do") return page(bookPage("compras"));
+            if (name === "verCompras.do") return page(bookPage("compras", url.searchParams.get("t") === "22"));
             if (name === "subir.do") {
                 const { lines, ...upload } = JSON.parse(url.searchParams.get("d")!);
                 log.uploads.push(upload);

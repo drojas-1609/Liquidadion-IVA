@@ -745,7 +745,7 @@ export function buildImportPreview(ctx: PreviewContext, vouchers: ParsedFile, al
         // no. Descargas: cada fila toma las de su línea.
         const taken = !byLine && seen.has(k) ? [] : mine;
         if (byLine || !seen.has(k)) byKey.delete(lk);
-        buildRow(ctx, vouchers.turiva, rec, taken, d);
+        buildRow(ctx, vouchers.turiva || rec.values.portalTuriva === "1", rec, taken, d);
         d.row.raw = { voucher: rec, aliquots: taken };
         d.row.notes.push(...(extras.rowNotes?.get(rec.line) ?? []));
         if (seen.has(k)) d.raise("ERROR", "comprobante repetido en el archivo");

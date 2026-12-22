@@ -1,3 +1,4 @@
+import { portalBookBytes } from "../libro-iva-import/portal-csv";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { waitReadOnly } from "./progress";
 import { chromium, type Browser, type BrowserContext, type Page, type Download } from "playwright-core";
@@ -493,16 +494,43 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
     await verifySession(page);
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "portal-ledger-period");
+    const general = await downloadBookTab(context, page, task);
+    const singleBook = (file: string | null): ArcaDownloadResult => file
+        ? { files: [{ file, format: "PORTAL_CSV" }], empty: false } : { files: [], empty: true };
+    if (!task.initialData?.turiva) return singleBook(general);
+    const sales = task.source === "SALES";
+    const tab = page.getByRole("link", { name: sales ? /^ventas por turiva$/i : /^compras por turiva$/i });
+    const href = await tab.getAttribute("href");
+    if (!href) fail("ARCA_PAGE", "ledger-turiva-link");
+    const target = new URL(href, page.url());
+    if (target.origin !== LIVA_ORIGIN || target.pathname !== new URL(page.url()).pathname || !target.search || target.href === page.url()
+        || (sales && target.searchParams.get("t") !== "32")) fail("ARCA_PAGE", "ledger-turiva-tab");
+    await tab.click();
+    await page.waitForURL(target.href, { waitUntil: "domcontentloaded" });
+    await verifySession(page);
+    if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "ledger-turiva-period");
+    const special = await downloadBookTab(context, page, task);
+    if (!special) return singleBook(general);
+    const category = sales ? "SALES" : "PURCHASES";
+    try {
+        const second = portalBookBytes(Buffer.from(special, "base64"), category, true);
+        if (!general) return singleBook(special);
+        const first = portalBookBytes(Buffer.from(general, "base64"), category, false);
+        if (first.length + second.length + 2 > MAX_EXPORT_BYTES) fail("ARCA_FORMAT", "export-size");
+        return singleBook(Buffer.concat([first, Buffer.from("\r\n"), second]).toString("base64"));
+    } catch { return fail("ARCA_FORMAT", "ledger-turiva-format"); }
+}
+
+async function downloadBookTab(context: BrowserContext, page: Page, task: ArcaDownloadTask) {
     // «Importar desde ARCA…» vive oculto en el desplegable «Importar» hasta abrirlo.
     if (await page.getByRole("button", { name: "Importar", exact: true }).count()) {
         const found = await atStage("IMPORT", () => importFromArca(page, task));
         await page.reload({ waitUntil: "domcontentloaded" });
         await verifySession(page);
-        if (found === 0 && /mostrando 0 registros de un total de 0/i.test(await page.locator("body").innerText())) return { files: [], empty: true };
+        if (found === 0 && /mostrando 0 registros de un total de 0/i.test(await page.locator("body").innerText())) return null;
     }
     const csv = page.getByRole("button", { name: /^(csv|exportar como csv)$/i });
-    const file = await atStage("EXPORT", () => exportedFile(context, page, () => csv.first().click()));
-    return { files: [{ file, format: "PORTAL_CSV" }], empty: false };
+    return atStage("EXPORT", () => exportedFile(context, page, () => csv.first().click()));
 }
 
 const VOUCHERS_ORIGIN = "https://fes.afip.gob.ar";

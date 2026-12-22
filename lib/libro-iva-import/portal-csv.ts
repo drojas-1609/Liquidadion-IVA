@@ -61,17 +61,14 @@ export const PORTAL_HEADERS: Record<LidCategory, readonly string[]> = {
 /** Columna del reintegro en la descarga de ventas de la pestaña TurIVA (observada el 27/11/2026). */
 export const PORTAL_TURIVA_REFUND = "Importe Reintegro Decreto 1043/2016 (TurIVA)";
 
-/**
- * Descarga de la pestaña TurIVA: mismas columnas con el reintegro después de
- * «Importe Otros Tributos». Sólo ventas: la de compras no se observó todavía
- * (si llega, el encabezado no coincide y se rechaza).
- */
-export const PORTAL_TURIVA_HEADERS: Partial<Record<LidCategory, readonly string[]>> = {
-    SALES: (() => {
-        const h = [...PORTAL_HEADERS.SALES];
-        h.splice(h.indexOf("Importe Otros Tributos") + 1, 0, PORTAL_TURIVA_REFUND);
-        return h;
-    })(),
+/** Ambas pestañas agregan el reintegro inmediatamente después de los otros tributos. */
+function turivaHeader(category: LidCategory) {
+    const header = [...PORTAL_HEADERS[category]];
+    header.splice(header.indexOf("Importe Otros Tributos") + 1, 0, PORTAL_TURIVA_REFUND);
+    return header;
+}
+export const PORTAL_TURIVA_HEADERS: Record<LidCategory, readonly string[]> = {
+    SALES: turivaHeader("SALES"), PURCHASES: turivaHeader("PURCHASES"),
 };
 
 /** Columnas por alícuota -> código oficial (Tablas del Sistema). */
@@ -180,6 +177,18 @@ export interface PortalParse {
     fileErrors: string[];
 }
 
+/** Une ambas pestañas conservando los encabezados, los bytes ANSI y las líneas
+ * de cada comprobante. Así la confirmación y sus correcciones son una sola operación. */
+export function portalBookBytes(input: Uint8Array, category: LidCategory, turiva: boolean): Uint8Array {
+    const extracted = isZip(input) ? extractSingleCsv(input) : { ok: true as const, bytes: input };
+    if (!extracted.ok || extracted.bytes.length > MAX_FILE_BYTES) throw Error("Descarga de libro inválida");
+    const header = csvRows(new TextDecoder("windows-1252").decode(extracted.bytes))[0];
+    const expected = turiva ? PORTAL_TURIVA_HEADERS[category] : PORTAL_HEADERS[category];
+    if (!header || !expected || header.length !== expected.length || !header.every((h, i) => h.trim() === expected[i]))
+        throw Error("El encabezado no corresponde a la pestaña del libro");
+    return extracted.bytes;
+}
+
 /**
  * Lee la descarga (CSV o ZIP con un CSV). Los problemas del archivo (ZIP,
  * encabezado) van en `fileErrors`; los de una fila, en `vouchers.issues`
@@ -199,10 +208,10 @@ export function parsePortalDownload(input: Uint8Array, category: LidCategory): P
     }
     const rows = csvRows(new TextDecoder("windows-1252").decode(bytes));
     if (rows.length === 0) return fileError("el archivo está vacío");
-    const header = rows[0].map((h) => h.trim());
+    let header = rows[0].map((h) => h.trim());
     const same = (exp: readonly string[] | undefined) => !!exp && header.length === exp.length && header.every((h, i) => h === exp[i]);
-    const turiva = same(PORTAL_TURIVA_HEADERS[category]);
-    const expected = turiva ? PORTAL_TURIVA_HEADERS[category]! : PORTAL_HEADERS[category];
+    let turiva = same(PORTAL_TURIVA_HEADERS[category]);
+    let expected = turiva ? PORTAL_TURIVA_HEADERS[category]! : PORTAL_HEADERS[category];
     vouchers.turiva = turiva;
     if (!turiva && !same(expected)) {
         const other = PORTAL_HEADERS[category === "SALES" ? "PURCHASES" : "SALES"];
@@ -215,6 +224,13 @@ export function parsePortalDownload(input: Uint8Array, category: LidCategory): P
 
     rows.slice(1).forEach((r, k) => {
         const line = k + 2;
+        const special = PORTAL_TURIVA_HEADERS[category];
+        if (!turiva && special && r.length === special.length && r.every((h, i) => h.trim() === special[i])) {
+            header = [...special];
+            expected = special;
+            turiva = true;
+            return;
+        }
         const issue = (message: string, field?: string) => { vouchers.issues.push({ line, field, message }); };
         if (r.length !== expected.length) return issue(`la fila tiene ${r.length} columnas y el encabezado ${expected.length}`);
         const get = (name: string) => r[col(name)] ?? "";
@@ -289,6 +305,7 @@ export function parsePortalDownload(input: Uint8Array, category: LidCategory): P
         // en la app el reintegro no forma parte del total (invoice-model), así que se suma de vuelta.
         const refundNote: string[] = [];
         if (turiva) {
+            values.portalTuriva = "1";
             const refund = values.turivaRefund as Prisma.Decimal;
             if (!refund.isZero()) {
                 const gross = (values.total as Prisma.Decimal).plus(refund);

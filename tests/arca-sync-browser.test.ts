@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { existsSync } from "node:fs";
 import { downloadArca, ArcaBrowserError, type ArcaDownloadTask } from "@/lib/arca-sync/browser";
 import { sealCredential } from "@/lib/arca-sync/credential-crypto";
+import { PORTAL_HEADERS, PORTAL_TURIVA_HEADERS, parsePortalDownload } from "@/lib/libro-iva-import/portal-csv";
 import { fakeArca, syntheticTaxText, type FakeArcaOptions } from "./_fixtures/fake-arca";
 
 /**
@@ -136,6 +137,40 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(fake.log.portalImports).toEqual([{ book: "compras", keep: "Conservar el comprobante previamente incluído", from: "01/10/2026", to: "31/10/2026" }]);
             expect(fake.log.portalExports).toEqual(["compras"]);
             expect(fake.log.voucherQueries).toEqual([]);
+        });
+
+        it("trae las dos pestañas a una vista previa con números de línea distintos", async () => {
+            function file(headers: readonly string[], code: string) {
+                const fields: Record<string, string> = { "Fecha de Emisión": "2026-10-01", "Tipo de Comprobante": code,
+                    "Punto de Venta": "1", "Número de Comprobante": "1", "Número de Comprobante Hasta": "1",
+                    "Tipo Doc. Comprador": "94", "Tipo de Cambio": "1", "Importe Total": "100" };
+                return Buffer.from([headers.join(";"), headers.map(h => fields[h] ?? "").join(";")].join("\r\n"), "latin1");
+            }
+            const fake = arca({ portal: { found: { ventas: 1, turiva: 1 }, books: {
+                ventas: file(PORTAL_HEADERS.SALES, "6"), turiva: file(PORTAL_TURIVA_HEADERS.SALES!, "195"),
+            } } });
+            const result = await run("SALES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalExports).toEqual(["ventas", "turiva"]);
+            expect(result.files).toHaveLength(1);
+            const parsed = parsePortalDownload(Buffer.from(result.files[0].file, "base64"), "SALES");
+            expect(parsed.fileErrors).toEqual([]);
+            expect(parsed.vouchers.records.map(r => [r.line, r.values.portalTuriva])).toEqual([[2, undefined], [4, "1"]]);
+        });
+
+        it("consulta compras TurIVA aunque el libro general esté vacío", async () => {
+            const header = PORTAL_TURIVA_HEADERS.PURCHASES;
+            const data = Buffer.from(header.join(";") + "\r\n", "latin1");
+            const fake = arca({ portal: { found: { compras: 0, turiva: 1 }, books: { turiva: data } } });
+            const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalImports.map(i => i.book)).toEqual(["compras", "turiva"]);
+            expect(fake.log.portalExports).toEqual(["turiva"]);
+            expect(result.files).toHaveLength(1);
+        });
+        it("consulta y verifica ambas pestañas de compras antes de informar vacío", async () => {
+            const fake = arca({ portal: { found: { compras: 0, turiva: 0 } } });
+            const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalImports.map(i => i.book)).toEqual(["compras", "turiva"]);
+            expect(result).toEqual({ files: [], empty: true });
         });
 
         it("marca las operaciones elegidas y la forma de cómputo del crédito", async () => {
