@@ -67,6 +67,8 @@ export interface FakeArcaOptions {
             declaration?: { perceptions?: string; imported?: string; freeBalance?: string; freeLimit?: string; rows?: Array<[string, string]>; state?: string;
                 /** «Adjuntar» como etiqueta de un campo suelto, sin campo en el diálogo hasta el clic. */
                 attach?: "late";
+                /** Después de importar sigue mostrando el total viejo, sin aviso, hasta salir de la sección y volver. */
+                stale?: boolean;
                 /** Renglones de la vista previa, si ARCA los cambia respecto de la determinación. */
                 previewRows?: Array<[string, string]>;
                 /** ARCA no responde después de «Aceptar». */
@@ -392,7 +394,7 @@ export function fakeArca(options: FakeArcaOptions) {
         const d = filing?.declaration ?? {};
         return html(`<header>${options.represented.find((p) => p.cuit === portalPerson)?.name ?? options.loginName} [CUIT ${dashed(portalPerson)}]</header><nav id="crumb"></nav><main id="app"></main>
         <script>
-            let perceptions = "${d.perceptions ?? "0,00"}", busy = 0, free = "${d.freeBalance ?? "0,00"}", file = "";
+            let perceptions = "${d.perceptions ?? "0,00"}", busy = 0, old = null, free = "${d.freeBalance ?? "0,00"}", file = "";
             const head = (t) => "<h1>" + t + " | ${requested.slice(4)}/${requested.slice(0, 4)}</h1><span>${d.state ?? "Original - Borrador"}</span>";
             const app = document.getElementById("app"), go = (h) => { location.hash = "#/" + h; }, log = (x) => fetch("registro?d=" + encodeURIComponent(x));
             const side = '<ul><li><span onclick="go(\\'retencion\\')">Retenciones</span></li><li><span onclick="go(\\'impositivas\\')">Percepciones impositivas</span></li><li><span onclick="go(\\'aduana\\')">Percepciones aduaneras</span></li></ul>';
@@ -402,18 +404,18 @@ export function fakeArca(options: FakeArcaOptions) {
                 if (at === "datosIniciales") app.innerHTML = head("Declaración jurada de IVA") + '<button onclick="go(\\'declaracion.container\\')">Continuar</button>';
                 else if (at === "declaracion.container") app.innerHTML = head("Declaración jurada de IVA") + [["Débito y crédito fiscal", ""], ["Retenciones y percepciones", "retencion"], ["Administración de saldos", "saldoLibrePerAnt"], ["Determinación del impuesto", "determinacionImpuesto"]]
                     .map(([l, h]) => '<div class="card" onclick="go(\\'' + h + '\\')"><p>' + l + "</p></div>").join("") + '<button onclick="go(\\'vistaPrevia\\')">Continuar</button>';
-                else if (at === "retencion") app.innerHTML = side + head("Retenciones") + "<p>No tenés retenciones registradas</p>" + back;
+                else if (at === "retencion") { old = null; app.innerHTML = side + head("Retenciones") + "<p>No tenés retenciones registradas</p>" + back; }
                 else if (at === "impositivas" && busy > 0) { busy--; app.innerHTML = side + head("Percepciones impositivas") + "<p>Este proceso puede demorar unos minutos. Ingresá nuevamente más tarde.</p>" + back + "<p>Total neto de percepciones $ 0,00</p>" + back; }
                 else if (at === "impositivas") {
                     app.innerHTML = side + head("Percepciones impositivas") + '<button id="csv">Importar CSV</button><p>Total neto de percepciones <b id="t">$ 0,00</b></p>' + back
-                        + '<div role="dialog" id="dlg" hidden><h2>Importación de archivo</h2>${d.attach === "late" ? '<label id="adj"><span>Adjuntar</span></label>' : '<input type="file" id="f" style="display:none"><span id="adj">Adjuntar</span>'}<p id="n"></p><p>Al importar se eliminarán la totalidad de las percepciones.</p><button>Cancelar</button><button id="imp">Importar</button></div>';
-                    setTimeout(() => { const t = document.getElementById("t"); if (t) t.textContent = "$ " + perceptions; }, 200);
+                        + '<div role="dialog" id="dlg" hidden><h2>Importación de archivo</h2>${d.attach === "late" ? '<label id="adj"><span>Adjuntar</span></label>' : '<input type="file" id="f" style="display:none"><span id="adj">Adjuntar</span>'}<p id="n"></p><p>Al importar se eliminarán la totalidad de las percepciones.</p><a>Cancelar</a><a id="imp">Importar</a></div>';
+                    setTimeout(() => { const t = document.getElementById("t"); if (t) t.textContent = "$ " + (old ?? perceptions); }, 200);
                     const $ = (i) => document.getElementById(i);
                     $("csv").onclick = () => { $("dlg").hidden = false; };
                     const took = (e) => { file = e.target.files[0].name; $("n").textContent = file; };
                     if ($("f")) $("f").onchange = took;
                     $("adj").onclick = () => { const f = $("f") || Object.assign(document.createElement("input"), { type: "file", onchange: took }); f.click(); };
-                    $("imp").onclick = () => { log("csv:" + file); perceptions = "${d.imported ?? "0,00"}"; busy = 2; render(); };
+                    $("imp").onclick = () => { log("csv:" + file); ${d.stale ? "old = perceptions;" : ""} perceptions = "${d.imported ?? "0,00"}"; busy = ${d.stale ? 0 : 2}; render(); };
                 } else if (at === "saldoLibrePerAnt") {
                     app.innerHTML = head("Utilización del saldo de libre disponibilidad del período anterior") + '<label>Saldo a favor del período anterior $ <input id="s"></label><p id="e"></p><button onclick="go(\\'declaracion.container\\')">Cancelar</button><button id="ok">Aceptar</button>';
                     const s = document.getElementById("s"); s.value = free;
@@ -425,7 +427,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 } else if (at === "vistaPrevia") {
                     const rows = ${JSON.stringify(d.previewRows ?? d.rows ?? [])};
                     app.innerHTML = head("Vista Previa") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l.replace("Total retenciones y percepciones en el período", "Total de retenciones, percepciones y pagos a cuenta neto de restituciones") + "</td><td>$ " + v + "</td></tr>").join("") + '</table><button id="p">Presentar</button>'
-                        + '<div role="dialog" id="dlg" hidden><h2>Presentar declaración jurada</h2><button>Cancelar</button><button id="ok">Aceptar</button></div>';
+                        + '<div role="dialog" id="dlg" hidden><h2>Presentar declaración jurada</h2><span>Cancelar</span><span id="ok">Aceptar</span></div>';
                     document.getElementById("p").onclick = () => { document.getElementById("dlg").hidden = false; };
                     document.getElementById("ok").onclick = () => fetch("presentar").then(() => { ${d.present === "stuck" ? "" : 'go("resultado");'} });
                 } else if (at === "resultado") {

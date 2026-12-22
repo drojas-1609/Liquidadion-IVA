@@ -204,6 +204,12 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect([error, log.declaration[0], log.presented]).toEqual([null, "csv:F2051_PERCEPCIONES.csv", ["202610"]]);
         });
 
+        it("sale de percepciones y vuelve a entrar después de importar: ARCA puede mostrar el total viejo", async () => {
+            const { result, log } = await submit({ declaration: { perceptions: "178,51", imported: "1.500,25", stale: true, rows: rows() } });
+            expect(result!.lines.find((l) => l.label === "Percepciones impositivas")).toMatchObject({ app: "1500.25", arca: "1500.25", ok: true });
+            expect([log.declaration[0], log.presented]).toEqual(["csv:F2051_PERCEPCIONES.csv", ["202610"]]);
+        });
+
         const ready = { perceptions: "1.500,25", freeBalance: "250,10" };
         it("un centavo de diferencia o un importe que la app no calcula dejan la declaración en borrador", async () => {
             for (const [changed, label] of [[rows("1.023,40"), "Libre disponibilidad a favor"], [[...rows(), ["Pagos a cuenta", "0,01"]] as Array<[string, string]>, "Otro importe que ARCA suma y la app no"]] as const) {
