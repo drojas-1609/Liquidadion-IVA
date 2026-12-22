@@ -685,7 +685,15 @@ async function legacyTaxFiles(context: BrowserContext, page: Page, task: ArcaDow
 
 async function taxFiles(context: BrowserContext, portal: Page, task: ArcaDownloadTask, loginCuit: string): Promise<ArcaDownloadResult> {
     const page = await atStage("SERVICE", () => openService(context, portal, "Mis Retenciones"));
-    if (task.cuit !== loginCuit || isLegacyTaxPage(new URL(page.url()))) {
+    let legacyAvailable = task.cuit !== loginCuit || isLegacyTaxPage(new URL(page.url()));
+    if (!legacyAvailable && task.source === "PERCEPTIONS") {
+        // El mismo recorrido de la consulta manual sirve también para el titular.
+        const previous = page.getByText(/^(?:click|clic) aqu[ií]$/i);
+        const modern = page.getByRole("combobox", { name: "Impuesto *" });
+        await atStage("SERVICE", () => previous.or(modern).filter({ visible: true }).first().waitFor());
+        legacyAvailable = await previous.isVisible();
+    }
+    if (legacyAvailable) {
         const legacy = await atStage("SERVICE", () => openLegacyTaxPage(context, page));
         return legacyTaxFiles(context, legacy, task);
     }
