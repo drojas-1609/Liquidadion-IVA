@@ -200,6 +200,10 @@ async function submitBook(page: Page, hooks: SubmissionHooks, lines: FilingLine[
     await hooks.submitted("BOOK");
 }
 
+/** Botón de la declaración: en esa aplicación no todos son <button> (visto el 22/12/2026 en «Adjuntar» e «Importar»), así que vale el texto exacto. */
+const labelled = (scope: Page | Locator, name: RegExp) =>
+    scope.locator('a,button,[role="button"]').filter({ hasText: name }).or(scope.getByText(name)).filter({ visible: true }).first();
+
 /** Adjunta en el campo de archivo; si ARCA no lo toma, con el selector que abre «Adjuntar» (no siempre es un botón). */
 async function attach(page: Page, dialog: Locator, file: FilingFile) {
     const input = dialog.locator('input[type="file"]').first(), name = dialog.getByText(file.name).first();
@@ -233,7 +237,7 @@ async function settled(page: Page, ready: RegExp) {
 }
 
 async function goTo(page: Page, step: string, label: string | RegExp, hash: string) {
-    const target = typeof label === "string" ? page.getByText(label, { exact: true }).filter({ visible: true }).first() : control(page, label);
+    const target = typeof label === "string" ? page.getByText(label, { exact: true }).filter({ visible: true }).first() : labelled(page, label);
     await traceStep(step, () => target.click());
     await traceStep(`${step}-wait`, () => page.waitForURL(hashOf(hash)));
 }
@@ -255,10 +259,15 @@ async function sectionTotal(page: Page, index: number) {
         }
         if (Date.now() >= until) throw Object.assign(new Error("ARCA_WAIT_LIMIT"), { name: "TimeoutError" });
         await page.waitForTimeout(3000);
-        const other = SECTIONS[index === 0 ? 1 : 0];
-        await goTo(page, "declaration-section-leave", other.label, other.hash);
-        await openSection(page, index);
+        await reenterSection(page, index);
     }
+}
+
+/** Sale a otra sección y vuelve: es lo que hace que ARCA muestre lo recién importado. */
+async function reenterSection(page: Page, index: number) {
+    const other = SECTIONS[index === 0 ? 1 : 0];
+    await goTo(page, "declaration-section-leave", other.label, other.hash);
+    await openSection(page, index);
 }
 
 async function openSection(page: Page, index: number) {
@@ -290,13 +299,19 @@ async function loadDeclaration(page: Page, task: ArcaFilingTask, d: FilingDeclar
         let total = await sectionTotal(page, index);
         const { file, total: expected } = d[key];
         if (total !== expected && file) {
-            await traceStep("declaration-csv-open", () => control(page, /^\s*importar csv\s*$/i).click());
+            await traceStep("declaration-csv-open", () => labelled(page, /^\s*importar csv\s*$/i).click());
             const dialog = page.getByRole("dialog").filter({ hasText: /importaci[oó]n de archivo/i }).filter({ visible: true });
             await traceStep("declaration-csv-dialog", () => dialog.waitFor());
             await attach(page, dialog, file);
-            await traceStep("declaration-csv-start", () => dialog.getByRole("button", { name: /^importar$/i }).click());
+            await traceStep("declaration-csv-start", () => labelled(dialog, /^\s*importar\s*$/i).click());
             await traceStep("declaration-csv-closed", () => dialog.waitFor({ state: "hidden" }));
-            total = await sectionTotal(page, index);
+            // Un total distinto puede ser el anterior: se vuelve a entrar antes de darlo por diferencia.
+            for (let attempt = 0; attempt < 4; attempt++) {
+                if (attempt) await page.waitForTimeout(2000);
+                await reenterSection(page, index);
+                total = await sectionTotal(page, index);
+                if (total === expected) break;
+            }
         }
         add(label, expected, total);
     }
@@ -361,14 +376,14 @@ async function submitDeclaration(page: Page, task: ArcaFilingTask, d: FilingDecl
     if (!text.includes(task.cuit) && !text.includes(dashedCuit(task.cuit))) fail("REPRESENTATION_REQUIRED", "declaration-preview-taxpayer");
     if (!text.includes(`${String(task.month).padStart(2, "0")}/${task.year}`)) fail("ARCA_PERIOD", "declaration-preview-period");
     if (!/original\s*-\s*borrador/i.test(text)) fail("ARCA_FILING_NOT_ORIGINAL", "declaration-preview-draft");
-    const button = control(page, /^\s*presentar\s*$/i);
+    const button = labelled(page, /^\s*presentar\s*$/i);
     await traceStep("declaration-submit-button", () => button.waitFor());
     if (!await hooks.reserve("F2051", lines)) fail("ARCA_FILING_CHANGED", "declaration-submit-reserve");
     await page.evaluate(() => { (window as { arcaPresentar?: boolean }).arcaPresentar = true; });
     await traceStep("declaration-submit-click", () => button.click({ noWaitAfter: true }));
     const dialog = page.getByRole("dialog").filter({ hasText: /presentar declaraci[oó]n jurada/i }).filter({ visible: true });
     await traceStep("declaration-submit-dialog", () => dialog.waitFor());
-    await traceStep("declaration-submit-accept", () => dialog.locator('a,button,[role="button"]').filter({ hasText: /^\s*aceptar\s*$/i }).first().click({ noWaitAfter: true }));
+    await traceStep("declaration-submit-accept", () => labelled(dialog, /^\s*aceptar\s*$/i).click({ noWaitAfter: true }));
     await traceStep("declaration-submit-done", () => page.getByText(/declaraci[oó]n jurada se present[oó] con [eé]xito/i).first().waitFor());
     await hooks.submitted("F2051");
 }
@@ -387,7 +402,9 @@ async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: Fi
 async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask, loginCuit: string, ledgerTimeout: number, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {
     // Última barrera: ningún clic llega a un botón que presente (salvo el reservado) ni a «Generar VEP».
     await context.addInitScript(() => /^(liva|siapweb-f2051|siapweb\.cloud)/.test(location.hostname) && document.addEventListener("click", (event) => {
-        const target = (event.target as Element | null)?.closest?.("a,button,input,[role=button]");
+        const clicked = event.target as Element | null, target = clicked?.closest?.("a,button,input,[role=button]")
+            // Un botón armado con otra etiqueta: su propio texto, si es corto (no el de un contenedor).
+            ?? ((clicked?.textContent ?? "").trim().length <= 40 ? clicked : null);
         const text = `${target?.textContent ?? ""} ${(target as HTMLInputElement | null)?.value ?? ""}`;
         const once = window as { arcaPresentar?: boolean };
         if (once.arcaPresentar && (location.hostname.startsWith("liva") ? /finalizar registraci/i : /^\s*presentar\s*$/i).test(text)) { once.arcaPresentar = false; return; }
