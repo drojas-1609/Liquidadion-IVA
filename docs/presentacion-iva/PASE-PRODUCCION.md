@@ -238,6 +238,12 @@ En #33, la primera corrida de PostgreSQL agotó el tiempo del hook de `period-to
 
 **Siguen sin autorizar:** el merge de #34 y la carga en el Portal IVA.
 
+## 1i. Publicación de la PR #34 (07/11/2026)
+
+El merge `5e2fc2f` integró la PR #34. Netlify publicó ese commit en producción (deploy `6aef94e9780133b526dfc33a`). El build no aplicó migraciones.
+
+El titular verificó en modo lectura el acceso, los libros, la liquidación y la pantalla de presentación. Los controles conservaron los resultados previos al despliegue. Este registro histórico documenta el pase de la aplicación.
+
 ## 2. Compatibilidad con el deploy publicado
 
 Las tres migraciones son **aditivas**:
