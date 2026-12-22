@@ -48,6 +48,14 @@ const perception = { agent: "30333333334", tax: "767", regime: "493", date: "15/
 const retention = { ...perception, tax: "216", regime: "831", operation: "RETENCION", certificate: "000012345678", amount: "1.250,00" };
 
 describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)("conector de ARCA contra pantallas simuladas", { timeout: 90_000 }, () => {
+    it.each(["menu", "direct"] as const)("percepciones propias: exportación %s", async (mode) => {
+        const text = syntheticTaxText([perception]);
+        const fake = arca({ loginCuit: COMPANY, represented: [], modernTaxExport: mode, taxExports: { "767:Percepcion": text } });
+        const envelope = sealCredential({ cuit: COMPANY, password: "sintetica" }, scope, Buffer.from(KEY, "hex"));
+        const result = await run("PERCEPTIONS", fake, { storedCredential: { targetCuit: COMPANY, envelope } });
+        expect(result.files).toHaveLength(1);
+        expect(Buffer.from(result.files[0].file, "base64")).toEqual(Buffer.from(text));
+    });
     describe("Mis Retenciones, versión anterior, de una sociedad representada", () => {
         it("percepciones: completa el formulario y toma el texto que se abre en la pestaña", async () => {
             const text = syntheticTaxText([perception]);

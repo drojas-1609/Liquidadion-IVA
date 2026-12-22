@@ -36,6 +36,7 @@ export interface FakeArcaOptions {
     taxExportMode?: "inline" | "download";
     /** La sesión de la versión anterior figura vencida. */
     legacySessionExpired?: boolean;
+    modernTaxExport?: "direct" | "menu";
     /** Portal IVA / IVA Simple. */
     portal?: {
         stuck?: boolean;
@@ -446,6 +447,19 @@ export function fakeArca(options: FakeArcaOptions) {
             }
         }
         if (url.hostname === "mirequa-web.arca.gob.ar") {
+            if (options.modernTaxExport) {
+                if (url.pathname === "/archivo") {
+                    return route.fulfill({ status: 200, contentType: "text/plain", body: Buffer.from(options.taxExports?.["767:Percepcion"] ?? []),
+                        headers: { "Content-Disposition": 'attachment; filename="percepciones.txt"' } });
+                }
+                return page(html(`<button role="combobox" aria-label="Impuesto *">Impuesto</button>
+                    <div role="group" aria-label="Impositivas"><button role="option">767 - SICORE</button></div>
+                    <label><input type="radio">Percepción</label><input placeholder="dd/mm/aaaa"><input placeholder="dd/mm/aaaa">
+                    <button onclick="result.hidden=false">Consultar</button><section id="result" hidden>
+                    <p>Resultados de la consulta</p><button onclick="${options.modernTaxExport === "direct"
+                        ? "location.href='/archivo'" : "setTimeout(()=>menu.hidden=false,250)"}">Exportar</button>
+                    <button id="menu" hidden onclick="location.href='/archivo'">Exportar para Aplicativo</button></section>`));
+            }
             return page(html(`<h1>Mis retenciones</h1><div role="alert">Podés acceder a la versión anterior del servicio haciendo
                 <button type="button" onclick="location.href='https://seti.afip.gob.ar/misret/consultaMisRetenciones.do?method=getForm'">click aquí</button></div>`));
         }

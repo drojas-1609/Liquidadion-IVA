@@ -279,7 +279,7 @@ const EXPORT_WAIT_MIN_MS = 45_000;
 const EXPORT_WAIT_MAX_MS = 180_000;
 const exportWait = () => exportWaitMs(Date.now(), execution.getStore()?.options.deadline ?? Infinity);
 
-async function exportedFile(context: BrowserContext, page: Page, click: () => Promise<unknown>) {
+async function exportedFile(context: BrowserContext, page: Page, click: (download: Promise<Download>) => Promise<unknown>) {
     // Algunos exportadores abren otra pestaña. Capturamos el archivo en ambas.
     let resolveDownload!: (download: Download) => void;
     const downloadPromise = new Promise<Download>((resolve) => { resolveDownload = resolve; });
@@ -289,7 +289,7 @@ async function exportedFile(context: BrowserContext, page: Page, click: () => Pr
     context.on("page", onPage);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-        await click();
+        await click(downloadPromise);
         const download = await Promise.race([
             downloadPromise,
             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ArcaBrowserError("ARCA_TIMEOUT_EXPORT")), exportWait()); }),
@@ -714,10 +714,15 @@ async function taxFiles(context: BrowserContext, portal: Page, task: ArcaDownloa
         await verifySession(page);
         if (await noResults.isVisible()) continue;
         // Elegimos el formato de aplicativo, que conserva certificado y régimen.
-        const file = await atStage("EXPORT", () => exportedFile(context, page, async () => {
+        const file = await atStage("EXPORT", () => exportedFile(context, page, async (download) => {
             await exportButton.click();
             const application = page.getByText(/Exportar para Aplicativo|IVA SIMPLE/i).last();
-            if (await application.isVisible()) await application.click();
+            // La descarga directa y el menú asincrónico son dos resultados válidos del clic.
+            const next = await Promise.race([
+                download.then(() => "download"),
+                application.waitFor({ state: "visible", timeout: exportWait() }).then(() => "menu"),
+            ]);
+            if (next === "menu") await application.click();
         }));
         files.push({ file });
     }
