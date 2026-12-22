@@ -128,6 +128,11 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
 
     it("una diferencia queda marcada aunque el robot diga que coincide", async () => {
         await start(OWNER);
+        // Con TurIVA y prorrateo global son seis renglones.
+        const six = [...lines().slice(0, 2), { label: "Ventas por TurIVA", app: "1", arca: "1", ok: true }, { label: "Crédito Fiscal Computable Global", app: "5.00", arca: "5.00", ok: true, money: true }, ...lines().slice(2)];
+        expect((await worker({ action: "finish", lines: six, screenshot: JPEG })).status).toBe(200);
+        expect((await read()).body.run.status).toBe("LOADED");
+        expect((await start(OWNER)).status).toBe(202);
         await worker({ action: "finish", lines: lines("304.05"), screenshot: JPEG });
         const { run } = (await read()).body;
         expect([run.status, run.lines[3].ok]).toEqual(["DIFFERENCES", false]);
@@ -141,7 +146,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect((await start(OWNER)).body.run).toMatchObject({ status: "FAILED", errorCode: "DISPATCH_FAILED" });
     });
 
-    it("rechaza el prorrateo global y TurIVA: esas pantallas de ARCA no están relevadas", async () => {
+    it("admite prorrateo global y ventas TurIVA; rechaza compras TurIVA, que no están relevadas", async () => {
         const { filingUnsupported } = await import("@/lib/arca-sync/filing-plan");
         expect(filingUnsupported({ files: [], creditProrationMode: "GLOBAL" })).toBeNull();
         expect(filingUnsupported({ files: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt" }], creditProrationMode: "NONE" })).toBeNull();

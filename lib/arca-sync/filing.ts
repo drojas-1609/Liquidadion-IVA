@@ -131,8 +131,8 @@ export async function finishFiling(id: string, lease: Date, outcome: { lines: Fi
     const failed = "errorCode" in outcome;
     const status = failed
         ? (outcome.errorCode === "ARCA_SESSION" || outcome.errorCode === "VERIFICATION_REQUIRED" ? "AUTH_REQUIRED" : "FAILED")
-        // Los cuatro renglones: ventas, compras, débito y crédito.
-        : outcome.lines.length === 4 && outcome.lines.every((line) => line.ok) ? "LOADED" : "DIFFERENCES";
+        // Ventas, compras, débito y crédito, más TurIVA y computable global si el período los tiene.
+        : outcome.lines.length >= 4 && outcome.lines.every((line) => line.ok) ? "LOADED" : "DIFFERENCES";
     return prisma.$transaction(async (tx) => {
         const updated = await tx.arcaFilingRun.updateMany({
             where: { id, status: "RUNNING", leaseUntil: lease },

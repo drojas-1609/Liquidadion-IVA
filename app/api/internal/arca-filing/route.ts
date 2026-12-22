@@ -11,7 +11,7 @@ const response = (body: unknown, status = 200) => NextResponse.json(body, { stat
 const MAX_SCREENSHOT = 4 * 1024 * 1024;
 
 function parseLines(value: unknown): FilingLine[] | null {
-    if (!Array.isArray(value) || value.length < 1 || value.length > 4) return null;
+    if (!Array.isArray(value) || value.length < 1 || value.length > 6) return null;
     const lines = value.map((raw) => {
         const { label, app, arca, ok, money } = (raw ?? {}) as Record<string, unknown>;
         return typeof label === "string" && label.length <= 80 && [app, arca].every((v) => typeof v === "string" && /^-?\d{1,15}(\.\d{2})?$/.test(v)) && typeof ok === "boolean"
