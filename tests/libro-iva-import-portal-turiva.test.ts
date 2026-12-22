@@ -30,6 +30,13 @@ describe("descarga TurIVA de ventas de Portal IVA", () => {
         expect(H.length).toBe(PORTAL_HEADERS.SALES.length + 1);
         expect(H[H.indexOf("Importe Otros Tributos") + 1]).toBe("Importe Reintegro Decreto 1043/2016 (TurIVA)");
     });
+    it("reconoce el pasaporte por descripción y conserva el número alfanumérico", () => {
+        const p = preview(csv([row({ "Tipo Doc. Comprador": " Pasaporte ", "Nro. Doc. Comprador": "AB123456" })])).preview;
+        expect(p.rows[0]).toMatchObject({ status: "OK", docType: 94, docNumber: "AB123456" });
+    });
+    it.each(["", "DESCONOCIDO"])("no inventa el tipo de documento cuando llega %j", (doc) => {
+        expect(preview(csv([row({ "Tipo Doc. Comprador": doc })])).preview.rows[0].status).toBe("ERROR");
+    });
     it("factura T: va a la pestaña TURIVA con total = neto + IVA y el reintegro aparte", () => {
         const { parsed, preview: p } = preview(csv([row()]));
         expect(parsed.fileErrors).toEqual([]);
