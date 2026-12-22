@@ -7,6 +7,7 @@ import { raise, type ImportRowStatus } from "./common";
 import { parsePerceptionsCsv, type PerceptionRow } from "./perceptions-csv";
 import { parseRetentionsCsv, type RetentionLayout, type RetentionRow } from "./retentions-csv";
 import { registeredTaxIdentities, taxIdentityKey, type RegisteredTaxIdentity } from "../tax-identity";
+import { sameVoucherNumber } from "../invoice-perceptions";
 
 /**
  * Vista previa de la importación de retenciones o percepciones de IVA desde
@@ -20,7 +21,10 @@ import { registeredTaxIdentities, taxIdentityKey, type RegisteredTaxIdentity } f
  *    pesos enteros (`integerAmountsArePesos`);
  *  - ya registrada para el CLIENTE en cualquier período (misma clave que los
  *    índices únicos) -> YA CARGADA, indicando el período;
- *  - repetida dentro del archivo -> ERROR.
+ *  - repetida dentro del archivo -> ERROR;
+ *  - percepción con el mismo número e importe en otro mes del cliente -> REVISAR;
+ *  - alguna fila ya es de OTRO cliente de la organización (registrada, o de una
+ *    compra suya) -> se rechaza el archivo entero: es de un solo contribuyente.
  */
 
 export type TaxImportKind = "PERCEPTIONS" | "RETENTIONS";
@@ -38,9 +42,55 @@ export interface TaxImportPreview {
     excludedTotal: string;
     fileSha256: string;
     token: string;
+    /** Percepciones: ninguna corresponde a una compra del cliente. El archivo no trae su CUIT: lo confirma quien importa. */
+    ownerUnverified: boolean;
 }
 
-type Db = Pick<PrismaClient, "taxRecord"> | Prisma.TransactionClient;
+/** Lo ya cargado contra lo que se controla el archivo: ARCA no informa en él de qué contribuyente es. */
+export interface ImportEvidence {
+    /** Mismo concepto registrado en otro período del cliente o en otro cliente de la organización. */
+    records: { ownClient: boolean; period: string; agentCuit: string | null; number: string | null; date: string; amount: Prisma.Decimal }[];
+    /** Compras de los mismos agentes, del cliente y de los demás. */
+    purchases: { ownClient: boolean; agentCuit: string | null; pointOfSale: number; number: number; date: string | null }[];
+}
+
+type Db = Pick<PrismaClient, "taxRecord" | "invoice"> | Prisma.TransactionClient;
+
+const isoDay = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
+
+/** Mismo número: sin guiones ni ceros a la izquierda, o el punto de venta y número del comprobante («00007-00012345») con otro relleno. */
+function sameNumber(a: string | null, b: string | null): boolean {
+    if (!a || !b) return false;
+    const bare = (v: string) => v.replace(/[-\s]/g, "").replace(/^0+/, "");
+    if (bare(a) === bare(b)) return true;
+    const dashed = /^(\d{5})-(\d{8})$/.exec(b);
+    return dashed !== null && sameVoucherNumber(a, Number(dashed[1]), Number(dashed[2]));
+}
+
+/** Vista previa con los controles de titular y de repetición entre períodos. En la confirmación, bajo el bloqueo. */
+export async function taxImportPreview(
+    db: Db, scope: { organizationId: string; clientId: string }, kind: TaxImportKind, file: Uint8Array,
+    period: { month: number; year: number }, periodId: string, opts: { integerAmountsArePesos: boolean },
+): Promise<TaxImportPreview> {
+    const existing = await existingTaxKeys(db, scope, kind, period);
+    const agents = [...new Set(buildTaxImportPreview(kind, file, period, existing, periodId, opts).rows.flatMap((r) => (r.agentCuit ? [r.agentCuit] : [])))];
+    const { organizationId, clientId } = scope;
+    const records = await db.taxRecord.findMany({
+        where: { organizationId, periodId: { not: periodId }, agentCuit: { in: agents }, nature: kind === "RETENTIONS" ? "RETENTION" : "PERCEPTION", review: { not: "REJECTED" } },
+        select: { agentCuit: true, voucherNumber: true, certificateNumber: true, date: true, amount: true, period: { select: { clientId: true, month: true, year: true } } },
+    });
+    const purchases = kind === "RETENTIONS" ? [] : await db.invoice.findMany({
+        where: { organizationId, category: "PURCHASES", counterpartyDocNumber: { in: agents } },
+        select: { clientId: true, counterpartyDocNumber: true, pointOfSale: true, number: true, voucherDate: true, date: true },
+    });
+    return buildTaxImportPreview(kind, file, period, existing, periodId, opts, {
+        records: records.map((r) => ({
+            ownClient: r.period.clientId === clientId, period: `${String(r.period.month).padStart(2, "0")}/${r.period.year}`, agentCuit: r.agentCuit,
+            number: kind === "RETENTIONS" ? r.certificateNumber : r.voucherNumber, date: isoDay(r.date)!, amount: r.amount,
+        })),
+        purchases: purchases.map((i) => ({ ownClient: i.clientId === clientId, agentCuit: i.counterpartyDocNumber, pointOfSale: i.pointOfSale, number: i.number, date: isoDay(i.voucherDate ?? i.date) })),
+    });
+}
 
 /** Identidades ya registradas para el cliente en cualquiera de sus períodos (lib/tax-identity). */
 export async function existingTaxKeys(db: Db, scope: { organizationId: string; clientId: string }, kind: TaxImportKind, period:{year:number;month:number}): Promise<Map<string, RegisteredTaxIdentity>> {
@@ -67,6 +117,7 @@ export function buildTaxImportPreview(
     existing: ReadonlyMap<string, RegisteredTaxIdentity>,
     periodId: string,
     opts: { integerAmountsArePesos: boolean },
+    evidence: ImportEvidence = { records: [], purchases: [] },
 ): TaxImportPreview {
     const text = parseMisRetencionesText(file, kind);
     const ret = !text && kind === "RETENTIONS" ? parseRetentionsCsv(file) : null;
@@ -74,6 +125,7 @@ export function buildTaxImportPreview(
     const layout = parsed.fileErrors.length ? null : text ? "MIS_RETENCIONES_TEXT" : ret ? ret.layout : "PERCEPTIONS_DOWNLOAD";
     const rows: TaxImportRow[] = parsed.rows.map((r) => ({ ...r, kind }));
     const seen = new Set<string>();
+    let foreign = 0, ownPurchases = 0;
     for (const r of rows) {
         if (r.status === "ERROR") continue;
         if (r.status === "REVIEW" && r.messages.every(m=>/^el (segundo|tercer) campo vale/.test(m))) r.status = "OK";
@@ -85,7 +137,19 @@ export function buildTaxImportPreview(
         const k = rowIdentityKey(kind, r) ?? `L${r.line}`;
         if (seen.has(k)) raise(r, "ERROR", kind === "RETENTIONS" ? "certificado repetido en el archivo" : "percepción repetida en el archivo");
         seen.add(k);
+        const number = kind === "RETENTIONS" ? (r.certificateNumber ?? null) : r.voucherNumber;
+        const twins = evidence.records.filter((o) => o.agentCuit === r.agentCuit && sameNumber(number, o.number) && r.amount?.equals(o.amount));
+        const bought = evidence.purchases.filter((i) => i.agentCuit === r.agentCuit && sameVoucherNumber(r.voucherNumber, i.pointOfSale, i.number));
+        if (bought.some((i) => i.ownClient)) ownPurchases++;
+        else if (twins.some((o) => !o.ownClient && o.date === r.date) || bought.some((i) => i.date === r.date)) foreign++;
         const at = existing.get(k);
+        // Percepción con el mismo número e importe en otro mes: no se computa dos veces.
+        const registeredHere = at !== undefined && (at.period === `${String(period.month).padStart(2, "0")}/${period.year}` || at.date === r.date);
+        const earlier = kind === "PERCEPTIONS" && !registeredHere ? twins.find((o) => o.ownClient) : undefined;
+        if (earlier && (r.status as ImportRowStatus) !== "ERROR") {
+            raise(r, "REVIEW", `ya computada en el período ${earlier.period} con el mismo número e importe: no se importa`);
+            continue;
+        }
         if ((r.status as ImportRowStatus) !== "ERROR" && at !== undefined) {
             // Misma identidad: es la misma retención o percepción. Si el importe o la
             // fecha difieren, no se descarta como duplicada: queda para revisar.
@@ -105,6 +169,7 @@ export function buildTaxImportPreview(
     const counts: Record<ImportRowStatus, number> = { OK: 0, DUPLICATE: 0, REVIEW: 0, ERROR: 0 };
     for (const r of rows) counts[r.status]++;
     const sumOf = (pred: (r: TaxImportRow) => boolean) => rows.filter((r) => pred(r) && r.amount).reduce((s, r) => s.plus(r.amount!), new Prisma.Decimal(0));
+    if (foreign > 0) parsed.fileErrors.push(`El archivo no es de este cliente: ${foreign} de ${rows.length} ya figuran en otro cliente del estudio (mismo agente, número y fecha). No se importa nada. Si el archivo es de este cliente, corregí primero la carga del otro.`);
     const fileSha256 = createHash("sha256").update(file).digest("hex");
     const token = createHash("sha256")
         .update(JSON.stringify({ v: 2, kind, periodId, fileSha256, integer: opts.integerAmountsArePesos, rows: rows.map((r) => [r.line, r.status]), fileErrors: parsed.fileErrors }))
@@ -114,5 +179,6 @@ export function buildTaxImportPreview(
         importableTotal: sumOf((r) => r.status === "OK").toFixed(2),
         excludedTotal: sumOf((r) => r.status !== "OK").toFixed(2),
         fileSha256, token,
+        ownerUnverified: kind === "PERCEPTIONS" && counts.OK > 0 && ownPurchases === 0,
     };
 }

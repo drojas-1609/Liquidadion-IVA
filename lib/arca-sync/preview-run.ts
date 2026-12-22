@@ -47,7 +47,8 @@ export function invoiceBody(task: { source: SyncSource; clientId: string }, file
         ...(corrections ? { corrections } : {}),
     };
 }
-const taxBody = (task: { source: SyncSource }, file: SyncFile) => ({ kind: task.source, file: Buffer.from(file.content).toString("base64") });
+/** ownerConfirmed: el conector descargó el archivo representando al CUIT del cliente. */
+const taxBody = (task: { source: SyncSource }, file: SyncFile) => ({ kind: task.source, file: Buffer.from(file.content).toString("base64"), ownerConfirmed: true });
 
 async function preview<T extends { fileErrors?: string[]; token: string }>(invoke: Invoke, call: ImporterCall, body: Record<string, unknown>) {
     const response = await invoke(call, body);

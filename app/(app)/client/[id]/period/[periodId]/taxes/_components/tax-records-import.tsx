@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 type Kind = "RETENTIONS" | "PERCEPTIONS";
 type Status = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
 interface Row { line: number; status: Status; messages: string[]; regimeCode: number | null; date: string | null; voucherTypeCode: number | null; voucherNumber: string | null; certificateNumber: string | null; amount: string | null; integerAmount: boolean }
-interface Preview { kind: Kind; layout: string | null; fileErrors: string[]; counts: Record<Status, number>; importableTotal: string; excludedTotal: string; token: string; rows: Row[] }
+interface Preview { kind: Kind; layout: string | null; fileErrors: string[]; counts: Record<Status, number>; importableTotal: string; excludedTotal: string; token: string; ownerUnverified: boolean; rows: Row[] }
 
 const STATUS_LABEL: Record<Status, string> = { OK: "Se importa", DUPLICATE: "Ya registrada", REVIEW: "Revisar", ERROR: "Error" };
 const LAYOUT_LABEL: Record<string, string> = { F2051_DESIGN: "diseño de importación del F.2051 (9 campos)", ARCA_DOWNLOAD: "descarga de ARCA (10 campos)", PERCEPTIONS_DOWNLOAD: "descarga de percepciones de ARCA (8 campos)", MIS_RETENCIONES_TEXT: "Mis Retenciones (Exportar a Texto)" };
@@ -33,6 +33,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
     const [kind, setKind] = useState<Kind>("RETENTIONS");
     const [file, setFile] = useState<File | null>(null);
     const [integerPesos, setIntegerPesos] = useState(true);
+    const [ownerConfirmed, setOwnerConfirmed] = useState(false);
     const [preview, setPreview] = useState<Preview | null>(null);
     // Tras confirmar se conserva la respuesta (con las filas no importadas) sin
     // ofrecer importar de nuevo: las pendientes nunca desaparecen en silencio.
@@ -40,7 +41,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState<{ tone: "status" | "alert"; text: string } | null>(null);
     const inFlight = useRef(false);
-    const reset = () => { setPreview(null); setDone(false); setMessage(null); };
+    const reset = () => { setPreview(null); setOwnerConfirmed(false); setDone(false); setMessage(null); };
 
     async function send(confirm: boolean) {
         if (!file || inFlight.current) return;
@@ -55,7 +56,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
             const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/tax-import`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ kind, file: await toBase64(file), integerAmountsArePesos: integerPesos, confirm, ...(confirm ? { token: preview?.token } : {}) }),
+                body: JSON.stringify({ kind, file: await toBase64(file), integerAmountsArePesos: integerPesos, confirm, ...(confirm ? { token: preview?.token, ownerConfirmed } : {}) }),
             });
             const json = (await res.json().catch(() => null)) as (Preview & { imported?: number; error?: { message?: string } }) | null;
             if (!res.ok) {
@@ -68,7 +69,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
                 setPreview(json);
                 setDone(true);
                 router.refresh();
-            } else { setPreview(json); setDone(false); }
+            } else { setPreview(json); setOwnerConfirmed(false); setDone(false); }
         } catch {
             setMessage({ tone: "alert", text: "No se pudo procesar el archivo." });
         } finally {
@@ -116,13 +117,19 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
                 </label>
                 <button type="button" className="btn btn-secondary" disabled={!file || busy} onClick={() => send(false)}>Vista previa</button>
                 {preview && !done && preview.fileErrors.length === 0 && preview.counts.OK > 0 && (
-                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => send(true)}>Importar {preview.counts.OK} (total ${preview.importableTotal})</button>
+                    <button type="button" className="btn btn-primary" disabled={busy || (preview.ownerUnverified && !ownerConfirmed)} onClick={() => send(true)}>Importar {preview.counts.OK} (total ${preview.importableTotal})</button>
                 )}
             </div>
             {message && <p role={message.tone} style={{ marginTop: "var(--spacing-sm)", color: message.tone === "alert" ? "var(--error)" : "var(--success)" }}>{message.text}</p>}
             {preview && (
                 <div style={{ marginTop: "var(--spacing-md)" }}>
                     {preview.fileErrors.map((e) => <p key={e} role="alert" style={{ color: "var(--error)" }}>{e}</p>)}
+                    {preview.ownerUnverified && !done && preview.fileErrors.length === 0 && (
+                        <label role="alert" style={{ display: "block", color: "var(--error)", marginBottom: "var(--spacing-sm)" }}>
+                            <input type="checkbox" checked={ownerConfirmed} disabled={busy} onChange={(e) => setOwnerConfirmed(e.target.checked)} />{" "}
+                            Ninguna de estas percepciones corresponde a una compra cargada de este cliente y el archivo no dice de quién es. Verifiqué en ARCA que es de este cliente.
+                        </label>
+                    )}
                     {preview.layout && <p style={{ fontSize: "0.875rem" }}>Forma del archivo: {LAYOUT_LABEL[preview.layout] ?? preview.layout}.</p>}
                     <p style={{ fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
                         {done ? "Importación confirmada. " : ""}Se importan {preview.counts.OK} (total ${preview.importableTotal}) · No se importan {pending.length} (total ${preview.excludedTotal}, fuera de los totales):

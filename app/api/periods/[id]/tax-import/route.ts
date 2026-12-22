@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
 import { lockClientTaxIdentity } from "@/lib/tax-identity";
-import { buildTaxImportPreview, existingTaxKeys, type TaxImportKind, type TaxImportPreview } from "@/lib/tax-import/service";
+import { taxImportPreview, type TaxImportKind, type TaxImportPreview } from "@/lib/tax-import/service";
 import {
     requireAuthenticatedProfile,
     resolveActiveOrganization,
@@ -33,7 +33,7 @@ function decode(v: unknown): Uint8Array {
 // POST /api/periods/[id]/tax-import — retenciones o percepciones de IVA desde las
 // descargas de ARCA (lib/tax-import).
 //  - { kind, file, integerAmountsArePesos?, confirm: false } -> vista previa (sin escribir).
-//  - { …, confirm: true, token } -> transacción: lockPeriodForWrite (409
+//  - { …, confirm: true, token, ownerConfirmed? } -> transacción: lockPeriodForWrite (409
 //    PERIOD_CLOSED / PERIOD_BUSY) -> lockClientTaxIdentity (bloqueo por
 //    cliente: dos importaciones del mismo certificado en períodos distintos no
 //    se cruzan) -> relectura del período y de las claves ya
@@ -53,7 +53,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (body.kind !== "PERCEPTIONS" && body.kind !== "RETENTIONS") throw new ValidationError("kind debe ser PERCEPTIONS o RETENTIONS", "kind");
     const kind: TaxImportKind = body.kind;
     const file = decode(body.file);
-    for (const k of ["confirm", "integerAmountsArePesos"] as const) {
+    for (const k of ["confirm", "integerAmountsArePesos", "ownerConfirmed"] as const) {
         if (body[k] !== undefined && typeof body[k] !== "boolean") throw new ValidationError(`${k} debe ser booleano`, k);
     }
     const confirm = body.confirm === true;
@@ -66,7 +66,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (!confirm) {
         const period = await prisma.period.findFirst({ where: { id, organizationId }, select: { month: true, year: true } });
         if (!period) throw new NotFoundError();
-        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(prisma, clientScope, kind, period), id, opts);
+        const preview = await taxImportPreview(prisma, clientScope, kind, file, period, id, opts);
         return NextResponse.json(serialize(preview), { status: 200 });
     }
 
@@ -78,9 +78,10 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         // retenciones/percepciones del MISMO cliente (otro período incluido)
         // antes de releer lo registrado.
         await lockClientTaxIdentity(tx, organizationId, period.clientId);
-        const preview = buildTaxImportPreview(kind, file, period, await existingTaxKeys(tx, { organizationId, clientId: period.clientId }, kind, period), id, opts);
+        const preview = await taxImportPreview(tx, { organizationId, clientId: period.clientId }, kind, file, period, id, opts);
         if (preview.token !== body.token) throw new ConflictError("La vista previa ya no coincide con el período o con el archivo: generala de nuevo.");
         if (preview.fileErrors.length > 0) throw new ValidationError(preview.fileErrors[0], "file");
+        if (preview.ownerUnverified && body.ownerConfirmed !== true) throw new ValidationError("Ninguna percepción corresponde a una compra cargada del cliente: confirmá que el archivo es suyo.", "ownerConfirmed");
         const ok = preview.rows.filter((r) => r.status === "OK");
         if (ok.length > 0) {
             await tx.taxRecord.createMany({
@@ -126,6 +127,7 @@ function serialize(p: TaxImportPreview) {
         importableTotal: p.importableTotal,
         excludedTotal: p.excludedTotal,
         token: p.token,
+        ownerUnverified: p.ownerUnverified,
         rows: p.rows.map((r) => ({
             line: r.line, status: r.status, messages: r.messages, regimeCode: r.regimeCode, agentCuit: r.agentCuit, date: r.date,
             voucherTypeCode: r.voucherTypeCode, voucherNumber: r.voucherNumber, certificateNumber: r.certificateNumber ?? null,
