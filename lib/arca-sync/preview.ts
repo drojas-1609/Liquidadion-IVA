@@ -50,7 +50,7 @@ export interface SyncPreviewSummary extends SyncVariant {
     /** La fuente ya se incorporó con la leyenda «CONSUMIDOR FINAL»: la corrección parte de esa variante. */
     consumerFinalApplied?: boolean;
     /** Se completa al confirmar. */
-    confirmed?: { consumerFinalLegend: boolean; imported: number };
+    confirmed?: { consumerFinalLegend: boolean; imported: number; automatic?: boolean };
 }
 
 const REASON_LIMIT = 12;

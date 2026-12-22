@@ -10,6 +10,7 @@ import { ROLES_CREATE } from "@/lib/auth/roles";
 import type { Prisma } from "@prisma/client";
 import { buildSyncPreview, fileSha256, ImportRejectedError, type SyncFile, type SyncSource } from "@/lib/arca-sync/preview-run";
 import { importerInvoke } from "@/lib/arca-sync/importer-invoke";
+import { confirmStoredPreview } from "@/lib/arca-sync/confirm";
 
 export const maxDuration = 60;
 
@@ -102,10 +103,8 @@ export const POST = withApiAuthz(async (request: Request) => {
             const content = Uint8Array.from(Buffer.from(raw.file, "base64"));
             files.push({ content, format: raw.format ?? null, sha256: fileSha256(content) });
         }
-        // Sólo vista previa: la incorporación la confirma una persona desde el panel.
-        const summary = await withSyncIdentity({
-            profileId: task.actorProfileId, organizationId: task.organizationId, periodId: task.periodId,
-        }, () => buildSyncPreview({ source: task.source as SyncSource, clientId: task.period.clientId }, files, importerInvoke(request.url, task.periodId)));
+        const identity = { profileId: task.actorProfileId, organizationId: task.organizationId, periodId: task.periodId };
+        const summary = await withSyncIdentity(identity, () => buildSyncPreview({ source: task.source as SyncSource, clientId: task.period.clientId }, files, importerInvoke(request.url, task.periodId)));
         const { counts } = summary;
         const downloaded = counts.OK + counts.DUPLICATE + counts.REVIEW + counts.ERROR;
         const pending = counts.REVIEW + counts.ERROR;
@@ -121,6 +120,18 @@ export const POST = withApiAuthz(async (request: Request) => {
             });
         });
         console.warn(`[arca-sync] preview ready source=${task.source} files=${files.length} rows=${downloaded} ok=${counts.OK} duplicate=${counts.DUPLICATE} review=${counts.REVIEW} error=${counts.ERROR}`);
+        // Retenciones y percepciones sin nada para revisar se guardan solas (criterio del estudio, 22/12/2026).
+        // Lo demás, y ventas y compras, espera la confirmación de una persona en el panel.
+        const source = task.source as SyncSource;
+        if ((source === "RETENTIONS" || source === "PERCEPTIONS") && pending === 0) {
+            try {
+                await withSyncIdentity(identity, () => confirmStoredPreview({ id: task.id, source, preview: summary, importedBefore: 0 }, task.period.clientId,
+                    importerInvoke(request.url, task.periodId), { consumerFinalLegend: false, automatic: true }));
+            } catch (error) {
+                // La vista previa ya quedó guardada: se confirma a mano.
+                console.warn(`[arca-sync] automatic save failed source=${source} error=${error instanceof Error ? error.name : "unknown"}`);
+            }
+        }
         advance();
         return response({ ok: true, preview: true, downloaded, duplicates: counts.DUPLICATE, pending });
     } catch (error) {
@@ -129,7 +140,7 @@ export const POST = withApiAuthz(async (request: Request) => {
         if (rejected) console.warn(`[arca-sync] import rejected source=${task.source} reason=${error.reason}`);
         await prisma.arcaSyncTask.updateMany({
             where: { id: task.id, status: "RUNNING", leaseUntil: lease },
-            data: { status: "FAILED", errorCode: rejected ? "IMPORT_REJECTED" : "ARCA_IMPORT", issues: [], leaseUntil: null },
+            data: { status: "FAILED", errorCode: !rejected ? "ARCA_IMPORT" : error.reason === "other-client" ? "IMPORT_OTHER_CLIENT" : "IMPORT_REJECTED", issues: [], leaseUntil: null },
         });
         advance();
         return response({ error: "IMPORT_FAILED" }, 422);

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { F2051_VOUCHER_TYPE_CODES, isDateInPeriod, parseIsoDateOnly } from "../api-input";
 import { parseMisRetencionesText } from "./mis-retenciones-text";
-import { raise, type ImportRowStatus } from "./common";
+import { FOREIGN_FILE, raise, type ImportRowStatus } from "./common";
 import { parsePerceptionsCsv, type PerceptionRow } from "./perceptions-csv";
 import { parseRetentionsCsv, type RetentionLayout, type RetentionRow } from "./retentions-csv";
 import { registeredTaxIdentities, taxIdentityKey, type RegisteredTaxIdentity } from "../tax-identity";
@@ -169,7 +169,7 @@ export function buildTaxImportPreview(
     const counts: Record<ImportRowStatus, number> = { OK: 0, DUPLICATE: 0, REVIEW: 0, ERROR: 0 };
     for (const r of rows) counts[r.status]++;
     const sumOf = (pred: (r: TaxImportRow) => boolean) => rows.filter((r) => pred(r) && r.amount).reduce((s, r) => s.plus(r.amount!), new Prisma.Decimal(0));
-    if (foreign > 0) parsed.fileErrors.push(`El archivo no es de este cliente: ${foreign} de ${rows.length} ya figuran en otro cliente del estudio (mismo agente, número y fecha). No se importa nada. Si el archivo es de este cliente, corregí primero la carga del otro.`);
+    if (foreign > 0) parsed.fileErrors.push(`${FOREIGN_FILE}: ${foreign} de ${rows.length} ya figuran en otro cliente del estudio (mismo agente, número y fecha). No se importa nada. Si el archivo es de este cliente, corregí primero la carga del otro.`);
     const fileSha256 = createHash("sha256").update(file).digest("hex");
     const token = createHash("sha256")
         .update(JSON.stringify({ v: 2, kind, periodId, fileSha256, integer: opts.integerAmountsArePesos, rows: rows.map((r) => [r.line, r.status]), fileErrors: parsed.fileErrors }))
