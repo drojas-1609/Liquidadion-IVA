@@ -1,5 +1,5 @@
 import "server-only";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 /**
  * Escritor ZIP mínimo (PKZIP 2.0: método 8 "deflate", sin cifrado ni ZIP64).
@@ -100,4 +100,19 @@ export function writeZip(entries: ZipEntry[], when: Date): Uint8Array {
         p += c.length;
     }
     return out;
+}
+
+/** Lee un ZIP escrito por writeZip (tamaños en la cabecera local, sin descriptores). */
+export function readZip(zip: Uint8Array): ZipEntry[] {
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const entries: ZipEntry[] = [];
+    let p = 0;
+    while (view.getUint32(p, true) === 0x04034b50) {
+        const size = view.getUint32(p + 18, true), start = p + 30 + view.getUint16(p + 26, true);
+        const data = new Uint8Array(inflateRawSync(zip.subarray(start, start + size)));
+        if (crc32(data) !== view.getUint32(p + 14, true)) throw new Error("paquete dañado: no coincide el CRC");
+        entries.push({ name: new TextDecoder().decode(zip.subarray(p + 30, start)), data });
+        p = start + size;
+    }
+    return entries;
 }

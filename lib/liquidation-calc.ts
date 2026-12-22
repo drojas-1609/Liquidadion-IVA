@@ -102,7 +102,7 @@ export interface PeriodForCalc {
    * sola jurisdicción). Con ella, las deducciones de OTRA jurisdicción no se
    * computan (quedan en `excludedOtherJurisdictions`); las sin jurisdicción sí.
    */
-  client: { defaultIibbRate: Prisma.Decimal | null; iibbJurisdiction?: string | null };
+  client: { fiscalOnly?: boolean; defaultIibbRate: Prisma.Decimal | null; iibbJurisdiction?: string | null };
   /** Posición de IIBB del período; ausente = sin saldo anterior ni otros conceptos. */
   iibbPosition?: IibbPositionForCalc | null;
   /** Configuración de IVA del período; ausente = NONE, sin coeficiente, sin saldo anterior. */
@@ -139,6 +139,13 @@ export interface LiquidationResult {
     globalProrationVat: Prisma.Decimal;
     /** Parte de las notas de crédito (≤ 0): se restituye completa, sin coeficiente. */
     globalProrationVatCreditNotes: Prisma.Decimal;
+    /**
+     * Restituciones por notas de crédito (≥ 0): las emitidas restan del débito y
+     * las recibidas del crédito. ARCA las suma al lado contrario (restitución de
+     * crédito en el débito y de débito en el crédito), así que sus totales son
+     * débito + esto y crédito + esto; el saldo es el mismo.
+     */
+    creditNoteRestitutions: Prisma.Decimal;
     /** Crédito fiscal por TurIVA (IVA de los comprobantes clase «T»; 0 sin TurIVA). */
     creditTurIva: Prisma.Decimal;
     /** Ley 27.541 Anexo I: computable cargado (sin tope). */
@@ -183,6 +190,7 @@ export interface LiquidationResult {
    * bancarias = SIRCREB.
    */
   iibb: {
+    pending?: boolean;
     /** Alícuota única o, por actividad, la efectiva (impuesto / base). */
     rate: Prisma.Decimal;
     base: Prisma.Decimal;
@@ -259,6 +267,10 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
     ivaCreditProrated = computeProratedCredit(coefficient, sub(globalProrationVat, globalProrationVatCreditNotes)).plus(globalProrationVatCreditNotes);
   }
   const ivaCreditPurchases = ivaCreditDirect.plus(ivaCreditProrated);
+  const negatives = (xs: Prisma.Decimal[]) => sum(xs.filter((v) => v.isNegative())).negated();
+  const creditNoteRestitutions = negatives(sales.map((s) => s.vatDebit))
+    .plus(negatives(purchases.map((p) => p.vatDirectCredit)))
+    .minus(globalProrationVatCreditNotes);
 
   // Ajustes por contribuciones a la Seguridad Social (importe computable cargado).
   const adjustments = period.vatCreditAdjustments ?? [];
@@ -297,8 +309,9 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   const balanceToPay = ivaPayable.isPositive() && !ivaPayable.isZero() ? ivaPayable : zero;
   const freeBalanceInFavor = ivaPayable.isNegative() ? ivaPayable.negated() : zero;
 
-  const fallbackIibbRate = period.client.defaultIibbRate ?? D("3");
-  const iibbBase = sum(sales.map((s) => s.grossIncomeTaxBase));
+  const fallbackIibbRate = period.client.fiscalOnly ? zero : period.client.defaultIibbRate ?? zero;
+  const iibbSales = sum(sales.map((s) => s.grossIncomeTaxBase));
+  let iibbBase = iibbSales;
   let iibbRate = fallbackIibbRate;
   let iibbTax = roundMoney(D(iibbBase).times(iibbRate).div(100));
   let iibbByAct: IibbActivityLine[] | null = null;
@@ -307,8 +320,10 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   let iibbAdditionals: IibbActivityResult["additionals"] = [];
   if (period.iibbActivities) {
     const r = iibbByActivity(period.iibbActivities.slices, period.iibbActivities.config, fallbackIibbRate);
-    // Falla cerrada: el detalle por actividad debe sumar la misma base que las ventas.
-    if (!r.base.equals(iibbBase)) throw new Error("Liquidación: la base de IIBB por actividad no coincide con las ventas del período.");
+    // Conciliar ventas antes de costos y exclusiones, incluso si la base por diferencia se limitó a cero.
+    const assignedSales = sum(r.lines.map(line => line.difference?.sales ?? line.taxedOnly?.sales ?? line.base));
+    if (!assignedSales.equals(iibbSales)) throw new Error("Liquidación: la base de IIBB por actividad no coincide con las ventas del período.");
+    iibbBase = r.base;
     iibbRate = r.effectiveRate;
     iibbTax = r.tax;
     iibbByAct = r.lines;
@@ -316,6 +331,7 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
     iibbMinimum = r.minimum;
     iibbAdditionals = r.additionals;
   }
+  const pending = period.client.fiscalOnly && (!iibbByAct || iibbByAct.some(l=>l.rateSource==="FALLBACK"));
   const iibbJur = period.client.iibbJurisdiction ?? null;
   const iibbAll = period.taxRecords.filter((t) => isIibbRetention(t.type));
   const counted = iibbAll.filter((t) => iibbJur === null || t.jurisdictionCode == null || t.jurisdictionCode === iibbJur);
@@ -350,6 +366,7 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
       creditProrated: ivaCreditProrated,
       globalProrationVat,
       globalProrationVatCreditNotes,
+      creditNoteRestitutions,
       creditTurIva,
       creditSocialSecurityAnnexI: annexI,
       creditSocialSecurityArt91Declared: art91Declared,
@@ -368,6 +385,7 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
       freeBalanceInFavor,
     },
     iibb: {
+      ...(pending ? {pending:true} : {}),
       rate: iibbRate,
       base: iibbBase,
       tax: iibbTax,

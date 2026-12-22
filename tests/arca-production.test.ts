@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { createCipheriv, generateKeyPairSync, randomBytes, createHash } from "node:crypto";
 import forge from "node-forge";
 import { arcaProdBuildEligible, arcaProdRuntimeEligible, productionCertificateCheck, declaredCertificateCn } from "@/lib/arca-padron/production-gate";
@@ -38,7 +38,11 @@ beforeAll(() => {
     homoCert = selfSigned("TaxLiquidator homologacion", prodKey);
     pin = fingerprint(prodCert);
 });
-afterEach(() => vi.unstubAllEnvs());
+// El firmante CMS valida la vigencia del certificado con el reloj del sistema (en producción, la
+// fecha real). Los certificados sintéticos vencen a los 30 días de NOW, así que el reloj se fija en
+// NOW: sin esto el test dependía del día en que se corría.
+beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 const prodEnv = () => ({
     NODE_ENV: "production",
@@ -225,16 +229,16 @@ describe("cifrado de tickets — rotación y compatibilidad", () => {
 });
 
 describe("cupos propios configurables", () => {
-    it("por defecto 10/min usuario, 60/h organización, 300/h certificado", () => {
-        expect(readQuotaConfig({})).toEqual({ profilePerMinute: 10, organizationPerHour: 60, certificatePerHour: 300 });
+    it("por defecto 120/min usuario, 600/h organización, 1000/h certificado", () => {
+        expect(readQuotaConfig({})).toEqual({ profilePerMinute: 120, organizationPerHour: 600, certificatePerHour: 1000 });
         expect(arcaQuotaRules({ profileId: "p1", organizationId: "o1", certificateKey: "c1" }, readQuotaConfig({})!)).toEqual([
-            { key: "u:p1", limit: 10, windowMs: 60000 },
-            { key: "o:o1", limit: 60, windowMs: 3600000 },
-            { key: "c:c1", limit: 300, windowMs: 3600000 },
+            { key: "u:p1", limit: 120, windowMs: 60000 },
+            { key: "o:o1", limit: 600, windowMs: 3600000 },
+            { key: "c:c1", limit: 1000, windowMs: 3600000 },
         ]);
     });
     it("valores configurados válidos; inválidos cierran (null)", () => {
-        expect(readQuotaConfig({ ARCA_QUOTA_PROFILE_PER_MINUTE: "3", ARCA_QUOTA_CERTIFICATE_PER_HOUR: "1000" })).toEqual({ profilePerMinute: 3, organizationPerHour: 60, certificatePerHour: 1000 });
+        expect(readQuotaConfig({ ARCA_QUOTA_PROFILE_PER_MINUTE: "3", ARCA_QUOTA_CERTIFICATE_PER_HOUR: "1000" })).toEqual({ profilePerMinute: 3, organizationPerHour: 600, certificatePerHour: 1000 });
         for (const bad of ["0", "-1", "1.5", "abc", "", "1001", "0010"]) expect(readQuotaConfig({ ARCA_QUOTA_ORGANIZATION_PER_HOUR: bad })).toBeNull();
     });
 });

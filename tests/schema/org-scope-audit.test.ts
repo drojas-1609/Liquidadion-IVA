@@ -116,7 +116,7 @@ describe("schema.prisma — scope de organización + auditoría (Tarea 3B)", () 
     expect(inv).toMatch(/totalAmount\s+Decimal\s+@db\.Decimal\(18, 2\)/);
     expect(modelBlock("TaxRecord")).toMatch(/amount\s+Decimal\s+@db\.Decimal\(18, 2\)/);
     expect(modelBlock("Client")).toMatch(
-      /defaultIibbRate\s+Decimal\s+@default\(3\.000000\)\s+@db\.Decimal\(9, 6\)/,
+      /defaultIibbRate\s+Decimal\s+@default\(0\.000000\)\s+@db\.Decimal\(9, 6\)/,
     );
   });
 });

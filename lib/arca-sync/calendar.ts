@@ -1,6 +1,6 @@
 export const ARCA_SYNC_SOURCES = ["SALES", "PURCHASES", "RETENTIONS", "PERCEPTIONS"] as const;
-/** Fuentes resueltas: no admiten reintento ni esperan una decisión. */
-export const ARCA_SYNC_TERMINAL = ["DONE", "EMPTY", "REVIEW", "DISCARDED"] as const;
+/** Fuentes resueltas (IDLE: no se pidió en esta corrida): no esperan una decisión y se pueden volver a importar. */
+export const ARCA_SYNC_TERMINAL = ["DONE", "EMPTY", "REVIEW", "DISCARDED", "IDLE"] as const;
 /** Vista previa lista (o incorporándose): espera la confirmación de una persona. */
 export const ARCA_SYNC_AWAITING = ["PREVIEW", "CONFIRMING"] as const;
 
@@ -24,4 +24,8 @@ export function scheduleDate(now: Date) {
 
 export function isScheduledDay(date: ReturnType<typeof scheduleDate>, extraDays: readonly number[]) {
     return [25, ...extraDays].some((day) => Math.min(day, date.lastDay) === date.day);
+}
+
+export function scheduledPeriod({year,month}:ReturnType<typeof scheduleDate>) {
+    return month===1 ? {year:year-1,month:12} : {year,month:month-1};
 }

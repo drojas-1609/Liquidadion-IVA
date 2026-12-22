@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ACCOUNT_ROLES, ACCOUNT_ROLE_LABEL } from "@/lib/accounting/chart-models";
 import { buildChartTree, type ChartNode } from "@/lib/accounting/chart-tree";
 
-export interface EditorAccount { id: string; code: string; name: string; imputable: boolean; active: boolean; role: string | null; movements: number }
+export interface EditorAccount { id: string; code: string; name: string; imputable: boolean; active: boolean; role: string | null; legacyCode?: string | null; movements: number }
 
 const roleLabel = (r: string | null) => (r ? ACCOUNT_ROLE_LABEL[r as keyof typeof ACCOUNT_ROLE_LABEL] ?? r : "");
 
@@ -101,6 +101,7 @@ export function ChartEditor({ clientId, canEdit, accounts }: { clientId: string;
                     <span className="chart-name">
                         {a.name}
                         {folder && level !== "account" && <small> · {node.count}</small>}
+                        {a.legacyCode && <small className="muted" title="Código en el sistema anterior"> · antes {a.legacyCode}</small>}
                     </span>
                     {a.role && <span className="chart-badge">{roleLabel(a.role)}</span>}
                     {!a.imputable && level === "account" && <span className="chart-badge is-group">agrupa subcuentas</span>}

@@ -2,6 +2,10 @@ import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { pageWindow } from "./pagination";
 import { supplierAccountCuit } from "./supplier-purchase-account";
+import { purchaseText } from "./account-rules";
+import { resolvePurchaseAccount, type PurchaseAccountSource } from "./accounting/book-accounts";
+import { counterpartAccount } from "./bank-statements/match";
+import { arcaActivitiesOf, inferredVatCondition } from "./counterparty-profile";
 
 /**
  * Proveedores y clientes del cliente (módulo Comprobantes): una fila por
@@ -20,15 +24,40 @@ export interface CounterpartyRow {
     lastDate: string | null;
     /** Nombres distintos con que figura en los comprobantes (para detectar diferencias). */
     namesInInvoices: number;
+    /** Cuenta de compras guardada en la ficha (texto). */
     purchaseAccount: string | null;
 }
 
+/** Cuenta que usa el libro para esta contraparte: la de compras (proveedores) o la deudora (clientes). */
+export interface BookAccountView { text: string | null; source: PurchaseAccountSource | "RECORD" }
+
+/** Filtros de la lista: texto (nombre, documento) u opción ("none" = vacío), y orden por columna. */
+export interface CounterpartyFilters {
+    name?: string;
+    doc?: string;
+    /** Código de condición IVA o "none". */
+    condition?: string;
+    /** "with" o "none". */
+    invoices?: string;
+    /** Mes del último comprobante (AAAA-MM) o "none". */
+    last?: string;
+    /** Texto de la cuenta del libro o "none". */
+    account?: string;
+    sort?: CounterpartySort;
+    desc?: boolean;
+}
+export const COUNTERPARTY_SORTS = ["name", "doc", "condition", "invoices", "last", "account"] as const;
+export type CounterpartySort = (typeof COUNTERPARTY_SORTS)[number];
+
 export async function listCounterparties(
-    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount">,
+    db: Pick<PrismaClient, "invoice" | "clientCounterparty" | "supplierPurchaseAccount" | "chartAccount" | "clientAccountRule" | "clientIibbProvider">,
     scope: { organizationId: string; clientId: string },
     category: "SALES" | "PURCHASES",
     query: string,
     requestedPage: number,
+    onlyReview = false,
+    /** Filtros y orden de las columnas (como los de Excel). */
+    filters: CounterpartyFilters = {},
 ) {
     const where = { organizationId: scope.organizationId, clientId: scope.clientId, category, counterpartyDocType: { not: null }, counterpartyDocNumber: { not: null } };
     const groups = await db.invoice.groupBy({
@@ -59,7 +88,7 @@ export async function listCounterparties(
         return {
             docType, docNumber,
             name: rec?.name ?? seen[0]?.name ?? "",
-            vatConditionCode: rec?.vatConditionCode ?? null,
+            vatConditionCode: rec?.vatConditionCode ?? inferredVatCondition(category, docType),
             hasRecord: rec !== undefined,
             recordUpdatedAt: rec?.updatedAt.toISOString() ?? null,
             invoices: g._count._all,
@@ -73,7 +102,7 @@ export async function listCounterparties(
     for (const rec of records) {
         if (rec.category !== category || listed.has(key(rec.docType, rec.docNumber))) continue;
         rows.push({
-            docType: rec.docType, docNumber: rec.docNumber, name: rec.name, vatConditionCode: rec.vatConditionCode, hasRecord: true,
+            docType: rec.docType, docNumber: rec.docNumber, name: rec.name, vatConditionCode: rec.vatConditionCode ?? inferredVatCondition(category, rec.docType), hasRecord: true,
             recordUpdatedAt: rec.updatedAt.toISOString(), invoices: 0, lastDate: null, namesInInvoices: 0,
             purchaseAccount: category === "PURCHASES" ? accountBy.get(supplierAccountCuit(rec.docType, rec.docNumber) ?? "") ?? null : null,
         });
@@ -84,6 +113,49 @@ export async function listCounterparties(
         rows = rows.filter((r) => r.name.toLocaleLowerCase("es-AR").includes(q) || (digits !== "" && r.docNumber.includes(digits)));
     }
     rows.sort((a, b) => a.name.localeCompare(b.name, "es-AR") || a.docNumber.localeCompare(b.docNumber));
-    const window = pageWindow(requestedPage, rows.length);
-    return { rows: rows.slice(window.skip, window.skip + window.pageSize), window, total: rows.length };
+    const scoped = { organizationId: scope.organizationId, clientId: scope.clientId };
+    const [plan, clientRules, providers] = await Promise.all([
+        db.chartAccount.findMany({ where: { ...scoped, imputable: true, active: true }, select: { code: true, name: true, role: true } }),
+        db.clientAccountRule.findMany({ where: scoped, select: { category: true, activityPrefix: true, field: true, accountCode: true } }),
+        category === "PURCHASES" ? db.clientIibbProvider.findMany({ where: scoped, select: { cuit: true } }) : [],
+    ]);
+    const providerCuits = new Set(providers.map((p) => p.cuit));
+    const planBy = new Map(plan.map((a) => [a.code, a]));
+    // Mismas funciones que el asiento del libro (journal-books-service): la lista muestra lo que se va a imputar.
+    const bookAccount = (r: CounterpartyRow): BookAccountView => {
+        const rec = recordBy.get(key(r.docType, r.docNumber));
+        if (category === "SALES") {
+            const own = rec?.category === "SALES" ? rec.contraAccountCode : null;
+            const code = counterpartAccount({ category, contraAccountCode: own }, true, plan);
+            const acc = code ? planBy.get(code) : undefined;
+            return { text: acc ? purchaseText(acc) : null, source: !acc ? "SUSPENSE" : code === own ? "RECORD" : "ROLE" };
+        }
+        const res = resolvePurchaseAccount({ invoiceText: null, supplierText: r.purchaseAccount, activities: arcaActivitiesOf(rec?.arcaActivities), clientRules, provider: providerCuits.has(supplierAccountCuit(r.docType, r.docNumber) ?? ""), accounts: plan });
+        const acc = res.code ? planBy.get(res.code) : undefined;
+        return { text: acc ? purchaseText(acc) : null, source: res.source };
+    };
+    const all = rows.map((r) => ({ ...r, bookAccount: bookAccount(r) }));
+    // Para revisar a mano: sin cuenta, en la cuenta general de compras por falta de regla, o con una cuenta en la ficha que no es del plan.
+    const review = all.filter((r) => r.bookAccount.source === "SUSPENSE" || (category === "PURCHASES" && (r.bookAccount.source === "ROLE" || (r.purchaseAccount !== null && r.bookAccount.source !== "SUPPLIER"))));
+    const conditionKey = (r: CounterpartyRow) => (r.vatConditionCode === null ? "none" : String(r.vatConditionCode));
+    const accountKey = (r: (typeof all)[number]) => r.bookAccount.text ?? "none";
+    const lastKey = (r: CounterpartyRow) => r.lastDate?.slice(0, 7) ?? "none";
+    const cmp = (a: string, b: string) => a.localeCompare(b, "es-AR", { numeric: true });
+    const options = (keys: string[], desc = false) => [...new Set(keys)].sort((a, b) => (a === "none" ? 1 : b === "none" ? -1 : desc ? cmp(b, a) : cmp(a, b)));
+    const filterOptions = { conditions: options(all.map(conditionKey)), accounts: options(all.map(accountKey)), lasts: options(all.map(lastKey), true) };
+    const has = (v: string, part?: string) => !part || v.toLocaleLowerCase("es-AR").includes(part.toLocaleLowerCase("es-AR"));
+    const shown = (onlyReview ? review : all).filter((r) => has(r.name, filters.name) && has(r.docNumber, filters.doc?.replace(/\D/g, ""))
+        && (!filters.condition || conditionKey(r) === filters.condition) && (!filters.account || accountKey(r) === filters.account)
+        && (!filters.last || lastKey(r) === filters.last) && (!filters.invoices || (filters.invoices === "none") === (r.invoices === 0)));
+    if (filters.sort) {
+        const value: Record<CounterpartySort, (r: (typeof all)[number]) => string | number> = {
+            name: (r) => r.name, doc: (r) => r.docNumber, condition: (r) => r.vatConditionCode ?? 999, invoices: (r) => r.invoices,
+            last: (r) => r.lastDate ?? "", account: (r) => r.bookAccount.text ?? "",
+        };
+        const get = value[filters.sort];
+        const dir = filters.desc ? -1 : 1;
+        shown.sort((a, b) => { const x = get(a), y = get(b); return dir * (typeof x === "number" && typeof y === "number" ? x - y : cmp(String(x), String(y))); });
+    }
+    const window = pageWindow(requestedPage, shown.length);
+    return { rows: shown.slice(window.skip, window.skip + window.pageSize), window, total: shown.length, reviewCount: review.length, filterOptions };
 }

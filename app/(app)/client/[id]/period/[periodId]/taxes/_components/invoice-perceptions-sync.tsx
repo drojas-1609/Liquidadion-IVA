@@ -29,7 +29,8 @@ export function InvoicePerceptionsSync({ periodId }: { periodId: string }) {
         <div className="callout callout-info" style={{ marginBottom: "var(--spacing-md)", alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ flex: "1 1 320px" }}>
                 Las percepciones de IVA e IIBB cargadas en las compras se registran acá solas: si ARCA ya informó la misma
-                percepción, se vincula y computa lo de ARCA; si no, se toma del comprobante (IIBB, a la jurisdicción sede).
+                percepción, se vincula y computa lo de ARCA; si no, se toma del comprobante (IIBB, a la jurisdicción sede) y se computa sin aprobación.
+                Queda pendiente sólo si puede estar repetida con otra informada del mismo agente, o si es de IIBB y el cliente tiene varias jurisdicciones.
             </span>
             <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void run()}>
                 {busy ? "Conciliando…" : "Conciliar con las compras"}

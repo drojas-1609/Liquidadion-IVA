@@ -32,7 +32,7 @@ export interface PositionPanel {
     ivaPayable: string;
     ivaTechnicalInFavor: string;
     /** IIBB: positivo a favor de la DGR. */
-    iibbPayable: string;
+    iibbPayable: string | null;
 }
 
 export interface BackupPanel {
@@ -70,7 +70,7 @@ export async function loadPosition(db: Db, scope: { organizationId: string; peri
             periodLabel: scope.periodLabel,
             ivaPayable: r.iva.payable.toFixed(2),
             ivaTechnicalInFavor: r.iva.technicalBalanceInFavor.toFixed(2),
-            iibbPayable: r.iibb.payable.toFixed(2),
+            iibbPayable: r.iibb.pending ? null : r.iibb.payable.toFixed(2),
         };
     });
 }
@@ -143,6 +143,7 @@ const LABEL_ACTION: Record<string, string> = {
     "chart.account_create": "Cuenta agregada al plan",
     "chart.account_update": "Cuenta del plan modificada",
     "chart.model_apply": "Plan de cuentas modelo aplicado",
+    "chart.import": "Plan de cuentas importado",
     "invoice.update": "Comprobante modificado",
     "invoice.delete": "Comprobante eliminado",
     "invoice.tributes_sync": "Tributos de comprobantes sincronizados",

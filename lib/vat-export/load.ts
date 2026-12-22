@@ -1,10 +1,10 @@
+import { effectiveVatPrevious } from "@/lib/closed-balances";
 import "server-only";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isoDate } from "../invoice-model";
 import type { PeriodForCalc } from "../liquidation-calc";
 import { localIibbJurisdiction } from "../liquidation-totals";
-import { previousIibbBalance, iibbPositionWithPrevious } from "../iibb-previous-balance";
 import type { PackageVatAdjustment } from "./package";
 import type { ExportInvoice, ExportSettings, ExportTaxRecord } from "./types";
 
@@ -63,6 +63,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
             vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, turivaIncluded: true, previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
             vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true }, orderBy: { regime: "asc" } },
             taxRecords: {
+                where:{review:{notIn:["PENDING","REJECTED"]}},
                 select: { id: true, date: true, type: true, amount: true, nature: true, taxCode: true, regimeCode: true, agentCuit: true, intermediaryCuit: true, voucherTypeCode: true, voucherNumber: true, certificateNumber: true, customsDocument: true, invoiceId: true, jurisdictionCode: true },
                 orderBy: { id: "asc" },
             },
@@ -86,7 +87,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
         cursor = batch[batch.length - 1].id;
     }
 
-    const s = p.vatSettings;
+    const s = await effectiveVatPrevious(db, { organizationId: scope.organizationId, clientId: p.clientId, year: p.year, month: p.month, status: p.status }, p.vatSettings);
     const settings: PeriodExportData["settings"] = {
         creditProrationMode: s?.creditProrationMode ?? "NONE",
         globalCoefficient: s?.globalCoefficient ?? null,
@@ -128,8 +129,8 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
         calc: {
             invoices: rows,
             taxRecords: p.taxRecords,
-            client: { defaultIibbRate: p.client.defaultIibbRate, iibbJurisdiction: localIibbJurisdiction(p.client) },
-            iibbPosition: iibbPositionWithPrevious(p.iibbPosition, p.iibbPosition ? null : await previousIibbBalance(db, { organizationId: scope.organizationId, clientId: p.clientId, month: p.month, year: p.year })),
+            client: { fiscalOnly:true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(p.client) },
+            iibbPosition: p.iibbPosition,
             vatSettings: s ? { creditProrationMode: s.creditProrationMode, globalCoefficient: s.globalCoefficient, turivaIncluded: s.turivaIncluded, previousTechnicalBalance: s.previousTechnicalBalance, previousFreeBalance: s.previousFreeBalance } : null,
             vatCreditAdjustments: p.vatCreditAdjustments,
         },

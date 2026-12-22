@@ -5,8 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { requestCuitLookup } from "@/lib/arca-lookup-client";
 import { lookupCuitFrom } from "@/lib/invoice-counterparty-lookup";
-import { provinceFromArcaName, WITHHOLDING_FIELDS, type WithholdingsData } from "@/lib/counterparty-input";
+import { recordDataFromArca, WITHHOLDING_FIELDS, type WithholdingsData } from "@/lib/counterparty-input";
 import type { CounterpartyProfileView } from "@/lib/counterparty-profile";
+import { leadingCode } from "@/lib/accounting/book-accounts";
+import { sourceLabel, type RulesSuggestion } from "@/lib/account-rules";
+import type { ArcaPersonDTO } from "@/lib/arca-lookup-client";
 
 type Opt = { code: string | number; label: string };
 type Result = { updatedAt: string; renamed: number; conditionSet: number; conditionSkipped: number; closedPeriodsSkipped: number };
@@ -26,7 +29,7 @@ export function CounterpartyForm(props: {
     conditions: Opt[];
     provinces: Opt[];
     activities: Opt[];
-    accounts: Opt[];
+    accounts: (Opt & { text: string })[];
     canEdit: boolean;
 }) {
     const { clientId, view, canEdit } = props;
@@ -45,6 +48,8 @@ export function CounterpartyForm(props: {
     const iibbByRate = view.iibb?.mode === "BY_VAT_RATE";
     const [apply, setApply] = useState(true);
     const [arca, setArca] = useState<string | null>(null);
+    const [person, setPerson] = useState<ArcaPersonDTO | null>(null);
+    const [ai, setAi] = useState<{ busy: boolean; message: string | null; suggestion: RulesSuggestion | null }>({ busy: false, message: null, suggestion: null });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<{ field?: string; message: string } | null>(null);
     const [done, setDone] = useState<Result | null>(null);
@@ -54,22 +59,73 @@ export function CounterpartyForm(props: {
     const docLocked = view.docType !== null && view.docNumber !== "";
     const cuit = lookupCuitFrom(Number(f.docType), f.docNumber);
     const supplierCuit = providers && cuit !== null;
+    // La cuenta de compras se guarda como texto «código nombre»: la elegida se reconoce por el código.
+    const savedCode = leadingCode(f.purchaseAccount);
+    const purchaseOption = props.accounts.find((a) => a.code === savedCode)?.text ?? f.purchaseAccount;
 
     async function consultArca() {
         if (!cuit) return;
         setArca("Consultando ARCA…");
         const out = await requestCuitLookup(f.docNumber);
         if (out.status !== "FOUND") { setArca(out.status === "NOT_FOUND" ? "ARCA no informa una persona con ese CUIT." : out.message); return; }
-        const p = out.person, a = p.fiscalAddress;
+        const p = out.person, d = recordDataFromArca(p);
+        setPerson(p);
         setF((prev) => ({
             ...prev,
-            name: p.name ?? prev.name,
-            address: a?.street ?? prev.address,
-            locality: a?.locality ?? prev.locality,
-            province: provinceFromArcaName(a?.provinceName ?? null) ?? prev.province,
+            name: d.name ?? prev.name,
+            vatConditionCode: d.vatConditionCode === null ? prev.vatConditionCode : String(d.vatConditionCode),
+            address: d.address ?? prev.address,
+            locality: d.locality ?? prev.locality,
+            province: d.province ?? prev.province,
         }));
         const taxes = p.taxes.map((t) => t.description).join(", ");
-        setArca(`Datos de ARCA aplicados (nombre y domicilio fiscal). Impuestos inscriptos: ${taxes || "no informa"}. Elegí la condición frente al IVA.`);
+        const condition = props.conditions.find((c) => c.code === d.vatConditionCode)?.label;
+        setArca(`Datos de ARCA aplicados. Impuestos inscriptos: ${taxes || "no informa"}. ${condition ? `Condición IVA según esos impuestos: ${condition}.` : "No alcanzan para saber la condición IVA: elegila vos."} Revisá y guardá la ficha.`);
+    }
+
+    // Sugerencia de cuentas (reglas, historial y tabla por actividad; sin IA
+    // externa): usa las actividades de ARCA de la ficha o las consulta. Nada se
+    // guarda hasta «Guardar».
+    async function suggestAccounts() {
+        if (ai.busy) return;
+        setAi({ busy: true, message: "Buscando…", suggestion: null });
+        let acts = person?.activities ?? (view.arcaActivities.length > 0 ? view.arcaActivities : null);
+        if (!acts && cuit) {
+            const out = await requestCuitLookup(f.docNumber);
+            if (out.status === "FOUND") { setPerson(out.person); acts = out.person.activities; }
+        }
+        try {
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/counterparties/suggest-account`, {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    category: view.category, name: f.name, docType: Number(f.docType), docNumber: f.docNumber.replace(/[-.\s]/g, ""),
+                    vatConditionCode: f.vatConditionCode === "" ? null : Number(f.vatConditionCode),
+                    provider: iibbOn,
+                    activities: (acts ?? []).map((x) => ({ code: x.code, description: x.description })),
+                }),
+            });
+            const json = (await res.json().catch(() => null)) as { status?: string; suggestion?: RulesSuggestion; error?: { message?: string } } | null;
+            if (!res.ok) { setAi({ busy: false, message: json?.error?.message ?? "No se pudo obtener la sugerencia.", suggestion: null }); return; }
+            if (json?.status === "OK" && json.suggestion) {
+                setAi({ busy: false, message: acts && acts.length > 0 ? null : "Sin actividades de ARCA: sólo se pudo sugerir la contrapartida.", suggestion: json.suggestion });
+                return;
+            }
+            setAi({ busy: false, message: "No se encontró una cuenta del plan para sugerir. Elegila a mano y, si querés, cargá una regla en «Reglas de cuentas».", suggestion: null });
+        } catch {
+            setAi({ busy: false, message: "No se pudo conectar con el servidor. Probá de nuevo.", suggestion: null });
+        }
+    }
+
+    function applySuggestion() {
+        const s = ai.suggestion;
+        if (!s) return;
+        setF((prev) => ({
+            ...prev,
+            ...(s.counterpart?.code ? { contraAccountCode: s.counterpart.code } : {}),
+            ...(s.imputation && supplierCuit ? { purchaseAccount: s.imputation.text } : {}),
+        }));
+        setDone(null);
+        setAi({ busy: false, message: "Sugerencia aplicada al formulario. Revisala y guardá la ficha.", suggestion: null });
     }
 
     async function save() {
@@ -83,6 +139,7 @@ export function CounterpartyForm(props: {
                 vatConditionCode: f.vatConditionCode === "" ? null : Number(f.vatConditionCode), address: f.address, province: f.province || null,
                 locality: f.locality, phone: f.phone, email: f.email, dueDays: f.dueDays.trim() === "" ? null : Number(f.dueDays),
                 contraAccountCode: f.contraAccountCode || null, withholdings: w, applyToInvoices: apply, expectedUpdatedAt: token,
+                ...(person ? { arcaActivities: person.activities.slice(0, 20).map((x, i) => ({ code: x.code, description: x.description, order: i + 1 })) } : {}),
             };
             if (supplierCuit) {
                 body.purchaseAccount = f.purchaseAccount;
@@ -121,12 +178,13 @@ export function CounterpartyForm(props: {
                             {props.documentTypes.map((d) => <option key={d.code} value={d.code}>{d.label}</option>)}
                         </select>
                     ))}
-                    {field("cp-docnumber", "Número *", (
+                    {field("cp-docnumber", "Número *", (<>
                         <div style={{ display: "flex", gap: "var(--spacing-xs)" }}>
                             <input id="cp-docnumber" value={f.docNumber} onChange={set("docNumber")} disabled={dis || docLocked} maxLength={20} style={{ flex: 1 }} />
                             {cuit && <button type="button" className="btn btn-secondary" disabled={dis} onClick={consultArca}>ARCA</button>}
                         </div>
-                    ))}
+                        {!cuit && !providers && <p className="muted text-sm" style={{ marginTop: "var(--spacing-xs)" }}>ARCA se consulta por CUIT. Si este cliente pide factura A, cargalo con su CUIT (tipo 80) y tocá «ARCA».</p>}
+                    </>))}
                     {field("cp-name", "Nombre *", <input id="cp-name" value={f.name} onChange={set("name")} disabled={dis} maxLength={200} style={{ width: "100%" }} />)}
                     {field("cp-cond", "Condición IVA", (
                         <select id="cp-cond" value={f.vatConditionCode} onChange={set("vatConditionCode")} disabled={dis}>
@@ -152,9 +210,15 @@ export function CounterpartyForm(props: {
             <section className="card" aria-labelledby="cp-otras">
                 <h2 id="cp-otras">Otras opciones</h2>
                 <div style={GRID}>
-                    {providers && field("cp-pacc", "Cuenta de compras (importación)", supplierCuit
-                        ? <input id="cp-pacc" value={f.purchaseAccount} onChange={set("purchaseAccount")} disabled={dis} maxLength={120} placeholder="Por ejemplo: Gastos bancarios" style={{ width: "100%" }} />
-                        : <span className="muted text-sm">Sólo para proveedores con CUIT.</span>)}
+                    {providers && field("cp-pacc", "Cuenta de compras (importación)", !supplierCuit
+                        ? <span className="muted text-sm">Sólo para proveedores con CUIT.</span>
+                        : props.accounts.length > 0 ? (
+                            <select id="cp-pacc" value={purchaseOption} onChange={set("purchaseAccount")} disabled={dis} style={{ width: "100%" }}>
+                                <option value="">Sin asignar (según la actividad)</option>
+                                {purchaseOption !== "" && !props.accounts.some((a) => a.text === purchaseOption) && <option value={purchaseOption}>{purchaseOption} (no está en el plan)</option>}
+                                {props.accounts.map((a) => <option key={a.code} value={a.text}>{a.label}</option>)}
+                            </select>
+                        ) : <span className="muted text-sm">El cliente no tiene plan de cuentas cargado.</span>)}
                     {field("cp-cacc", "Cuenta contable (contrapartida)", props.accounts.length > 0 ? (
                         <select id="cp-cacc" value={f.contraAccountCode} onChange={set("contraAccountCode")} disabled={dis}>
                             <option value="">Sin asignar</option>
@@ -162,6 +226,32 @@ export function CounterpartyForm(props: {
                         </select>
                     ) : <span className="muted text-sm">El cliente no tiene plan de cuentas cargado.</span>)}
                 </div>
+                {(person?.activities ?? view.arcaActivities).length > 0 && (
+                    <p className="text-sm" style={{ marginTop: "var(--spacing-md)" }}>
+                        Actividades en ARCA: {(person?.activities ?? view.arcaActivities).map((x) => `${x.code} ${x.description}`).join(" · ")}
+                        {person && <span className="muted"> (se guardan con la ficha)</span>}
+                    </p>
+                )}
+                {canEdit && props.accounts.length > 0 && (
+                    <div className="stack-sm" style={{ marginTop: "var(--spacing-md)" }}>
+                        <div><button type="button" className="btn btn-secondary" disabled={dis || ai.busy} onClick={suggestAccounts}>{ai.busy ? "Buscando…" : "Sugerir cuentas"}</button>{" "}
+                            <span className="muted text-sm">Según las actividades de ARCA, las fichas anteriores y las <Link href={`/client/${clientId}/accounts/reglas`}>reglas de cuentas</Link> del cliente. Revisá la sugerencia antes de guardar.</span></div>
+                        {ai.suggestion && (
+                            <div className="card" role="status">
+                                {ai.suggestion.imputation && (
+                                    <p style={{ margin: 0 }}>Cuenta de compras: <strong>{ai.suggestion.imputation.text}</strong>{" "}
+                                        <span className="text-sm muted">({sourceLabel(ai.suggestion.imputation.source)}, confianza {ai.suggestion.imputation.confidence.toLowerCase()}). {ai.suggestion.imputation.reason}</span></p>
+                                )}
+                                {ai.suggestion.counterpart && (
+                                    <p style={{ margin: "var(--spacing-xs) 0 0" }}>Contrapartida: <strong>{ai.suggestion.counterpart.code} · {ai.suggestion.counterpart.text}</strong>{" "}
+                                        <span className="text-sm muted">({sourceLabel(ai.suggestion.counterpart.source)}, confianza {ai.suggestion.counterpart.confidence.toLowerCase()}). {ai.suggestion.counterpart.reason}</span></p>
+                                )}
+                                <button type="button" className="btn btn-primary" style={{ marginTop: "var(--spacing-sm)" }} disabled={dis} onClick={applySuggestion}>Aplicar al formulario</button>
+                            </div>
+                        )}
+                        {ai.message && <p role="status" className="text-sm" style={{ margin: 0 }}>{ai.message}</p>}
+                    </div>
+                )}
 
                 {providers && (
                     <>

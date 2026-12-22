@@ -9,6 +9,7 @@
  * Nada de esto interviene en la liquidación: el cálculo sigue usando
  * `Client.defaultIibbRate`.
  */
+import { fiscalActivities } from "@/lib/iibb/fiscal-activities";
 import { isJurisdictionCode, jurisdictionLabel } from "./iibb/jurisdictions";
 import {
     IIBB_JURISDICTION_RULES,
@@ -32,12 +33,37 @@ const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 /** Dígitos con separadores habituales y un "+" inicial opcional. */
 const PHONE_RE = /^\+?[\d\s().-]+$/;
 
+// Se conserva el contrato de texto de la ficha y se valida cada contacto por separado.
+function contactList(raw: unknown, validate: typeof singleEmail, label: string): ReturnType<typeof singleEmail> {
+    if (typeof raw !== "string") return validate(raw);
+    const entries = raw.split(/[,;\r\n]+/).map(part => part.trim()).filter(Boolean);
+    if (!entries.length) return validate("");
+    const values: string[] = [];
+    for (const [index, entry] of entries.entries()) {
+        const result = validate(entry);
+        if (!result.ok) {
+            if (entries.length === 1) return result;
+            return { ok: false, error: `${label} n.º ${index + 1} — ${result.error}` };
+        }
+        values.push(result.value);
+    }
+    return { ok: true, value: values.join("; ") };
+}
+
+export function normalizeContactEmail(raw: unknown) {
+    return contactList(raw, singleEmail, "Correo");
+}
+
+export function normalizeContactPhone(raw: unknown) {
+    return contactList(raw, singlePhone, "Teléfono");
+}
+
 /**
  * Email de CONTACTO (no domicilio fiscal electrónico). Formato válido no implica
  * titularidad verificada. Se conserva tal como se ingresó (sin espacios en los
  * extremos).
  */
-export function normalizeContactEmail(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+function singleEmail(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
     if (typeof raw !== "string" || raw.trim() === "") return { ok: false, error: "email de contacto requerido" };
     const value = raw.trim();
     if (value.length > CONTACT_EMAIL_MAX) return { ok: false, error: `email de contacto demasiado largo (máximo ${CONTACT_EMAIL_MAX})` };
@@ -50,7 +76,7 @@ export function normalizeContactEmail(raw: unknown): { ok: true; value: string }
  * espacios, guiones, puntos o paréntesis y "+" inicial opcional; entre 6 y 15
  * dígitos (máximo E.164). No se impone un formato argentino.
  */
-export function normalizeContactPhone(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+function singlePhone(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
     if (typeof raw !== "string" || raw.trim() === "") return { ok: false, error: "teléfono de contacto requerido" };
     const value = raw.trim().replace(/\s+/g, " ");
     if (value.length > CONTACT_PHONE_MAX) return { ok: false, error: `teléfono demasiado largo (máximo ${CONTACT_PHONE_MAX} caracteres)` };
@@ -440,8 +466,8 @@ export function validateIibbProfile(raw: unknown): FieldResult<IibbProfileData> 
     let principalCode: string | null | undefined;
     if (b.principalCode !== undefined) {
         if (b.principalCode === null || b.principalCode === "") principalCode = null;
-        else if (typeof b.principalCode === "string" && activities.some((a) => a.code === b.principalCode)) principalCode = b.principalCode;
-        else return fail("iibb.principalCode", "la actividad principal debe ser una de las actividades de la ficha");
+        else if (typeof b.principalCode === "string" && fiscalActivities(activities, registration, jurisdictions.map(j=>j.code)).some((a) => a.code === b.principalCode)) principalCode = b.principalCode;
+        else return fail("iibb.principalCode", "la principal de IIBB debe pertenecer al nomenclador fiscal aplicable");
     }
     const confirmRemovedJurisdictions = cj.map(({ id, set }) => ({ code: id, associations: set }));
     const confirmRemovedActivities = ca.map(({ id, set }) => ({ key: id, jurisdictions: set }));

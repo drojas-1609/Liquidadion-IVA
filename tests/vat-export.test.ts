@@ -227,6 +227,14 @@ describe("Libro IVA Digital: escritura verificada con el lector del importador (
         const v = Buffer.from(out.files.find((f) => f.name === LID_FILE_NAMES.SALES_TURIVA_VOUCHERS)!.bytes).toString("latin1").split("\r\n")[0];
         expect(v).toHaveLength(281);
         expect(v.slice(266, 281)).toBe("000000000001500");
+        // Rechazo real de ARCA (21/12/2026): total = suma de importes − reintegro; código de operación «T».
+        expect(v.slice(108, 123)).toBe("000000000010600");
+        expect(v.slice(242, 243)).toBe("T");
+        const pass = (doc: string) => invoiceIssues(inv({ category: "SALES", voucherCode: 195, counterpartyDocType: 94, counterpartyDocNumber: doc, vatLines: [line(5, "100.00", "21.00")] }), SETTINGS).map((i) => i.code);
+        expect(pass("0")).toContain("PASSPORT_MISSING");
+        expect(pass("000")).toContain("PASSPORT_MISSING");
+        expect(pass("AB123")).not.toContain("PASSPORT_MISSING");
+        expect(pass("12345678")).not.toContain("PASSPORT_MISSING");
         expect(out.omitted.map((o) => o.name)).toContain(LID_FILE_NAMES.SALES_GENERAL_VOUCHERS);
     });
 
@@ -305,7 +313,25 @@ describe("IVA Simple: apertura de otros conceptos", () => {
         expect(() => writeIvaSimpleFiles(noBuyer)).toThrow(/sujeto/);
         const prorr = sampleInvoices();
         prorr[6].vatLines = [line(5, "400.00", "84.00", "GLOBAL_PRORATION")];
-        expect(() => writeIvaSimpleFiles(prorr)).toThrow(/prorrateo/);
+        expect(() => writeIvaSimpleFiles(prorr)).toThrow(/prorrateo/); // sin coeficiente
+    });
+
+    it("prorrateo global: coeficiente en cada renglón, total idéntico al motor (centavos al renglón mayor) y NC restituida completa", () => {
+        seq = 300;
+        const buy = (concept: string, net: string, vat: string, voucherCode = 1) => inv({ category: "PURCHASES", voucherCode, purchaseCreditConcept: concept as never, totalVatAmount: D(vat), vatLines: [line(5, net, vat, "GLOBAL_PRORATION")] });
+        const rows = [buy("GOODS", "100.05", "21.01"), buy("LEASES", "100.05", "21.01"), buy("SERVICES", "100.10", "21.02"), buy("GOODS", "10.00", "2.10", 3)];
+        const coef = D("0.5");
+        const { files, totals } = writeIvaSimpleFiles(rows, coef);
+        const credit = parseCsv(byName(files, IVA_SIMPLE_FILE_NAMES.CREDIT)).slice(1);
+        // 10,505 → 10,51 dos veces + 10,51 = 31,53; el motor da 63,04 × 0,5 = 31,52: el centavo baja del mayor.
+        expect(credit.map((r) => r[4])).toEqual(["10,51", "10,51", "10,50"]);
+        expect(totals.creditRestitutionVat.toFixed(2)).toBe("2.10");
+        const liq = computeLiquidation({ invoices: rows.map(toCalc), taxRecords: [], client: { defaultIibbRate: D(3) }, vatSettings: { creditProrationMode: "GLOBAL", globalCoefficient: coef, turivaIncluded: false } as never });
+        expect(totals.creditComputable.minus(totals.creditRestitutionVat).toFixed(2)).toBe(liq.iva.creditPurchases.toFixed(2));
+        // Un solo aviso por período, que no bloquea.
+        const issues = periodExportIssues(rows, [], { creditProrationMode: "GLOBAL", turivaIncluded: false, globalCoefficient: coef });
+        expect(issues.filter((i) => i.code === "GLOBAL_PRORATION_APERTURA").map((i) => i.level)).toEqual(["WARNING"]);
+        expect(issues.filter((i) => i.level === "EXPORT")).toEqual([]);
     });
 
     it("importes con coma decimal, sin separador de miles y hasta 13 enteros", () => {
@@ -339,6 +365,15 @@ describe("Clasificación: derivación literal y controles", () => {
         expect(issues.filter((i) => i.code === "INVOICE_PERCEPTIONS_NOT_REGISTERED")).toHaveLength(1);
         const linked: ExportTaxRecord = { id: "t1", date: "2027-01-15", type: "PERCEPCION IVA", amount: D("12.00"), nature: "PERCEPTION", taxCode: null, regimeCode: 493, agentCuit: CUIT_A, intermediaryCuit: null, voucherTypeCode: 1, voucherNumber: "00003-00000007", certificateNumber: null, customsDocument: null, invoiceId: invoices[6].id };
         expect(periodExportIssues(invoices, [linked], SETTINGS).filter((i) => i.code === "INVOICE_PERCEPTIONS_NOT_REGISTERED")).toHaveLength(0);
+        // Excluida a mano: ya se decidió. Nota de crédito registrada en negativo: coincide y avisa del formato.
+        const codes = (x: ReturnType<typeof periodExportIssues>) => x.map((i) => i.code).filter((c) => /PERCEPTION/.test(c));
+        expect(codes(periodExportIssues(invoices, [], SETTINGS, new Set([invoices[6].id])))).toEqual([]);
+        expect(codes(periodExportIssues([{ ...invoices[6], voucherCode: 3 }], [{ ...linked, amount: D("-12.00"), voucherTypeCode: 3 }], SETTINGS))).toEqual(["CREDIT_NOTE_PERCEPTION"]);
+        // ARCA la informó sumada a la de otro comprobante del agente: aclaración, sin advertencia.
+        const twin = { ...invoices[6], id: "twin", vatPerceptionAmount: D("5.00") };
+        const sum = { ...linked, amount: D("17.00"), invoiceId: null, agentCuit: invoices[6].counterpartyDocNumber };
+        expect(periodExportIssues([...invoices, twin], [sum], SETTINGS).filter((i) => i.code.startsWith("INVOICE_PERCEPTIONS_")).map((i) => [i.level, i.code]))
+            .toEqual([["INFO", "INVOICE_PERCEPTIONS_GROUPED"], ["INFO", "INVOICE_PERCEPTIONS_GROUPED"]]);
     });
 });
 
@@ -368,9 +403,19 @@ describe("F.2051: retenciones, percepciones y percepciones aduaneras", () => {
         const nc = { ...records[1], id: "p2", amount: D("-50"), voucherTypeCode: 3, voucherNumber: "0000006100013480" };
         const { files, totals } = writeF2051Files([records[1], nc]);
         expect(Buffer.from(byName(files, F2051_FILE_NAMES.PERCEPTIONS)).toString("latin1")).toBe(
-            `493;${CUIT_AGENT};;2027-01-12;1;00003-00000007;200,00\r\n493;${CUIT_AGENT};;2027-01-12;3;0000006100013480;-50,00`,
+            `493;${CUIT_AGENT};;2027-01-12;1;00003-00000007;200,00\r\n493;${CUIT_AGENT};;2027-01-12;3;00061-00013480;-50,00`,
         );
         expect(totals.perceptions.toFixed(2)).toBe("150.00");
+    });
+    it("número de factura sin guion: va como 99999-99999999 (ARCA descarta la fila si no)", async () => {
+        const { f2051VoucherNumber } = await import("@/lib/vat-export/f2051-csv");
+        expect(f2051VoucherNumber(1, "529800090475")).toBe("05298-00090475");
+        expect(f2051VoucherNumber(1, "0000006200927290")).toBe("00062-00927290");
+        expect(f2051VoucherNumber(1, "507484115")).toBe("00005-07484115");
+        expect(f2051VoucherNumber(4, "47-81331")).toBe("00047-00081331");
+        expect(f2051VoucherNumber(1, "12345678")).toBe("12345678"); // sin punto de venta: queda igual
+        expect(f2051VoucherNumber(5, "0000000041524476")).toBe("0000000041524476"); // tipo 5: texto libre
+        expect(f2051VoucherNumber(6, "0000512002526242")).toBe("512002526242"); // orden de pago: hasta 14
     });
 });
 
@@ -517,5 +562,17 @@ describe("documento 99: venta individual sin identificar y venta global diaria (
         expect(parsed.issues).toEqual([]);
         const v = parsed.records[0].values;
         expect([Number(v.number), Number(v.numberTo), Number(v.docType), Number(v.docNumber), String(v.name).trim()]).toEqual([100, 180, 99, 0, "VENTA GLOBAL DIARIA"]);
+    });
+});
+
+describe("tipo de sujeto según la letra", () => {
+    it("Factura A clasificada como consumidor final bloquea la exportación; con condición registrada se informa esa", async () => {
+        const { buyerTypeForLetter, effectiveBuyerType } = await import("@/lib/vat-export/classification");
+        expect(effectiveBuyerType({ voucherCode: 1, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", counterpartyVatConditionCode: null })).toBeNull();
+        expect(effectiveBuyerType({ voucherCode: 1, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", counterpartyVatConditionCode: 6 })).toBe("MONOTRIBUTO");
+        expect(effectiveBuyerType({ voucherCode: 6, buyerType: "RESPONSABLE_INSCRIPTO", counterpartyVatConditionCode: null })).toBe("RESPONSABLE_INSCRIPTO");
+        expect(buyerTypeForLetter(19, null, null)).toBeUndefined();
+        const s = inv({ category: "SALES", voucherCode: 1, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", vatLines: [line(5, "255000.00", "53550.00")] });
+        expect(invoiceIssues(s, SETTINGS).filter((i) => i.level === "EXPORT").map((i) => i.code)).toEqual(["SALE_BUYER_TYPE_LETTER"]);
     });
 });

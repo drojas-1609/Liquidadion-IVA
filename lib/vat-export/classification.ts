@@ -2,6 +2,8 @@ import "server-only";
 import { unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { Prisma } from "@prisma/client";
 import { VOUCHER_TYPES } from "../arca/catalogs";
+import { isValidPassportNumber } from "../invoice-detail-edit";
+import { groupedPerceptions } from "../invoice-perceptions";
 import { purchaseHasNoVatBreakdown, voucherSign } from "../invoice-model";
 import { toAnsiText } from "./text";
 import type { ExportInvoice, ExportSettings, ExportTaxRecord } from "./types";
@@ -34,6 +36,7 @@ export type IssueCode =
     | "SALE_ACTIVITY_MISSING"
     | "SALE_OPERATION_TYPE_MISSING"
     | "SALE_BUYER_TYPE_MISSING"
+    | "SALE_BUYER_TYPE_LETTER"
     | "SALE_NET_WITHOUT_BREAKDOWN"
     | "SALE_ZERO_RATE_CODE"
     | "OPERATION_CODE_MISSING"
@@ -42,6 +45,7 @@ export type IssueCode =
     | "NAME_TRUNCATED"
     | "NUMBER_RANGE"
     | "UNIDENTIFIED_BUYER"
+    | "PASSPORT_MISSING"
     | "CURRENCY_NOT_PES"
     | "EXPORT_VOUCHER"
     | "DATION_WITHOUT_VAT"
@@ -50,6 +54,8 @@ export type IssueCode =
     | "TAX_RECORD_DETAIL_MISSING"
     | "TAX_RECORD_NOT_IVA"
     | "INVOICE_PERCEPTIONS_NOT_REGISTERED"
+    | "INVOICE_PERCEPTIONS_GROUPED"
+    | "CREDIT_NOTE_PERCEPTION"
     | "INVOICE_PERCEPTION_AMOUNT_DIFFERS"
     | "LIQUIDATION_NOT_COMPUTABLE";
 
@@ -82,9 +88,24 @@ export function buyerTypeFromVatCondition(code: number | null): string | null {
     return code === null ? null : (BUYER_TYPE_BY_CONDITION.get(code) ?? null);
 }
 
-/** Tipo de sujeto efectivo: el clasificado o, si falta, el derivado. */
-export function effectiveBuyerType(inv: Pick<ExportInvoice, "buyerType" | "counterpartyVatConditionCode">): string | null {
-    return inv.buyerType ?? buyerTypeFromVatCondition(inv.counterpartyVatConditionCode);
+/**
+ * Tipo de sujeto que admite una Factura o Nota A o M (R.G. 1415, Anexo II): sólo
+ * responsables inscriptos o monotributistas. ARCA arma los «Totales de
+ * comprobantes» de la apertura así (rechazo del 21/12/2026: una Factura A
+ * clasificada como consumidor final). Devuelve undefined si la letra no impone
+ * nada y null si es A/M pero no se sabe si es inscripto o monotributista.
+ */
+export function buyerTypeForLetter(voucherCode: number | null, current: string | null, conditionCode: number | null): string | null | undefined {
+    const letter = voucherCode === null ? null : VOUCHER_TYPES.find((t) => t.code === voucherCode)?.letter;
+    if (letter !== "A" && letter !== "M") return undefined;
+    const registered = (b: string | null) => (b === "RESPONSABLE_INSCRIPTO" || b === "MONOTRIBUTO" ? b : null);
+    return registered(buyerTypeFromVatCondition(conditionCode)) ?? registered(current);
+}
+
+/** Tipo de sujeto efectivo: el que impone la letra; si no, el clasificado o, si falta, el derivado. */
+export function effectiveBuyerType(inv: Pick<ExportInvoice, "buyerType" | "counterpartyVatConditionCode" | "voucherCode">): string | null {
+    const byLetter = buyerTypeForLetter(inv.voucherCode, inv.buyerType, inv.counterpartyVatConditionCode);
+    return byLetter !== undefined ? byLetter : inv.buyerType ?? buyerTypeFromVatCondition(inv.counterpartyVatConditionCode);
 }
 
 export function isExportVoucher(code: number): boolean {
@@ -126,6 +147,9 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
         totalCents: BigInt(inv.voucherTotalAmount.times(100).toFixed(0)),
     });
     if (unidentified !== null) add("EXPORT", inv.numberTo !== null && inv.numberTo !== inv.number && inv.counterpartyDocType !== 99 ? "NUMBER_RANGE" : "UNIDENTIFIED_BUYER", unidentified);
+    if (inv.counterpartyDocType === 94 && !isValidPassportNumber(inv.counterpartyDocNumber)) {
+        add("EXPORT", "PASSPORT_MISSING", "documento pasaporte sin número: ARCA exige el número de pasaporte");
+    }
     if ((inv.currencyCode ?? "PES") !== "PES") add("WARNING", "CURRENCY_NOT_PES", "moneda distinta de pesos: el archivo informa los importes en pesos (PES, tipo de cambio 1)");
     if (needsZeroRateRecord(inv) && (inv.operationCode === null || inv.operationCode.trim() === "")) {
         add("EXPORT", "OPERATION_CODE_MISSING", "alícuota 0 % u operación sin IVA: falta el código de operación (E exenta, N no gravada, A no alcanzado…)");
@@ -140,7 +164,9 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
             const zeroRateOnly = inv.vatLines.length > 0 && inv.vatLines.every((l) => l.vatRateCode === 3);
             if (hasTaxed && !zeroRateOnly) {
                 if (inv.saleOperationType === null) add("EXPORT", "SALE_OPERATION_TYPE_MISSING", "falta el tipo de operación (cosas muebles, obras, locaciones y servicios, o bienes de uso)");
-                if (effectiveBuyerType(inv) === null) add("EXPORT", "SALE_BUYER_TYPE_MISSING", "falta el tipo de sujeto comprador (no se deduce de la condición registrada)");
+                if (effectiveBuyerType(inv) === null && inv.buyerType !== null) {
+                    add("EXPORT", "SALE_BUYER_TYPE_LETTER", "comprobante A o M clasificado como consumidor final, exento o no alcanzado: ARCA lo cuenta con responsables inscriptos y monotributistas; elegí cuál de los dos");
+                } else if (effectiveBuyerType(inv) === null) add("EXPORT", "SALE_BUYER_TYPE_MISSING", "falta el tipo de sujeto comprador (no se deduce de la condición registrada)");
             }
             if (inv.vatLines.some((l) => l.vatRateCode === 3) && !EXEMPT_OPERATION_CODES.has(inv.operationCode ?? "")) {
                 if (inv.operationCode !== null && inv.operationCode.trim() !== "") {
@@ -154,9 +180,6 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
         const noBreakdown = purchaseHasNoVatBreakdown("PURCHASES", code);
         if (!noBreakdown && hasTaxed && inv.purchaseCreditConcept === null) {
             add("EXPORT", "PURCHASE_CONCEPT_MISSING", "falta el concepto del crédito fiscal (bienes, locaciones, servicios o bienes de uso)");
-        }
-        if (inv.vatLines.some((l) => l.creditAllocation === "GLOBAL_PRORATION")) {
-            add("EXPORT", "GLOBAL_PRORATION_APERTURA", "crédito sujeto a prorrateo global: la apertura de crédito fiscal computable por concepto no se puede generar; cargarla en ARCA");
         }
         if (voucherSign(code) === -1) {
             const facturado = inv.vatLines.reduce((a, l) => a.plus(l.vatAmount), new Prisma.Decimal(0));
@@ -192,6 +215,9 @@ export function taxRecordIssues(t: ExportTaxRecord): ExportIssue[] {
         if (t.regimeCode === null) missing.push("régimen");
         if (t.customsDocument === null) missing.push("liquidación o despacho");
     }
+    if (t.nature === "PERCEPTION" && t.amount.isNegative()) {
+        add("WARNING", "CREDIT_NOTE_PERCEPTION", `percepción de IVA de ${t.amount.toFixed(2)} por una nota de crédito: resta de las percepciones. El diseño de importación del F.2051 sólo admite importes positivos: controlarla en ARCA`);
+    }
     if (missing.length > 0) add("EXPORT", "TAX_RECORD_DETAIL_MISSING", `faltan datos para el F.2051: ${missing.join(", ")}`);
     return out;
 }
@@ -201,31 +227,47 @@ export function taxRecordIssues(t: ExportTaxRecord): ExportIssue[] {
  * registradas como retención/percepción. La liquidación computa SÓLO las
  * registradas (fuente única, sin duplicar). Las de facturas y notas de débito se
  * registran o vinculan solas (lib/invoice-perceptions); queda el aviso para:
- *  - una percepción del comprobante sin registrar (p. ej. nota de crédito, o dos
+ *  - una percepción del comprobante sin registrar (p. ej. dos
  *    percepciones de ARCA candidatas): no se computa hasta registrarla;
+ *  - una que ARCA informó sumada a otras del agente: se computa la informada (aclaración);
  *  - una vinculada con otro importe: computa el registrado (lo informado por
  *    ARCA, decisión del estudio del 17/11/2026) y se muestra la diferencia.
  */
 export function perceptionControl(
-    invoices: Pick<ExportInvoice, "id" | "category" | "voucherCode" | "vatPerceptionAmount">[],
-    records: Pick<ExportTaxRecord, "invoiceId" | "type" | "amount">[],
+    invoices: Pick<ExportInvoice, "id" | "category" | "voucherCode" | "vatPerceptionAmount" | "counterpartyDocType" | "counterpartyDocNumber">[],
+    records: Pick<ExportTaxRecord, "id" | "invoiceId" | "type" | "nature" | "agentCuit" | "amount">[],
+    /** Comprobantes cuya percepción excluyó una persona: decidido, sin aviso. */
+    excluded: ReadonlySet<string> = new Set(),
 ): ExportIssue[] {
     const linked = new Map<string, Pick<ExportTaxRecord, "amount">>();
     for (const r of records) {
         if (r.invoiceId !== null && r.type.includes("IVA")) linked.set(r.invoiceId, r);
     }
+    const grouped = groupedPerceptions(
+        invoices.filter((i) => i.category === "PURCHASES" && i.voucherCode !== null && voucherSign(i.voucherCode) > 0 && !linked.has(i.id) && z(i.vatPerceptionAmount).greaterThan(0))
+            .map((i) => ({ id: i.id, agentCuit: i.counterpartyDocType === 80 ? i.counterpartyDocNumber : null, amount: z(i.vatPerceptionAmount) })),
+        records.filter((r) => r.invoiceId === null && r.type === "PERCEPCION IVA" && r.nature === "PERCEPTION"),
+    );
     const out: ExportIssue[] = [];
     for (const i of invoices) {
         if (i.category !== "PURCHASES" || i.voucherCode === null) continue;
-        const informed = z(i.vatPerceptionAmount);
+        const informed = z(i.vatPerceptionAmount).times(voucherSign(i.voucherCode));
         if (informed.isZero()) continue;
         const record = linked.get(i.id);
-        if (record === undefined) {
+        if (record === undefined && excluded.has(i.id)) continue;
+        if (record === undefined && grouped.has(i.id)) {
+            out.push({
+                level: "INFO",
+                code: "INVOICE_PERCEPTIONS_GROUPED",
+                invoiceId: i.id,
+                message: `percepción de IVA de ${informed.toFixed(2)}: ARCA la informó sumada a otras del mismo agente. Se computa el importe de ARCA, una sola vez`,
+            });
+        } else if (record === undefined) {
             out.push({
                 level: "WARNING",
                 code: "INVOICE_PERCEPTIONS_NOT_REGISTERED",
                 invoiceId: i.id,
-                message: `percepción de IVA de ${informed.toFixed(2)} informada en el comprobante y no registrada: no se computa. Registrarla desde el comprobante o confirmar que ya está cargada por separado`,
+                message: `percepción de IVA de ${informed.toFixed(2)} informada en el comprobante y no registrada: no se computa. Usar «Completar automáticamente»; si sigue pendiente, puede estar repetida con otra informada del mismo agente`,
             });
         } else if (!record.amount.equals(informed)) {
             out.push({

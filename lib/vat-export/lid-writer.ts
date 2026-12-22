@@ -65,7 +65,11 @@ export function aliquotRows(inv: ExportInvoice): AliquotRow[] {
     return rows;
 }
 
+/** Comprobantes clase T (TurIVA): ARCA exige el código de operación «T - Reintegro Decreto 1043/2016». */
+const TURIVA_VOUCHERS = new Set([195, 196, 197]);
+
 function operationCodeField(inv: ExportInvoice, rows: AliquotRow[]): string {
+    if (TURIVA_VOUCHERS.has(inv.voucherCode!)) return "T";
     const zeroRate = rows.some((r) => r.rateCode === 3);
     if (!zeroRate) return "0";
     const c = (inv.operationCode ?? "").trim();
@@ -90,6 +94,8 @@ export function computableField(inv: ExportInvoice, settings: ExportSettings): P
 
 function docNumber(inv: ExportInvoice): string {
     const raw = inv.counterpartyDocNumber ?? "0";
+    // Campo 7: alfanumérico de 20 con ceros a la izquierda (Anexo I); el pasaporte puede tener letras.
+    if ((inv.counterpartyDocType === 94 || inv.counterpartyDocType === 91) && /^[A-Za-z0-9]{1,20}$/.test(raw)) return raw.toUpperCase().padStart(20, "0");
     return lidNumber(/^\d+$/.test(raw) ? raw : "0", 20);
 }
 
@@ -115,7 +121,9 @@ export function salesVoucherRecord(inv: ExportInvoice, rows: AliquotRow[], turiv
         lidNumber(inv.counterpartyDocType ?? 99, 2) +
         docNumber(inv) +
         lidText(inv.counterpartyName ?? "", 30) +
-        lidAmount(z(inv.voucherTotalAmount)) +
+        // TurIVA: ARCA valida el total como la suma de los importes menos el reintegro del campo 23
+        // (rechazo del 21/12/2026: «Importe Total (387200) no coincide con la suma… (320000)», reintegro 67200).
+        lidAmount(turiva ? z(inv.voucherTotalAmount).minus(z(inv.turivaRefundAmount)) : z(inv.voucherTotalAmount)) +
         lidAmount(z(inv.nonTaxedAmount)) +
         lidAmount(z(inv.vatPerceptionAmount)) + // percepción a no categorizados
         lidAmount(z(inv.exemptAmount)) +
@@ -172,7 +180,7 @@ export function purchaseVoucherRecord(inv: ExportInvoice, rows: AliquotRow[], se
         lidNumber(inv.counterpartyDocType ?? 80, 2) +
         docNumber(inv) +
         lidText(inv.counterpartyName ?? "", 30) +
-        lidAmount(z(inv.voucherTotalAmount)) +
+        lidAmount(turiva ? z(inv.voucherTotalAmount).minus(z(inv.turivaRefundAmount)) : z(inv.voucherTotalAmount)) +
         lidAmount(z(inv.nonTaxedAmount)) +
         lidAmount(z(inv.exemptAmount)) +
         lidAmount(z(inv.vatPerceptionAmount)) +

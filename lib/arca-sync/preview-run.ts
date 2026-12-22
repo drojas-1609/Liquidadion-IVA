@@ -138,7 +138,7 @@ export async function confirmSyncPreview(
     if (options.consumerFinalLegend !== legend || !sameVariant(seenVariant, current.variant(legend))) throw new PreviewChangedError(current.summary);
     let imported = 0;
     for (const item of current.confirmable(legend)) {
-        if (!(item.ok > 0)) continue;
+        if (!(item.ok > 0) && !(isInvoices(task.source) && current.variant(legend).reasons.some(r=>r.status==="REVIEW"&&r.message.startsWith("Mes de emisión anterior inexistente.")))) continue;
         // Cada vista previa es otra operación; reenviar la misma es un reintento idempotente.
         const operationId = operationIdFor(task.id, item.index, item.file.sha256, item.legend, item.token);
         const response = isInvoices(task.source)

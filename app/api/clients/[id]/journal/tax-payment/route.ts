@@ -20,7 +20,12 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const { organizationId } = await resolveActiveOrganization(profileId);
     const access = await requireClientAccess(profileId, id, ROLES_UPDATE, { module: MODULES_CLIENT_DIRECTORY });
     if (access.organizationId !== organizationId) throw new NotFoundError();
-    const parsed = buildTaxPaymentInput(await parseJsonBody(request));
+    const body=await parseJsonBody(request);
+    if(body && typeof body==="object" && "operation" in body){
+        const {receiptAction}=await import("@/lib/accounting/receipts");
+        return NextResponse.json(await receiptAction({organizationId,clientId:id,profileId},body));
+    }
+    const parsed = buildTaxPaymentInput(body);
     if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
     const input = parsed.value;
 

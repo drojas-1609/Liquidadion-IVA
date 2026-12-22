@@ -1,3 +1,5 @@
+import {checkPendingMonth,lockDestination} from "@/lib/libro-iva-import/months";
+import { autoClassifyPeriodPurchases, autoClassifyPeriodSales, autoCompletePerceptionRegimes } from "@/lib/vat-export/auto-classification";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -58,9 +60,15 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const input = parsed.data;
     if (row.resolution !== null) throw new ConflictError(PENDING_MESSAGES.resolved);
 
+    const selected=new URL(request.url).searchParams.get("destino");
+    const target={...scope,periodId:selected||scope.periodId};
+    const original=row.date;
+    if(input.action!=="discard"&&original&&input.edits.voucher?.date&&input.edits.voucher.date!==original.replaceAll("-",""))
+        throw new ConflictError("Conservá la fecha original para la imputación.");
+    if(selected)await requirePeriodAccess(profileId,selected,ROLES_CREATE,{expectClientId:row.clientId});
     if (input.action === "check") {
-        const { ctx: pctx } = await previewContext(scope, stored.category, { corrections: input.corrections });
-        const out = rebuildPendingRow(pctx, stored, input.edits, input.corrections);
+        const { ctx: pctx } = await previewContext(target, stored.category, { corrections: input.corrections });
+        const out = rebuildPendingRow({...pctx,confirmedOriginalDate:original?await checkPendingMonth(prisma,target,original,!!selected):undefined}, stored, input.edits, input.corrections);
         return NextResponse.json({ check: rowView(out) }, { status: 200 });
     }
 
@@ -86,18 +94,24 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             return { ...updated, invoiceId: null as string | null };
         }
 
+        if(target.periodId!==scope.periodId)await lockDestination(tx,target.periodId,organizationId);
         // confirm: re-validación bajo el bloqueo (claves cargadas, eliminados y configuración actuales).
-        const { ctx: pctx } = await previewContext(scope, stored.category, { corrections: input.corrections }, tx);
-        const out = rebuildPendingRow(pctx, stored, input.edits, input.corrections);
+        const { ctx: pctx } = await previewContext(target, stored.category, { corrections: input.corrections }, tx);
+        const out = rebuildPendingRow({...pctx,confirmedOriginalDate:original?await checkPendingMonth(tx,target,original,!!selected):undefined}, stored, input.edits, input.corrections);
         if (out.status !== "OK" || out.model === null || out.key === null) {
             throw new ValidationError(`${PENDING_MESSAGES.notOk} ${out.messages.join("; ")}`.trim(), "edits");
         }
-        if (out.model.lidSection === "TURIVA") await assertTurivaIncludedUnderLock(tx, scope.periodId, organizationId);
-        await assertNoSalesRangeConflictsUnderLock(tx, scope, { category: stored.category, rows: [{ key: out.key, model: out.model, reimportsDeleted: false }] });
-        const { id: invoiceId, invoice, lines } = await importedInvoiceWriteData(tx, scope, out.model, profileId);
+        if (out.model.lidSection === "TURIVA") await assertTurivaIncludedUnderLock(tx, target.periodId, organizationId);
+        await assertNoSalesRangeConflictsUnderLock(tx, target, { category: stored.category, rows: [{ key: out.key, model: out.model, reimportsDeleted: false }] });
+        const { id: invoiceId, invoice, lines } = await importedInvoiceWriteData(tx, target, out.model, profileId, out.observation);
         await tx.invoice.createMany({ data: [invoice] });
         if (lines.length > 0) await tx.invoiceVatLine.createMany({ data: lines });
-        if (stored.category === "PURCHASES") await reconcileInvoicePerceptions(tx, { organizationId, periodId: scope.periodId, clientId: scope.clientId, profileId });
+        if (stored.category === "PURCHASES") await reconcileInvoicePerceptions(tx, { organizationId, periodId: target.periodId, clientId: scope.clientId, profileId });
+        if (stored.category === "SALES") await autoClassifyPeriodSales(tx, { organizationId, periodId: target.periodId, profileId });
+        if (stored.category === "PURCHASES") {
+            await autoClassifyPeriodPurchases(tx, { organizationId, periodId: target.periodId, profileId });
+            await autoCompletePerceptionRegimes(tx, { organizationId, periodId: target.periodId, profileId });
+        }
         const updated = await tx.importPendingRow.update({
             where: { id },
             data: { resolution: "IMPORTED", resolvedAt: now, resolvedById: profileId, invoiceId },
@@ -106,7 +120,7 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
         await recordAudit(tx, {
             organizationId, actorProfileId: profileId, action: "invoice.import_pending.confirm", targetType: "ImportPendingRow", targetId: id,
             metadata: {
-                periodId: scope.periodId, category: stored.category, invoiceId, voucherCode: out.model.voucherCode, pointOfSale: out.model.pointOfSale,
+                periodId: target.periodId, category: stored.category, invoiceId, voucherCode: out.model.voucherCode, pointOfSale: out.model.pointOfSale,
                 number: out.model.number, edited: Object.keys(input.edits.voucher ?? {}).length + Object.keys(input.edits.aliquots ?? {}).length > 0,
             },
         });

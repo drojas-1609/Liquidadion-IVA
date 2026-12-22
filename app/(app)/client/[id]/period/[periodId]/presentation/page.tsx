@@ -1,7 +1,7 @@
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
-import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
+import { ROLES_CONFIG, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { NotFoundError } from "@/lib/auth/errors";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { loadReadiness } from "@/lib/vat-export/service";
@@ -9,6 +9,7 @@ import { effectiveBuyerType } from "@/lib/vat-export/classification";
 import { ISSUE_HELP, LEVEL_LABEL } from "@/lib/vat-export/issue-help";
 import { voucherDisplayLabel } from "@/lib/invoice-model";
 import { formatIsoDate, formatMoney } from "@/lib/format";
+import { ArcaFilingPanel } from "./arca-filing-panel";
 import { ClassificationBatch, type ClassificationRow } from "./classification-batch";
 
 export const dynamic = "force-dynamic";
@@ -58,6 +59,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
         category: i.category === "SALES" ? "SALES" : "PURCHASES",
         label: `${formatIsoDate(i.voucherDate)} · ${voucherDisplayLabel(i.voucherCode!)} ${String(i.pointOfSale).padStart(5, "0")}-${String(i.number).padStart(8, "0")}`,
         counterparty: i.counterpartyName ?? "",
+        counterpartyKey: `${i.counterpartyDocType}:${i.counterpartyDocNumber || i.counterpartyName}`,
         total: formatMoney((i.voucherTotalAmount ?? 0).toString()),
         missing: missingByInvoice.get(i.id) ?? [],
         activityCode: i.activityCode,
@@ -83,7 +85,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
                     {data.client.name} · CUIT {data.client.cuit} · Período {per} · {open ? "Abierto (borrador)" : current ? `Cerrado — versión ${current.version}` : "Cerrado"}
                 </p>
                 <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
-                    La aplicación genera los archivos y el resumen; no sube archivos ni presenta declaraciones en ARCA.
+                    La aplicación genera los archivos y puede cargarlos en el borrador de ARCA. La presentación la hacés vos en Portal IVA.
                 </p>
             </div>
 
@@ -115,6 +117,13 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
                     </p>
                 )}
             </section>
+
+            {!readiness.blocked && (
+                <section className="card" style={box} aria-labelledby="arca">
+                    <h2 id="arca" style={h2}>Carga en ARCA</h2>
+                    <ArcaFilingPanel periodId={periodId} contentHash={readiness.contentHash} canLoad={roleAllows(ROLES_CONFIG, role)} />
+                </section>
+            )}
 
             {liq && (
                 <section className="card" style={box} aria-labelledby="det">

@@ -1,3 +1,4 @@
+import { progressOf } from "@/lib/arca-sync/progress";
 import { storedInitialData } from "@/lib/arca-sync/initial-data";
 import { after, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
@@ -30,6 +31,15 @@ export const POST = withApiAuthz(async (request: Request) => {
     if (typeof body.taskId !== "string" || typeof body.lease !== "string") return response({ error: "INVALID_TASK" }, 400);
     const lease = new Date(body.lease);
     if (!Number.isFinite(lease.getTime())) return response({ error: "INVALID_LEASE" }, 400);
+    if (body.action === "progress") {
+        const item = progressOf(body);
+        if (!item) return response({ error: "INVALID_PROGRESS" }, 400);
+        const updated = await prisma.arcaSyncTask.updateMany({
+            where: { id: body.taskId, status: "RUNNING", leaseUntil: { equals: lease, gt: new Date() }, period: { status: "OPEN" } },
+            data: { issues: [item] },
+        });
+        return response({ ok: updated.count === 1 }, updated.count ? 200 : 409);
+    }
     const task = await prisma.arcaSyncTask.findFirst({
         where: { id: body.taskId, status: "RUNNING", leaseUntil: lease },
         include: { period: { select: { clientId: true, year: true, month: true, arcaSetting: { select: { initialData: true } }, client: { select: { cuit: true, condition: true, arcaInitialData: true } } } } },
@@ -41,7 +51,7 @@ export const POST = withApiAuthz(async (request: Request) => {
         if (access.organizationId !== task.organizationId || access.period.status !== "OPEN") {
             await prisma.arcaSyncTask.updateMany({
                 where: { id: task.id, status: "RUNNING", leaseUntil: lease },
-                data: { status: "FAILED", errorCode: "ACCESS_REVOKED", leaseUntil: null },
+                data: { status: "FAILED", errorCode: "ACCESS_REVOKED", issues: [], leaseUntil: null },
             });
             return response({ error: "ACCESS_REVOKED" }, 403);
         }
@@ -50,7 +60,13 @@ export const POST = withApiAuthz(async (request: Request) => {
                 where: { clientId_organizationId: { clientId: task.period.clientId, organizationId: task.organizationId } },
                 select: { envelope: true, targetCuit: true },
             });
+            // El borrador de otro mes puede ser una carga de la app todavía sin presentar: no se descarta.
+            const loaded = await prisma.period.findMany({
+                where: { organizationId: task.organizationId, clientId: task.period.clientId, arcaFilingRuns: { some: { status: { in: ["LOADED", "DIFFERENCES"] } } } },
+                select: { month: true, year: true },
+            });
             return response({
+                keepDrafts: loaded.map((p) => `${String(p.month).padStart(2, "0")}/${p.year}`),
                 storedCredential, clientId: task.period.clientId, organizationId: task.organizationId,
                 cuit: task.period.client.cuit.replace(/\D/g, ""), year: task.period.year, month: task.period.month,
                 source: task.source, periodId: task.periodId, condition: task.period.client.condition,
@@ -62,13 +78,13 @@ export const POST = withApiAuthz(async (request: Request) => {
             const permitted = ["EMPTY", "AUTH_REQUIRED", "FAILED"];
             if (!permitted.includes(body.status)) return response({ error: "INVALID_STATUS" }, 400);
             const allowedErrors = ["ARCA_SESSION", "ARCA_DOWNLOAD", "ARCA_FORMAT", "ARCA_PAGE", "ARCA_PERIOD", "CREDENTIALS_MISSING", "VERIFICATION_REQUIRED", "REPRESENTATION_REQUIRED",
-                "ARCA_DRAFT_OTHER_PERIOD", "ARCA_INITIAL_DATA_REQUIRED", "ARCA_TIMEOUT_LOGIN", "ARCA_TIMEOUT_SERVICE", "ARCA_TIMEOUT_REPRESENTATION", "ARCA_TIMEOUT_QUERY", "ARCA_TIMEOUT_EXPORT"];
+                "ARCA_DRAFT_OTHER_PERIOD", "ARCA_INITIAL_DATA_REQUIRED", "ARCA_TIMEOUT_LOGIN", "ARCA_TIMEOUT_SERVICE", "ARCA_TIMEOUT_REPRESENTATION", "ARCA_TIMEOUT_QUERY", "ARCA_TIMEOUT_LEDGER", "ARCA_TIMEOUT_BOOK", "ARCA_TIMEOUT_IMPORT", "ARCA_TIMEOUT_EXPORT"];
             await prisma.arcaSyncTask.updateMany({
                 where: { id: task.id, status: "RUNNING", leaseUntil: lease },
                 data: {
                     status: body.status, errorCode: allowedErrors.includes(body.errorCode) ? body.errorCode : null,
                     ...(body.status === "EMPTY" ? { downloaded: 0, imported: 0, duplicates: 0 } : {}),
-                    leaseUntil: null,
+                    issues: [], leaseUntil: null,
                 },
             });
             advance();
@@ -96,7 +112,7 @@ export const POST = withApiAuthz(async (request: Request) => {
         await prisma.$transaction(async (tx) => {
             const claimed = await tx.arcaSyncTask.updateMany({
                 where: { id: task.id, status: "RUNNING", leaseUntil: lease },
-                data: { status: "PREVIEW", downloaded, imported: null, duplicates: counts.DUPLICATE, pending, preview: summary as unknown as Prisma.InputJsonValue, issues: [], errorCode: null, leaseUntil: null },
+                data: { status: "PREVIEW", downloaded, imported: null, duplicates: counts.DUPLICATE, pending, preview: summary as unknown as Prisma.InputJsonValue, errorCode: null, issues: [], leaseUntil: null },
             });
             if (!claimed.count) throw new Error("LEASE_EXPIRED");
             await tx.arcaSyncFile.deleteMany({ where: { taskId: task.id } });
@@ -113,7 +129,7 @@ export const POST = withApiAuthz(async (request: Request) => {
         if (rejected) console.warn(`[arca-sync] import rejected source=${task.source} reason=${error.reason}`);
         await prisma.arcaSyncTask.updateMany({
             where: { id: task.id, status: "RUNNING", leaseUntil: lease },
-            data: { status: "FAILED", errorCode: rejected ? "IMPORT_REJECTED" : "ARCA_IMPORT", leaseUntil: null },
+            data: { status: "FAILED", errorCode: rejected ? "IMPORT_REJECTED" : "ARCA_IMPORT", issues: [], leaseUntil: null },
         });
         advance();
         return response({ error: "IMPORT_FAILED" }, 422);

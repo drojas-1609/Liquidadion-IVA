@@ -25,6 +25,8 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const acc = await tx.chartAccount.findFirst({ where: { id: accountId, clientId: id, organizationId } });
         if (!acc) throw new NotFoundError();
         if (u.role && !acc.imputable) throw new ValidationError("sólo una cuenta imputable puede tener un uso automático", "role");
+        if(u.active===false&&await tx.financialAccount.count({where:{clientId:id,organizationId,chartAccountCode:acc.code}}))
+            throw new ValidationError("Reasigná las cuentas financieras vinculadas antes de desactivar esta cuenta.");
         const nextRole = u.role === undefined ? acc.role : u.role;
         if (u.active === false && nextRole) throw new ValidationError("la cuenta tiene un uso automático: reasignalo antes de desactivarla", "active");
         if (u.role && u.role !== acc.role) await tx.chartAccount.updateMany({ where: { clientId: id, organizationId, role: u.role, NOT: { id: accountId } }, data: { role: null, updatedById: profileId } });

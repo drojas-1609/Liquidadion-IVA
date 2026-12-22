@@ -65,7 +65,7 @@ describe("POST /api/clients — rehabilitación segura", () => {
     const res = await post(jbody(validBody));
     expect(res.status).toBe(201);
     const dto = await res.json();
-    expect(dto).toMatchObject({ name: "Nueva SA", cuit: "30-22222222-9", defaultIibbRate: "3" });
+    expect(dto).toMatchObject({ name: "Nueva SA", cuit: "30-22222222-9", defaultIibbRate: "0" });
     expect(typeof dto.defaultIibbRate).toBe("string");
     expect(res.headers.get("cache-control")).toBe("no-store, max-age=0");
 

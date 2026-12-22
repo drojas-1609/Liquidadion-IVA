@@ -1,3 +1,4 @@
+import { fiscalRows, fiscalFields, fiscalProfile } from "@/lib/iibb/fiscal-activities";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -60,7 +61,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const supplierCuit = input.category === "PURCHASES" ? supplierAccountCuit(input.docType, input.docNumber) : null;
     if ((input.purchaseAccount !== undefined || input.iibb !== undefined) && supplierCuit === null) throw new ValidationError("el CUIT del proveedor no es válido", "docNumber");
     if (input.iibb && input.iibb.activityCode !== "") {
-        const acts = await prisma.clientActivity.findMany({ where: { clientId, organizationId }, select: { code: true } });
+        const acts = fiscalRows(await prisma.clientActivity.findMany({ where: { clientId, organizationId }, select: { ...fiscalFields, client: { select: fiscalProfile } } }));
         if (!acts.some((a) => a.code === input.iibb!.activityCode)) throw new ValidationError("la actividad debe ser una actividad de IIBB del cliente", "iibb");
     }
     if (input.contraAccountCode !== null) {
@@ -87,10 +88,12 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             name: input.name, vatConditionCode: input.vatConditionCode, address: input.address, province: input.province, locality: input.locality,
             phone: input.phone, email: input.email, dueDays: input.dueDays, contraAccountCode: input.contraAccountCode,
             withholdings: input.withholdings === null ? Prisma.DbNull : (input.withholdings as Prisma.InputJsonValue), updatedById: profileId,
+            // Actividades consultadas desde la ficha: quedan al día (la importación no las vuelve a pedir hasta que venzan).
+            ...(input.arcaActivities !== undefined ? { arcaActivities: input.arcaActivities.length === 0 ? Prisma.DbNull : (input.arcaActivities as unknown as Prisma.InputJsonValue), arcaStatus: "OK", arcaCheckedAt: new Date() } : {}),
         };
         const record = existing
             ? await tx.clientCounterparty.update({ where: { id: existing.id }, data: profile })
-            : await tx.clientCounterparty.create({ data: { ...profile, organizationId, clientId, category: input.category, docType: input.docType, docNumber: input.docNumber } });
+            : await tx.clientCounterparty.create({ data: { ...profile, organizationId, clientId, category: input.category, docType: input.docType, docNumber: input.docNumber, origin: "MANUAL" } });
 
         // Cuenta de compras del proveedor: la misma que usa la importación (SupplierPurchaseAccount).
         if (input.purchaseAccount !== undefined && supplierCuit !== null) {

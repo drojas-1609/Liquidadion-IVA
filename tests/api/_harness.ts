@@ -256,6 +256,9 @@ export interface DbMock {
   invoice: { findMany: Fn; findFirst: Fn; create: Fn; count: Fn; update: Fn; updateMany: Fn; delete: Fn };
   supplierOtherTaxesRule: { findMany: Fn; upsert: Fn };
   invoiceVatLine: { findMany: Fn; deleteMany: Fn };
+  bankMovement: { findMany: Fn };
+  deroReview: { findMany: Fn };
+  supplierPurchaseAccount: { findUnique: Fn };
   taxRecord: { findMany: Fn; findFirst: Fn; create: Fn; createMany: Fn; count: Fn; update: Fn; updateMany: Fn; deleteMany: Fn };
   auditLog: { create: Fn };
   periodVatSettings: { findUnique: Fn; create: Fn; update: Fn };
@@ -266,7 +269,10 @@ export interface DbMock {
   clientActivity: { findMany: Fn; deleteMany: Fn; create: Fn; createManyAndReturn: Fn };
   clientActivityRate: { findMany: Fn; deleteMany: Fn; createMany: Fn };
   clientIibbRateYear: { findMany: Fn; deleteMany: Fn; createMany: Fn };
-  chartAccount: { count: Fn; createMany: Fn };
+  chartAccount: { count: Fn; createMany: Fn; findMany: Fn };
+  clientAccountRule: { findMany: Fn };
+  clientIibbProvider: { findFirst: Fn };
+  clientCounterparty: { findFirst: Fn };
   $transaction: Fn;
   /** Simula lockPeriodForWrite (lock_timeout + FOR UPDATE de Period) y los FOR UPDATE de Invoice y TaxRecord; no hay locks reales. */
   $queryRaw: Fn;
@@ -289,6 +295,11 @@ export function freshDbMock(): DbMock {
     invoice: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 0 })), delete: vi.fn() },
     supplierOtherTaxesRule: { findMany: vi.fn(async () => []), upsert: vi.fn() },
     invoiceVatLine: { findMany: vi.fn(), deleteMany: vi.fn() },
+    bankMovement: { findMany: vi.fn().mockResolvedValue([]) },
+    // Revisiones pendientes del tablero (Dero): sin filas en el harness.
+    deroReview: { findMany: vi.fn(async () => []) },
+    // Cuenta de compras por proveedor (CM-01): sin reglas en el harness.
+    supplierPurchaseAccount: { findUnique: vi.fn(async () => null) },
     taxRecord: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), createMany: vi.fn(), count: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     auditLog: { create: vi.fn() },
     periodVatSettings: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -305,7 +316,10 @@ export function freshDbMock(): DbMock {
     clientActivityRate: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     clientIibbRateYear: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     // Plan de cuentas modelo en el alta: sin cuentas previas, se copia el modelo.
-    chartAccount: { count: vi.fn(async () => 0), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
+    clientAccountRule: { findMany: vi.fn(async () => []) },
+    clientIibbProvider: { findFirst: vi.fn(async () => null) },
+    clientCounterparty: { findFirst: vi.fn(async () => null) },
+    chartAccount: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
   };
@@ -444,7 +458,11 @@ export function wireDb(db: DbMock, world: World, rec: Recorder): void {
     const { NOT, ...eq } = where ?? {};
     const hit = (world.invoices ?? []).find(
       (i) =>
-        Object.entries(eq).every(([k, v]) => i[k] === v) &&
+        Object.entries(eq).every(([k, v]) =>
+          // Filtro por relación `period: { ... }` (p. ej. { clientId }): contra la fila del período.
+          k === "period" && v && typeof v === "object"
+            ? Object.entries(v as Record<string, unknown>).every(([pk, pv]) => (world.periods.find((x) => x.id === i.periodId) as Record<string, unknown> | undefined)?.[pk] === pv)
+            : i[k] === v) &&
         (NOT?.id === undefined || i.id !== NOT.id),
     );
     if (!hit) return null;

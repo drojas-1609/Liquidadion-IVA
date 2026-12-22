@@ -73,6 +73,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                       { section: "Ingresos Brutos", label: "Liquidación de IIBB", href: `${c}/period/${p}/iibb-liquidation` },
                       { section: "Ingresos Brutos", label: "Ventas por actividad", href: `${c}/period/${p}/iibb-activities` },
                       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
+                      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
                       { section: "IVA e IIBB", label: "Retenciones y percepciones", href: `${c}/period/${p}/taxes` },
                   ]
                 : [
@@ -82,6 +83,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                       { section: "Comprobantes", label: "Proveedores", href: `${c}/contrapartes?tipo=proveedores` },
                       { section: "Comprobantes", label: "Clientes", href: `${c}/contrapartes?tipo=clientes` },
                       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
+                      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
                   ],
         });
     }
@@ -92,7 +94,15 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
             items: [
                 { label: "Libro diario", href: `${c}/journal` },
                 { label: "Plan de cuentas", href: `${c}/accounts` },
-                { label: "Estados contables", hint: `Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
+                { label: "Reglas de cuentas", href: `${c}/accounts/reglas` },
+                { label: "Ejercicios contables", href: `${c}/accounts/ejercicios` },
+                { label: "Extractos bancarios", href: `${c}/extractos` },
+                ...(opts.hasIva ? [
+                { label: "Cobranzas", href: `${c}/cobranzas` },
+                { label: "Pagos", href: `${c}/pagos` },
+                ] : []),
+                { label: "Pagos y conciliación", href: `${c}/conciliacion` },
+                { label: "Estados contables", href: `${c}/eecc`, hint: `Datos de la sociedad y preparación. Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
             ],
         },
         { key: "sueldos", label: "Sueldos", items: [{ label: "F.931 y boletas sindicales", href: `${c}/payroll` }] },

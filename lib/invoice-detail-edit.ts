@@ -68,7 +68,12 @@ export interface DetailedLineInput {
     computableVatAmount: Prisma.Decimal | null;
 }
 
+/** Pasaporte utilizable en el Libro IVA Digital (campo 7 alfanumérico de 20, ceros a la izquierda): letras y dígitos, no todo ceros. */
+export const isValidPassportNumber = (s: string | null | undefined) => /^[A-Za-z0-9]{1,20}$/.test(s ?? "") && /[1-9A-Za-z]/.test(s ?? "");
+
 export interface DetailedEditInput {
+    /** Número de pasaporte que ARCA no informa al descargar (ventas con documento 94 sin número). */
+    passportNumber?: string;
     expectedUpdatedAt: Date;
     voucherDate: Date;
     counterpartyName: string;
@@ -96,7 +101,7 @@ function money(raw: unknown, field: string): { ok: true; value: Prisma.Decimal }
 export function parseDetailedEditBody(body: unknown): DetailedParse {
     if (!isObj(body)) return fail("body", "cuerpo inválido");
     if (body.contract !== DETAILED_EDIT_CONTRACT) return fail("contract", `contrato de edición detallada requerido (${DETAILED_EDIT_CONTRACT})`);
-    const allowed = new Set(["contract", "expectedUpdatedAt", "voucherDate", "counterpartyName", "counterpartyVatConditionCode", "operationCode", "amounts", "reportedComputableVatCreditAmount", "vatLines"]);
+    const allowed = new Set(["contract", "expectedUpdatedAt", "voucherDate", "counterpartyName", "counterpartyVatConditionCode", "operationCode", "amounts", "reportedComputableVatCreditAmount", "vatLines", "passportNumber"]);
     const extra = Object.keys(body).find((k) => !allowed.has(k));
     if (extra) {
         // La identidad y las clasificaciones no viajan en esta edición: nunca se aceptan en silencio.
@@ -116,6 +121,10 @@ export function parseDetailedEditBody(body: unknown): DetailedParse {
     }
     const op = body.operationCode;
     if (op !== null && op !== undefined && (typeof op !== "string" || !OPERATION_CODES.has(op))) return fail("operationCode", "código de operación fuera de la tabla oficial");
+    const passport = body.passportNumber;
+    if (passport !== undefined && passport !== null && (typeof passport !== "string" || !isValidPassportNumber(passport.trim()))) {
+        return fail("passportNumber", "número de pasaporte inválido: letras y números sin espacios ni guiones (hasta 20)");
+    }
     if (!isObj(body.amounts)) return fail("amounts", "importes requeridos");
     const amounts = {} as Record<DetailedAmountField, Prisma.Decimal>;
     for (const f of DETAILED_AMOUNT_FIELDS) {
@@ -161,6 +170,7 @@ export function parseDetailedEditBody(body: unknown): DetailedParse {
             amounts,
             reportedComputableVatCreditAmount: reported,
             vatLines: lines,
+            ...(typeof passport === "string" ? { passportNumber: passport.trim().toUpperCase() } : {}),
         },
     };
 }
@@ -195,6 +205,11 @@ export function buildDetailedModel(
 
     const date = checkVoucherDate(category, input.voucherDate, period);
     if (!date.ok) return fail("voucherDate", date.error);
+    // Sólo se completa el pasaporte que falta en una venta (en ventas el documento no integra la clave de duplicidad).
+    const completesPassport = input.passportNumber !== undefined;
+    if (completesPassport && (category !== "SALES" || id.counterpartyDocType !== 94 || isValidPassportNumber(id.counterpartyDocNumber))) {
+        return fail("passportNumber", "el número de pasaporte sólo se completa en ventas con pasaporte sin número");
+    }
 
     // Líneas de IVA.
     const noBreakdown = purchaseHasNoVatBreakdown(category, id.voucherCode);
@@ -281,7 +296,7 @@ export function buildDetailedModel(
             number: id.number,
             voucherDate: input.voucherDate,
             counterpartyDocType: id.counterpartyDocType,
-            counterpartyDocNumber: id.counterpartyDocNumber,
+            counterpartyDocNumber: completesPassport ? input.passportNumber! : id.counterpartyDocNumber,
             counterpartyName: input.counterpartyName,
             currencyCode: id.currencyCode,
             exchangeRate: id.exchangeRate,
@@ -314,6 +329,7 @@ export function detailedChangedFields(before: DetailedCurrent, input: DetailedEd
     const eq = (x: Prisma.Decimal | null, y: Prisma.Decimal | null) => (x === null || y === null ? x === y : x.equals(y));
     if (before.voucherDate?.toISOString().slice(0, 10) !== model.voucherDate.toISOString().slice(0, 10)) out.push("voucherDate");
     if ((before.counterpartyName ?? "") !== model.counterpartyName) out.push("counterpartyName");
+    if (input.passportNumber !== undefined) out.push("counterpartyDocNumber");
     if (before.counterpartyVatConditionCode !== input.counterpartyVatConditionCode) out.push("counterpartyVatConditionCode");
     if (before.operationCode !== model.operationCode) out.push("operationCode");
     if (!eq(before.reportedComputableVatCreditAmount, model.reportedComputableVatCreditAmount)) out.push("reportedComputableVatCreditAmount");

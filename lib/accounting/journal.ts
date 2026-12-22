@@ -9,15 +9,29 @@ import type { AccountRole } from "./chart-models";
  * importe cero no se graban. Todo asiento debe cuadrar (Debe = Haber).
  */
 
-export const JOURNAL_KINDS = ["VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT"] as const;
+export const JOURNAL_KINDS = ["CASH_INVOICE", "VAT_POSITION", "IIBB_POSITION", "TAX_PAYMENT", "PAYROLL_F931", "UNION_SLIP", "UNION_PAYMENT", "BANK_STATEMENT", "PURCHASES_BOOK", "SALES_BOOK", "CARD_STATEMENT", "OPENING", "AXI", "DEPRECIATION", "INVENTORY", "INVESTMENT", "MANUAL", "AUDIT_ADJUSTMENT"] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
+/** Asientos que arma un papel de trabajo del EECC: se corrigen en su papel, no en el libro diario. */
+export const EECC_ENTRY_KINDS: readonly JournalKind[] = ["OPENING", "AXI", "DEPRECIATION", "INVENTORY", "INVESTMENT", "AUDIT_ADJUSTMENT"];
 export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
+    CASH_INVOICE: "Cobro o pago en efectivo",
     VAT_POSITION: "Liquidación de IVA",
     IIBB_POSITION: "DDJJ de Ingresos Brutos",
     TAX_PAYMENT: "Pago de impuesto",
     PAYROLL_F931: "Cargas sociales F.931",
     UNION_SLIP: "Boleta sindical",
     UNION_PAYMENT: "Pago de boleta sindical",
+    BANK_STATEMENT: "Extracto bancario",
+    CARD_STATEMENT: "Resumen de tarjeta",
+    OPENING: "Apertura del ejercicio",
+    AXI: "Ajuste por inflación",
+    DEPRECIATION: "Amortizaciones",
+    INVENTORY: "Existencia final (CMV)",
+    INVESTMENT: "Valuación de inversiones",
+    PURCHASES_BOOK: "Libro de compras",
+    SALES_BOOK: "Libro de ventas",
+    MANUAL: "Asiento manual",
+    AUDIT_ADJUSTMENT: "Corrección del auditor",
 };
 
 /** Línea por rol (asientos automáticos) o por cuenta elegida (cuenta de pago). */
@@ -27,6 +41,8 @@ export interface DraftLine {
     debit: Prisma.Decimal;
     credit: Prisma.Decimal;
     memo: string;
+    /** Ficha de la contraparte (pagos y cobros por ficha). */
+    counterpartyId?: string | null;
 }
 
 export interface DraftEntry {
@@ -148,19 +164,46 @@ export interface IibbPosition {
 }
 
 /**
+ * Totales de la DDJJ de IIBB presentada (PeriodIibbPosition.filed*). Cuando
+ * está cargada, el asiento se registra sobre lo presentado aunque difiera de la
+ * liquidación del sistema; la diferencia y su causa quedan en la observación.
+ */
+export interface FiledIibb {
+    tax: Decimalish;
+    deductions: Decimalish | null;
+    balanceDgr: Decimalish | null;
+    balanceTaxpayer: Decimalish | null;
+}
+
+/** La DDJJ presentada no se puede registrar con las deducciones del período. */
+export class FiledIibbMismatchError extends Error {}
+
+const ars = (v: Decimalish) => `$ ${Number(roundMoney(v).toFixed(2)).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/**
  * Cierre de la DDJJ de IIBB:
  *  Debe  Impuesto sobre los Ingresos Brutos (impuesto determinado + adicionales + otros débitos)
  *  Haber saldo a favor anterior · retenciones · SIRTAC · percepciones · SIRCREB · pagos a cuenta · otros créditos
  *  Haber IIBB a pagar  /  Debe IIBB saldo a favor
+ *
+ * Con `filed`, el impuesto determinado y los saldos salen de la DDJJ presentada;
+ * las deducciones siguen saliendo del detalle del período y deben coincidir con
+ * las presentadas (si no, el asiento no cuadraría y no se genera).
  */
-export function buildIibbEntry(i: IibbPosition, month: number, year: number): DraftEntry {
+export function buildIibbEntry(i: IibbPosition, month: number, year: number, filed?: FiledIibb | null): DraftEntry {
     const p = pp(month, year);
+    if (filed) {
+        const deductions = sum([i.previousBalance, i.withholdings, i.perceptions, i.customsPerceptions, i.bankCollections, i.paymentsOnAccount, i.otherCredits]);
+        if (filed.deductions !== null && !roundMoney(deductions).equals(roundMoney(filed.deductions)))
+            throw new FiledIibbMismatchError(`Las deducciones del período (${ars(deductions)}) no coinciden con las de la DDJJ presentada (${ars(filed.deductions)}). Revisá retenciones, percepciones, recaudaciones y pagos a cuenta antes de generar el asiento.`);
+        i = { ...i, tax: filed.tax, balanceDgr: filed.balanceDgr ?? ZERO, balanceTaxpayer: filed.balanceTaxpayer ?? ZERO };
+    }
     const entry: DraftEntry = {
         kind: "IIBB_POSITION",
         date: lastDayOfMonth(year, month),
-        description: `DDJJ de Ingresos Brutos ${p}`,
+        description: `DDJJ de Ingresos Brutos ${p}${filed ? " (según DDJJ presentada)" : ""}`,
         lines: compact([
-            line({ role: "IIBB_EXPENSE" }, "D", i.tax, "Impuesto determinado"),
+            line({ role: "IIBB_EXPENSE" }, "D", i.tax, filed ? "Impuesto determinado según DDJJ presentada" : "Impuesto determinado"),
             line({ role: "IIBB_EXPENSE" }, "D", i.additionalsTotal ?? 0, "Adicionales de la DDJJ (alícuotas adicionales por actividad)"),
             line({ role: "IIBB_EXPENSE" }, "D", i.otherDebits, "Otros débitos de la DDJJ"),
             line({ role: "IIBB_BALANCE" }, "D", i.balanceTaxpayer, "Saldo a favor del contribuyente"),
@@ -174,6 +217,11 @@ export function buildIibbEntry(i: IibbPosition, month: number, year: number): Dr
             line({ role: "IIBB_PAYABLE" }, "H", i.balanceDgr, "Saldo a favor de la DGR"),
         ]),
     };
+    if (filed) {
+        const t = totals(entry.lines);
+        if (!t.debit.equals(t.credit))
+            throw new FiledIibbMismatchError("Los totales de la DDJJ presentada no cierran con las deducciones del período: impuesto + adicionales + otros débitos − deducciones tiene que ser igual al saldo a favor de la DGR menos el del contribuyente.");
+    }
     assertBalanced(entry);
     return entry;
 }
@@ -269,15 +317,20 @@ export function annexICredit(contributionsBase: Decimalish, percent: Decimalish)
  *  Debe  Cargas sociales (gasto)        / Haber Cargas sociales a pagar   — contribuciones patronales
  *  Debe  IVA crédito fiscal             / Haber Cargas sociales (gasto)   — crédito Anexo I
  */
-export function buildF931Entry(f: { employerContributions: Decimalish; credit: Decimalish; month: number; year: number }): DraftEntry {
+export function buildF931Entry(f: { details?: { code: string; label: string; employee: boolean; amount: Decimalish }[]; employerContributions: Decimalish; credit: Decimalish; month: number; year: number }): DraftEntry {
     const entry: DraftEntry = {
         kind: "PAYROLL_F931",
         date: lastDayOfMonth(f.year, f.month),
         description: `F.931 ${pp(f.month, f.year)}`,
         lines: compact([
-            line({ role: "SOCIAL_SECURITY_EXPENSE" }, "D", f.employerContributions, "Contribuciones patronales del F.931"),
+            ...(f.details ? f.details.flatMap(item => [
+                line({ role: item.employee ? "SALARIES_PAYABLE" : "SOCIAL_SECURITY_EXPENSE" }, "D", item.amount, item.code + " · " + item.label),
+                line({ role: "SOCIAL_SECURITY_PAYABLE" }, "H", item.amount, item.code + " · " + item.label + " a pagar"),
+            ]) : [
+                line({ role: "SOCIAL_SECURITY_EXPENSE" }, "D", f.employerContributions, "Contribuciones patronales del F.931"),
+            ]),
             line({ role: "VAT_CREDIT" }, "D", f.credit, "Crédito fiscal Anexo I Ley 27.541"),
-            line({ role: "SOCIAL_SECURITY_PAYABLE" }, "H", f.employerContributions, "Contribuciones a pagar"),
+            f.details ? null : line({ role: "SOCIAL_SECURITY_PAYABLE" }, "H", f.employerContributions, "Contribuciones a pagar"),
             line({ role: "SOCIAL_SECURITY_EXPENSE" }, "H", f.credit, "Disminución del gasto por crédito Anexo I"),
         ]),
     };

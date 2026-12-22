@@ -1,3 +1,4 @@
+import { FinancialLinks } from "./financial-links";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -9,6 +10,7 @@ import { CHART_MODEL_LABEL, suggestedChartModel, type ChartModel } from "@/lib/a
 import { idcbComputablePercent, type MipymeCategory } from "@/lib/accounting/profile";
 import { AccountingProfileForm } from "./accounting-profile-form";
 import { ChartEditor } from "./chart-editor";
+import { ChartImport } from "./chart-import";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +24,7 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
             select: {
                 id: true, name: true, chartModel: true, mipymeCategory: true, mipymeManufacturing: true, mipymeValidUntil: true,
                 activities: { select: { nomenclator: true, code: true }, orderBy: { createdAt: "asc" } },
-                chartAccounts: { select: { id: true, code: true, name: true, imputable: true, active: true, role: true }, orderBy: { code: "asc" } },
+                chartAccounts: { select: { id: true, code: true, name: true, imputable: true, active: true, role: true, legacyCode: true }, orderBy: { code: "asc" } },
             },
         });
         if (!client) throw new NotFoundError();
@@ -32,7 +34,12 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
             : [];
         const movesBy = new Map(moves.map((m) => [m.accountId, m._count._all]));
         const accounts = client.chartAccounts.map((a) => ({ ...a, movements: movesBy.get(a.id) ?? 0 }));
-        return { client, accounts, canEdit: roleAllows(ROLES_UPDATE, role) };
+        const links=await prisma.financialAccount.findMany({
+            where:{organizationId,clientId:id,kind:{in:["BANK","WALLET"]}},
+            select:{id:true,format:true,label:true,accountRef:true,chartAccountCode:true,bankKey:true,currency:true,accountType:true,updatedAt:true,_count:{select:{statements:true}}},
+            orderBy:{label:"asc"}
+        });
+        return { links:links.map(({updatedAt,_count,...l})=>({...l,version:updatedAt.toISOString(),hasStatements:!!_count.statements})), client, accounts, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, accounts, canEdit } = guard.data;
@@ -51,6 +58,9 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                         {client.chartModel ? `Modelo aplicado: ${CHART_MODEL_LABEL[client.chartModel as ChartModel]}.` : "Todavía no tiene plan de cuentas."}
                         {" "}Impuesto a los débitos y créditos computable en Ganancias hoy: <strong>{idcb.percent} %</strong> ({idcb.reason}).
                     </p>
+                    {client.chartAccounts.length > 0 && (
+                        <p className="text-sm">Exportar el plan: <a href={`/api/clients/${id}/accounts/export?format=xlsx`}>Excel</a> · <a href={`/api/clients/${id}/accounts/export?format=pdf`}>PDF</a></p>
+                    )}
                 </div>
             </header>
             <AccountingProfileForm
@@ -60,6 +70,9 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                 suggested={suggested}
                 initial={{ mipymeCategory: client.mipymeCategory ?? "", mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: until ?? "" }}
             />
+            {!!accounts.length&&<FinancialLinks clientId={id} links={guard.data.links} canEdit={canEdit}
+                options={accounts.filter(a=>a.active&&a.imputable&&a.code.startsWith("1.01.")).map(a=>({code:a.code,name:a.name}))}/>}
+            {canEdit && <ChartImport clientId={id} hasAccounts={client.chartAccounts.length > 0} />}
             {client.chartAccounts.length > 0 && <ChartEditor clientId={id} canEdit={canEdit} accounts={accounts} />}
         </div>
     );

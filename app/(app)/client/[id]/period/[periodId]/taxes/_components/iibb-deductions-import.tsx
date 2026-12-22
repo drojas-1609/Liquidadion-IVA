@@ -14,7 +14,7 @@ import { finishInvoicePerceptions } from "@/lib/invoice-perceptions-client";
 
 type Status = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
 interface Row {
-    line: number; status: Status; messages: string[]; type: string; date: string | null;
+    jurisdictionCode:string; line: number; status: Status; messages: string[]; type: string; date: string | null;
     agentCuit: string | null; agentName: string | null; voucher: string | null; certificateNumber: string | null;
     cbuLast4: string | null; baseAmount: string | null; amount: string | null;
 }
@@ -24,7 +24,7 @@ interface Preview {
 }
 
 const STATUS_LABEL: Record<Status, string> = { OK: "Se importa", DUPLICATE: "Ya registrada", REVIEW: "Revisar", ERROR: "Error" };
-const TYPE_LABEL: Record<string, string> = { "RETENCION IIBB": "Retención", "PERCEPCION IIBB": "Percepción", SIRCREB: "Bancaria" };
+const TYPE_LABEL: Record<string, string> = { "RETENCION IIBB": "Retención", "PERCEPCION IIBB": "Percepción", SIRCREB: "Bancaria", SIRTAC: "Retención SIRTAC" };
 
 async function toBase64(f: File): Promise<string> {
     const u = new Uint8Array(await f.arrayBuffer());
@@ -35,6 +35,7 @@ async function toBase64(f: File): Promise<string> {
 
 export function IibbDeductionsImport({ periodId }: { periodId: string }) {
     const router = useRouter();
+    const [includeRet,setIncludeRet] = useState(true);
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [done, setDone] = useState(false);
@@ -51,7 +52,7 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
             const res = await fetch(`/api/periods/${encodeURIComponent(periodId)}/iibb-import`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ file: await toBase64(file), confirm, ...(confirm ? { token: preview?.token } : {}) }),
+                body: JSON.stringify({ fileName:file.name, perceptionsOnly:!includeRet, file: await toBase64(file), confirm, ...(confirm ? { token: preview?.token } : {}) }),
             });
             const json = (await res.json().catch(() => null)) as (Preview & { imported?: number; reconciled?: { changes: number; pending: boolean }; error?: { message?: string } }) | null;
             if (!res.ok) {
@@ -80,11 +81,11 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
     const table = (rows: Row[], label: string) => (
         <div className="table-wrap" style={{ marginBottom: "var(--spacing-md)" }}>
             <table className="table" aria-label={label}>
-                <thead><tr><th>Línea</th><th>Estado</th><th>Tipo</th><th>Fecha</th><th>Agente</th><th>Comprobante / constancia</th><th className="num">Base</th><th className="num">Importe</th><th>Detalle</th></tr></thead>
+                <thead><tr><th>Línea</th><th>Jur.</th><th>Estado</th><th>Tipo</th><th>Fecha</th><th>Agente</th><th>Comprobante / constancia</th><th className="num">Base</th><th className="num">Importe</th><th>Detalle</th></tr></thead>
                 <tbody>
                     {rows.map((r) => (
                         <tr key={r.line}>
-                            <td>{r.line}</td><td>{STATUS_LABEL[r.status]}</td><td>{TYPE_LABEL[r.type] ?? r.type}</td><td>{r.date ?? "—"}</td>
+                            <td>{r.line}</td><td>{r.jurisdictionCode}</td><td>{STATUS_LABEL[r.status]}</td><td>{TYPE_LABEL[r.type] ?? r.type}</td><td>{r.date ?? "—"}</td>
                             <td>{r.agentName ?? r.agentCuit ?? "—"}</td>
                             <td>{r.voucher ?? r.certificateNumber ?? (r.cbuLast4 ? `CBU …${r.cbuLast4}` : "—")}</td>
                             <td className="num">{r.baseAmount ?? "—"}</td>
@@ -101,12 +102,14 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
         <section className="card" aria-labelledby="iibb-import" style={{ marginBottom: "var(--spacing-lg)" }}>
             <h2 id="iibb-import" style={{ fontSize: "1.125rem", fontWeight: 600, marginBottom: "var(--spacing-sm)" }}>Importar deducciones de IIBB informadas por el fisco</h2>
             <p style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
-                Archivos tal como se descargan: e-SICOL o Rentas Ciudad (AGIP, CABA) y la descarga de Santa Cruz (retenciones y bancarias).
+                ASIP Santa Cruz · Excel de recibidas y ZIP DIU o SIFERE sin descomprimir. SIRTAC para contribuyentes locales · detalle de retenciones SrtPadronRetencionesJurX (.xlsx). Se usa la jurisdicción local de la ficha. Otros archivos admitidos: e-SICOL o Rentas Ciudad (AGIP, CABA), Santa Cruz y TXT bancarios de SIFERE (CAP y CCP), incluido retencionesExport_CUIT_AAAAMM.txt de Consultas. Verificá el CUIT del archivo y el período antes de confirmar.
                 El formato y la jurisdicción se reconocen solos. Si subís el mismo dato en los dos formatos de AGIP, no se duplica.
                 Lo que el fisco no informa se controla contra los comprobantes físicos y se carga a mano.
             </p>
             <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "center" }}>
-                <input type="file" accept=".txt,.csv,.xls,text/plain,text/csv" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null); setDone(false); setMessage(null); }} aria-label="Archivo de deducciones de IIBB" />
+                <input type="file" accept=".txt,.csv,.xls,.xlsx,.zip,text/plain,text/csv" disabled={busy} onChange={(e) => { setIncludeRet(true); setFile(e.target.files?.[0] ?? null); setPreview(null); setDone(false); setMessage(null); }} aria-label="Archivo de deducciones de IIBB" />
+                {file&&/\.(zip|xlsx)$/i.test(file.name)&&!/^SrtPadron/i.test(file.name)&&
+                    <label><input type="checkbox" disabled={busy} checked={includeRet} onChange={e=>{setIncludeRet(e.target.checked);setPreview(null);setDone(false);setMessage(null);}}/> Incluir también las retenciones de archivos mixtos ASIP</label>}
                 <button type="button" className="btn btn-secondary" disabled={!file || busy} onClick={() => send(false)}>Vista previa</button>
                 {preview && !done && preview.fileErrors.length === 0 && preview.counts.OK > 0 && (
                     <button type="button" className="btn btn-primary" disabled={busy} onClick={() => send(true)}>Importar {preview.counts.OK} (total ${preview.importableTotal})</button>
@@ -116,6 +119,12 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
             {preview && (
                 <div style={{ marginTop: "var(--spacing-md)" }}>
                     {preview.fileErrors.map((e) => <p key={e} role="alert" style={{ color: "var(--error)" }}>{e}</p>)}
+                    {preview.format?.startsWith("ASIP_")&&<p>Verificá el contribuyente de origen. El archivo no identifica al receptor por CUIT.
+                        {["PERCEPCION IIBB","RETENCION IIBB","SIRTAC"].map(type=>{
+                            const group=preview.rows.filter(r=>r.type===type);
+                            const cents=group.reduce((sum,r)=>sum+BigInt((r.amount??"0").replace(".","")),BigInt(0));
+                            return group.length?<span key={type}> · {TYPE_LABEL[type]} en archivo: {group.length} ($ {(Number(cents)/100).toLocaleString("es-AR",{minimumFractionDigits:2})})</span>:null;
+                        })}</p>}
                     {preview.formatLabel && <p style={{ fontSize: "0.875rem" }}>Archivo: {preview.formatLabel} · jurisdicción {preview.jurisdictionCode}.</p>}
                     <p style={{ fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
                         {done ? "Importación confirmada. " : ""}Se importan {preview.counts.OK} (total ${preview.importableTotal}) · No se importan {pending.length} (total ${preview.excludedTotal}):

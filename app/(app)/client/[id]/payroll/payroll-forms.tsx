@@ -3,6 +3,12 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+type Preview = {
+    period: string; revision: string; zone: number; rate: string; base10: string; deduction: string;
+    base: string; employer: string; total: string; estimate: string; replace: boolean; version: string | null;
+    lines: {code: string; label: string; amount: string}[];
+};
+const money = (v: string) => "$ " + v.replace(".", ",").replace(/\B(?=(\d{3})+,)/g, ".");
 type Msg = { tone: "status" | "alert"; text: string } | null;
 type PeriodOpt = { id: string; label: string; open: boolean; f931: { contributionsBase: string; employerContributions: string; reference: string } | null };
 
@@ -24,6 +30,10 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
     const first = periods.find((p) => p.open) ?? periods[0];
     const [f931, setF931] = useState({ periodId: first?.id ?? "", contributionsBase: first?.f931 ? toInput(first.f931.contributionsBase) : "", employerContributions: first?.f931 ? toInput(first.f931.employerContributions) : "", reference: first?.f931?.reference ?? "" });
     const [f931Msg, setF931Msg] = useState<Msg>(null);
+    const [preview, setPreview] = useState<Preview | null>(null);
+    const [pdf, setPdf] = useState("");
+    const [confirmed, setConfirmed] = useState(false);
+    const selected = periods.find(p=>p.id===f931.periodId);
     const defPay = payAccounts.find((a) => a.role === "BANK") ?? payAccounts[0];
     const [slip, setSlip] = useState({ periodId: first?.id ?? "", union: "", amount: "", paid: false, paidDate: new Date().toISOString().slice(0, 10), paymentAccountId: defPay?.id ?? "", reference: "" });
     const [slipMsg, setSlipMsg] = useState<Msg>(null);
@@ -42,15 +52,33 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
     }); };
 
     const pickF931Period = (pid: string) => {
+        setPreview(null); setConfirmed(false); setPdf(""); setF931Msg(null);
         const p = periods.find((x) => x.id === pid);
         setF931({ periodId: pid, contributionsBase: p?.f931 ? toInput(p.f931.contributionsBase) : "", employerContributions: p?.f931 ? toInput(p.f931.employerContributions) : "", reference: p?.f931?.reference ?? "" });
     };
+    const readPdf = (file: File) => void run(async () => {
+        pickF931Period(f931.periodId);
+        if (file.size > 4 * 1024 * 1024) { setF931Msg({tone:"alert",text:"El PDF supera los 4 MB."}); return; }
+        const data = await new Promise<string>((resolve,reject)=>{
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(",")[1]);
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+        });
+        const {ok,json} = await send(`/api/periods/${encodeURIComponent(f931.periodId)}/payroll-f931`, "PUT", {pdf:data,preview:true});
+        if (!ok || !json?.lines) { setF931Msg({tone:"alert",text:err(json,"No se pudo leer el F.931.")}); return; }
+        setPdf(data); setPreview(json);
+    }).catch(()=>setF931Msg({tone:"alert",text:"No se pudo leer el archivo. Revisá la conexión."}));
     const saveF931 = (e: React.FormEvent) => { e.preventDefault(); void run(async () => {
         setF931Msg(null);
         const { periodId, ...body } = f931;
-        const { ok, json } = await send(`/api/periods/${encodeURIComponent(periodId)}/payroll-f931`, "PUT", body);
+        const { ok, json } = await send(`/api/periods/${encodeURIComponent(periodId)}/payroll-f931`, "PUT", preview ? {
+            pdf, version: preview.version, confirm: confirmed, zone: preview.zone, replace: preview.replace,
+        } : body);
         if (!ok) { setF931Msg({ tone: "alert", text: err(json, "No se pudo grabar el F.931.") }); return; }
-        setF931Msg({ tone: "status", text: `F.931 grabado. Crédito fiscal Anexo I: $ ${json.credit.replace(".", ",")} (zona ${json.zoneCode}, ${json.percent.replace(".", ",")} %), ya cargado en la liquidación de IVA.${json.entryNumber ? ` Asiento N.º ${json.entryNumber}.` : ""}` });
+        setConfirmed(false);
+        if (preview) pickF931Period(periodId);
+        setF931Msg({ tone: "status", text: `F.931 grabado. Revisá y confirmá en IVA el crédito sugerido de ${money(json.credit)}. ${json.entryNumber ? "Asiento N.º " + json.entryNumber : "Sin asiento generado."}` });
         router.refresh();
     }); };
 
@@ -89,12 +117,30 @@ export function PayrollForms({ clientId, zoneCode, zones, periods, payAccounts, 
                             {periods.map((p) => <option key={p.id} value={p.id}>{p.label}{p.open ? "" : " (cerrado)"}</option>)}
                         </select>
                     </label>
-                    <label>Base imponible de contribuciones patronales<input className="input" inputMode="decimal" value={f931.contributionsBase} onChange={(e) => setF931({ ...f931, contributionsBase: e.target.value })} placeholder="0,00" required /></label>
+                    <label>Importar F.931 de ARCA (PDF con texto)
+                        <input className="input" type="file" accept=".pdf,application/pdf" disabled={!selected?.open}
+                            onChange={e=>{const file=e.target.files?.[0]; e.target.value=""; if(file) readPdf(file);}} />
+                    </label>
+                    {preview ? <>
+                        <strong>F.931 · {preview.period} · {preview.revision==="0" ? "Original" : "Rectificativa "+preview.revision}</strong>
+                        <table><tbody>
+                            {preview.lines.map(l=><tr key={l.code}><td>{l.code} · {l.label}</td><td style={{textAlign:"right"}}>{money(l.amount)}</td></tr>)}
+                            <tr><th>Total a ingresar</th><th style={{textAlign:"right"}}>{money(preview.total)}</th></tr>
+                        </tbody></table>
+                        <p>Cargas del empleador con seguros · {money(preview.employer)}. Los aportes del personal se debitan de Sueldos a pagar. Verificá que no estén ya contabilizados.</p>
+                        <p>Remuneración 10 · {money(preview.base10)}{preview.deduction!=="0.00" && <> · Detracción art. 23 en contribuciones {money(preview.deduction)}. Importe informativo, sin descuento adicional sobre Rem. 10.</>}</p>
+                        <p>Base de IVA {money(preview.base)} × {toInput(preview.rate)} % (zona {preview.zone})</p>
+                        <strong>Crédito IVA estimado · {money(preview.estimate)}</strong>
+                        <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} /> Revisé los saldos y la imputación.{preview.replace && " Confirmo reemplazar el F.931 y su asiento del período."}</label>
+                        <button type="button" className="btn btn-secondary" onClick={()=>pickF931Period(f931.periodId)}>Descartar vista previa</button>
+                    </> : selected?.f931?.reference.startsWith("PDF F.931") ? <p>{selected.f931.reference}. Para modificarlo, volvé a adjuntar el PDF.</p> : <>
+                    <label>Remuneración 10 del F.931<input className="input" inputMode="decimal" value={f931.contributionsBase} onChange={(e) => setF931({ ...f931, contributionsBase: e.target.value })} placeholder="0,00" required /></label>
                     <label>Total de contribuciones patronales a pagar<input className="input" inputMode="decimal" value={f931.employerContributions} onChange={(e) => setF931({ ...f931, employerContributions: e.target.value })} placeholder="0,00" required /></label>
                     <label>Referencia (opcional)<input className="input" value={f931.reference} onChange={(e) => setF931({ ...f931, reference: e.target.value })} maxLength={120} placeholder="p. ej. F.931 10/2026 · VEP 123" /></label>
-                    <button type="submit" className="btn btn-primary" style={{ justifySelf: "start" }}>Grabar F.931</button>
+                    </>}
+                    <button type="submit" className="btn btn-primary" style={{ justifySelf: "start" }} disabled={!selected?.open || (preview ? !confirmed : selected?.f931?.reference.startsWith("PDF F.931"))}>{preview ? "Confirmar y grabar F.931" : "Grabar F.931"}</button>
                 </fieldset>
-                <p className="hint">El crédito (base × puntos de la zona) se carga en la liquidación de IVA del mismo período; con el período cerrado no se puede modificar.</p>
+                <p className="hint">El crédito se sugiere en IVA del período del F.931. Confirmalo al guardar la posición. El art. 21 de la Ley 27.541 exige contribuciones efectivamente abonadas. Revisá el pago antes de presentar IVA. El asiento no registra un pago bancario.</p>
                 {f931Msg && <p role={f931Msg.tone}>{f931Msg.text}</p>}
             </form>
             <form className="card" onSubmit={saveSlip}>

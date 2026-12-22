@@ -282,7 +282,8 @@ function walk(dir: string): string[] {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (statSync(p).isDirectory()) out.push(...walk(p));
-    else if (/\.(ts|tsx)$/.test(e)) out.push(p);
+    // «archivo 2.ts»: copias que deja iCloud, ignoradas por git; no se publican.
+    else if (/\.(ts|tsx)$/.test(e) && !/ \d+\.tsx?$/.test(e)) out.push(p);
   }
   return out;
 }
@@ -298,6 +299,7 @@ const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[
  * se agrega SÓLO tras aplicar lockPeriodForWrite y revisar el orden de locks.
  */
 const WRITERS: Record<string, readonly string[]> = {
+  "app/api/internal/dero/route.ts": ["POST"],
   "app/api/invoices/route.ts": ["POST"],
   "app/api/invoices/[id]/route.ts": ["PATCH", "DELETE"],
   "app/api/taxes/route.ts": ["POST"],
@@ -310,6 +312,8 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/iibb-position/route.ts": ["PUT"],
   // F.931 (Sueldos): crédito Anexo I en el ajuste de crédito fiscal del período.
   "app/api/periods/[id]/payroll-f931/route.ts": ["PUT"],
+  "app/(app)/client/[id]/period/[periodId]/iibb-activities/page.tsx": ["saveAction"],
+  "app/api/periods/[id]/cm-sales/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-activities/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-cost-adjustments/route.ts": ["PUT"],
   "app/api/periods/[id]/iibb-cost-splits/route.ts": ["PUT"],
@@ -323,7 +327,7 @@ const WRITERS: Record<string, readonly string[]> = {
   "app/api/periods/[id]/purchase-account/route.ts": ["PATCH"],
   // Importación de retenciones o percepciones de IVA (descargas de ARCA) bajo lockPeriodForWrite.
   "app/api/periods/[id]/tax-import/route.ts": ["POST"],
-  "app/api/periods/[id]/iibb-import/route.ts": ["POST"],
+  "app/api/periods/[id]/iibb-import/route.ts": ["POST", "PATCH"],
   // Corrección detallada de comprobantes importados bajo lockPeriodForWrite + lockInvoiceForUpdate.
   "app/api/invoices/[id]/detail/route.ts": ["PATCH"],
   // Ficha de proveedor o cliente: corrige comprobantes de períodos abiertos bajo lockPeriodForWrite de cada uno (orden por id).
@@ -365,9 +369,9 @@ const codes = (file: string, src: string, methods?: readonly string[], transitio
 const details = (file: string, src: string, methods?: readonly string[]) => analyzeSource(file, src, methods).map((v) => v.detail).join(" | ");
 
 describe("cobertura estructural — producción", () => {
-  it("el inventario es exacto: 30 handlers en 28 archivos (28 writers del contenido + 2 transiciones de estado)", () => {
-    expect(Object.keys(WRITERS)).toHaveLength(28);
-    expect(Object.values(WRITERS).flat()).toHaveLength(30);
+  it("el inventario es exacto: 34 handlers en 31 archivos (32 writers del contenido + 2 transiciones de estado)", () => {
+    expect(Object.keys(WRITERS)).toHaveLength(31);
+    expect(Object.values(WRITERS).flat()).toHaveLength(34);
     expect(Object.values(TRANSITIONS).flat()).toHaveLength(2);
     for (const [f, ms] of Object.entries(TRANSITIONS)) for (const m of ms) expect(WRITERS[f], f).toContain(m);
     expect(productionFiles.length).toBeGreaterThan(20);
@@ -376,7 +380,7 @@ describe("cobertura estructural — producción", () => {
   it("ningún archivo productivo (app/**, lib/**) tiene violaciones", () => {
     const all = productionFiles.flatMap((f) => analyzeSource(f, read(f), WRITERS[f], TRANSITIONS[f]));
     expect(all).toEqual([]);
-  });
+  }, 30_000); // analiza todo el código: con la máquina cargada pasa los 5 s por defecto
 
   it("lockPeriodForStatusChange sólo se usa en los handlers de transición; PeriodClosedError sólo en lib/period-lock.ts", () => {
     const statusUsers = productionFiles.filter((f) => f !== "lib/period-lock.ts" && /lockPeriodForStatusChange\(/.test(code(read(f))));
@@ -881,7 +885,7 @@ describe("cobertura estructural — fuentes sintéticas: lockPeriodForWrite", ()
 
 /** Segmento de código de cada handler exportado (`export const METHOD = …`) y el preámbulo del archivo. */
 function splitHandlers(src: string): { prelude: string; handlers: Record<string, string> } {
-  const marks = [...src.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = /g)].map((m) => ({ method: m[1], at: m.index! }));
+  const marks = [...src.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = |async function (saveAction)\(/g)].map((m) => ({ method: m[1] ?? m[2], at: m.index! }));
   const handlers: Record<string, string> = {};
   marks.forEach((m, i) => (handlers[m.method] = src.slice(m.at, marks[i + 1]?.at ?? src.length)));
   return { prelude: src.slice(0, marks[0]?.at ?? src.length), handlers };
@@ -930,7 +934,7 @@ describe("cobertura estructural — helpers de bloqueo", () => {
 
   it("lockTaxRecordForUpdate sólo se usa en archivos del inventario (fuera de su definición)", () => {
     const users = productionFiles.filter((f) => f !== "lib/tax-record-lock.ts" && /lockTaxRecordForUpdate\(/.test(code(read(f))));
-    expect(users).toEqual(["app/api/taxes/[id]/route.ts"]);
+    expect(users).toEqual(["app/api/periods/[id]/iibb-import/route.ts", "app/api/taxes/[id]/route.ts"]);
     for (const f of users) expect(Object.keys(WRITERS), f).toContain(f);
   });
 

@@ -1,4 +1,4 @@
-import { VAT_CONDITIONS } from "./arca/catalogs";
+import { VAT_CONDITION_EXENTO, VAT_CONDITION_MONOTRIBUTO, VAT_CONDITION_MONOTRIBUTO_PROMOVIDO, VAT_CONDITION_MONOTRIBUTO_SOCIAL, VAT_CONDITION_RI, VAT_CONDITIONS } from "./arca/catalogs";
 import { JURISDICTIONS } from "./iibb/jurisdictions";
 
 /**
@@ -29,10 +29,16 @@ export interface CounterpartyInput {
     purchaseAccount?: string | null;
     /** undefined: no se toca. null: deja de ser prestador para IIBB. */
     iibb?: { activityCode: string; mode: "SINGLE" | "MANUAL" } | null;
+    /** Actividades de ARCA consultadas desde la ficha. undefined: no se tocan. */
+    arcaActivities?: ArcaActivity[];
     applyToInvoices: boolean;
     /** Token de la ficha existente (null = ficha nueva). */
     expectedUpdatedAt: string | null;
 }
+
+/** `order`: 1 = principal. Falta en las fichas guardadas antes del 21/12/2026, que quedaron por código. */
+export interface ArcaActivity { code: string; description: string; order?: number }
+export const MAX_ARCA_ACTIVITIES = 20;
 
 export const WITHHOLDING_FIELDS = {
     defaultPerception: "Percepción predeterminada",
@@ -49,7 +55,7 @@ export const COUNTERPARTY_MESSAGES = {
 
 const KEYS = new Set([
     "category", "docType", "docNumber", "name", "vatConditionCode", "address", "province", "locality", "phone", "email", "dueDays",
-    "contraAccountCode", "withholdings", "purchaseAccount", "iibb", "applyToInvoices", "expectedUpdatedAt",
+    "contraAccountCode", "withholdings", "purchaseAccount", "iibb", "arcaActivities", "applyToInvoices", "expectedUpdatedAt",
 ]);
 
 type Bad = { ok: false; field: string; error: string };
@@ -121,6 +127,18 @@ export function parseCounterpartyInput(body: unknown): { ok: true; data: Counter
         return bad(purchaseAccount !== undefined ? "purchaseAccount" : "iibb", "sólo para proveedores identificados con CUIT");
     }
 
+    let arcaActivities: ArcaActivity[] | undefined;
+    if (b.arcaActivities !== undefined) {
+        if (!Array.isArray(b.arcaActivities) || b.arcaActivities.length > MAX_ARCA_ACTIVITIES) return bad("arcaActivities", "actividades inválidas");
+        arcaActivities = [];
+        for (const a of b.arcaActivities) {
+            const r = (typeof a === "object" && a !== null ? a : {}) as Record<string, unknown>;
+            if (typeof r.code !== "string" || !/^\d{1,12}$/.test(r.code.trim()) || typeof r.description !== "string" || r.description.length > 300) return bad("arcaActivities", "actividades inválidas");
+            const code = r.code.trim(), description = r.description.trim().replace(/\s+/g, " ").slice(0, 200);
+            if (!arcaActivities.some((x) => x.code === code)) arcaActivities.push({ code, description, ...(Number.isInteger(r.order) && (r.order as number) > 0 ? { order: r.order as number } : {}) });
+        }
+    }
+
     if (b.applyToInvoices !== undefined && typeof b.applyToInvoices !== "boolean") return bad("applyToInvoices", "debe ser verdadero o falso");
     const e = b.expectedUpdatedAt;
     if (e !== undefined && e !== null && (typeof e !== "string" || Number.isNaN(Date.parse(e)))) return bad("expectedUpdatedAt", "token inválido");
@@ -132,6 +150,7 @@ export function parseCounterpartyInput(body: unknown): { ok: true; data: Counter
             address: texts.address, province: typeof prov === "string" && prov !== "" ? prov : null, locality: texts.locality,
             phone: texts.phone, email: texts.email, dueDays: (due as number | null | undefined) ?? null, contraAccountCode: texts.contraAccountCode,
             withholdings, ...(purchaseAccount !== undefined ? { purchaseAccount } : {}), ...(iibb !== undefined ? { iibb } : {}),
+            ...(arcaActivities !== undefined ? { arcaActivities } : {}),
             applyToInvoices: b.applyToInvoices === true, expectedUpdatedAt: typeof e === "string" ? e : null,
         },
     };
@@ -144,4 +163,43 @@ export function provinceFromArcaName(name: string | null): string | null {
     const n = norm(name);
     if (n === "CAPITAL FEDERAL" || n === "CIUDAD DE BUENOS AIRES" || n === "CABA") return "901";
     return JURISDICTIONS.find((j) => norm(j.name) === n)?.code ?? (n.startsWith("TIERRA DEL FUEGO") ? "923" : null);
+}
+
+/** Lo que usa la ficha de la constancia de ARCA (estructura mínima de ArcaPersonDTO / PadronPerson). */
+export interface ArcaPersonData {
+    name: string | null;
+    fiscalAddress: { street: string | null; locality: string | null; provinceName: string | null } | null;
+    taxes: ReadonlyArray<{ id: string; status: string | null }>;
+    monotributoCategory: string | null;
+}
+
+/**
+ * Condición frente al IVA según los impuestos de la constancia; null = la elige el usuario.
+ * El manual de ws_sr_constancia_inscripcion (v4.1) no trae esta equivalencia: es un criterio
+ * del estudio (21/12/2026) sobre los códigos oficiales 20 MONOTRIBUTO, 30 IVA y 32 IVA EXENTO
+ * (manual de facturación electrónica RG 4291) y los estados AC activo / EX exento (diseño de
+ * registro del archivo de constancias). Sólo casos inequívocos: con dos a la vez no decide.
+ */
+export function vatConditionFromArca(p: Pick<ArcaPersonData, "taxes" | "monotributoCategory">): number | null {
+    const has = (id: string, status: string) => p.taxes.some((t) => t.id === id && t.status === status);
+    const found: (number | null)[] = [];
+    if (has("30", "AC")) found.push(VAT_CONDITION_RI);
+    if (has("32", "AC") || has("30", "EX")) found.push(VAT_CONDITION_EXENTO);
+    if (has("20", "AC")) {
+        const cat = p.monotributoCategory?.toUpperCase();
+        // Sin categoría ARCA los considera datos incompletos: no se sabe si es común, social o promovido.
+        found.push(!cat ? null : cat.includes("SOCIAL") ? VAT_CONDITION_MONOTRIBUTO_SOCIAL : cat.includes("PROMOVIDO") ? VAT_CONDITION_MONOTRIBUTO_PROMOVIDO : VAT_CONDITION_MONOTRIBUTO);
+    }
+    return found.length === 1 ? found[0] : null;
+}
+
+export interface ArcaRecordData { name: string | null; vatConditionCode: number | null; address: string | null; locality: string | null; province: string | null }
+
+/** Datos de la ficha que salen de la constancia de ARCA (no informa teléfono ni e-mail). */
+export function recordDataFromArca(p: ArcaPersonData): ArcaRecordData {
+    const clip = (v: string | null | undefined, max: number) => v?.trim().slice(0, max) || null;
+    return {
+        name: clip(p.name, 200), vatConditionCode: vatConditionFromArca(p),
+        address: clip(p.fiscalAddress?.street, 200), locality: clip(p.fiscalAddress?.locality, 100), province: provinceFromArcaName(p.fiscalAddress?.provinceName ?? null),
+    };
 }

@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { generateLiquidationExcel } from "@/lib/excel";
 import { computeLiquidation, type LiquidationResult } from "@/lib/liquidation-calc";
-import { localIibbJurisdiction } from "@/lib/liquidation-totals";
-import { previousIibbBalance, iibbPositionWithPrevious } from "@/lib/iibb-previous-balance";
+import { loadPeriodLiquidationInput } from "@/lib/liquidation-totals";
 import { MissingGlobalProrationCoefficientError } from "@/lib/invoice-model";
 import { serializeLiquidation } from "@/lib/serializers";
 import {
@@ -52,7 +51,7 @@ export const GET = withApiAuthz(
         // 2 · consultar el period y sus datos (ya autorizado)
         const full = await prisma.period.findFirst({
             where: { id: periodId, organizationId },
-            include: { invoices: { include: { vatLines: true } }, taxRecords: true, client: { include: { jurisdictions: { select: { jurisdictionCode: true } } } }, vatSettings: true, vatCreditAdjustments: true, iibbPosition: true },
+            include: { invoices: { include: { vatLines: true } }, taxRecords: {where:{review:{notIn:["PENDING","REJECTED"]}}}, client: { include: { jurisdictions: { select: { jurisdictionCode: true } } } }, vatSettings: true, vatCreditAdjustments: true, iibbPosition: true },
         });
         if (!full) throw new NotFoundError();
 
@@ -61,11 +60,9 @@ export const GET = withApiAuthz(
         // generar el archivo ni auditar.
         let liquidation: LiquidationResult;
         try {
-            liquidation = computeLiquidation({
-                ...full,
-                client: { defaultIibbRate: full.client.defaultIibbRate, iibbJurisdiction: localIibbJurisdiction(full.client) },
-                iibbPosition: iibbPositionWithPrevious(full.iibbPosition, full.iibbPosition ? null : await previousIibbBalance(prisma, { organizationId, clientId: full.clientId, month: full.month, year: full.year })),
-            });
+            const input = full.client.iibbRegistration === "LOCAL" ? await loadPeriodLiquidationInput(prisma,{periodId,organizationId}) : { ...full, client: { defaultIibbRate:null, fiscalOnly:true } };
+            if (!input) throw new ConflictError("Período no disponible.");
+            liquidation = computeLiquidation(input);
         } catch (err) {
             if (err instanceof MissingGlobalProrationCoefficientError) throw new ConflictError(err.message);
             throw err;
@@ -74,6 +71,7 @@ export const GET = withApiAuthz(
         const mm = String(full.month).padStart(2, "0");
         const excelBuffer = generateLiquidationExcel({
             ...dto,
+            pendingIibb: liquidation.iibb.pending,
             period: `${mm}/${full.year}`,
             client: full.client.name,
             cuit: full.client.cuit,

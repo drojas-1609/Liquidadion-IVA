@@ -1,5 +1,6 @@
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
+import { signedPerception } from "./invoice-perceptions";
 import { voucherDisplayLabel, voucherType, isoDate } from "./invoice-model";
 import { formatIsoDate, formatMoney } from "./format";
 
@@ -44,7 +45,8 @@ export async function perceptionSources(
     return rows.map((r) => {
         const kind = voucherType(r.voucherCode!).kind;
         const nro = `${String(r.pointOfSale).padStart(5, "0")}-${String(r.number).padStart(8, "0")}`;
-        const amount = r.vatPerceptionAmount!.toFixed(2);
+        // La de una nota de crédito resta.
+        const amount = signedPerception(r, r.vatPerceptionAmount!).toFixed(2);
         const date = isoDate(r.voucherDate) ?? "";
         return {
             id: r.id,

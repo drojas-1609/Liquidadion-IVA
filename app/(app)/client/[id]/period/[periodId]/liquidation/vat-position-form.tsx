@@ -20,6 +20,10 @@ export interface VatPositionFormRow {
 }
 
 interface Props {
+    /** Cierre del mes anterior (vatCarry). unloaded: el estudio no cargó saldos; se usan los del cierre. */
+    carry: { status: "CLOSED"; label: string; technical: string; free: string; reference: string } | { status: "OPEN"; label: string } | null;
+    unloaded: boolean;
+    annex:{base:string;credit:string;zone:number;rate:string}|null;
     periodId: string;
     canEdit: boolean;
     previousTechnicalBalance: string;
@@ -40,12 +44,16 @@ function ratio(contributions: string, computable: string): string {
 }
 
 
-export function VatPositionForm({ periodId, canEdit, previousTechnicalBalance, previousTechnicalBalanceReference, previousFreeBalance, previousFreeBalanceReference, rows }: Props) {
+const money = (v: string) => Number(v.replace(",", ".")).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const same = (a: string, b: string) => Number(a.replace(",", ".")) === Number(b.replace(",", "."));
+
+export function VatPositionForm({ carry, unloaded, annex, periodId, canEdit, previousTechnicalBalance, previousTechnicalBalanceReference, previousFreeBalance, previousFreeBalanceReference, rows }: Props) {
     const router = useRouter();
-    const [prev, setPrev] = useState(previousTechnicalBalance);
-    const [prevRef, setPrevRef] = useState(previousTechnicalBalanceReference);
-    const [free, setFree] = useState(previousFreeBalance);
-    const [freeRef, setFreeRef] = useState(previousFreeBalanceReference);
+    const carried = unloaded && carry?.status === "CLOSED" ? carry : null;
+    const [prev, setPrev] = useState(carried ? carried.technical : previousTechnicalBalance);
+    const [prevRef, setPrevRef] = useState(carried ? carried.reference : previousTechnicalBalanceReference);
+    const [free, setFree] = useState(carried ? carried.free : previousFreeBalance);
+    const [freeRef, setFreeRef] = useState(carried ? carried.reference : previousFreeBalanceReference);
     const [values, setValues] = useState(rows);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
@@ -113,6 +121,10 @@ export function VatPositionForm({ periodId, canEdit, previousTechnicalBalance, p
             <fieldset disabled={!canEdit || loading} className={styles.fields}>
                 <section aria-labelledby="vp-balances" className={styles.section}>
                     <h3 id="vp-balances">Saldos del período anterior</h3>
+                    {carried && <p role="note">Tomados del cierre de {carried.label}: ya se usan en la liquidación. Si hubo usos del saldo de libre disponibilidad después del cierre, corregilo y guardá.</p>}
+                    {!unloaded && carry?.status === "CLOSED" && (!same(previousTechnicalBalance, carry.technical) || (previousFreeBalanceReference === carry.reference && !same(previousFreeBalance, carry.free))) &&
+                        <p role="alert">El cierre de {carry.label} dio saldo técnico $ {money(carry.technical)} y libre disponibilidad $ {money(carry.free)}. Revisá los importes cargados (la libre disponibilidad puede diferir por usos posteriores).</p>}
+                    {carry?.status === "OPEN" && <p role="note">El período {carry.label} no está cerrado: sus saldos a favor se toman cuando se cierre{unloaded ? "" : " (hoy se usan los importes cargados)"}.</p>}
                     <div className={styles.balance}>
                         <label htmlFor="vp-prev">Saldo técnico a favor del contribuyente</label>
                         <input id="vp-prev" className="input" inputMode="decimal" value={prev} onChange={(e) => setPrev(e.target.value)} />
@@ -130,6 +142,10 @@ export function VatPositionForm({ periodId, canEdit, previousTechnicalBalance, p
                     {values.map((r, i) => (
                         <fieldset key={r.regime} className={styles.adjustment}>
                             <legend>{r.label}</legend>
+                            {canEdit && annex && r.regime==="LEY_27541_ANEXO_I" && <p>F.931 · Rem. 10 $ {annex.base} · zona {annex.zone} ({annex.rate} %) · $ {annex.credit}
+                            {!Number(r.computableAmount.replace(",",".")) && !Number(r.contributionsAmount.replace(",",".")) ?
+                            <button type="button" className="btn" onClick={()=>{update(i,{contributionsAmount:annex.base,computableAmount:annex.credit,reference:"F.931 · zona "+annex.zone});setSaved(false);}}>Usar sugerencia y guardar para confirmar</button>
+                            : " · Revisá el importe cargado antes de guardar."}</p>}
                             <div className={styles.amounts}>
                                 <label>
                                     Crédito fiscal
