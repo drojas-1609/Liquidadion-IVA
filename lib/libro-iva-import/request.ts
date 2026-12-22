@@ -1,4 +1,5 @@
 import type { LidCategory } from "./format";
+import { MAX_FILE_BYTES } from "./portal-book";
 import { CORRECTABLE_AMOUNTS, OPERATION_CODES, type CorrectableAmount, type ImportCorrections, type ImportSource } from "./build";
 import { isOperationId } from "./operation";
 
@@ -9,7 +10,7 @@ import { isOperationId } from "./operation";
  * de 6 MB de una solicitud a Netlify Functions. (El Libro IVA Digital admite
  * hasta 10 MB por archivo: los más grandes se dividen por período o libro.)
  */
-export const MAX_FILE_BYTES = 2 * 1024 * 1024;
+export { MAX_FILE_BYTES };
 
 export interface ImportRequest {
     clientId: string;
