@@ -426,8 +426,8 @@ Botón «Presentar IVA completo», aparte de «Cargar y comparar, sin presentar�
 Para quien dejó el Monotributo. Norma: segundo artículo sin número a continuación del art. 21 del Anexo de la Ley 24.977, incorporado por el art. 12 de la Ley 27.618.
 
 - **Cálculo** (`lib/liquidation-calc.ts`): 50 % el primer año, 30 % el segundo y 10 % el tercero, sobre débito − crédito del mes si es positivo, antes de restar el saldo técnico anterior. Coincide con lo que mostró IVA Simple en la grabación del 22/12/2026. Empieza en enero del año siguiente a la exclusión o renuncia.
-- **Cómo saber si corresponde:** ARCA la otorga a pedido y la marca con la **caracterización 519** del Sistema Registral. El código surge de una fuente profesional, no de una norma. El padrón (`getPersona_v2`) informa las caracterizaciones y el mes de alta de cada impuesto; la constancia en PDF no trae las caracterizaciones.
-- **Ficha del cliente** (`Client.vatReductionFirstYear`): «Consultar en ARCA» sugiere el año siguiente al alta en IVA sólo si figura la 519. Si el alta en Autónomos es de otro año, no sugiere. Siempre lo confirma el usuario; vacío es «No aplica».
+- **Cómo saber si corresponde:** ARCA la otorga a pedido. La prueba es el renglón «Reducción del saldo técnico» de IVA Simple con importe. La **caracterización 519** del Sistema Registral también la confirma (código tomado de una fuente profesional), pero el 22/12/2026 el padrón (`getPersona_v2`) no la trajo para un contribuyente al que IVA Simple sí le aplicó el 50 %: su ausencia no descarta el beneficio.
+- **Ficha del cliente** (`Client.vatReductionFirstYear`): «Consultar en ARCA» muestra las caracterizaciones recibidas y sugiere el año siguiente al alta en IVA; sólo lo preselecciona si figura la 519. Si el alta en Autónomos es de otro año, no sugiere. Siempre lo confirma el usuario; vacío es «No aplica».
 - **Períodos cerrados:** conservan el porcentaje con que se cerraron. Cambiar la ficha sólo afecta a los abiertos.
 - **Asiento de IVA:** la reducción va al Haber en la cuenta con el uso «Reducción de IVA (Ley 27.618, art. 12)». Los planes nuevos lo traen en Otros ingresos; en los existentes hay que asignarlo.
 
