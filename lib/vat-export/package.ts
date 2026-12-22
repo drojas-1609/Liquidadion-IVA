@@ -1,4 +1,5 @@
 import "server-only";
+import { VAT_REDUCTION_LABEL } from "../vat-reduction";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { globalCoefficientOf, voucherSign } from "../invoice-model";
@@ -204,6 +205,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         `  Crédito Fiscal por TurIVA: ${money(det.creditTurIva)}`,
         `  Total del crédito fiscal: ${money(det.credit)}`,
         `  Saldo técnico a favor del contribuyente del período anterior: ${money(det.previousTechnicalBalance)}`,
+        ...(det.technicalReductionPercent ? [`  ${VAT_REDUCTION_LABEL} ${det.technicalReductionPercent} %: ${money(det.technicalReduction)}`] : []),
         `  Saldo técnico a favor de ARCA: ${money(det.technicalBalanceArca)}`,
         `  Saldo técnico a favor del contribuyente: ${money(det.technicalBalanceInFavor)}`,
         `  Saldo de libre disponibilidad del período anterior: ${money(det.previousFreeBalance)}`,

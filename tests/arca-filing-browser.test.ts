@@ -131,7 +131,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         const none = { file: null, count: 0, total: "0.00" };
         const declaration = {
             retentions: none, perceptions: { file: file("F2051_PERCEPCIONES.csv", "x"), count: 1, total: "1500.25" }, customs: none, taxesTotal: "1500.25",
-            previousFreeBalance: "250.10", previousTechnicalBalance: "0.00", technicalBalanceArca: "726.96", technicalBalanceInFavor: "0.00",
+            previousFreeBalance: "250.10", previousTechnicalBalance: "0.00", technicalReduction: "0.00", technicalBalanceArca: "726.96", technicalBalanceInFavor: "0.00",
             balanceToPay: "0.00", freeBalanceInFavor: "1023.39",
         };
         const rows = (free = "1.023,39"): Array<[string, string]> => [
@@ -164,7 +164,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(result!.lines.filter((l) => !l.ok)).toEqual([]);
             expect(result!.lines.slice(4).map((l) => [l.label, l.arca])).toEqual([
                 ["Retenciones", "0.00"], ["Percepciones impositivas", "1500.25"], ["Débito fiscal de la declaración", "1210.00"], ["Crédito fiscal de la declaración", "483.04"],
-                ["Saldo técnico anterior", "0.00"], ["Saldo técnico a favor de ARCA", "726.96"], ["Saldo técnico a favor del contribuyente", "0.00"], ["Libre disponibilidad anterior", "250.10"],
+                ["Saldo técnico anterior", "0.00"], ["Reducción del saldo técnico (Ley 27.618, art. 12)", "0.00"], ["Saldo técnico a favor de ARCA", "726.96"], ["Saldo técnico a favor del contribuyente", "0.00"], ["Libre disponibilidad anterior", "250.10"],
                 ["Retenciones y percepciones del período", "1500.25"], ["Saldo de impuesto a favor de ARCA", "0.00"], ["Libre disponibilidad a favor", "1023.39"],
             ]);
         });
@@ -213,10 +213,17 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             }
         });
 
-        it("nombra la reducción del saldo técnico que ARCA calcula sola, y no presenta", async () => {
+        it("si ARCA reduce el saldo técnico y la ficha no lo tiene, nombra la diferencia y no presenta", async () => {
             const { result, log } = await submit({ declaration: { ...ready, rows: [...rows(), ["Reducción del saldo técnico - BENEFICIO A PEQUEÑOS CONTRIBUYENTES CUMPLIDORES - Art 12.", "40,92"]] } });
-            expect(result!.lines.filter((l) => !l.ok)).toEqual([{ label: "Reducción del saldo técnico (beneficio art. 12)", app: "0.00", arca: "40.92", ok: false, money: true }]);
+            expect(result!.lines.filter((l) => !l.ok)).toEqual([{ label: "Reducción del saldo técnico (Ley 27.618, art. 12)", app: "0.00", arca: "40.92", ok: false, money: true }]);
             expect(log.presented).toEqual([]);
+        });
+
+        it("con la misma reducción del saldo técnico en la app y en ARCA, presenta", async () => {
+            const { result, log } = await submit({ declaration: { ...ready, rows: [...rows(), ["Reducción del saldo técnico - BENEFICIO A PEQUEÑOS CONTRIBUYENTES CUMPLIDORES - Art 12.", "40,92"]] } }, true,
+                { declaration: { ...declaration, technicalReduction: "40.92" } });
+            expect(result!.lines.every((l) => l.ok)).toBe(true);
+            expect(log.presented).toEqual(["202610"]);
         });
 
         it.each([true, "popup"] as const)("retoma la declaración en borrador sin volver a tocar el Libro (%s)", async (draft) => {

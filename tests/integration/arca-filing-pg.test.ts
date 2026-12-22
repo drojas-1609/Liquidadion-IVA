@@ -178,7 +178,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         const row = (label: string, amount: string, arca = amount) => ({ label, app: amount, arca, ok: true, money: true });
         // Débito 210, crédito 304,04, sin retenciones, percepciones ni saldos anteriores: queda 94,04 de saldo técnico a favor.
         const declared = (technical = "94.04") => [...lines(), row("Retenciones", "0.00"), row("Percepciones impositivas", "0.00"),
-            row("Débito fiscal de la declaración", "210.00"), row("Crédito fiscal de la declaración", "304.04"), row("Saldo técnico anterior", "0.00"), row("Saldo técnico a favor de ARCA", "0.00"),
+            row("Débito fiscal de la declaración", "210.00"), row("Crédito fiscal de la declaración", "304.04"), row("Saldo técnico anterior", "0.00"), row("Reducción del saldo técnico (Ley 27.618, art. 12)", "0.00"), row("Saldo técnico a favor de ARCA", "0.00"),
             row("Saldo técnico a favor del contribuyente", "94.04", technical), row("Libre disponibilidad anterior", "0.00"), row("Retenciones y percepciones del período", "0.00"),
             row("Saldo de impuesto a favor de ARCA", "0.00"), row("Libre disponibilidad a favor", "0.00")];
         const clean = () => db.arcaFilingRun.deleteMany({ where: { action: { not: "LOAD" } } });

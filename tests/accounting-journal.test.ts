@@ -29,6 +29,14 @@ describe("libro diario — asiento de IVA", () => {
         expect(t.debit.toFixed(2)).toBe("840.00");
         expect(t.credit.toFixed(2)).toBe("840.00");
     });
+    it("reducción del saldo técnico (Ley 27.618, art. 12): va al Haber como ingreso y el asiento cuadra", () => {
+        const e = buildVatEntry({
+            debit: "1000", creditPurchases: "600", creditSocialSecurityAnnexI: "0", creditSocialSecurityArt91: "0",
+            previousTechnicalBalance: "0", technicalReduction: "200", technicalBalanceInFavor: "0", withholdings: "0", perceptions: "0", customsPerceptions: "0",
+            previousFreeBalance: "0", balanceToPay: "200", freeBalanceInFavor: "0",
+        }, 10, 2026);
+        expect(s(e.lines)).toEqual(["VAT_DEBIT:1000.00/0.00", "VAT_CREDIT:0.00/600.00", "VAT_REDUCTION:0.00/200.00", "VAT_PAYABLE:0.00/200.00"]);
+    });
     it("no cuadra: error", () => {
         expect(() => buildVatEntry({
             debit: "100", creditPurchases: "0", creditSocialSecurityAnnexI: "0", creditSocialSecurityArt91: "0",

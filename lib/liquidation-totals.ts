@@ -1,4 +1,4 @@
-import { effectiveVatPrevious } from "./closed-balances";
+import { effectiveVatPrevious, effectiveVatReduction } from "./closed-balances";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -188,6 +188,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                     defaultIibbRate: true,
                     iibbRegistration: true,
                     iibbPrincipalActivityCode: true,
+                    vatReductionFirstYear: true,
                     jurisdictions: { select: { jurisdictionCode: true } },
                     posActivities: { select: { pointOfSale: true, activityCode: true } },
                     iibbBaseModes: { select: { activityCode: true, mode: true, basis: true } },
@@ -332,6 +333,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
         iibbPosition: period.iibbPosition,
         iibbPreviousBalanceAuto: null,
         vatSettings: await effectiveVatPrevious(db, { organizationId: scope.organizationId, clientId: period.clientId, year: period.year, month: period.month, status: period.status }, period.vatSettings),
+        vatReductionPercent: await effectiveVatReduction(db, { ...scope, year: period.year, status: period.status }, period.client.vatReductionFirstYear),
         vatCreditAdjustments: period.vatCreditAdjustments,
         invoiceCount: [...modeled, ...legacy].reduce((n, g) => n + g._count._all, 0),
     };

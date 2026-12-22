@@ -100,6 +100,8 @@ export interface VatPosition {
     /** Crédito fiscal por TurIVA (ausente = 0). */
     creditTurIva?: Decimalish;
     previousTechnicalBalance: Decimalish;
+    /** Reducción del saldo técnico (Ley 27.618, art. 12; ausente = 0). */
+    technicalReduction?: Decimalish;
     technicalBalanceInFavor: Decimalish;
     withholdings: Decimalish;
     perceptions: Decimalish;
@@ -114,6 +116,7 @@ export interface VatPosition {
  *  Debe  IVA débito fiscal
  *  Haber IVA crédito fiscal (compras y contribuciones a la Seguridad Social)
  *  Haber saldo técnico anterior · saldo de libre disponibilidad anterior
+ *  Haber reducción del saldo técnico (Ley 27.618, art. 12), como ingreso
  *  Haber retenciones y percepciones de IVA
  *  Debe  saldo técnico a favor del período · libre disponibilidad a favor
  *  Haber IVA a pagar
@@ -133,6 +136,7 @@ export function buildVatEntry(iva: VatPosition, month: number, year: number): Dr
             line({ role: "VAT_CREDIT" }, "H", ss, "Crédito fiscal por contribuciones a la Seguridad Social"),
             line({ role: "VAT_CREDIT" }, "H", iva.creditTurIva ?? "0", "Crédito fiscal por TurIVA"),
             line({ role: "VAT_TECH_BALANCE" }, "H", iva.previousTechnicalBalance, "Saldo técnico a favor del período anterior"),
+            line({ role: "VAT_REDUCTION" }, "H", iva.technicalReduction ?? "0", "Reducción del saldo técnico (Ley 27.618, art. 12)"),
             line({ role: "VAT_FREE_BALANCE" }, "H", iva.previousFreeBalance, "Libre disponibilidad del período anterior"),
             line({ role: "VAT_RETENTIONS" }, "H", iva.withholdings, "Retenciones de IVA sufridas"),
             line({ role: "VAT_PERCEPTIONS" }, "H", sum([iva.perceptions, iva.customsPerceptions]), "Percepciones de IVA sufridas"),

@@ -239,6 +239,8 @@ model Client {
   mipymeValidUntil          DateTime?               @db.Date
   /// Código zonal del Anexo I de la Ley 27.541 (crédito de IVA por contribuciones).
   payrollZoneCode           Int?
+  /// Primer año de la reducción del saldo técnico de IVA (Ley 27.618, art. 12), confirmado por el estudio. NULL = no aplica.
+  vatReductionFirstYear     Int?
   /// Actividad principal para IIBB (código del nomenclador de la ficha): base
   /// por defecto de las ventas sin punto de venta asignado ni corrección manual.
   iibbPrincipalActivityCode String?                 @db.VarChar(12)

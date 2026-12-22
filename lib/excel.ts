@@ -1,4 +1,5 @@
 import "server-only";
+import { VAT_REDUCTION_LABEL } from "./vat-reduction";
 import * as XLSX from "xlsx";
 import { Prisma } from "@prisma/client";
 import type { LiquidationDTO } from "./serializers";
@@ -63,6 +64,7 @@ export const generateLiquidationExcel = (data: LiquidationData) => {
         ...(new Prisma.Decimal(data.iva.creditTurIva).isZero() ? [] : [["Crédito Fiscal por TurIVA", n(data.iva.creditTurIva)]]),
         ["Total del crédito fiscal del período", n(data.iva.credit)],
         ["Saldo técnico a favor del contribuyente del período anterior", n(data.iva.previousTechnicalBalance)],
+        ...(data.iva.technicalReduction ? [[`${VAT_REDUCTION_LABEL} ${data.iva.technicalReductionPercent} %`, n(data.iva.technicalReduction)]] : []),
         ["Saldo técnico a favor de ARCA", n(data.iva.technicalBalanceArca)],
         ["Saldo técnico a favor del contribuyente", n(data.iva.technicalBalanceInFavor)],
         ["Saldo a favor de libre disponibilidad del período anterior", n(data.iva.previousFreeBalance)],

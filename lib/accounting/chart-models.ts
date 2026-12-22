@@ -26,7 +26,7 @@ export const ACCOUNT_ROLES = [
     "NATIONAL_PERCEPTIONS", "IDCB_COMPUTABLE", "PURCHASES",
     "SUPPLIERS", "SALARIES_PAYABLE", "SOCIAL_SECURITY_PAYABLE", "UNION_PAYABLE", "FAL_PAYABLE",
     "VAT_DEBIT", "VAT_PAYABLE", "IIBB_PAYABLE",
-    "SALES_TAXED", "SALES_EXEMPT", "FAL_INCOME",
+    "SALES_TAXED", "SALES_EXEMPT", "FAL_INCOME", "VAT_REDUCTION",
     "INTERNAL_TAXES_COST", "SALARIES_EXPENSE", "SOCIAL_SECURITY_EXPENSE", "IIBB_EXPENSE",
     "BANK_FEES", "IDCB_EXPENSE", "TAX_INTEREST",
     "INTERNAL_TRANSFER", "SUSPENSE", "CARD_INSTALLMENTS",
@@ -44,7 +44,7 @@ export const ACCOUNT_ROLE_LABEL: Record<AccountRole, string> = {
     PURCHASES: "Compras / mercaderías", SUPPLIERS: "Proveedores", SALARIES_PAYABLE: "Sueldos a pagar",
     SOCIAL_SECURITY_PAYABLE: "Cargas sociales a pagar (F.931)", UNION_PAYABLE: "Sindicato a pagar", FAL_PAYABLE: "Contribuciones al FAL a depositar",
     VAT_DEBIT: "IVA débito fiscal", VAT_PAYABLE: "IVA a pagar", IIBB_PAYABLE: "IIBB a pagar",
-    SALES_TAXED: "Ventas gravadas", SALES_EXEMPT: "Ventas exentas / no gravadas", FAL_INCOME: "Rendimientos del FAL",
+    SALES_TAXED: "Ventas gravadas", SALES_EXEMPT: "Ventas exentas / no gravadas", FAL_INCOME: "Rendimientos del FAL", VAT_REDUCTION: "Reducción de IVA (Ley 27.618, art. 12)",
     INTERNAL_TAXES_COST: "Impuestos internos sobre compras", SALARIES_EXPENSE: "Sueldos y jornales",
     SOCIAL_SECURITY_EXPENSE: "Cargas sociales", IIBB_EXPENSE: "Impuesto sobre los Ingresos Brutos",
     BANK_FEES: "Gastos y comisiones bancarias", IDCB_EXPENSE: "Impuesto a los débitos y créditos (no computable)", TAX_INTEREST: "Intereses y recargos fiscales",
@@ -167,7 +167,7 @@ const OTHER_INCOME: ModelAccount[] = [
     { code: "4.02.01.05", name: "Rendimientos del FAL (exentos)", role: "FAL_INCOME" },
     { code: "4.02.01.06", name: "Rendimientos de billeteras virtuales y FCI" },
     { code: "4.03", name: "Otros ingresos" },
-    { code: "4.03.01.01", name: "Otros ingresos" },
+    { code: "4.03.01.01", name: "Otros ingresos", role: "VAT_REDUCTION" },
     { code: "4.03.01.02", name: "Resultado por venta de bienes de uso" },
 ];
 

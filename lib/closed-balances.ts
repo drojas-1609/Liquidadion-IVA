@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Workpaper } from "./iibb/cm-workpaper";
 import { balancesFromClose } from "./filing-check";
+import { vatReductionPercent } from "./vat-reduction";
 
 export async function closedBalances(db: Pick<PrismaClient,"period">, scope: {
     organizationId:string; clientId:string; year:number; month:number;
@@ -50,6 +51,17 @@ export async function vatCarry(db: Pick<PrismaClient, "period">, scope: { organi
         status: "CLOSED", label, reference: `Arrastre del período ${label} cerrado`,
         technical: new Prisma.Decimal(b["IVA técnico a favor"] ?? 0), free: new Prisma.Decimal(b["IVA libre"] ?? 0),
     };
+}
+
+/** Reducción del saldo técnico del período: la de la ficha si está abierto; si está cerrado, la que se liquidó al cerrar. */
+export async function effectiveVatReduction(db: Pick<PrismaClient, "period">, scope: { organizationId: string; periodId: string; year: number; status: string }, firstYear: number | null): Promise<number> {
+    if (scope.status === "OPEN") return vatReductionPercent(firstYear, scope.year);
+    const closed = await db.period.findFirst({
+        where: { id: scope.periodId, organizationId: scope.organizationId },
+        select: { liquidationVersions: { where: { supersededAt: null }, orderBy: { version: "desc" }, take: 1, select: { summary: true } } },
+    });
+    const summary = closed?.liquidationVersions[0]?.summary as { liquidation?: { iva?: { technicalReductionPercent?: number } } } | null | undefined;
+    return summary?.liquidation?.iva?.technicalReductionPercent ?? 0;
 }
 
 type VatSettingsRow = VatPrevious & { creditProrationMode: Prisma.PeriodVatSettingsGetPayload<object>["creditProrationMode"]; globalCoefficient: Prisma.Decimal | null; turivaIncluded: boolean };

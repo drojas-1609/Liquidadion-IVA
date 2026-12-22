@@ -171,6 +171,7 @@ const LABEL_ACTION: Record<string, string> = {
     "journal.entry_delete": "Asiento anulado",
     "drive.backup_upload": "Comprobante respaldado en Drive",
     "payroll.f931_save": "F.931 grabado",
+    "client.vat_reduction": "Reducción de IVA (Ley 27.618) actualizada",
     "payroll.zone_update": "Zona del Anexo I actualizada",
     "payroll.union_slip": "Boleta sindical registrada",
     "payroll.union_slip_delete": "Boleta sindical eliminada",

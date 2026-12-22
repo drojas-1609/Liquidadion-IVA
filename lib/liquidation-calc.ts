@@ -107,6 +107,8 @@ export interface PeriodForCalc {
   iibbPosition?: IibbPositionForCalc | null;
   /** Configuración de IVA del período; ausente = NONE, sin coeficiente, sin saldo anterior. */
   vatSettings?: (PeriodVatSettingsLike & { previousTechnicalBalance?: Prisma.Decimal | null; previousFreeBalance?: Prisma.Decimal | null }) | null;
+  /** Porcentaje de reducción del saldo técnico (lib/vat-reduction.ts); ausente = 0. */
+  vatReductionPercent?: number;
   /** Ajustes al crédito fiscal por contribuciones a la Seguridad Social; ausente = ninguno. */
   vatCreditAdjustments?: VatCreditAdjustmentForCalc[] | null;
   /**
@@ -156,7 +158,10 @@ export interface LiquidationResult {
     creditSocialSecurityArt91: Prisma.Decimal;
     /** Saldo técnico a favor del contribuyente del período anterior (lo carga el estudio). */
     previousTechnicalBalance: Prisma.Decimal;
-    /** Saldo técnico con signo: débito − crédito − saldo técnico anterior. */
+    /** Reducción del saldo técnico (Ley 27.618, art. 12): porcentaje y su importe sobre débito − crédito, si es positivo. */
+    technicalReductionPercent: number;
+    technicalReduction: Prisma.Decimal;
+    /** Saldo técnico con signo: débito − crédito − reducción − saldo técnico anterior. */
     balance: Prisma.Decimal;
     /** Saldo técnico a favor de ARCA (≥ 0). */
     technicalBalanceArca: Prisma.Decimal;
@@ -293,8 +298,12 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
   const ivaCredit = sum([ivaCreditPurchases, art91, annexI, creditTurIva]);
   const previous = period.vatSettings?.previousTechnicalBalance ?? D("0");
   if (previous.isNegative()) throw new Error("Liquidación: saldo técnico anterior negativo.");
-  const ivaBalance = sub(sub(ivaDebit, ivaCredit), previous);
   const zero = D("0");
+  // La ley reduce el saldo deudor del período: antes de restar el saldo técnico anterior.
+  const periodBalance = sub(ivaDebit, ivaCredit);
+  const technicalReductionPercent = period.vatReductionPercent ?? 0;
+  const technicalReduction = periodBalance.isPositive() ? roundMoney(periodBalance.times(technicalReductionPercent).div(100)) : zero;
+  const ivaBalance = sub(sub(periodBalance, technicalReduction), previous);
   const technicalBalanceArca = ivaBalance.isPositive() && !ivaBalance.isZero() ? ivaBalance : zero;
   const technicalBalanceInFavor = ivaBalance.isNegative() ? ivaBalance.negated() : zero;
   const ivaRecords = period.taxRecords.filter((t) => isIvaRetention(t.type));
@@ -372,6 +381,8 @@ export function computeLiquidation(period: PeriodForCalc): LiquidationResult {
       creditSocialSecurityArt91Declared: art91Declared,
       creditSocialSecurityArt91: art91,
       previousTechnicalBalance: previous,
+      technicalReductionPercent,
+      technicalReduction,
       balance: ivaBalance,
       technicalBalanceArca,
       technicalBalanceInFavor,

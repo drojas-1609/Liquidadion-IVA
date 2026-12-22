@@ -26,7 +26,7 @@ export interface FilingTaxes { file: FilingFile | null; count: number; total: st
 /** Carga y determinación esperada del F.2051, con punto decimal. */
 export interface FilingDeclaration {
     retentions: FilingTaxes; perceptions: FilingTaxes; customs: FilingTaxes; taxesTotal: string;
-    previousFreeBalance: string; previousTechnicalBalance: string; technicalBalanceArca: string; technicalBalanceInFavor: string;
+    previousFreeBalance: string; previousTechnicalBalance: string; technicalReduction: string; technicalBalanceArca: string; technicalBalanceInFavor: string;
     balanceToPay: string; freeBalanceInFavor: string;
 }
 export type FilingTarget = "BOOK" | "F2051";
@@ -328,9 +328,6 @@ async function determination(page: Page, task: ArcaFilingTask, d: FilingDeclarat
         rest = rest.replace(new RegExp(`${pattern}${AMOUNT}`, "gi"), " ");
         return [label, app, found ? money(found[1]) : "0.00"];
     });
-    // Beneficio que ARCA calcula sola y la app no: se nombra para que se entienda la diferencia.
-    const reduction = /reducci[oó]n del saldo t[eé]cnico[^$]*\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})/i.exec(rest);
-    if (reduction && Number(money(reduction[1]))) return [...rows, ["Reducción del saldo técnico (beneficio art. 12)", "0.00", money(reduction[1])]];
     // Pagos a cuenta u otro renglón que la app no calcula: con importe, no coincide.
     const other = [...rest.matchAll(/\$\s*(-?\d{1,3}(?:\.\d{3})*,\d{2})/g)].map((m) => money(m[1])).find((v) => Number(v));
     return other ? [...rows, ["Otro importe que ARCA suma y la app no", "0.00", other]] : rows;
