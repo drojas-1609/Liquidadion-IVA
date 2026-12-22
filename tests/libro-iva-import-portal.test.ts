@@ -26,6 +26,15 @@ function preview(category: "SALES" | "PURCHASES", bytes: Uint8Array, c = ctx(cat
 const m = (d: Prisma.Decimal) => d.toFixed(2);
 
 describe("descarga de Portal IVA: lectura", () => {
+    it.each(["", "CLIENTE SINTÉTICO"])("factura B sin datos de documento: conserva número, fecha y total hasta que se confirma", (name) => {
+        const raw = portalCsv("SALES", [sale({ code: 6, name, doc: "" })]);
+        const bytes = Buffer.from(Buffer.from(raw).toString("latin1").replace(";80;;", ";;;"), "latin1");
+        const pending = preview("SALES", bytes).rows[0];
+        expect(pending).toMatchObject({ status: "REVIEW", number: 35, date: "2026-10-05", docType: null });
+        expect(pending.informedTotal!.toFixed(2)).toBe("1210.00");
+        expect(preview("SALES", bytes, ctx("SALES", { consumerFinalLegend: true })).rows[0])
+            .toMatchObject({ status: "OK", docType: 99, docNumber: "0", name: name || "CONSUMIDOR FINAL" });
+    });
     it("el generador sintético usa el mismo encabezado que el lector (copiado de forma independiente)", () => {
         const text = new TextDecoder("windows-1252").decode(portalCsv("SALES", []));
         expect(text.trim().split(";").map((x) => x.replace(/"/g, ""))).toEqual(PORTAL_HEADERS.SALES);

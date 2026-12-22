@@ -19,8 +19,19 @@
  */
 import { Prisma } from "@prisma/client";
 import { inflateRawSync } from "node:zlib";
+import { DOCUMENT_TYPES, DOC_TYPE_DNI } from "../arca/catalogs";
 import { MAX_FILE_BYTES } from "./request";
 import type { FieldValue, LidCategory, ParsedFile, ParsedRecord } from "./format";
+
+// Algunas descargas identifican el documento por su descripción. Nunca
+// inferir el tipo a partir del número, la clase de comprobante o el cliente.
+function portalDocType(raw: string): string | null {
+    if (/^\d+$/.test(raw)) return raw;
+    const label = raw.toUpperCase().replace(/\s+/g, " ");
+    if (label === "DNI") return String(DOC_TYPE_DNI);
+    const entry = DOCUMENT_TYPES.find((doc) => doc.label === label);
+    return entry ? String(entry.code) : null;
+}
 
 const COMMON_AMOUNTS = [
     "Importe Total", "Moneda Original", "Tipo de Cambio", "Importe No Gravado", "Importe Exento",
@@ -233,6 +244,17 @@ export function parsePortalDownload(input: Uint8Array, category: LidCategory): P
         if (category === "SALES") intCols.push(["numberTo", "Número de Comprobante Hasta"]);
         for (const [key, name] of intCols) {
             const v = get(name).trim();
+            if (key === "docType") {
+                if (!v && category === "SALES" && !turiva && ints.voucherCode === "6" && !get("Nro. Doc. Comprador").trim()) {
+                    // Conservar toda la fila para la decisión en la vista previa.
+                    ints[key] = "";
+                    continue;
+                }
+                const code = portalDocType(v);
+                if (code === null) return issue(v ? `${name}: descripción de documento no reconocida` : `${name}: falta el tipo de documento`, key);
+                ints[key] = code;
+                continue;
+            }
             if (!/^\d+$/.test(v)) return issue(`${name}: debe ser numérico`, key);
             ints[key] = v;
         }
