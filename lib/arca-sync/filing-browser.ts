@@ -320,7 +320,8 @@ async function loadDeclaration(page: Page, task: ArcaFilingTask, d: FilingDeclar
     await goTo(page, "declaration-balance", "Administración de saldos", "saldoLibrePerAnt");
     await settled(page, /saldo a favor del per[ií]odo anterior/i);
     const input = page.locator("input:visible").first();
-    if (money(await input.inputValue()) !== d.previousFreeBalance) {
+    const changed = money(await input.inputValue()) !== d.previousFreeBalance;
+    if (changed) {
         await input.fill(d.previousFreeBalance.replace(".", ","));
         await input.blur();
     }
@@ -329,7 +330,12 @@ async function loadDeclaration(page: Page, task: ArcaFilingTask, d: FilingDeclar
     // ARCA no admite más que lo informado en la declaración anterior.
     const limit = new RegExp(`supera los${AMOUNT}`, "i").exec(balance);
     if (limit) add("Libre disponibilidad admitida por ARCA", d.previousFreeBalance, money(limit[1]));
-    await goTo(page, "declaration-balance-save", limit ? /^\s*cancelar\s*$/i : /^\s*aceptar\s*$/i, "declaracion.container");
+    if (changed && !limit) {
+        await traceStep("declaration-balance-save", () => labelled(page, /^\s*aceptar\s*$/i).click());
+        await page.waitForURL(hashOf("declaracion.container"), { timeout: 10_000 }).catch(() => undefined);
+    }
+    // Sin cambios, «Aceptar» no hace nada: se sale con «Cancelar». Si algo no quedó guardado, difiere la determinación.
+    if (!hashOf("declaracion.container")(new URL(page.url()))) await goTo(page, "declaration-balance-leave", /^\s*cancelar\s*$/i, "declaracion.container");
 
     await goTo(page, "declaration-result", "Determinación del impuesto", "determinacionImpuesto");
     for (const [label, app, arca] of await determination(page, task, d)) add(label, app, arca);
