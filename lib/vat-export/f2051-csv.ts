@@ -52,6 +52,9 @@ function positive(v: Prisma.Decimal): string {
 function signed(v: Prisma.Decimal): string {
     return (v.isNegative() ? "-" : "") + csvAmount(v.abs(), MAX_INT);
 }
+/** Largo máximo de los tipos de texto libre (XXX… en la tabla del F.2051). */
+const FREE_TEXT_MAX: Record<number, number> = { 5: 17, 6: 14, 9: 17, 11: 17 };
+
 /** Tipos de comprobante con formato 99999-99999999 (tabla del F.2051). */
 const PV_NUMBER_TYPES = new Set([1, 2, 3, 4, 17, 18, 19, 20, ...Array.from({ length: 18 }, (_, i) => 27 + i), ...Array.from({ length: 14 }, (_, i) => 47 + i)]);
 
@@ -63,7 +66,14 @@ const PV_NUMBER_TYPES = new Set([1, 2, 3, 4, 17, 18, 19, 20, ...Array.from({ len
  * queda como está.
  */
 export function f2051VoucherNumber(typeCode: number | null, raw: string | null): string | null {
-    if (raw === null || typeCode === null || !PV_NUMBER_TYPES.has(typeCode)) return raw;
+    if (raw === null || typeCode === null) return raw;
+    const maxLen = FREE_TEXT_MAX[typeCode];
+    if (maxLen !== undefined) {
+        // Tipo 6 admite 14 caracteres: ARCA descartó «0000512002526242» (16). Se quitan ceros a la izquierda.
+        const trimmed = raw.length > maxLen && /^0+\d/.test(raw) ? raw.replace(/^0+(?=\d)/, "") : raw;
+        return trimmed.length <= maxLen ? trimmed : raw;
+    }
+    if (!PV_NUMBER_TYPES.has(typeCode)) return raw;
     const dashed = /^(\d{1,5})-(\d{1,8})$/.exec(raw);
     if (dashed) return `${dashed[1].padStart(5, "0")}-${dashed[2].padStart(8, "0")}`;
     const digits = /^(\d+)(\d{8})$/.exec(raw);
