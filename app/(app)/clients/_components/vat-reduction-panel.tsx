@@ -21,7 +21,7 @@ export function VatReductionPanel({ clientId, cuit, firstYear, currentYear }: { 
         if (r.status === "FOUND") {
             const found = vatReductionEvidence(r.person);
             setEvidence(found);
-            if (saved === null && found.suggestedYear !== null) setYear(String(found.suggestedYear));
+            if (saved === null && found.characterized && found.suggestedYear !== null) setYear(String(found.suggestedYear));
         } else setMessage({ error: true, text: r.status === "NOT_FOUND" ? "ARCA no encontró este CUIT." : r.message });
         setBusy(false);
     }
@@ -43,7 +43,8 @@ export function VatReductionPanel({ clientId, cuit, firstYear, currentYear }: { 
     }
 
     return (
-        <section className="card" aria-labelledby="vat-reduction-title" style={{ marginTop: "var(--spacing-xl)" }}>
+        <div className="container" style={{ maxWidth: "760px" }}>
+        <section className="card" aria-labelledby="vat-reduction-title" style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-md)" }}>
             <h2 id="vat-reduction-title">Reducción de IVA por dejar el Monotributo</h2>
             <p className="constancia-hint">
                 Ley 27.618, art. 12. Reduce el débito menos el crédito de cada mes: {VAT_REDUCTION_PERCENTS.map((p, i) => `${p} % el ${["primer", "segundo", "tercer"][i]} año`).join(", ")}. Empieza en enero del año siguiente a la baja del Monotributo.
@@ -55,13 +56,16 @@ export function VatReductionPanel({ clientId, cuit, firstYear, currentYear }: { 
                 <div role="status" className="constancia-summary">
                     <p><strong>{evidence.characterized
                         ? `ARCA informa la caracterización 519, que otorga el beneficio${evidence.characterizedSince ? ` (período ${evidence.characterizedSince})` : ""}.`
-                        : "ARCA no informa la caracterización 519: el beneficio no figura otorgado."}</strong></p>
+                        : "La consulta no trajo la caracterización 519. Eso no descarta el beneficio: verificalo en IVA Simple."}</strong></p>
                     <p className="constancia-hint">Alta en IVA: {evidence.vatSince ?? "sin informar"} · Alta en Autónomos: {evidence.selfEmployedSince ?? "sin informar"}</p>
-                    {evidence.suggestedYear !== null && <p>Primer año sugerido: <strong>{evidence.suggestedYear}</strong>. Verificalo antes de guardar.</p>}
+                    <p className="constancia-hint">Caracterizaciones recibidas: {evidence.characterizations.join(" · ") || "ninguna"}</p>
+                    {evidence.suggestedYear !== null && (evidence.characterized
+                        ? <p>Primer año sugerido: <strong>{evidence.suggestedYear}</strong>. Verificalo antes de guardar.</p>
+                        : currentYear <= evidence.suggestedYear + VAT_REDUCTION_PERCENTS.length - 1 && <p>Por la fecha de alta, si dejó el Monotributo y pidió el beneficio, el primer año sería <strong>{evidence.suggestedYear}</strong>.</p>)}
                     {evidence.characterized && evidence.suggestedYear === null && <p>{evidence.conflict ? "Las altas en IVA y Autónomos son de años distintos." : "No alcanza para sugerir el año."} Elegilo según la fecha de baja del Monotributo.</p>}
                 </div>
             )}
-            <p className="constancia-hint">También se ve en ARCA, Sistema Registral → Registro Único Tributario → Caracterizaciones. En IVA Simple aparece como «Reducción del saldo técnico».</p>
+            <p className="constancia-hint">Para confirmarlo: en IVA Simple, el renglón «Reducción del saldo técnico» trae importe. También en Sistema Registral → Registro Único Tributario → Caracterizaciones.</p>
             <div className="form-group">
                 <label htmlFor="vat-reduction-year">Primer año del beneficio</label>
                 <select id="vat-reduction-year" value={year} onChange={(e) => setYear(e.target.value)} disabled={busy}>
@@ -73,5 +77,6 @@ export function VatReductionPanel({ clientId, cuit, firstYear, currentYear }: { 
             <button type="button" className="btn btn-primary" onClick={save} disabled={busy || selected === saved}>Guardar beneficio</button>
             {message && <p role={message.error ? "alert" : "status"} className={message.error ? "text-error" : undefined}>{message.text}</p>}
         </section>
+        </div>
     );
 }

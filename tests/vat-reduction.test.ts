@@ -49,15 +49,16 @@ describe("reducción del saldo técnico de IVA (Ley 27.618, art. 12)", () => {
                 ...(o.vat ? [{ id: "30", description: "IVA", status: "AC", period: o.vat }] : []),
                 ...(o.self ? [{ id: "308", description: "APORTES SEG.SOCIAL AUTONOMOS", status: "AC", period: o.self }] : []),
             ],
-            characterizations: o.code ? [{ id: o.code, description: "", period: "202506", requestedOn: null }] : [],
+            characterizations: o.code ? [{ id: o.code, description: "SINTETICA", period: "20250610", requestedOn: null }] : [],
         });
         it("con la caracterización 519 sugiere el año siguiente al alta en IVA", () => {
             expect(vatReductionEvidence(person({ code: "519", vat: "202506", self: "202506" }))).toEqual({
-                characterized: true, characterizedSince: "06/2025", vatSince: "06/2025", selfEmployedSince: "06/2025", conflict: false, suggestedYear: 2026,
+                characterized: true, characterizedSince: "06/2025", vatSince: "06/2025", selfEmployedSince: "06/2025", conflict: false, characterizations: ["519 SINTETICA"], suggestedYear: 2026,
             });
         });
-        it("sin 519, sin alta en IVA o con altas de años distintos no sugiere", () => {
-            expect(vatReductionEvidence(person({ code: "518", vat: "202506" }))).toMatchObject({ characterized: false, suggestedYear: null });
+        it("sin 519 orienta por la fecha de alta, sin darlo por otorgado; sin alta en IVA o con altas de años distintos no sugiere", () => {
+            expect(vatReductionEvidence(person({ code: "518", vat: "202506" }))).toMatchObject({ characterized: false, characterizations: ["518 SINTETICA"], suggestedYear: 2026 });
+            expect(vatReductionEvidence(person({ vat: "201005" })).suggestedYear).toBeNull();
             expect(vatReductionEvidence(person({ code: "519", self: "202506" })).suggestedYear).toBeNull();
             expect(vatReductionEvidence(person({ code: "519", vat: "202506", self: "201901" }))).toMatchObject({ conflict: true, suggestedYear: null });
         });
