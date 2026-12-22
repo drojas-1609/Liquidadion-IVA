@@ -47,6 +47,9 @@ async function readyPackage(scope: Scope) {
 /** Verificación de sólo lectura para OWNER/ADMIN antes de confirmar el Libro. */
 export async function reviewLoadedBook(scope: Scope) {
     const { data, contentHash, files, info, creditArt91Applied, proration } = await readyPackage(scope);
+    const client = await prisma.client.findFirst({ where: { id: data.period.clientId, organizationId: scope.organizationId },
+        select: { arcaSubmissionEnabled: true } });
+    if (!client?.arcaSubmissionEnabled) throw new ConflictError("La presentación automática requiere habilitación del cliente.");
     const plan = filingPlan({ files, info, creditArt91Applied, proration,
         creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments });
     const run = await prisma.arcaFilingRun.findFirst({ where: scope, orderBy: [{ createdAt: "desc" }, { id: "desc" }],

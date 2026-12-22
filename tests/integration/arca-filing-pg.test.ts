@@ -121,6 +121,8 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         const { run } = (await read()).body;
         expect(run).toMatchObject({ status: "LOADED", errorCode: null, lines: lines() });
         const review = () => GET(new Request("http://localhost/x?review=book"), ctx(period));
+        expect((await review()).status).toBe(409);
+        await db.client.update({ where: { id: CLIENT }, data: { arcaSubmissionEnabled: true } });
         expect(await (await review()).json()).toMatchObject({ runId: run.id, contentHash: run.contentHash });
         H.sub = OPERATOR;
         expect((await review()).status).toBe(403);

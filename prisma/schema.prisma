@@ -216,6 +216,8 @@ model Client {
   defaultIibbRate Decimal          @default(0.000000) @db.Decimal(9, 6)
   /// Datos iniciales de IVA Simple predeterminados (lib/arca-sync/initial-data.ts).
   arcaInitialData Json?
+  /// La presentación automática requiere habilitación explícita por cliente.
+  arcaSubmissionEnabled Boolean @default(false)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -1709,7 +1711,11 @@ model ArcaFilingRun {
   actorProfileId String    @db.Uuid
   /// Huella del contenido que se cargó (lib/vat-export/load.ts): avisa si el período cambió después.
   contentHash    String    @db.Char(64)
-  /// RUNNING | LOADED | DIFFERENCES | AUTH_REQUIRED | FAILED (CHECK en la base).
+  /// LOAD | BOOK | F2051. Las corridas anteriores son cargas.
+  action         String    @default("LOAD") @db.VarChar(8)
+  /// Instante en que el servidor reservó el único clic irreversible de esta corrida.
+  clickReservedAt DateTime?
+  /// Estados validados por ArcaFilingRun_status_check.
   status         String    @default("RUNNING") @db.VarChar(16)
   /// Avance de la corrida (lib/arca-sync/progress.ts).
   progress       Json      @default("[]")
