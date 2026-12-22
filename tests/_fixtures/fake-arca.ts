@@ -59,6 +59,8 @@ export interface FakeArcaOptions {
             reject?: "book" | "csv";
             debit?: string;
             credit?: string;
+            /** Lo que ARCA muestra en «Importe Crédito Fiscal Computable Global». */
+            computableGlobal?: string;
         };
     };
 }
@@ -73,6 +75,7 @@ export interface FakeArcaLog {
     portalExports: string[];
     uploads: Array<{ screen: string; files: string[]; keep?: string; currency?: string }>;
     adjustments: string[][];
+    proration: string[][];
     /** Clics que llegaron a «Finalizar registración y continuar»: debe quedar siempre vacío. */
     filed: string[];
 }
@@ -81,7 +84,7 @@ const dashed = (cuit: string) => `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cui
 const html = (body: string, head = "") => `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>ARCA simulado</title>${head}</head><body>${body}</body></html>`;
 
 export function fakeArca(options: FakeArcaOptions) {
-    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [], uploads: [], adjustments: [], filed: [] };
+    const log: FakeArcaLog = { voucherQueries: [], taxQueries: [], taxExports: [], discardedDrafts: [], initialData: [], portalImports: [], portalExports: [], uploads: [], adjustments: [], proration: [], filed: [] };
     const people = [{ cuit: options.loginCuit, name: options.loginName }, ...options.represented];
     let voucherPerson = options.loginCuit;
 
@@ -199,7 +202,7 @@ export function fakeArca(options: FakeArcaOptions) {
     let requested = "";
     const imported = new Set<string>();
     const filing = options.portal?.filing;
-    const uploaded = { ventas: 0, compras: 0 };
+    const uploaded = { ventas: 0, compras: 0, turiva: 0 };
     const portalSpa = () => {
         const person = people.find((p) => p.cuit === portalPerson)!;
         return html(`
@@ -268,12 +271,13 @@ export function fakeArca(options: FakeArcaOptions) {
     const menuPage = () => livaChrome(`
         ${options.portal?.iconsOnly?"":"<h3>Libro Ventas</h3>"}<a href="verVentas.do?t=31"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>
         ${options.portal?.iconsOnly?"":"<h3>Libro Compras</h3>"}<a href="verCompras.do?t=21"><i class="icono" style="display:inline-block;width:40px;height:40px"></i></a>`);
-    const bookPage = (book: "ventas" | "compras") => {
-        const total = filing ? uploaded[book] + (filing.extra?.[book] ?? 0) : imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
+    const bookPage = (book: "ventas" | "compras", turiva = false) => {
+        const total = filing ? turiva ? uploaded.turiva : uploaded[book] + (filing.extra?.[book] ?? 0) : imported.has(book) ? options.portal?.found?.[book] ?? 0 : 0;
         const month = requested.slice(4), year = requested.slice(0, 4);
         const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
         return livaChrome(`
         <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
+        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
         <div class="dropdown"><button type="button" id="imp">Importar</button>
             <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
         <button type="button" class="btn btn-default" id="csv">CSV</button>
@@ -297,7 +301,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 const files = [...document.querySelectorAll("#up input")].flatMap((i) => [...i.files]);
                 const lines = (await files[0].text()).split("\\r\\n").filter(Boolean).length;
                 const text = (id) => document.getElementById(id).selectedOptions[0].text;
-                await fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${book}", files: files.map((f) => f.name), keep: text("upkeep"), currency: text("upcur"), lines })));
+                await fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${turiva ? "turiva" : book}", files: files.map((f) => f.name), keep: text("upkeep"), currency: text("upcur"), lines })));
                 document.getElementById("up").hidden = true;
                 document.getElementById("toast").hidden = false;
                 document.getElementById("nueva").innerHTML = "<td>21/12/2026</td><td>Importación de Archivo</td><td>Procesando</td>";
@@ -322,6 +326,15 @@ export function fakeArca(options: FakeArcaOptions) {
         </script>`);
     };
 
+    const prorationPage = () => livaChrome(`${["con Asignación Directa", "determinado por Prorrateo", "Global", "No", "a Restituir"].map((l) =>
+            `<div class="form-group"><label>Importe Crédito Fiscal ${l === "No" ? "No Computable Global" : `Computable ${l}`}</label><div><input${l === "Global" ? " readonly" : ""}></div></div>`).join("")}
+        <a href="verCompras.do?t=21">Libro Compras</a><button type="button" id="g">Guardar</button>
+        <script>
+            document.getElementById("g").onclick = (e) => {
+                const inputs = [...document.querySelectorAll("input")];
+                fetch("prorratear.do?d=" + encodeURIComponent(JSON.stringify(inputs.map((i) => i.value)))).then(() => { inputs[2].value = "${filing?.computableGlobal ?? ""}"; e.target.textContent = "Guardado"; });
+            };
+        </script>`);
     const adjustMenu = () => livaChrome(`<a href="verAjustesCredito.do">Ajustes al Crédito Fiscal</a><a href="#">Ajustes al Débito Fiscal</a><a href="menuInfoAdicional.jsp">Apertura de otros
         conceptos</a><a href="menuPresentacion.do">Volver al libro</a>`);
     const adjustPage = () => livaChrome(`<h1>Ajustes al Crédito Fiscal</h1><h4 id="acc">Crédito Fiscal por Contribuciones a la Seguridad Social</h4>
@@ -384,12 +397,22 @@ export function fakeArca(options: FakeArcaOptions) {
                 return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
             }
             if (name === "menuPresentacion.do") return page(menuPage());
-            if (name === "verVentas.do") return page(bookPage("ventas"));
+            if (name === "verVentas.do") {
+                const turiva = url.searchParams.get("t") === "32";
+                // Demora real de ARCA: la pestaña general sigue a la vista mientras carga la otra.
+                if (turiva) await new Promise((resolve) => setTimeout(resolve, 800));
+                return page(bookPage("ventas", turiva));
+            }
+            if (name === "verComprasCreditoFiscalComputableGlobal.do") return page(prorationPage());
+            if (name === "prorratear.do") {
+                log.proration.push(JSON.parse(url.searchParams.get("d")!));
+                return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+            }
             if (name === "verCompras.do") return page(bookPage("compras"));
             if (name === "subir.do") {
                 const { lines, ...upload } = JSON.parse(url.searchParams.get("d")!);
                 log.uploads.push(upload);
-                if (upload.screen === "ventas" || upload.screen === "compras") uploaded[upload.screen as "ventas" | "compras"] = lines;
+                if (upload.screen in uploaded) uploaded[upload.screen as keyof typeof uploaded] = lines;
                 return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
             }
             if (name === "ajustar.do") {

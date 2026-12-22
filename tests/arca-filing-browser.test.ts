@@ -62,6 +62,22 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         expect(fake.log.filed).toEqual([]);
     });
 
+    it("carga las ventas TurIVA en su pestaña y el prorrateo global, y coteja el computable que calcula ARCA", async () => {
+        const proration = { direct: "0.00", prorated: "400.50", global: "400.50", nonComputable: "99.50", restitute: "10.00" };
+        const extra = { salesTurIva: { cbte: file("T.txt", "a\r\n"), aliquots: file("TA.txt", "a"), records: 1 }, proration };
+        const fake = arca({ computableGlobal: "400.5" });
+        const result = await run(fake, extra);
+        expect(result.lines.map((l) => [l.label, l.arca, l.ok])).toEqual([
+            ["Comprobantes de ventas", "2", true], ["Ventas por TurIVA", "1", true], ["Comprobantes de compras", "3", true],
+            ["Crédito Fiscal Computable Global", "400.50", true], ["Total del Débito Fiscal", "1210.00", true], ["Total del Crédito Fiscal", "483.04", true],
+        ]);
+        expect(fake.log.uploads.slice(0, 3).map((u) => [u.screen, u.files])).toEqual([["ventas", ["V.txt", "VA.txt"]], ["turiva", ["T.txt", "TA.txt"]], ["compras", ["C.txt"]]]);
+        expect(fake.log.proration).toEqual([["", "400.50", "", "99.50", "10.00"]]);
+        expect(fake.log.filed).toEqual([]);
+        const other = await run(arca({ computableGlobal: "400.51" }), extra);
+        expect(other.lines[3]).toMatchObject({ arca: "400.51", ok: false });
+    });
+
     it("el bloqueo anula un clic en «Finalizar registración y continuar»", async () => {
         const fake = arca();
         let clicked = 0;

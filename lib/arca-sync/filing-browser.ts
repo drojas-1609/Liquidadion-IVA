@@ -116,8 +116,10 @@ async function loadProration(page: Page, p: FilingProration, lines: FilingLine[]
         if (Number(await input.inputValue() || 0) !== Number(amount)) fail("ARCA_PAGE", "filing-proration-value");
     }
     await save(page, "filing-proration-save");
-    const global = (await field(/^\s*importe cr[eé]dito fiscal computable global\s*$/i).inputValue()).trim();
-    lines.push({ label: "Crédito Fiscal Computable Global", app: p.global, arca: global, ok: Number(global) === Number(p.global), money: true });
+    const shown = (await field(/^\s*importe cr[eé]dito fiscal computable global\s*$/i).inputValue()).trim();
+    if (!/^\d{1,15}(\.\d{1,2})?$/.test(shown)) fail("ARCA_PAGE", "filing-proration-global");
+    const global = Number(shown).toFixed(2);
+    lines.push({ label: "Crédito Fiscal Computable Global", app: p.global, arca: global, ok: global === p.global, money: true });
     await proceed(page, "filing-proration-back", /^\s*libro compras\s*$/i, "verCompras.do");
 }
 
@@ -199,7 +201,8 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
             if (app !== arca) return false;
             if (label === "Comprobantes de ventas" && task.salesTurIva) {
                 await traceStep("filing-turiva-tab", () => control(page, /^\s*ventas por turiva\s*$/i).click());
-                await traceStep("filing-turiva-wait", () => page.getByText(/registros.* de un total de/i).filter({ visible: true }).first().waitFor());
+                // La pestaña se reconoce por su dirección: los rótulos son los mismos que en la general.
+                await traceStep("filing-turiva-wait", () => page.waitForURL((url) => at("verVentas.do")(url) && url.searchParams.get("t") === "32", { waitUntil: "domcontentloaded" }));
                 await verifySession(page);
                 await loadBook(page, task.salesTurIva);
                 const tApp = task.salesTurIva.records, tArca = await bookTotal(page);
