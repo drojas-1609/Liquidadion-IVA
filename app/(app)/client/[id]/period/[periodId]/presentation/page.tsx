@@ -24,7 +24,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
         const { organizationId, role } = await requirePeriodAccess(profileId, periodId, ROLES_READ, { expectClientId: id });
         const loaded = await loadReadiness(prisma, { organizationId, periodId });
         if (!loaded) throw new NotFoundError();
-        const [versions, activities] = await Promise.all([
+        const [versions, activities, filingSettings] = await Promise.all([
             prisma.periodLiquidationVersion.findMany({
                 where: { periodId, organizationId },
                 orderBy: { version: "desc" },
@@ -38,11 +38,12 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
                 select: { code: true, description: true },
                 orderBy: { code: "asc" },
             }),
+            prisma.client.findUniqueOrThrow({ where: { id, organizationId }, select: { arcaSubmissionEnabled: true } }),
         ]);
-        return { ...loaded, versions, activities, role };
+        return { ...loaded, versions, activities, role, filingSettings };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { data, readiness, versions, activities, role } = guard.data;
+    const { data, readiness, versions, activities, role, filingSettings } = guard.data;
     const open = data.period.status === "OPEN";
     const current = versions.find((v) => v.supersededAt === null) ?? null;
     const canEdit = open && roleAllows(ROLES_UPDATE, role);
@@ -121,7 +122,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
             {!readiness.blocked && (
                 <section className="card" style={box} aria-labelledby="arca">
                     <h2 id="arca" style={h2}>Carga en ARCA</h2>
-                    <ArcaFilingPanel periodId={periodId} contentHash={readiness.contentHash} canLoad={roleAllows(ROLES_CONFIG, role)} />
+                    <ArcaFilingPanel submissionEnabled={filingSettings.arcaSubmissionEnabled} periodId={periodId} contentHash={readiness.contentHash} canLoad={roleAllows(ROLES_CONFIG, role)} />
                 </section>
             )}
 

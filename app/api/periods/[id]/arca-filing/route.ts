@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, withApiAuthz } from "@/lib/auth/authz";
-import { NotFoundError } from "@/lib/auth/errors";
+import { recordAudit } from "@/lib/auth/audit";
+import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_READ } from "@/lib/auth/roles";
 import { filingStatus, reviewLoadedBook, startFiling } from "@/lib/arca-sync/filing";
 
@@ -30,4 +31,20 @@ export const POST = withApiAuthz(async (_request: Request, context: Context) => 
     const { organizationId, period } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
     await startFiling({ organizationId, periodId: id }, period.clientId, profileId);
     return NextResponse.json(await filingStatus({ organizationId, periodId: id }), { status: 202 });
+});
+
+export const PATCH = withApiAuthz(async (request: Request, context: Context) => {
+    const { id } = await context.params;
+    const { profileId } = await requireAuthenticatedProfile();
+    const { organizationId, period } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
+    const body = await request.json().catch(() => null);
+    if (typeof body?.enabled !== "boolean") throw new ValidationError("Indicá si habilitás la presentación automática.", "enabled");
+    const enabled: boolean = body.enabled;
+    await prisma.$transaction(async tx => {
+        const changed = await tx.client.updateMany({ where: { id: period.clientId, organizationId, arcaSubmissionEnabled: !enabled },
+            data: { arcaSubmissionEnabled: enabled } });
+        if (changed.count) await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "vat.filing.configure",
+            targetType: "Client", targetId: period.clientId, metadata: { enabled } });
+    });
+    return NextResponse.json({ enabled }, { headers: { "Cache-Control": "no-store" } });
 });

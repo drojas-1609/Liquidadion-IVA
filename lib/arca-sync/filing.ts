@@ -5,6 +5,7 @@ import { recordAudit } from "../auth/audit";
 import { ConflictError, NotFoundError } from "../auth/errors";
 import { computeLiquidation } from "../liquidation-calc";
 import { loadReadiness, packageFor } from "../vat-export/service";
+import { F2051_FILE_NAMES } from "../vat-export/f2051-csv";
 import { readZip } from "../vat-export/zip";
 import type { ArcaFilingTask } from "./filing-browser";
 import { filingPlan, filingUnsupported, loadedBookMatches, type FilingLine } from "./filing-plan";
@@ -25,7 +26,8 @@ async function readyPackage(scope: Scope) {
     if (!loaded) throw new NotFoundError();
     const { data, readiness } = loaded;
     if (readiness.blocked) throw new ConflictError("El período tiene bloqueos de exportación. Resolvelos antes de cargarlo en ARCA.");
-    const pkg = packageFor(data, computeLiquidation(data.calc), "DRAFT", null, new Date());
+    const liquidation = computeLiquidation(data.calc);
+    const pkg = packageFor(data, liquidation, "DRAFT", null, new Date());
     const files = readZip(pkg.zip);
     const unsupported = filingUnsupported({ files, creditProrationMode: data.settings.creditProrationMode });
     if (unsupported) throw new ConflictError(unsupported);
@@ -41,12 +43,12 @@ async function readyPackage(scope: Scope) {
         nonComputable: D(iva.globalProrationVat).minus(iva.creditProrated).toFixed(2),
         restitute: notes.negated().toFixed(2),
     } : null;
-    return { data, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
+    return { data, determination: liquidation.iva, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
 }
 
 /** Verificación de sólo lectura para OWNER/ADMIN antes de confirmar el Libro. */
 export async function reviewLoadedBook(scope: Scope) {
-    const { data, contentHash, files, info, creditArt91Applied, proration } = await readyPackage(scope);
+    const { data, contentHash, files, info, creditArt91Applied, proration, determination } = await readyPackage(scope);
     const client = await prisma.client.findFirst({ where: { id: data.period.clientId, organizationId: scope.organizationId },
         select: { arcaSubmissionEnabled: true } });
     if (!client?.arcaSubmissionEnabled) throw new ConflictError("La presentación automática requiere habilitación del cliente.");
@@ -56,7 +58,21 @@ export async function reviewLoadedBook(scope: Scope) {
         select: { id: true, status: true, contentHash: true, lines: true } });
     if (!run || !loadedBookMatches(run, contentHash, plan))
         throw new ConflictError("Volvé a cargar el Libro IVA y cotejá todos los renglones antes de presentar.");
-    return { runId: run.id, contentHash, expected: plan.expected };
+    const taxes = (name: string, total: Prisma.Decimal) => ({
+        count: info.find(file => file.name === name)?.records ?? 0,
+        total: total.toFixed(2),
+    });
+    return { runId: run.id, contentHash, expected: plan.expected, f2051: {
+        retentions: taxes(F2051_FILE_NAMES.RETENTIONS, determination.withholdings),
+        perceptions: taxes(F2051_FILE_NAMES.PERCEPTIONS, determination.perceptions),
+        customs: taxes(F2051_FILE_NAMES.CUSTOMS, determination.customsPerceptions),
+        previousFreeBalance: determination.previousFreeBalance.toFixed(2),
+        previousTechnicalBalance: determination.previousTechnicalBalance.toFixed(2),
+        technicalBalanceArca: determination.technicalBalanceArca.toFixed(2),
+        technicalBalanceInFavor: determination.technicalBalanceInFavor.toFixed(2),
+        balanceToPay: determination.balanceToPay.toFixed(2),
+        freeBalanceInFavor: determination.freeBalanceInFavor.toFixed(2),
+    } };
 }
 
 export async function filingStatus(scope: Scope) {
@@ -77,6 +93,11 @@ export async function startFiling(scope: Scope, clientId: string, actorProfileId
     });
     if (!usesPortalIva(client.condition)) throw new ConflictError("Un monotributista no presenta el Libro IVA.");
     if (!config || !hasClientCredential(client)) throw new ConflictError("Falta configurar el acceso a ARCA de este cliente.");
+    const previousSubmission = await prisma.arcaFilingRun.findFirst({
+        where: { ...scope, action: { in: ["BOOK", "F2051"] }, status: { in: ["RUNNING", "VERIFY_IN_ARCA", "SUBMITTED"] } },
+        select: { id: true },
+    });
+    if (previousSubmission) throw new ConflictError("Ya se inició la presentación de este período. Verificá su estado en ARCA.");
     const { data, contentHash } = await readyPackage(scope);
     const now = new Date();
     if (await prisma.arcaSyncTask.count({ where: { clientId, organizationId: scope.organizationId, status: "RUNNING", leaseUntil: { gt: now } } }))
@@ -87,7 +108,7 @@ export async function startFiling(scope: Scope, clientId: string, actorProfileId
     try {
         run = await prisma.$transaction(async (tx) => {
             await tx.arcaFilingRun.updateMany({
-                where: { clientId, organizationId: scope.organizationId, status: "RUNNING", leaseUntil: { lte: now } },
+                where: { clientId, organizationId: scope.organizationId, action: "LOAD", status: "RUNNING", leaseUntil: { lte: now } },
                 data: { status: "FAILED", errorCode: "INTERRUPTED", leaseUntil: null },
             });
             const created = await tx.arcaFilingRun.create({
@@ -112,7 +133,7 @@ export async function startFiling(scope: Scope, clientId: string, actorProfileId
     }
 }
 
-const activeRun = (id: string, lease: Date) => ({ id, status: "RUNNING", leaseUntil: { equals: lease, gt: new Date() } });
+const activeRun = (id: string, lease: Date) => ({ id, action: "LOAD", status: "RUNNING", leaseUntil: { equals: lease, gt: new Date() } });
 
 /** Todo lo que el robot necesita, recalculado desde el período; null si la corrida ya no vale. */
 export async function filingTask(id: string, lease: Date): Promise<ArcaFilingTask | null> {
@@ -150,7 +171,7 @@ export async function finishFiling(id: string, lease: Date, outcome: { lines: Fi
         : outcome.lines.length >= 4 && outcome.lines.every((line) => line.ok) ? "LOADED" : "DIFFERENCES";
     return prisma.$transaction(async (tx) => {
         const updated = await tx.arcaFilingRun.updateMany({
-            where: { id, status: "RUNNING", leaseUntil: lease },
+            where: { id, action: "LOAD", status: "RUNNING", leaseUntil: lease },
             data: {
                 status, leaseUntil: null, progress: [],
                 ...(failed ? { errorCode: outcome.errorCode } : { lines: outcome.lines as unknown as Prisma.InputJsonValue, screenshot: Buffer.from(outcome.screenshot) }),

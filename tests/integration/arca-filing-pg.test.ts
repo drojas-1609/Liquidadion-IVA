@@ -10,7 +10,7 @@ vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
 
 import { POST as PREVIEW } from "@/app/api/periods/[id]/libro-iva-import/preview/route";
 import { POST as CONFIRM } from "@/app/api/periods/[id]/libro-iva-import/confirm/route";
-import { GET, POST } from "@/app/api/periods/[id]/arca-filing/route";
+import { GET, POST, PATCH } from "@/app/api/periods/[id]/arca-filing/route";
 import { POST as INTERNAL } from "@/app/api/internal/arca-filing/route";
 import { ansiFile, cuit, purchaseAliquotLine, purchaseVoucherLine, salesAliquotLine, salesVoucherLine } from "../helpers/libro-iva-synth";
 
@@ -122,8 +122,12 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect(run).toMatchObject({ status: "LOADED", errorCode: null, lines: lines() });
         const review = () => GET(new Request("http://localhost/x?review=book"), ctx(period));
         expect((await review()).status).toBe(409);
-        await db.client.update({ where: { id: CLIENT }, data: { arcaSubmissionEnabled: true } });
-        expect(await (await review()).json()).toMatchObject({ runId: run.id, contentHash: run.contentHash });
+        H.sub = OPERATOR;
+        expect((await PATCH(req("/x", { enabled: true }), ctx(period))).status).toBe(403);
+        H.sub = OWNER;
+        expect((await PATCH(req("/x", { enabled: true }), ctx(period))).status).toBe(200);
+        expect(await (await review()).json()).toMatchObject({ runId: run.id, contentHash: run.contentHash,
+            f2051: { perceptions: { count: 0, total: "0.00" }, retentions: { count: 0, total: "0.00" } } });
         H.sub = OPERATOR;
         expect((await review()).status).toBe(403);
         H.sub = OWNER;
@@ -169,5 +173,11 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         });
         expect(plan.salesTurIva?.records).toBe(1);
         expect(plan.expected.credit).toBe("242.00");
+    });
+    it("una presentación con el clic reservado bloquea una nueva carga aunque la lease haya vencido", async () => {
+        await db.arcaFilingRun.create({ data: { periodId: period, organizationId: ORG, clientId: CLIENT, actorProfileId: OWNER,
+            contentHash: "a".repeat(64), action: "BOOK", status: "VERIFY_IN_ARCA", clickReservedAt: new Date(), leaseUntil: new Date(0) } });
+        expect((await start(OWNER)).status).toBe(409);
+        expect(await db.arcaFilingRun.count({ where: { periodId: period, status: "VERIFY_IN_ARCA" } })).toBe(1);
     });
 });
