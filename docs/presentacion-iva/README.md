@@ -410,13 +410,16 @@ Botón «Cargar y comparar, sin presentar» de la pantalla Presentación ARCA. S
 Botón «Presentar IVA completo», aparte de «Cargar y comparar, sin presentar». Requiere habilitar el cliente (apagado por defecto) y una única confirmación de un OWNER o ADMIN. Definido por el usuario el 22/12/2026.
 
 - **Recorrido, en una sola sesión:** carga el Libro IVA y lo compara. Si todo coincide al centavo, lo presenta. Sigue con el F.2051: retenciones, percepciones, saldo de libre disponibilidad y determinación. Si todo coincide, vuelve a leer la vista previa y presenta la declaración, aunque dé saldo a pagar. **Nunca genera el VEP.**
-- **Si algo difiere, se detiene ahí.** Con el Libro ya presentado, la declaración queda en borrador en ARCA y se termina a mano. Un importe de la determinación que la app no calcula (pagos a cuenta, reducciones) cuenta como diferencia.
+- **Si algo difiere, se detiene ahí.** Con el Libro ya presentado, la declaración queda en borrador en ARCA: se retoma desde la app o se termina a mano. Un importe de la determinación que la app no calcula (pagos a cuenta, reducciones) cuenta como diferencia.
 - **Doble control:** el servidor recalcula lo esperado y verifica cada renglón antes de reservar cada clic (`comparisonMatches`). Si el período o la habilitación cambiaron, no reserva.
 - **Un solo clic por parte:** `clickReservedAt` se guarda antes de cada clic, único por período y acción (`BOOK`, `F2051`). Desde ahí la parte es `VERIFY_IN_ARCA` y pasa a `SUBMITTED` sólo cuando ARCA lo confirma en pantalla. Nada se reintenta.
 - **Percepciones:** si ARCA ya muestra el total de la app no se tocan. Si no, se importa el CSV del paquete, que reemplaza las que haya; ARCA puede descartar filas sin avisar, por eso se vuelve a leer el total.
 - **Primera corrida real (22/12/2026):** presentó el Libro IVA. Se detuvo en la declaración, al adjuntar el CSV de percepciones: «Adjuntar» no abrió el selector como se suponía. Ahora se carga directo en el campo de archivo, con el selector como alternativa.
 - **Sin verificar contra ARCA real:** desde ese adjunto en adelante. Aduaneras no se vio con datos.
-- **Falta:** retomar una declaración que quedó en borrador con el Libro ya presentado (pantalla de Portal IVA sin relevar) y descargar los acuses.
+- **Retomar la declaración** («Continuar con la declaración jurada», PRE-13): aparece con el Libro confirmado por ARCA y la declaración sin presentar. Portal IVA → Nueva declaración jurada → período → tarjeta «Declaración · Estado BORRADOR» → CONTINUAR, y sigue el mismo recorrido, con las mismas condiciones al centavo. No vuelve a cargar el Libro. Al lado está ELIMINAR: el robot lo tiene bloqueado. Si la tarjeta no dice BORRADOR (por ejemplo, porque ya se presentó a mano), se detiene. Corre como `action: "F2051"`, sin migración.
+- **Vista previa:** ARCA rotula las percepciones como «Total de retenciones, percepciones y pagos a cuenta neto de restituciones», distinto de la determinación. Se aceptan los dos.
+- **Reducción del saldo técnico, «Beneficio a pequeños contribuyentes cumplidores, art. 12»:** la calcula ARCA y la app no. Con importe, el robot la nombra como diferencia y no presenta.
+- **Falta:** descargar los acuses.
 
 ## Presentación y descargas (relevado el 21/12/2026, PRE-01 etapas 2 y 3)
 

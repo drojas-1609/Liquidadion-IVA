@@ -94,15 +94,15 @@ export function declarationPlan(files: { name: string; data: Uint8Array }[], inf
 }
 
 /** El servidor no confía en el robot: exige cada control esperado, con el importe ACTUAL de la app e igual en ARCA. */
-export function comparisonMatches(lines: FilingLine[], plan: FilingPlan, declaration: FilingDeclaration | null): boolean {
-    const expected = new Map<string, string>([
+export function comparisonMatches(lines: FilingLine[], plan: FilingPlan, { book, declaration }: { book: boolean; declaration: FilingDeclaration | null }): boolean {
+    const expected = new Map<string, string>(!book ? [] : [
         ["Comprobantes de ventas", String(plan.sales?.records ?? 0)],
         ["Comprobantes de compras", String(plan.purchases?.records ?? 0)],
         ["Total del Débito Fiscal", plan.expected.debit],
         ["Total del Crédito Fiscal", plan.expected.credit],
     ]);
-    if (plan.salesTurIva) expected.set("Ventas por TurIVA", String(plan.salesTurIva.records));
-    if (plan.proration) expected.set("Crédito Fiscal Computable Global", plan.proration.global);
+    if (book && plan.salesTurIva) expected.set("Ventas por TurIVA", String(plan.salesTurIva.records));
+    if (book && plan.proration) expected.set("Crédito Fiscal Computable Global", plan.proration.global);
     if (declaration) {
         expected.set("Retenciones", declaration.retentions.total).set("Percepciones impositivas", declaration.perceptions.total);
         for (const [label, , app] of determinationRows(plan.expected, declaration)) expected.set(label, app);

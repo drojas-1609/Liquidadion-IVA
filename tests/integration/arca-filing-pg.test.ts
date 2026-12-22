@@ -245,7 +245,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             expect((await present(OWNER, body)).status).toBe(409);
             const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.submit" }, orderBy: { createdAt: "asc" } });
             expect(audit.slice(-6).map((a) => { const m = a.metadata as { status: string; target?: string }; return `${m.target ?? ""} ${m.status}`; }))
-                .toEqual([" RUNNING", "BOOK VERIFY_IN_ARCA", "BOOK SUBMITTED", "F2051 VERIFY_IN_ARCA", "F2051 SUBMITTED", "BOOK SUBMITTED"]);
+                .toEqual(["BOOK RUNNING", "BOOK VERIFY_IN_ARCA", "BOOK SUBMITTED", "F2051 VERIFY_IN_ARCA", "F2051 SUBMITTED", "BOOK SUBMITTED"]);
             expect(JSON.stringify(audit)).not.toContain(CUIT);
             await clean();
         });
@@ -258,6 +258,45 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             const { run } = (await read()).body;
             expect(run).toMatchObject({ status: "SUBMITTED", declaration: null, errorCode: null });
             expect(run.lines.filter((l: { ok: boolean }) => !l.ok)).toHaveLength(1);
+            await clean();
+        });
+
+        it("retoma la declaración en borrador y la presenta una sola vez", async () => {
+            const body = await confirmation();
+            const resume = async (as = OWNER) => present(as, { submit: "F2051", confirmed: true, contentHash: (await read()).body.run.contentHash });
+            const own = declared().slice(4);
+            expect((await resume()).status).toBe(409);
+            await present(OWNER, body);
+            await reserve("BOOK");
+            // Con el Libro sin confirmar no se retoma; con la corrida del Libro viva, tampoco.
+            expect((await resume()).status).toBe(409);
+            await submitted("BOOK");
+            expect((await resume()).status).toBe(409);
+            await worker({ action: "finish", errorCode: "ARCA_TIMEOUT_DECLARATION" });
+            expect((await read()).body.run).toMatchObject({ status: "SUBMITTED", declaration: null, errorCode: "ARCA_TIMEOUT_DECLARATION" });
+            expect((await start(OWNER)).status).toBe(409);
+            expect((await present(OWNER, body)).status).toBe(409);
+            expect((await resume(OPERATOR)).status).toBe(403);
+
+            expect((await resume()).status).toBe(202);
+            expect((await worker({ action: "task" })).body).toMatchObject({ resume: true, declaration: { taxesTotal: "0.00" } });
+            expect((await reserve("BOOK")).status).toBe(409);
+            expect((await read()).body.run).toMatchObject({ status: "SUBMITTED", active: true, declaration: "RUNNING" });
+            await worker({ action: "finish", lines: declared("94.05").slice(4), screenshot: JPEG });
+            const differs = (await read()).body.run;
+            expect(differs).toMatchObject({ status: "SUBMITTED", active: false, declaration: "DIFFERENCES" });
+            expect(differs.screenshotId).not.toBe(differs.id);
+
+            expect((await resume()).status).toBe(202);
+            for (const wrong of [own.slice(1), declared("94.05").slice(4)]) expect((await reserve("F2051", wrong)).status).toBe(409);
+            expect((await Promise.all([reserve("F2051", own), reserve("F2051", own)])).map((r) => r.status).sort()).toEqual([200, 409]);
+            expect((await submitted("BOOK")).status).toBe(409);
+            expect((await submitted("F2051")).status).toBe(200);
+            await worker({ action: "finish", lines: own, screenshot: JPEG });
+            expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "SUBMITTED", active: false, declaration: "SUBMITTED", lines: own });
+            expect((await resume()).status).toBe(409);
+            const loads = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.submit" }, orderBy: { createdAt: "desc" }, take: 4 });
+            expect(loads.map((a) => { const m = a.metadata as { status: string; target: string }; return `${m.target} ${m.status}`; })).toEqual(["F2051 SUBMITTED", "F2051 SUBMITTED", "F2051 VERIFY_IN_ARCA", "F2051 RUNNING"]);
             await clean();
         });
 

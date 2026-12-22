@@ -213,6 +213,18 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             }
         });
 
+        it("nombra la reducción del saldo técnico que ARCA calcula sola, y no presenta", async () => {
+            const { result, log } = await submit({ declaration: { ...ready, rows: [...rows(), ["Reducción del saldo técnico - BENEFICIO A PEQUEÑOS CONTRIBUYENTES CUMPLIDORES - Art 12.", "40,92"]] } });
+            expect(result!.lines.filter((l) => !l.ok)).toEqual([{ label: "Reducción del saldo técnico (beneficio art. 12)", app: "0.00", arca: "40.92", ok: false, money: true }]);
+            expect(log.presented).toEqual([]);
+        });
+
+        it.each([true, "popup"] as const)("retoma la declaración en borrador sin volver a tocar el Libro (%s)", async (draft) => {
+            const { result, error, log, steps } = await submit({ declaration: { ...ready, rows: rows(), draft } }, true, { resume: true });
+            expect([error, log.filed, log.presented, steps]).toEqual([null, [], ["202610"], ["reserva F2051:00", "presentado F2051:01"]]);
+            expect(result!.lines[0].label).toBe("Retenciones");
+        });
+
         it("no presenta la declaración si la vista previa cambió o si el servidor no reserva su clic", async () => {
             const changed = await submit({ declaration: { ...ready, rows: rows(), previewRows: rows("1.023,38") } });
             expect([changed.error, changed.log.presented, changed.steps.length]).toEqual(["ARCA_FILING_CHANGED", [], 2]);

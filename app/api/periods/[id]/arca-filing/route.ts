@@ -27,12 +27,13 @@ export const POST = withApiAuthz(async (request: Request, context: Context) => {
     const { organizationId, period } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
     // Sin cuerpo: cargar y comparar. Con cuerpo: presentar, sólo con la confirmación completa.
     const text = await request.text();
-    let confirmed: string | undefined;
+    let confirmed: Parameters<typeof startFiling>[3];
     if (text) {
         const body = (() => { try { return JSON.parse(text); } catch { return null; } })();
-        if (body?.submit !== "IVA" || body.confirmed !== true || typeof body.contentHash !== "string" || !body.contentHash)
+        const target = body?.submit === "IVA" ? "BOOK" : body?.submit === "F2051" ? "F2051" : null;
+        if (!target || body.confirmed !== true || typeof body.contentHash !== "string" || !body.contentHash)
             throw new ValidationError("Falta confirmar la presentación del IVA.", "confirmed");
-        confirmed = body.contentHash;
+        confirmed = { target, contentHash: body.contentHash };
     }
     await startFiling({ organizationId, periodId: id }, period.clientId, profileId, confirmed);
     return NextResponse.json(await filingStatus({ organizationId, periodId: id }), { status: 202 });
