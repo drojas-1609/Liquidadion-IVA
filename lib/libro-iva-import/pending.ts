@@ -66,7 +66,7 @@ export function pendingRowsOf(rows: ImportRow[], category: LidCategory, source: 
     return rows.flatMap((r) => {
         if ((r.status !== "ERROR" && r.status !== "REVIEW") || !r.raw || r.key === null) return [];
         return [{
-            category, source, turiva, line: r.line, key: r.key, status: r.status, messages: r.messages,
+            category, source, turiva: turiva || r.raw.voucher.values.portalTuriva === "1", line: r.line, key: r.key, status: r.status, messages: r.messages,
             voucherRecord: storeRecord(r.raw.voucher), aliquotRecords: r.raw.aliquots.map(storeRecord),
             voucherCode: r.voucherCode, pointOfSale: r.pointOfSale, number: r.number, date: r.date,
             docNumber: r.docNumber === null ? null : r.docNumber.slice(0, 20), name: r.name === null ? null : r.name.slice(0, 200),
