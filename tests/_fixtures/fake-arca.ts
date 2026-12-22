@@ -64,7 +64,7 @@ export interface FakeArcaOptions {
             computableGlobal?: string;
             /** Al presentar el Libro ARCA pasa a la declaración (F.2051); «stuck»: no responde. */
             submit?: "stuck";
-            declaration?: { perceptions?: string; imported?: string; freeBalance?: string; freeLimit?: string; rows?: Array<[string, string]>; state?: string;
+            declaration?: { perceptions?: string; imported?: string; freeBalance?: string; freeLimit?: string; /** Guarda el saldo pero no sale de la pantalla. */ freeStays?: boolean; rows?: Array<[string, string]>; state?: string;
                 /** «Adjuntar» como etiqueta de un campo suelto, sin campo en el diálogo hasta el clic. */
                 attach?: "late";
                 /** Después de importar sigue mostrando el total viejo, sin aviso, hasta salir de la sección y volver. */
@@ -421,7 +421,8 @@ export function fakeArca(options: FakeArcaOptions) {
                     app.innerHTML = head("Utilización del saldo de libre disponibilidad del período anterior") + '<label>Saldo a favor del período anterior $ <input id="s"></label><p id="e"></p><button onclick="go(\\'declaracion.container\\')">Cancelar</button><button id="ok">Aceptar</button>';
                     const s = document.getElementById("s"); s.value = free;
                     s.oninput = () => { document.getElementById("e").textContent = ${JSON.stringify(d.freeLimit ?? null)} && "El saldo a favor ingresado supera los $ ${d.freeLimit} que informaste en la declaración jurada del período anterior."; };
-                    document.getElementById("ok").onclick = () => { free = s.value; log("saldo:" + free); go("declaracion.container"); };
+                    // Como ARCA: sin cambios, «Aceptar» no hace nada.
+                    document.getElementById("ok").onclick = () => { if (s.value === free) return; free = s.value; log("saldo:" + free); ${d.freeStays ? "" : 'go("declaracion.container");'} };
                 } else if (at === "determinacionImpuesto") {
                     const rows = ${JSON.stringify(d.rows ?? [])};
                     app.innerHTML = head("Determinación del impuesto") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l + "</td><td>$ " + v + "</td></tr>").join("") + "</table>" + back;

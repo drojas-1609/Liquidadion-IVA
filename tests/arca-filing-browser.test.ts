@@ -171,8 +171,14 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
 
         it("si ARCA ya tiene las percepciones y el saldo, no los toca", async () => {
             const { log, result } = await submit({ declaration: { perceptions: "1.500,25", freeBalance: "250,10", rows: rows() } });
-            expect(log.declaration).toEqual(["saldo:250,10"]);
+            expect(log.declaration).toEqual([]);
             expect(result!.lines.every((l) => l.ok)).toBe(true);
+        });
+
+        it("si ARCA guarda el saldo y no sale de la pantalla, sigue y presenta", async () => {
+            const { log, result } = await submit({ declaration: { perceptions: "1.500,25", freeStays: true, rows: rows() } });
+            expect(log.declaration).toEqual(["saldo:250,10"]);
+            expect(result!.lines.every((line) => line.ok)).toBe(true);
         });
 
         it("no presenta si el cotejo difiere ni si el servidor no reserva el clic", async () => {
