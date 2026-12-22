@@ -108,6 +108,7 @@ const ERROR_LABELS: Record<string, string> = {
     ARCA_PAGE: "La pantalla de ARCA no tiene los controles esperados. No se descargó ningún archivo.",
     ARCA_PERIOD: "ARCA no confirmó el período pedido. No se descargó ningún archivo.",
     IMPORT_REJECTED: "El importador rechazó el archivo descargado: no coincide con el formato de importación.",
+    IMPORT_OTHER_CLIENT: "No se guardó nada: hay percepciones o retenciones de este archivo que ya figuran en otro cliente del estudio. Revisá en cuál están mal cargadas y volvé a importar.",
     ARCA_IMPORT: "No se pudo preparar la vista previa. Volvé a intentar.",
     ARCA_DRAFT_OTHER_PERIOD: "No se pudo verificar el borrador de otro período o faltan datos iniciales para continuar. Revisá el borrador en Portal IVA o usá la importación manual del Libro IVA Digital del mes.",
     ARCA_INITIAL_DATA_REQUIRED: "IVA Simple pidió los datos iniciales del período y no hay una elección guardada. Confirmalos arriba y volvé a intentar.",
@@ -264,7 +265,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
             <div className="section-head">
                 <div>
                     <h2>Importación automática de ARCA</h2>
-                    <p>Descarga de ARCA y prepara una vista previa por fuente. Nada se incorpora hasta que la confirmes.</p>
+                    <p>Descarga de ARCA y prepara una vista previa por fuente. Ventas y compras esperan tu confirmación; retenciones y percepciones se guardan solas si no hay nada para revisar.</p>
                 </div>
                 <div className="toolbar">
                     <button type="button" className="btn btn-primary btn-lg" disabled={!canImport} onClick={() => void submit("POST")}>
@@ -351,6 +352,7 @@ export function ArcaSyncPanel({ periodId, canSchedule }: { periodId: string; can
                                             {LABELS[task.status]}
                                             {task.downloaded !== null && task.status !== "EMPTY" && ` · ${task.downloaded} filas descargadas`}
                                             {task.imported ? ` · ${task.imported} incorporadas` : ""}
+                                            {confirmed?.automatic && " · guardadas automáticamente"}
                                             {(confirmed?.consumerFinalLegend ?? preview?.consumerFinalApplied) && " con la leyenda «CONSUMIDOR FINAL»"}
                                             {preview?.files?.[0]?.format && ` · ${preview.files[0].format === "PORTAL_CSV" ? "Portal IVA" : preview.files[0].format === "MIS_COMPROBANTES" ? "Mis Comprobantes" : "Mis Retenciones"}`}
                                         </p>

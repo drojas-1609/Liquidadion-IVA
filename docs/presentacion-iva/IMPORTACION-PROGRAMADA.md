@@ -6,7 +6,7 @@ Cada corrida registra ventas, compras, retenciones y percepciones por separado. 
 
 ## Descarga, vista previa y confirmación
 
-Ni «Importar ahora» ni el calendario incorporan datos por su cuenta. Cada fuente sigue tres pasos:
+Ventas y compras nunca se incorporan por su cuenta. Retenciones y percepciones se guardan solas cuando la vista previa no deja ninguna fila para revisar ni con error (criterio del estudio, 22/12/2026); si las hay, esperan como las demás. Si alguna fila ya figura en otro cliente del estudio, no se guarda nada y la fuente queda con ese aviso. Cada fuente sigue tres pasos:
 
 1. **Descarga.** El conector consulta ARCA y entrega el archivo.
 2. **Vista previa.** El importador existente lo lee sin escribir. El panel muestra, por fuente, filas nuevas, duplicadas, pendientes y con error, los totales de las filas nuevas (neto e IVA por alícuota en los libros) y las filas sin incorporar agrupadas por motivo.
@@ -65,7 +65,7 @@ Desde **Nuevo Cliente** o **Editar Cliente**, Propietario y Administración pued
 
 La clave fiscal se cifra con AES-256-GCM y queda asociada a la organización, ficha y CUIT. El formulario siempre recibe el campo de clave vacío. Para conservar el acceso anterior de Netlify, mantener `ARCA_SYNC_CREDENTIALS` y configurar `ARCA_SYNC_LEGACY_CLIENT_ID` con el ID de la ficha que ya lo usaba. Cuando esa ficha guarda un acceso cifrado, se usa el acceso de la ficha.
 
-La función programada revisa el calendario y recupera tareas interrumpidas. La función en segundo plano abre ARCA, descarga un archivo y lo envía a una ruta interna autenticada. Esa ruta verifica el período, el vencimiento de la tarea y el permiso de quien la inició, pide la vista previa al importador existente y la guarda. La confirmación la hace una persona desde el panel, con su propia sesión; el importador vuelve a validar duplicados y registra la auditoría con sus reglas habituales.
+La función programada revisa el calendario y recupera tareas interrumpidas. La función en segundo plano abre ARCA, descarga un archivo y lo envía a una ruta interna autenticada. Esa ruta verifica el período, el vencimiento de la tarea y el permiso de quien la inició, pide la vista previa al importador existente y la guarda. La confirmación la hace una persona desde el panel, con su propia sesión, salvo el guardado automático de retenciones y percepciones, que usa el permiso de quien inició la corrida; el importador vuelve a validar duplicados y registra la auditoría con sus reglas habituales.
 
 ## Comprobación
 

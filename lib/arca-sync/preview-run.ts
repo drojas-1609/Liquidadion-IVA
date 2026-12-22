@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ImportCorrections } from "@/lib/libro-iva-import/build";
+import { FOREIGN_FILE } from "@/lib/tax-import/common";
 import {
     consumerFinalRows, invoiceVariant, sameVariant, taxVariant,
     type InvoicePreviewJson, type SyncPreviewSummary, type SyncVariant, type TaxPreviewJson,
@@ -18,7 +19,7 @@ export type ImporterCall = "INVOICE_PREVIEW" | "INVOICE_CONFIRM" | "TAX";
 export type Invoke = (call: ImporterCall, body: Record<string, unknown>) => Promise<{ ok: boolean; data: unknown }>;
 
 export class ImportRejectedError extends Error {
-    constructor(readonly reason: "preview-status" | "file-errors") {
+    constructor(readonly reason: "preview-status" | "file-errors" | "other-client") {
         super("IMPORT_REJECTED");
         this.name = "ImportRejectedError";
     }
@@ -54,7 +55,7 @@ async function preview<T extends { fileErrors?: string[]; token: string }>(invok
     const response = await invoke(call, body);
     if (!response.ok) throw new ImportRejectedError("preview-status");
     const data = response.data as T;
-    if (data.fileErrors?.length) throw new ImportRejectedError("file-errors");
+    if (data.fileErrors?.length) throw new ImportRejectedError(data.fileErrors.some((e) => e.startsWith(FOREIGN_FILE)) ? "other-client" : "file-errors");
     return data;
 }
 

@@ -9,6 +9,9 @@ import { cuitCheckDigit } from "../cuit";
  * ISO, tabla de tipos de comprobante con su formato de número.
  */
 
+/** Comienzo del error de archivo cuando sus filas ya son de otro cliente. */
+export const FOREIGN_FILE = "El archivo no es de este cliente";
+
 export type ImportRowStatus = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
 const RANK: Record<ImportRowStatus, number> = { OK: 0, DUPLICATE: 1, REVIEW: 2, ERROR: 3 };
 
