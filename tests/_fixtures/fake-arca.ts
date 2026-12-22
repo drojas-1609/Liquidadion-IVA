@@ -278,7 +278,7 @@ export function fakeArca(options: FakeArcaOptions) {
         const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
         return livaChrome(`
         <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
-        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
+        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verCompras.do?t=22">Compras por TurIVA</a><a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
         <div class="dropdown"><button type="button" id="imp">Importar</button>
             <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
         <button type="button" class="btn btn-default" id="csv">CSV</button>
@@ -409,7 +409,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 log.proration.push(JSON.parse(url.searchParams.get("d")!));
                 return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
             }
-            if (name === "verCompras.do") return page(bookPage("compras"));
+            if (name === "verCompras.do") return page(bookPage("compras", url.searchParams.get("t") === "22"));
             if (name === "subir.do") {
                 const { lines, ...upload } = JSON.parse(url.searchParams.get("d")!);
                 log.uploads.push(upload);

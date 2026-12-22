@@ -141,6 +141,22 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(parsed.vouchers.records.map(r => [r.line, r.values.portalTuriva])).toEqual([[2, undefined], [4, "1"]]);
         });
 
+        it("consulta compras TurIVA aunque el libro general esté vacío", async () => {
+            const header = PORTAL_TURIVA_HEADERS.PURCHASES;
+            const data = Buffer.from(header.join(";") + "\r\n", "latin1");
+            const fake = arca({ portal: { found: { compras: 0, turiva: 1 }, books: { turiva: data } } });
+            const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalImports.map(i => i.book)).toEqual(["compras", "turiva"]);
+            expect(fake.log.portalExports).toEqual(["turiva"]);
+            expect(result.files).toHaveLength(1);
+        });
+        it("consulta y verifica ambas pestañas de compras antes de informar vacío", async () => {
+            const fake = arca({ portal: { found: { compras: 0, turiva: 0 } } });
+            const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalImports.map(i => i.book)).toEqual(["compras", "turiva"]);
+            expect(result).toEqual({ files: [], empty: true });
+        });
+
         it("marca las operaciones elegidas y la forma de cómputo del crédito", async () => {
             const fake = arca({ portal: { found: { ventas: 3 }, books: { ventas: csv } } });
             await run("SALES", fake, { ...RI, initialData: { ...none, nonTaxedOrExempt: true, creditComputation: "GLOBAL", turiva: true } });

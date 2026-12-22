@@ -50,17 +50,14 @@ export const PORTAL_HEADERS: Record<LidCategory, readonly string[]> = {
 /** Columna del reintegro en la descarga de ventas de la pestaña TurIVA (observada el 27/11/2026). */
 export const PORTAL_TURIVA_REFUND = "Importe Reintegro Decreto 1043/2016 (TurIVA)";
 
-/**
- * Descarga de la pestaña TurIVA: mismas columnas con el reintegro después de
- * «Importe Otros Tributos». Sólo ventas: la de compras no se observó todavía
- * (si llega, el encabezado no coincide y se rechaza).
- */
-export const PORTAL_TURIVA_HEADERS: Partial<Record<LidCategory, readonly string[]>> = {
-    SALES: (() => {
-        const h = [...PORTAL_HEADERS.SALES];
-        h.splice(h.indexOf("Importe Otros Tributos") + 1, 0, PORTAL_TURIVA_REFUND);
-        return h;
-    })(),
+/** Ambas pestañas agregan el reintegro inmediatamente después de los otros tributos. */
+function turivaHeader(category: LidCategory) {
+    const header = [...PORTAL_HEADERS[category]];
+    header.splice(header.indexOf("Importe Otros Tributos") + 1, 0, PORTAL_TURIVA_REFUND);
+    return header;
+}
+export const PORTAL_TURIVA_HEADERS: Record<LidCategory, readonly string[]> = {
+    SALES: turivaHeader("SALES"), PURCHASES: turivaHeader("PURCHASES"),
 };
 
 /** Columnas por alícuota -> código oficial (Tablas del Sistema). */

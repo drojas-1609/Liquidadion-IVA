@@ -495,10 +495,11 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "portal-ledger-period");
     const general = await downloadBookTab(context, page, task);
-    if (!task.initialData?.turiva) return general ? { files: [{ file: general, format: "PORTAL_CSV" }], empty: false } : { files: [], empty: true };
+    const singleBook = (file: string | null): ArcaDownloadResult => file
+        ? { files: [{ file, format: "PORTAL_CSV" }], empty: false } : { files: [], empty: true };
+    if (!task.initialData?.turiva) return singleBook(general);
     const sales = task.source === "SALES";
     const tab = page.getByRole("link", { name: sales ? /^ventas por turiva$/i : /^compras por turiva$/i });
-    if (!sales && !(await tab.count())) return general ? { files: [{ file: general, format: "PORTAL_CSV" }], empty: false } : { files: [], empty: true };
     const href = await tab.getAttribute("href");
     if (!href) fail("ARCA_PAGE", "ledger-turiva-link");
     const target = new URL(href, page.url());
@@ -509,12 +510,14 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
     await verifySession(page);
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "ledger-turiva-period");
     const special = await downloadBookTab(context, page, task);
-    if (!special) return general ? { files: [{ file: general, format: "PORTAL_CSV" }], empty: false } : { files: [], empty: true };
+    if (!special) return singleBook(general);
     const category = sales ? "SALES" : "PURCHASES";
     try {
         const second = portalBookBytes(Buffer.from(special, "base64"), category, true);
-        const file = general ? Buffer.concat([portalBookBytes(Buffer.from(general, "base64"), category, false), Buffer.from("\r\n"), second]).toString("base64") : special;
-        return { files: [{ file, format: "PORTAL_CSV" }], empty: false };
+        if (!general) return singleBook(special);
+        const first = portalBookBytes(Buffer.from(general, "base64"), category, false);
+        if (first.length + second.length + 2 > MAX_EXPORT_BYTES) fail("ARCA_FORMAT", "export-size");
+        return singleBook(Buffer.concat([first, Buffer.from("\r\n"), second]).toString("base64"));
     } catch { return fail("ARCA_FORMAT", "ledger-turiva-format"); }
 }
 
