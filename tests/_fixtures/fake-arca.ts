@@ -172,11 +172,12 @@ export function fakeArca(options: FakeArcaOptions) {
     const legacyChrome = (content: string) => `<!doctype html><html><head><meta charset="windows-1252"><title>Mis Retenciones</title>
         <style>.inputbutton { text-transform: uppercase; }</style></head><body>
         <div>Usuario: ${dashed(options.loginCuit)} Autenticante: ARCA</div>${content}</body></html>`;
+    // Quien ingresó figura dos veces en el selector (observado el 22/12/2026).
     const legacyForm = () => legacyChrome(`
         <form name="formulario" method="post" action="consultaMisRetenciones.do">
         <table>
             <tr><td>CUIT del retenido&nbsp; :&nbsp; </td><td><select name="cuitRetenido" id="cuitRetenido">
-                <option value="">Seleccione una CUIT...</option>${people.map((p) => `<option value="${p.cuit}">${p.cuit}</option>`).join("")}</select></td></tr>
+                <option value="">Seleccione una CUIT...</option>${[people.find((p) => p.cuit === options.loginCuit) ?? people[0], ...people].map((p) => `<option value="${p.cuit}">${p.cuit}</option>`).join("")}</select></td></tr>
             <tr><td>Impuesto retenido&nbsp; :&nbsp; </td><td><input type="text" name="impuesto" size="3" onchange="setRetencionPercepcion(formulario, impuesto.value)">
                 <select id="impuestos" onchange="formulario.impuesto.value = this.value; setRetencionPercepcion(formulario, this.value)">
                     <option value=""></option><option value="216">216 - SIRE - IVA</option><option value="217">217 - SICORE-IMPTO.A LAS GANANCIAS</option>

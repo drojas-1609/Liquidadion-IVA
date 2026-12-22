@@ -655,8 +655,9 @@ async function legacyTaxFiles(context: BrowserContext, page: Page, task: ArcaDow
             const cuit = form.locator('select[name="cuitRetenido"]');
             await traceStep("tax-wait-form", () => cuit.waitFor());
             const target = cuit.locator("option").filter({ hasText: new RegExp(`^\\s*(?:${task.cuit}|${dashedCuit(task.cuit)})\\s*$`) });
-            if (await target.count() !== 1) fail("REPRESENTATION_REQUIRED", "tax-find-taxpayer");
-            const value = await target.getAttribute("value");
+            // Quien ingresó con su propia clave figura dos veces con el mismo CUIT; el resultado se comprueba después.
+            if (await target.count() < 1) fail("REPRESENTATION_REQUIRED", "tax-find-taxpayer");
+            const value = await target.first().getAttribute("value");
             if (!value) fail("REPRESENTATION_REQUIRED", "tax-find-taxpayer");
             await traceStep("tax-select-taxpayer", () => cuit.selectOption({ value }));
             if (await cuit.inputValue() !== value) fail("REPRESENTATION_REQUIRED", "tax-confirm-taxpayer");
