@@ -92,7 +92,7 @@ describe("confirmación explícita", () => {
         expect(result.summary.confirmed).toEqual({ consumerFinalLegend: true, imported: 1 });
         const confirm = calls.filter((entry) => entry.call === "INVOICE_CONFIRM");
         expect(confirm).toHaveLength(1);
-        expect(confirm[0].body).toMatchObject({ consumerFinalLegend: true, token: "c".repeat(64), acceptPartial: true, operationId: operationIdFor("task", 0, "a".repeat(64), true) });
+        expect(confirm[0].body).toMatchObject({ consumerFinalLegend: true, token: "c".repeat(64), acceptPartial: true, operationId: operationIdFor("task", 0, "a".repeat(64), true, "c".repeat(64)) });
         expect(confirm[0].body.operationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
     });
 
@@ -111,5 +111,15 @@ describe("confirmación explícita", () => {
         expect(error).toBeInstanceOf(PreviewChangedError);
         expect((error as PreviewChangedError).summary.consumerFinal!.counts.DUPLICATE).toBe(1);
         expect(calls.some((entry) => entry.call === "INVOICE_CONFIRM")).toBe(false);
+    });
+
+    it("el identificador de la operación sigue al token: igual al reenviar la misma vista previa, distinto en una nueva", () => {
+        const id = (token: string, legend = false) => operationIdFor("task", 0, "a".repeat(64), legend, token);
+        // Reintento de la misma confirmación: mismo token, misma operación (el importador no duplica).
+        expect(id("c".repeat(64))).toBe(id("c".repeat(64)));
+        // Vista previa nueva con las mismas correcciones: otro token, otra operación.
+        expect(id("d".repeat(64))).not.toBe(id("c".repeat(64)));
+        expect(id("c".repeat(64), true)).not.toBe(id("c".repeat(64)));
+        expect(id("c".repeat(64))).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
     });
 });
