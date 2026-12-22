@@ -229,6 +229,11 @@ export function parsePortalDownload(input: Uint8Array, category: LidCategory): P
         for (const [key, name] of intCols) {
             const v = get(name).trim();
             if (key === "docType") {
+                if (!v && category === "SALES" && !turiva && ints.voucherCode === "6" && !get("Nro. Doc. Comprador").trim()) {
+                    // Conservar toda la fila para la decisión en la vista previa.
+                    ints[key] = "";
+                    continue;
+                }
                 const code = portalDocType(v);
                 if (code === null) return issue(v ? `${name}: descripción de documento no reconocida` : `${name}: falta el tipo de documento`, key);
                 ints[key] = code;
