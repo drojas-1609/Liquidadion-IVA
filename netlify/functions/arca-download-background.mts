@@ -23,6 +23,12 @@ export default async function arcaDownload(request: Request) {
             const result = await loadFiling(task, {
                 onProgress: async (stage, retry) => { await command("progress", { stage, retry }, 2500).catch(() => undefined); },
                 deadline: Date.parse(input.lease) - 60000,
+            }, {
+                reserve: async () => (await command("reserve")).ok,
+                // Si no se puede avisar, la corrida queda «verificar en ARCA»: nunca como no presentada.
+                submitted: async () => {
+                    for (let i = 0; i < 3; i++) if ((await command("submitted", {}, 10000).catch(() => null))?.ok) return;
+                },
             });
             await command("finish", { ...result });
         } catch (error) {

@@ -9,7 +9,7 @@ import { syncCredentials } from "./auth";
 import { CREDIT_COMPUTATION_LABELS, NO_OPERATIONS_LABEL, OPERATION_FIELDS, OPERATION_LABELS, usesPortalIva, type ArcaInitialData } from "./initial-data";
 
 export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT"
-    | "UPLOAD" | "ADJUST" | "OPENING" | "PREVIEW";
+    | "UPLOAD" | "ADJUST" | "OPENING" | "PREVIEW" | "SUBMIT" | "DECLARATION";
 
 /**
  * Códigos que distinguen dónde falló la descarga:
@@ -25,13 +25,14 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  *    y no hay una elección guardada para el cliente o el período;
  *  - ARCA_FILING_NOT_ORIGINAL: el período no tiene un borrador original (ya se
  *    presentó o es rectificativa): la carga no toca nada;
- *  - ARCA_FILING_REJECTED: ARCA rechazó un archivo de la carga.
+ *  - ARCA_FILING_REJECTED: ARCA rechazó un archivo de la carga;
+ *  - ARCA_FILING_CHANGED: el servidor no reservó el clic de la presentación: no se presentó nada.
  * Si el importador rechaza el contenido, la tarea queda con IMPORT_REJECTED.
  * «Sin resultados» no es un error: la tarea termina EMPTY.
  */
 export type ArcaErrorCode = "ARCA_SESSION" | "ARCA_DOWNLOAD" | "ARCA_FORMAT" | "ARCA_PAGE" | "ARCA_PERIOD" | "CREDENTIALS_MISSING"
     | "VERIFICATION_REQUIRED" | "REPRESENTATION_REQUIRED" | "ARCA_DRAFT_OTHER_PERIOD" | "ARCA_INITIAL_DATA_REQUIRED"
-    | "ARCA_FILING_NOT_ORIGINAL" | "ARCA_FILING_REJECTED" | `ARCA_TIMEOUT_${ArcaTimeoutStage}`;
+    | "ARCA_FILING_NOT_ORIGINAL" | "ARCA_FILING_REJECTED" | "ARCA_FILING_CHANGED" | `ARCA_TIMEOUT_${ArcaTimeoutStage}`;
 
 export class ArcaBrowserError extends Error {
     constructor(readonly code: ArcaErrorCode) {

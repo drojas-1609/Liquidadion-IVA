@@ -10,7 +10,7 @@ vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
 
 import { POST as PREVIEW } from "@/app/api/periods/[id]/libro-iva-import/preview/route";
 import { POST as CONFIRM } from "@/app/api/periods/[id]/libro-iva-import/confirm/route";
-import { GET, POST } from "@/app/api/periods/[id]/arca-filing/route";
+import { GET, POST, PATCH } from "@/app/api/periods/[id]/arca-filing/route";
 import { POST as INTERNAL } from "@/app/api/internal/arca-filing/route";
 import { ansiFile, cuit, purchaseAliquotLine, purchaseVoucherLine, salesAliquotLine, salesVoucherLine } from "../helpers/libro-iva-synth";
 
@@ -120,6 +120,17 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect((await worker({ action: "finish", errorCode: "ARCA_PAGE" })).status).toBe(409);
         const { run } = (await read()).body;
         expect(run).toMatchObject({ status: "LOADED", errorCode: null, lines: lines() });
+        const review = () => GET(new Request("http://localhost/x?review=book"), ctx(period));
+        expect((await review()).status).toBe(409);
+        H.sub = OPERATOR;
+        expect((await PATCH(req("/x", { enabled: true }), ctx(period))).status).toBe(403);
+        H.sub = OWNER;
+        expect((await PATCH(req("/x", { enabled: true }), ctx(period))).status).toBe(200);
+        expect(await (await review()).json()).toMatchObject({ runId: run.id, contentHash: run.contentHash,
+            f2051: { perceptions: { count: 0, total: "0.00" }, retentions: { count: 0, total: "0.00" } } });
+        H.sub = OPERATOR;
+        expect((await review()).status).toBe(403);
+        H.sub = OWNER;
         const image = await GET(new Request(`http://localhost/x?screenshot=${run.id}`), ctx(period));
         expect(image.headers.get("content-type")).toBe("image/jpeg");
         const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.load" }, orderBy: { createdAt: "asc" } });
@@ -132,6 +143,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         const six = [...lines().slice(0, 2), { label: "Ventas por TurIVA", app: "1", arca: "1", ok: true }, { label: "Crédito Fiscal Computable Global", app: "5.00", arca: "5.00", ok: true, money: true }, ...lines().slice(2)];
         expect((await worker({ action: "finish", lines: six, screenshot: JPEG })).status).toBe(200);
         expect((await read()).body.run.status).toBe("LOADED");
+        expect((await GET(new Request("http://localhost/x?review=book"), ctx(period))).status).toBe(409);
         expect((await start(OWNER)).status).toBe(202);
         await worker({ action: "finish", lines: lines("304.05"), screenshot: JPEG });
         const { run } = (await read()).body;
@@ -161,5 +173,93 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         });
         expect(plan.salesTurIva?.records).toBe(1);
         expect(plan.expected.credit).toBe("242.00");
+    });
+    describe("presentación confirmada del Libro IVA", () => {
+        const present = async (as: string, body: unknown) => { H.sub = as; const res = await POST(req("/x", body), ctx(period)); return { status: res.status, body: await res.json() }; };
+        const loaded = async () => {
+            expect((await start(OWNER)).status).toBe(202);
+            await worker({ action: "finish", lines: lines(), screenshot: JPEG });
+            const { run } = (await read()).body;
+            return { submit: "BOOK", confirmed: true, runId: run.id as string, contentHash: run.contentHash as string };
+        };
+
+        it("exige rol, confirmación completa, habilitación del cliente y la última revisión", async () => {
+            const body = await loaded();
+            expect((await present(OPERATOR, body)).status).toBe(403);
+            expect((await present(FOREIGN, body)).status).toBe(404);
+            for (const wrong of [{ ...body, confirmed: false }, { ...body, submit: "F2051" }, {}, "x"]) expect((await present(OWNER, wrong)).status).toBe(422);
+            expect((await present(OWNER, { ...body, runId: "otra" })).status).toBe(409);
+            expect((await present(OWNER, { ...body, contentHash: "b".repeat(64) })).status).toBe(409);
+            await db.client.update({ where: { id: CLIENT }, data: { arcaSubmissionEnabled: false } });
+            expect((await present(OWNER, body)).status).toBe(409);
+            await db.client.update({ where: { id: CLIENT }, data: { arcaSubmissionEnabled: true } });
+            expect(await db.arcaFilingRun.count({ where: { action: "BOOK" } })).toBe(0);
+        });
+
+        it("una carga común no puede reservar el clic", async () => {
+            await start(OWNER);
+            expect((await worker({ action: "reserve" })).status).toBe(409);
+            expect((await worker({ action: "task" })).body.declaration).toBeNull();
+            await worker({ action: "finish", errorCode: "ARCA_PAGE" });
+        });
+
+        it("si el período cambia durante la carga, no reserva y la corrida queda sin presentar", async () => {
+            expect((await present(OWNER, await loaded())).status).toBe(202);
+            const { body: task } = await worker({ action: "task" });
+            expect(task.declaration).toMatchObject({ taxesTotal: "0.00", perceptions: { file: null, total: "0.00" } });
+            const invoice = await db.invoice.findFirstOrThrow({ where: { periodId: period, category: "PURCHASES" }, select: { id: true } });
+            await db.invoice.update({ where: { id: invoice.id }, data: { purchaseCreditConcept: "GOODS" } });
+            expect((await worker({ action: "reserve" })).status).toBe(409);
+            await db.invoice.update({ where: { id: invoice.id }, data: { purchaseCreditConcept: "SERVICES" } });
+            await worker({ action: "finish", errorCode: "ARCA_FILING_CHANGED" });
+            expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "FAILED", errorCode: "ARCA_FILING_CHANGED" });
+        });
+
+        it("una presentación interrumpida antes del clic permite volver a cargar", async () => {
+            expect((await present(OWNER, await loaded())).status).toBe(202);
+            await db.arcaFilingRun.updateMany({ where: { status: "RUNNING" }, data: { leaseUntil: new Date(Date.now() - 1000) } });
+            expect((await worker({ action: "reserve" })).status).toBe(409);
+            expect((await start(OWNER)).status).toBe(202);
+            await worker({ action: "finish", errorCode: "ARCA_PAGE" });
+        });
+
+        it("reserva una vez, queda «verificar» hasta la confirmación y después nadie la cambia ni la repite", async () => {
+            const body = await loaded();
+            expect((await present(OWNER, body)).status).toBe(202);
+            expect((await worker({ action: "submitted" })).status).toBe(409);
+            const reserves = await Promise.all([worker({ action: "reserve" }), worker({ action: "reserve" })]);
+            expect(reserves.map((r) => r.status).sort()).toEqual([200, 409]);
+            expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: true });
+            expect((await worker({ action: "submitted" })).status).toBe(200);
+            expect((await worker({ action: "submitted" })).status).toBe(200);
+            expect((await worker({ action: "progress", stage: "DECLARATION", retry: 0 })).status).toBe(200);
+            const all = [...lines(), { label: "Percepciones impositivas", app: "0.00", arca: "5.00", ok: true, money: true }];
+            expect((await worker({ action: "finish", lines: all, screenshot: JPEG })).status).toBe(200);
+            const { run } = (await read()).body;
+            expect(run).toMatchObject({ status: "SUBMITTED", active: false, errorCode: null });
+            expect(run.lines.at(-1).ok).toBe(false);
+            expect((await start(OWNER)).status).toBe(409);
+            expect((await present(OWNER, body)).status).toBe(409);
+            const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.submit" }, orderBy: { createdAt: "asc" } });
+            expect(audit.slice(-4).map((a) => (a.metadata as { status: string }).status)).toEqual(["RUNNING", "VERIFY_IN_ARCA", "SUBMITTED", "SUBMITTED"]);
+            expect(JSON.stringify(audit)).not.toContain(CUIT);
+            await db.arcaFilingRun.deleteMany({ where: { action: "BOOK" } });
+        });
+
+        it("un error después del clic nunca figura como «no presentado»", async () => {
+            await present(OWNER, await loaded());
+            await worker({ action: "reserve" });
+            expect((await worker({ action: "finish", errorCode: "ARCA_TIMEOUT_SUBMIT" })).status).toBe(200);
+            expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: false, errorCode: "ARCA_TIMEOUT_SUBMIT" });
+            expect((await start(OWNER)).status).toBe(409);
+            await db.arcaFilingRun.deleteMany({ where: { action: "BOOK" } });
+        });
+    });
+
+    it("una presentación con el clic reservado bloquea una nueva carga aunque la lease haya vencido", async () => {
+        await db.arcaFilingRun.create({ data: { periodId: period, organizationId: ORG, clientId: CLIENT, actorProfileId: OWNER,
+            contentHash: "a".repeat(64), action: "BOOK", status: "VERIFY_IN_ARCA", clickReservedAt: new Date(), leaseUntil: new Date(0) } });
+        expect((await start(OWNER)).status).toBe(409);
+        expect(await db.arcaFilingRun.count({ where: { periodId: period, status: "VERIFY_IN_ARCA" } })).toBe(1);
     });
 });

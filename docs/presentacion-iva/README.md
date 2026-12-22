@@ -405,7 +405,18 @@ Botón «Cargar en ARCA sin presentar» de la pantalla Presentación ARCA. Sólo
 - **Código:** `lib/arca-sync/filing-browser.ts` (robot), `filing-plan.ts` (qué se carga y totales esperados), `filing.ts` (corridas), tabla `ArcaFilingRun`.
 - **Sin verificar contra ARCA real:** la opción «Pesos Argentinos» de la importación, que no se vio desplegada en la grabación. Si no aparece, la carga se detiene sin importar.
 
-## Presentación y descargas (relevado el 21/12/2026, PRE-01 etapas 2 y 3, sin implementar)
+## Presentar el Libro IVA con confirmación (PRE-01, etapa 2, primera parte)
+
+Requiere habilitar el cliente (apagado por defecto), una carga cotejada con la misma huella y la confirmación expresa de un OWNER o ADMIN.
+
+- **Recorrido:** el robot repite la carga completa y el cotejo en la misma sesión. Sólo si todo coincide reserva el clic en el servidor y presenta el Libro IVA. ARCA pasa sola a la declaración (F.2051): carga retenciones, percepciones y saldo de libre disponibilidad, coteja la determinación y se detiene. **Nunca presenta la declaración ni genera el VEP.**
+- **Un solo clic:** `clickReservedAt` se guarda antes de hacer clic, único por período. Desde ahí la corrida es `VERIFY_IN_ARCA` y pasa a `SUBMITTED` sólo cuando ARCA lo confirma en pantalla. Un corte nunca se informa como «no presentado» y nada se reintenta.
+- **Período modificado:** si el contenido o la habilitación cambian durante la carga, el servidor no reserva y no se presenta nada.
+- **Percepciones:** si ARCA ya muestra el total de la app no se tocan. Si no, se importa el CSV del paquete, que reemplaza las que haya; ARCA puede descartar filas sin avisar, por eso se vuelve a leer el total.
+- **Sin verificar contra ARCA real.** Aduaneras no se vio con datos. Los selectores salen de las grabaciones del 21/12/2026.
+- **Falta:** presentar la declaración con una segunda confirmación. No está relevada la pantalla que ofrece Portal IVA para retomarla cuando el Libro ya está presentado.
+
+## Presentación y descargas (relevado el 21/12/2026, PRE-01 etapas 2 y 3)
 
 Grabaciones del cierre de un 11/2026 real. Sólo se anota la estructura.
 

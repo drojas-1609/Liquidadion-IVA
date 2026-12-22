@@ -69,4 +69,5 @@ export const KNOWN_LATE_MIGRATIONS: readonly string[] = [
     "20261220145905_eecc_esfl_datos",
     "20261220192238_eecc_correcciones",
     "20261221150000_arca_filing_run",
+    "20261222134133_arca_filing_submission",
 ];
