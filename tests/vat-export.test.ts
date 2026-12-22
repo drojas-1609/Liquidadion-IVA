@@ -415,6 +415,7 @@ describe("F.2051: retenciones, percepciones y percepciones aduaneras", () => {
         expect(f2051VoucherNumber(4, "47-81331")).toBe("00047-00081331");
         expect(f2051VoucherNumber(1, "12345678")).toBe("12345678"); // sin punto de venta: queda igual
         expect(f2051VoucherNumber(5, "0000000041524476")).toBe("0000000041524476"); // tipo 5: texto libre
+        expect(f2051VoucherNumber(6, "0000512002526242")).toBe("512002526242"); // orden de pago: hasta 14
     });
 });
 
