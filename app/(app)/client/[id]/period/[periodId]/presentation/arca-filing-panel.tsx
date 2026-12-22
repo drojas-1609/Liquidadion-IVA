@@ -5,8 +5,7 @@ import { progressLabel } from "@/lib/arca-sync/progress";
 import type { FilingLine } from "@/lib/arca-sync/filing-plan";
 import { formatMoney } from "@/lib/format";
 
-type Review = Awaited<ReturnType<typeof import("@/lib/arca-sync/filing").reviewLoadedBook>>;
-type Run = { id: string; action: string; active: boolean; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string };
+type Run = { id: string; action: string; active: boolean; declaration: string | null; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string };
 
 const ERRORS: Record<string, string> = {
     ARCA_FILING_NOT_ORIGINAL: "ARCA no muestra el borrador original del período: puede estar presentado o ser una rectificativa. No se cargó nada.",
@@ -17,7 +16,7 @@ const ERRORS: Record<string, string> = {
     VERIFICATION_REQUIRED: "ARCA pide una verificación para ingresar: hacela desde el navegador y volvé a cargar.",
     REPRESENTATION_REQUIRED: "ARCA no confirmó el CUIT del cliente. Revisá los permisos del administrador.",
     CREDENTIALS_MISSING: "Falta configurar el acceso a ARCA de este cliente.",
-    ARCA_FILING_CHANGED: "El período o la habilitación del cliente cambiaron durante la carga. No se presentó nada: volvé a cargar y a revisar.",
+    ARCA_FILING_CHANGED: "El período o la habilitación del cliente cambiaron durante la carga. No se presentó nada: revisá los importes y volvé a intentar.",
     DISPATCH_FAILED: "No se pudo iniciar la carga. Volvé a intentar.",
 };
 const INTERRUPTED = "La carga se interrumpió. Revisá el borrador en Portal IVA antes de volver a cargar: puede haber quedado a medias.";
@@ -28,8 +27,7 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [enabled, setEnabled] = useState(submissionEnabled);
-    const [review, setReview] = useState<Review | null>(null);
-    const [accepted, setAccepted] = useState(false);
+    const [confirming, setConfirming] = useState(false);
     const running = !!run && (run.status === "RUNNING" || run.active);
     const book = run?.action === "BOOK";
     const submitted = run?.status === "SUBMITTED" || run?.status === "VERIFY_IN_ARCA";
@@ -50,7 +48,7 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
         setError("");
         const response = await fetch(url, { method: "POST", ...(confirmation && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(confirmation) }) }).catch(() => null);
         const body = await response?.json().catch(() => null);
-        if (response?.ok) { setRun(body.run); setReview(null); setAccepted(false); }
+        if (response?.ok) { setRun(body.run); setConfirming(false); }
         else setError(body?.error?.message ?? "No se pudo iniciar la carga. Volvé a intentar.");
         setBusy(false);
     }
@@ -67,73 +65,47 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
         finally { setBusy(false); }
     }
 
-    async function reviewBook() {
-        setReview(null);
-        setAccepted(false);
-        setBusy(true);
-        setError("");
-        try {
-            const response = await fetch(url + "?review=book", { cache: "no-store" });
-            const body = await response.json();
-            if (!response.ok) setError(body.error?.message ?? "No se pudo verificar la última carga.");
-            else setReview(body);
-        } catch { setError("No se pudo verificar la última carga."); }
-        finally { setBusy(false); }
-    }
-
+    const toPay = run?.lines.find((line) => line.label === "Saldo de impuesto a favor de ARCA");
     const amount = (line: FilingLine, value: string) => line.money ? `$${formatMoney(value)}` : value;
     return (
         <div className="stack">
             <p>
                 Carga el período en el borrador de Portal IVA: libros, contribuciones a la Seguridad Social y apertura de conceptos.
-                Llega hasta la vista previa y compara los totales. <strong>No presenta la declaración.</strong>
+                Después compara todo con la app, al centavo.
             </p>
             {canLoad && <label className="check"><input type="checkbox" checked={enabled} disabled={busy || running}
                 onChange={e => void configure(e.target.checked)} /> Habilitar la presentación automática para este cliente</label>}
             {canLoad
-                ? <div><button type="button" className="btn btn-primary" onClick={() => void start()} disabled={busy || running || submitted}>{running ? "Cargando en ARCA…" : "Cargar en ARCA sin presentar"}</button></div>
+                ? <div className="toolbar">
+                    <button type="button" className="btn btn-secondary" onClick={() => void start()} disabled={busy || running || submitted}>{running && !book ? "Cargando en ARCA…" : "Cargar y comparar, sin presentar"}</button>
+                    {enabled && <button type="button" className="btn btn-primary" onClick={() => setConfirming(true)} disabled={busy || running || submitted || confirming}>{running && book ? "Presentando en ARCA…" : "Presentar IVA completo"}</button>}
+                </div>
                 : <p className="muted">Sólo un titular o administrador puede iniciar la carga.</p>}
-            {canLoad && enabled && run?.status === "LOADED" && run.contentHash === contentHash &&
-                <div><button type="button" className="btn btn-secondary" disabled={busy} onClick={reviewBook}>Revisar importes para presentar</button></div>}
-            {enabled && review && run?.status === "LOADED" && review.runId === run.id && review.contentHash === contentHash &&
-                <div className="table-wrap"><table className="data-table">
-                    <caption>Importes del período para cotejar con ARCA</caption>
-                    <thead><tr><th>Concepto</th><th>Cantidad</th><th className="num">Importe</th></tr></thead>
-                    <tbody>{([
-                        ["Débito fiscal", null, review.expected.debit], ["Crédito fiscal", null, review.expected.credit],
-                        ["Retenciones", review.f2051.retentions.count, review.f2051.retentions.total],
-                        ["Percepciones", review.f2051.perceptions.count, review.f2051.perceptions.total],
-                        ["Percepciones aduaneras", review.f2051.customs.count, review.f2051.customs.total],
-                        ["Saldo de libre disponibilidad anterior", null, review.f2051.previousFreeBalance],
-                        ["Saldo a pagar", null, review.f2051.balanceToPay],
-                        ["Saldo de libre disponibilidad a favor", null, review.f2051.freeBalanceInFavor],
-                    ] as const).map(([label, count, value]) => <tr key={label}><td>{label}</td><td>{count ?? "—"}</td><td className="num">${formatMoney(value)}</td></tr>)}</tbody>
-                </table></div>}
-            {enabled && review && run?.status === "LOADED" && review.runId === run.id && review.contentHash === contentHash &&
-                <div className="stack">
+            {enabled && confirming && !running && !submitted &&
+                <div role="group" aria-label="Confirmar la presentación" className="stack">
                     <p role="note" className="callout callout-warning">
-                        El robot vuelve a cargar y cotejar el Libro IVA. Si todo coincide, <strong>lo presenta en ARCA: no se puede deshacer</strong> y después sólo se corrige con una rectificativa.
-                        Sigue con la declaración jurada: carga retenciones, percepciones y saldos, la compara con estos importes y <strong>la deja sin presentar</strong>.
+                        El robot carga el Libro IVA y, si coincide todo al centavo, lo presenta. Sigue con la declaración jurada (IVA Simple) y, si también coincide todo, la presenta, aunque dé saldo a pagar.
+                        <strong> No se puede deshacer</strong>: después sólo se corrige con una rectificativa. Si algo difiere, se detiene ahí y te lo muestra. El VEP lo generás vos.
                     </p>
-                    <label className="check"><input type="checkbox" checked={accepted} disabled={busy} onChange={e => setAccepted(e.target.checked)} /> Revisé los importes y confirmo la presentación del Libro IVA</label>
-                    <div><button type="button" className="btn btn-primary" disabled={busy || !accepted}
-                        onClick={() => void start({ submit: "BOOK", confirmed: true, runId: review.runId, contentHash: review.contentHash })}>Presentar el Libro IVA en ARCA</button></div>
+                    <div className="toolbar">
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void start({ submit: "IVA", confirmed: true, contentHash })}>Sí, presentar en ARCA</button>
+                        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirming(false)}>Cancelar</button>
+                    </div>
                 </div>}
             {error && <p role="alert" className="callout callout-error">{error}</p>}
             <div aria-live="polite" className="stack">
                 {running && <p>{progressLabel(run.progress) || "Iniciando la carga"}</p>}
                 {run && !running && <p className="muted">{book ? "Última presentación" : "Última carga"}: {new Date(run.createdAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}.</p>}
                 {run && !running && run.contentHash !== contentHash && <p role="note" className="callout callout-warning">{submitted ? "El período cambió después de presentar el Libro IVA. Si el cambio corresponde, hay que rectificarlo en Portal IVA." : "El período cambió después de esa carga. Volvé a cargarlo antes de presentar."}</p>}
-                {run?.status === "LOADED" && run.contentHash === contentHash && <p className="callout callout-success">ARCA coincide con la app. Falta presentar el Libro IVA y la declaración desde Portal IVA. Después cerrá el período con el PDF presentado.</p>}
+                {run?.status === "LOADED" && run.contentHash === contentHash && <p className="callout callout-success">ARCA coincide con la app. Todavía no se presentó nada.</p>}
                 {run?.status === "DIFFERENCES" && <p role="alert" className="callout callout-error">ARCA no coincide con la app. {book ? "No se presentó nada. Resolvé" : "No presentes hasta resolver"} los renglones marcados.</p>}
                 {book && !submitted && !running && run?.status !== "DIFFERENCES" && <p role="alert" className="callout callout-error">No se presentó el Libro IVA.</p>}
                 {run?.status === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió el Libro IVA. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
-                {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA.</p>}
-                {run?.status === "SUBMITTED" && !running && (run.lines.length === 0
-                    ? <p role="alert" className="callout callout-error">La declaración jurada quedó sin completar{run.errorCode ? ` (${run.errorCode})` : ""}. Terminala y presentala en Portal IVA.</p>
-                    : run.lines.every((line) => line.ok)
-                        ? <p role="note" className="callout callout-warning">La declaración jurada coincide con la app, pero <strong>todavía no está presentada</strong>. Presentala en Portal IVA y después cerrá el período con el PDF.</p>
-                        : <p role="alert" className="callout callout-error">La declaración jurada no coincide con la app y no está presentada. Revisá en Portal IVA los renglones marcados.</p>)}
+                {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA{run.declaration === "SUBMITTED" ? " y la declaración jurada. Descargá el formulario presentado de Portal IVA y cerrá el período con ese PDF." : "."}</p>}
+                {run?.declaration === "SUBMITTED" && toPay && Number(toPay.arca) > 0 && <p role="note" className="callout callout-warning">Saldo a pagar: <strong>${formatMoney(toPay.arca)}</strong>. Generá el VEP desde Portal IVA.</p>}
+                {run?.declaration === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió la declaración jurada. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
+                {run?.status === "SUBMITTED" && !run.declaration && !running && <p role="alert" className="callout callout-error">
+                    <strong>La declaración jurada no se presentó.</strong> {run.errorCode ? `El robot no pudo completarla (${run.errorCode}).` : "No coincide con la app: revisá los renglones marcados."} Terminala y presentala en Portal IVA.</p>}
                 {(run?.status === "FAILED" || run?.status === "AUTH_REQUIRED") && <p role="alert" className="callout callout-error">{ERRORS[run.errorCode ?? ""] ?? INTERRUPTED}</p>}
                 {run && run.lines.length > 0 && (
                     <>

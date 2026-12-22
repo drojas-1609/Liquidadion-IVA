@@ -11,7 +11,7 @@ const response = (body: unknown, status = 200) => NextResponse.json(body, { stat
 const MAX_SCREENSHOT = 4 * 1024 * 1024;
 
 function parseLines(value: unknown): FilingLine[] | null {
-    if (!Array.isArray(value) || value.length < 1 || value.length > 20) return null;
+    if (!Array.isArray(value) || value.length < 1 || value.length > 25) return null;
     const lines = value.map((raw) => {
         const { label, app, arca, ok, money } = (raw ?? {}) as Record<string, unknown>;
         return typeof label === "string" && label.length <= 80 && [app, arca].every((v) => typeof v === "string" && /^-?\d{1,15}(\.\d{2})?$/.test(v)) && typeof ok === "boolean"
@@ -38,7 +38,11 @@ export const POST = withApiAuthz(async (request: Request) => {
         return response({ ok }, ok ? 200 : 409);
     }
     if (body.action === "reserve" || body.action === "submitted") {
-        const ok = await (body.action === "reserve" ? reserveSubmission : confirmSubmission)(body.taskId, lease);
+        const target = body.target;
+        if (target !== "BOOK" && target !== "F2051") return response({ error: "INVALID_TARGET" }, 400);
+        const lines = parseLines(body.lines);
+        if (body.action === "reserve" && !lines) return response({ error: "INVALID_RESULT" }, 400);
+        const ok = body.action === "reserve" ? await reserveSubmission(body.taskId, lease, target, lines!) : await confirmSubmission(body.taskId, lease, target);
         return response({ ok }, ok ? 200 : 409);
     }
     if (body.action !== "finish") return response({ error: "INVALID_ACTION" }, 400);

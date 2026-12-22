@@ -120,17 +120,10 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect((await worker({ action: "finish", errorCode: "ARCA_PAGE" })).status).toBe(409);
         const { run } = (await read()).body;
         expect(run).toMatchObject({ status: "LOADED", errorCode: null, lines: lines() });
-        const review = () => GET(new Request("http://localhost/x?review=book"), ctx(period));
-        expect((await review()).status).toBe(409);
         H.sub = OPERATOR;
         expect((await PATCH(req("/x", { enabled: true }), ctx(period))).status).toBe(403);
         H.sub = OWNER;
         expect((await PATCH(req("/x", { enabled: true }), ctx(period))).status).toBe(200);
-        expect(await (await review()).json()).toMatchObject({ runId: run.id, contentHash: run.contentHash,
-            f2051: { perceptions: { count: 0, total: "0.00" }, retentions: { count: 0, total: "0.00" } } });
-        H.sub = OPERATOR;
-        expect((await review()).status).toBe(403);
-        H.sub = OWNER;
         const image = await GET(new Request(`http://localhost/x?screenshot=${run.id}`), ctx(period));
         expect(image.headers.get("content-type")).toBe("image/jpeg");
         const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.load" }, orderBy: { createdAt: "asc" } });
@@ -143,7 +136,6 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         const six = [...lines().slice(0, 2), { label: "Ventas por TurIVA", app: "1", arca: "1", ok: true }, { label: "Crédito Fiscal Computable Global", app: "5.00", arca: "5.00", ok: true, money: true }, ...lines().slice(2)];
         expect((await worker({ action: "finish", lines: six, screenshot: JPEG })).status).toBe(200);
         expect((await read()).body.run.status).toBe("LOADED");
-        expect((await GET(new Request("http://localhost/x?review=book"), ctx(period))).status).toBe(409);
         expect((await start(OWNER)).status).toBe(202);
         await worker({ action: "finish", lines: lines("304.05"), screenshot: JPEG });
         const { run } = (await read()).body;
@@ -174,21 +166,29 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect(plan.salesTurIva?.records).toBe(1);
         expect(plan.expected.credit).toBe("242.00");
     });
-    describe("presentación confirmada del Libro IVA", () => {
+    describe("presentación completa confirmada", () => {
         const present = async (as: string, body: unknown) => { H.sub = as; const res = await POST(req("/x", body), ctx(period)); return { status: res.status, body: await res.json() }; };
-        const loaded = async () => {
-            expect((await start(OWNER)).status).toBe(202);
+        const confirmation = async () => {
+            await start(OWNER);
             await worker({ action: "finish", lines: lines(), screenshot: JPEG });
-            const { run } = (await read()).body;
-            return { submit: "BOOK", confirmed: true, runId: run.id as string, contentHash: run.contentHash as string };
+            return { submit: "IVA", confirmed: true, contentHash: (await read()).body.run.contentHash as string };
         };
+        const reserve = (target: string, compared: unknown = lines()) => worker({ action: "reserve", target, lines: compared });
+        const submitted = (target: string) => worker({ action: "submitted", target });
+        const row = (label: string, amount: string, arca = amount) => ({ label, app: amount, arca, ok: true, money: true });
+        // Débito 210, crédito 304,04, sin retenciones, percepciones ni saldos anteriores: queda 94,04 de saldo técnico a favor.
+        const declared = (technical = "94.04") => [...lines(), row("Retenciones", "0.00"), row("Percepciones impositivas", "0.00"),
+            row("Débito fiscal de la declaración", "210.00"), row("Crédito fiscal de la declaración", "304.04"), row("Saldo técnico anterior", "0.00"), row("Saldo técnico a favor de ARCA", "0.00"),
+            row("Saldo técnico a favor del contribuyente", "94.04", technical), row("Libre disponibilidad anterior", "0.00"), row("Retenciones y percepciones del período", "0.00"),
+            row("Saldo de impuesto a favor de ARCA", "0.00"), row("Libre disponibilidad a favor", "0.00")];
+        const clean = () => db.arcaFilingRun.deleteMany({ where: { action: { not: "LOAD" } } });
+        const change = async (purchaseCreditConcept: "GOODS" | "SERVICES") => { await db.invoice.updateMany({ where: { periodId: period, category: "PURCHASES" }, data: { purchaseCreditConcept } }); };
 
-        it("exige rol, confirmación completa, habilitación del cliente y la última revisión", async () => {
-            const body = await loaded();
+        it("exige rol, confirmación completa, habilitación del cliente y el período sin cambios", async () => {
+            const body = await confirmation();
             expect((await present(OPERATOR, body)).status).toBe(403);
             expect((await present(FOREIGN, body)).status).toBe(404);
-            for (const wrong of [{ ...body, confirmed: false }, { ...body, submit: "F2051" }, {}, "x"]) expect((await present(OWNER, wrong)).status).toBe(422);
-            expect((await present(OWNER, { ...body, runId: "otra" })).status).toBe(409);
+            for (const wrong of [{ ...body, confirmed: false }, { ...body, submit: "BOOK" }, { ...body, contentHash: "" }, {}, "x"]) expect((await present(OWNER, wrong)).status).toBe(422);
             expect((await present(OWNER, { ...body, contentHash: "b".repeat(64) })).status).toBe(409);
             await db.client.update({ where: { id: CLIENT }, data: { arcaSubmissionEnabled: false } });
             expect((await present(OWNER, body)).status).toBe(409);
@@ -196,63 +196,85 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             expect(await db.arcaFilingRun.count({ where: { action: "BOOK" } })).toBe(0);
         });
 
-        it("una carga común no puede reservar el clic", async () => {
+        it("una carga común no puede reservar ningún clic", async () => {
             await start(OWNER);
-            expect((await worker({ action: "reserve" })).status).toBe(409);
+            for (const target of ["BOOK", "F2051"]) expect((await reserve(target)).status).toBe(409);
             expect((await worker({ action: "task" })).body.declaration).toBeNull();
             await worker({ action: "finish", errorCode: "ARCA_PAGE" });
         });
 
-        it("si el período cambia durante la carga, no reserva y la corrida queda sin presentar", async () => {
-            expect((await present(OWNER, await loaded())).status).toBe(202);
-            const { body: task } = await worker({ action: "task" });
-            expect(task.declaration).toMatchObject({ taxesTotal: "0.00", perceptions: { file: null, total: "0.00" } });
-            const invoice = await db.invoice.findFirstOrThrow({ where: { periodId: period, category: "PURCHASES" }, select: { id: true } });
-            await db.invoice.update({ where: { id: invoice.id }, data: { purchaseCreditConcept: "GOODS" } });
-            expect((await worker({ action: "reserve" })).status).toBe(409);
-            await db.invoice.update({ where: { id: invoice.id }, data: { purchaseCreditConcept: "SERVICES" } });
+        it("el servidor no reserva si falta un control, difiere un centavo, el importe no es el de la app o el período cambió", async () => {
+            expect((await present(OWNER, await confirmation())).status).toBe(202);
+            const stale = lines().map((l) => l.label === "Total del Débito Fiscal" ? { ...l, app: "211.00", arca: "211.00" } : l);
+            for (const wrong of [lines("304.05"), lines().slice(1), stale]) expect((await reserve("BOOK", wrong)).status).toBe(409);
+            expect((await reserve("OTRO")).status).toBe(400);
+            await change("GOODS");
+            expect((await reserve("BOOK")).status).toBe(409);
+            await change("SERVICES");
             await worker({ action: "finish", errorCode: "ARCA_FILING_CHANGED" });
-            expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "FAILED", errorCode: "ARCA_FILING_CHANGED" });
+            expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "FAILED", declaration: null });
         });
 
-        it("una presentación interrumpida antes del clic permite volver a cargar", async () => {
-            expect((await present(OWNER, await loaded())).status).toBe(202);
+        it("una presentación interrumpida antes del clic permite volver a empezar", async () => {
+            expect((await present(OWNER, await confirmation())).status).toBe(202);
             await db.arcaFilingRun.updateMany({ where: { status: "RUNNING" }, data: { leaseUntil: new Date(Date.now() - 1000) } });
-            expect((await worker({ action: "reserve" })).status).toBe(409);
+            expect((await reserve("BOOK")).status).toBe(409);
             expect((await start(OWNER)).status).toBe(202);
             await worker({ action: "finish", errorCode: "ARCA_PAGE" });
         });
 
-        it("reserva una vez, queda «verificar» hasta la confirmación y después nadie la cambia ni la repite", async () => {
-            const body = await loaded();
+        it("reserva y confirma el Libro y la declaración una sola vez cada uno, en ese orden", async () => {
+            const body = await confirmation();
             expect((await present(OWNER, body)).status).toBe(202);
-            expect((await worker({ action: "submitted" })).status).toBe(409);
-            const reserves = await Promise.all([worker({ action: "reserve" }), worker({ action: "reserve" })]);
-            expect(reserves.map((r) => r.status).sort()).toEqual([200, 409]);
-            expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: true });
-            expect((await worker({ action: "submitted" })).status).toBe(200);
-            expect((await worker({ action: "submitted" })).status).toBe(200);
-            expect((await worker({ action: "progress", stage: "DECLARATION", retry: 0 })).status).toBe(200);
-            const all = [...lines(), { label: "Percepciones impositivas", app: "0.00", arca: "5.00", ok: true, money: true }];
-            expect((await worker({ action: "finish", lines: all, screenshot: JPEG })).status).toBe(200);
-            const { run } = (await read()).body;
-            expect(run).toMatchObject({ status: "SUBMITTED", active: false, errorCode: null });
-            expect(run.lines.at(-1).ok).toBe(false);
+            expect((await submitted("BOOK")).status).toBe(409);
+            expect((await reserve("F2051", declared())).status).toBe(409);
+            expect((await Promise.all([reserve("BOOK"), reserve("BOOK")])).map((r) => r.status).sort()).toEqual([200, 409]);
+            expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: true, declaration: null, lines: lines() });
+            // Sin la confirmación del Libro no se presenta la declaración.
+            expect((await reserve("F2051", declared())).status).toBe(409);
+            expect((await submitted("BOOK")).status).toBe(200);
+            expect((await submitted("BOOK")).status).toBe(200);
+            expect((await submitted("F2051")).status).toBe(409);
+            for (const wrong of [lines(), declared("94.05")]) expect((await reserve("F2051", wrong)).status).toBe(409);
+            expect((await Promise.all([reserve("F2051", declared()), reserve("F2051", declared())])).map((r) => r.status).sort()).toEqual([200, 409]);
+            expect((await read()).body.run).toMatchObject({ status: "SUBMITTED", declaration: "VERIFY_IN_ARCA" });
+            expect((await submitted("F2051")).status).toBe(200);
+            expect((await worker({ action: "finish", lines: declared(), screenshot: JPEG })).status).toBe(200);
+            expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "SUBMITTED", active: false, errorCode: null, declaration: "SUBMITTED", lines: declared() });
             expect((await start(OWNER)).status).toBe(409);
             expect((await present(OWNER, body)).status).toBe(409);
             const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.submit" }, orderBy: { createdAt: "asc" } });
-            expect(audit.slice(-4).map((a) => (a.metadata as { status: string }).status)).toEqual(["RUNNING", "VERIFY_IN_ARCA", "SUBMITTED", "SUBMITTED"]);
+            expect(audit.slice(-6).map((a) => { const m = a.metadata as { status: string; target?: string }; return `${m.target ?? ""} ${m.status}`; }))
+                .toEqual([" RUNNING", "BOOK VERIFY_IN_ARCA", "BOOK SUBMITTED", "F2051 VERIFY_IN_ARCA", "F2051 SUBMITTED", "BOOK SUBMITTED"]);
             expect(JSON.stringify(audit)).not.toContain(CUIT);
-            await db.arcaFilingRun.deleteMany({ where: { action: "BOOK" } });
+            await clean();
         });
 
-        it("un error después del clic nunca figura como «no presentado»", async () => {
-            await present(OWNER, await loaded());
-            await worker({ action: "reserve" });
+        it("con el Libro presentado y la declaración distinta, queda el detalle y la declaración sin presentar", async () => {
+            await present(OWNER, await confirmation());
+            await reserve("BOOK");
+            await submitted("BOOK");
+            expect((await worker({ action: "finish", lines: declared("90.00"), screenshot: JPEG })).status).toBe(200);
+            const { run } = (await read()).body;
+            expect(run).toMatchObject({ status: "SUBMITTED", declaration: null, errorCode: null });
+            expect(run.lines.filter((l: { ok: boolean }) => !l.ok)).toHaveLength(1);
+            await clean();
+        });
+
+        it("un error después de un clic nunca figura como «no presentado»", async () => {
+            await present(OWNER, await confirmation());
+            await reserve("BOOK");
             expect((await worker({ action: "finish", errorCode: "ARCA_TIMEOUT_SUBMIT" })).status).toBe(200);
-            expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: false, errorCode: "ARCA_TIMEOUT_SUBMIT" });
+            expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: false, errorCode: "ARCA_TIMEOUT_SUBMIT", declaration: null });
             expect((await start(OWNER)).status).toBe(409);
-            await db.arcaFilingRun.deleteMany({ where: { action: "BOOK" } });
+            await clean();
+            await present(OWNER, await confirmation());
+            await reserve("BOOK");
+            await submitted("BOOK");
+            await reserve("F2051", declared());
+            await worker({ action: "finish", errorCode: "ARCA_TIMEOUT_DECLARE" });
+            expect((await read()).body.run).toMatchObject({ status: "SUBMITTED", declaration: "VERIFY_IN_ARCA", lines: declared() });
+            await clean();
         });
     });
 

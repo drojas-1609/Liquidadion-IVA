@@ -265,7 +265,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "invoice.classification_change": ["periodId", "category", "count", "changedFields"],
   // Modo (DRAFT/FINAL), versión y huella del ZIP entregado. Sin importes.
   "vat.filing.configure": ["enabled"],
-  "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode"],
+  "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode", "target"],
   "vat.filing.load": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode"],
   "vat.package.export": ["periodId", "clientId", "month", "year", "mode", "version", "packageSha256"],
   "iibb.f5680.export": ["periodId", "kind", "count", "fileSha256"],
