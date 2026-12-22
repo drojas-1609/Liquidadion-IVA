@@ -9,7 +9,7 @@ import { syncCredentials } from "./auth";
 import { CREDIT_COMPUTATION_LABELS, NO_OPERATIONS_LABEL, OPERATION_FIELDS, OPERATION_LABELS, usesPortalIva, type ArcaInitialData } from "./initial-data";
 
 export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT"
-    | "UPLOAD" | "ADJUST" | "OPENING" | "PREVIEW" | "SUBMIT" | "DECLARATION";
+    | "UPLOAD" | "ADJUST" | "OPENING" | "PREVIEW" | "SUBMIT" | "DECLARATION" | "DECLARE";
 
 /**
  * Códigos que distinguen dónde falló la descarga:

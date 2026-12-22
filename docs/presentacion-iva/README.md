@@ -393,7 +393,7 @@ Sale de la grabación de una presentación real del 11/2026, sin prorrateo. Sól
 
 ## Carga automática en el borrador (PRE-01, etapa 1)
 
-Botón «Cargar en ARCA sin presentar» de la pantalla Presentación ARCA. Sólo OWNER o ADMIN.
+Botón «Cargar y comparar, sin presentar» de la pantalla Presentación ARCA. Sólo OWNER o ADMIN.
 
 - **Orden:** cargar, presentar en Portal IVA y cerrar el período con el PDF presentado. La carga sale del período sin bloqueos, abierto o cerrado. Si el contenido cambia después, la pantalla pide volver a cargar.
 - **Qué carga:** libros de ventas y compras (reemplaza los comprobantes ya incluidos, en pesos), contribuciones a la Seguridad Social y los CSV de la apertura.
@@ -405,16 +405,18 @@ Botón «Cargar en ARCA sin presentar» de la pantalla Presentación ARCA. Sólo
 - **Código:** `lib/arca-sync/filing-browser.ts` (robot), `filing-plan.ts` (qué se carga y totales esperados), `filing.ts` (corridas), tabla `ArcaFilingRun`.
 - **Sin verificar contra ARCA real:** la opción «Pesos Argentinos» de la importación, que no se vio desplegada en la grabación. Si no aparece, la carga se detiene sin importar.
 
-## Presentar el Libro IVA con confirmación (PRE-01, etapa 2, primera parte)
+## Presentar IVA completo (PRE-01, etapa 2)
 
-Requiere habilitar el cliente (apagado por defecto), una carga cotejada con la misma huella y la confirmación expresa de un OWNER o ADMIN.
+Botón «Presentar IVA completo», aparte de «Cargar y comparar, sin presentar». Requiere habilitar el cliente (apagado por defecto) y una única confirmación de un OWNER o ADMIN. Definido por el usuario el 22/12/2026.
 
-- **Recorrido:** el robot repite la carga completa y el cotejo en la misma sesión. Sólo si todo coincide reserva el clic en el servidor y presenta el Libro IVA. ARCA pasa sola a la declaración (F.2051): carga retenciones, percepciones y saldo de libre disponibilidad, coteja la determinación y se detiene. **Nunca presenta la declaración ni genera el VEP.**
-- **Un solo clic:** `clickReservedAt` se guarda antes de hacer clic, único por período. Desde ahí la corrida es `VERIFY_IN_ARCA` y pasa a `SUBMITTED` sólo cuando ARCA lo confirma en pantalla. Un corte nunca se informa como «no presentado» y nada se reintenta.
-- **Período modificado:** si el contenido o la habilitación cambian durante la carga, el servidor no reserva y no se presenta nada.
+- **Recorrido, en una sola sesión:** carga el Libro IVA y lo compara. Si todo coincide al centavo, lo presenta. Sigue con el F.2051: retenciones, percepciones, saldo de libre disponibilidad y determinación. Si todo coincide, vuelve a leer la vista previa y presenta la declaración, aunque dé saldo a pagar. **Nunca genera el VEP.**
+- **Si algo difiere, se detiene ahí.** Con el Libro ya presentado, la declaración queda en borrador en ARCA y se termina a mano. Un importe de la determinación que la app no calcula (pagos a cuenta, reducciones) cuenta como diferencia.
+- **Doble control:** el servidor recalcula lo esperado y verifica cada renglón antes de reservar cada clic (`comparisonMatches`). Si el período o la habilitación cambiaron, no reserva.
+- **Un solo clic por parte:** `clickReservedAt` se guarda antes de cada clic, único por período y acción (`BOOK`, `F2051`). Desde ahí la parte es `VERIFY_IN_ARCA` y pasa a `SUBMITTED` sólo cuando ARCA lo confirma en pantalla. Nada se reintenta.
 - **Percepciones:** si ARCA ya muestra el total de la app no se tocan. Si no, se importa el CSV del paquete, que reemplaza las que haya; ARCA puede descartar filas sin avisar, por eso se vuelve a leer el total.
-- **Sin verificar contra ARCA real.** Aduaneras no se vio con datos. Los selectores salen de las grabaciones del 21/12/2026.
-- **Falta:** presentar la declaración con una segunda confirmación. No está relevada la pantalla que ofrece Portal IVA para retomarla cuando el Libro ya está presentado.
+- **Primera corrida real (22/12/2026):** presentó el Libro IVA. Se detuvo en la declaración, al adjuntar el CSV de percepciones: «Adjuntar» no abrió el selector como se suponía. Ahora se carga directo en el campo de archivo, con el selector como alternativa.
+- **Sin verificar contra ARCA real:** desde ese adjunto en adelante. Aduaneras no se vio con datos.
+- **Falta:** retomar una declaración que quedó en borrador con el Libro ya presentado (pantalla de Portal IVA sin relevar) y descargar los acuses.
 
 ## Presentación y descargas (relevado el 21/12/2026, PRE-01 etapas 2 y 3)
 
@@ -431,6 +433,6 @@ Grabaciones del cierre de un 11/2026 real. Sólo se anota la estructura.
 
 **Qué falta implementar (para continuar):**
 
-1. **Etapa 2, presentar.** Partir del final de la etapa 1 cuando el cotejo dio todo OK. Pedir confirmación explícita de un OWNER o ADMIN en la app, con el contentHash de la carga; sin ella no se corre. Quitar el bloqueo de clics sólo en esa corrida. Clic en FINALIZAR (paso 1), luego F.2051: importar retenciones y percepciones (`#/retencion`, `#/impositivas`, IMPORTAR DESDE ARCA), saldo de libre disponibilidad (`#/saldoLibrePerAnt`), cotejar `#/determinacionImpuesto` con la app y frenar si difiere. Recién entonces PRESENTAR → ACEPTAR. Nunca GENERAR VEP.
+1. **Etapa 2, presentar:** hecha, ver «Presentar IVA completo».
 2. **Etapa 3, guardar.** Descargar el acuse del Libro IVA (paso 1), el acuse de la DDJJ (paso 4, `page.pdf()` o captura) y el formulario (paso 5). Adjuntar el formulario como el PDF presentado que exige el cierre del período y guardar número de transacción y verificador en `ArcaFilingRun`.
 3. **Guardas:** revisar antes si la DDJJ ya figura en `#/anteriores` (no presentar dos veces); sin reintento automático después del clic en FINALIZAR o ACEPTAR; CAPTCHA o MFA → frenar; auditoría `vat.filing.submit`; sin importes ni CUIT en los registros.

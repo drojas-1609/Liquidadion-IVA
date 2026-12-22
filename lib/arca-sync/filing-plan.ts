@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { IVA_SIMPLE_FILE_NAMES } from "../vat-export/iva-simple-csv";
 import { LID_FILE_NAMES } from "../vat-export/lid-writer";
 import { F2051_FILE_NAMES } from "../vat-export/f2051-csv";
+import { determinationRows } from "./determination";
 import type { ArcaFilingTask, FilingBook, FilingDeclaration, FilingFile, FilingProration } from "./filing-browser";
 
 /** Renglón del cotejo entre la app y ARCA. */
@@ -92,14 +93,9 @@ export function declarationPlan(files: { name: string; data: Uint8Array }[], inf
     };
 }
 
-/** Compara la evidencia de la última carga con el paquete ACTUAL antes de ofrecer una presentación. */
-export function loadedBookMatches(
-    run: { status: string; contentHash: string; lines: unknown } | null,
-    contentHash: string,
-    plan: FilingPlan,
-): boolean {
-    if (run?.status !== "LOADED" || run.contentHash !== contentHash || !Array.isArray(run.lines)) return false;
-    const expected = new Map([
+/** El servidor no confía en el robot: exige cada control esperado, con el importe ACTUAL de la app e igual en ARCA. */
+export function comparisonMatches(lines: FilingLine[], plan: FilingPlan, declaration: FilingDeclaration | null): boolean {
+    const expected = new Map<string, string>([
         ["Comprobantes de ventas", String(plan.sales?.records ?? 0)],
         ["Comprobantes de compras", String(plan.purchases?.records ?? 0)],
         ["Total del Débito Fiscal", plan.expected.debit],
@@ -107,10 +103,10 @@ export function loadedBookMatches(
     ]);
     if (plan.salesTurIva) expected.set("Ventas por TurIVA", String(plan.salesTurIva.records));
     if (plan.proration) expected.set("Crédito Fiscal Computable Global", plan.proration.global);
-    for (const row of run.lines) {
-        if (!row || typeof row.label !== "string" || !expected.has(row.label) || row.ok !== true ||
-            row.app !== expected.get(row.label) || row.arca !== row.app) return false;
-        expected.delete(row.label);
+    if (declaration) {
+        expected.set("Retenciones", declaration.retentions.total).set("Percepciones impositivas", declaration.perceptions.total);
+        for (const [label, , app] of determinationRows(plan.expected, declaration)) expected.set(label, app);
     }
-    return expected.size === 0;
+    if (!lines.every((line) => line.ok && line.app === line.arca)) return false;
+    return [...expected].every(([label, app]) => lines.filter((line) => line.label === label && line.app === app).length === 1);
 }

@@ -127,7 +127,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         for (const call of warn.mock.calls) expect(String(call[0])).not.toMatch(/\d{11}|https?:|\d[.,]\d{2}\b/);
     });
 
-    describe("presentación confirmada del Libro IVA (etapa 2)", () => {
+    describe("presentación completa confirmada: Libro IVA y declaración", () => {
         const none = { file: null, count: 0, total: "0.00" };
         const declaration = {
             retentions: none, perceptions: { file: file("F2051_PERCEPCIONES.csv", "x"), count: 1, total: "1500.25" }, customs: none, taxesTotal: "1500.25",
@@ -140,21 +140,25 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             ["Saldo a favor de libre disponibilidad del período anterior neto de usos", "250,10"], ["Total retenciones y percepciones en el período", "1.500,25"],
             ["Saldo de libre disponibilidad a favor del contribuyente del período", free],
         ];
-        const submit = async (filing: Parameters<typeof arca>[0] = {}, reserve = true, extra: Partial<ArcaFilingTask> = {}) => {
+        const submit = async (filing: Parameters<typeof arca>[0] = {}, reserve: boolean | "BOOK" = true, extra: Partial<ArcaFilingTask> = {}) => {
             const fake = arca({ declaration: { imported: "1.500,25", rows: rows() }, ...filing });
             const steps: string[] = [];
             const outcome = await loadFiling(task({ declaration, ...extra }), { executablePath, prepareContext: async (context) => { await fake.install(context); } }, {
-                reserve: async () => { steps.push(`reserva:${fake.log.filed.length}`); return reserve; }, submitted: async () => { steps.push(`presentado:${fake.log.filed.length}`); },
+                reserve: async (target, lines) => {
+                    expect(lines.every((l) => l.ok)).toBe(true);
+                    steps.push(`reserva ${target}:${fake.log.filed.length}${fake.log.presented.length}`);
+                    return reserve === true || reserve === target;
+                },
+                submitted: async (target) => { steps.push(`presentado ${target}:${fake.log.filed.length}${fake.log.presented.length}`); },
             }).then((result) => ({ result, error: null }), (error) => ({ result: null, error: error instanceof ArcaBrowserError ? error.code : String(error) }));
-            // La declaración jurada no se presenta en ningún caso.
-            expect(fake.log.presented).toEqual([]);
             return { ...outcome, log: fake.log, steps };
         };
 
-        it("reserva, presenta una sola vez y deja la declaración cargada y cotejada, sin presentarla", async () => {
+        it("si todo coincide presenta el Libro y después la declaración, un solo clic reservado cada uno", async () => {
             const { result, error, log, steps } = await submit();
             expect(error).toBeNull();
-            expect(steps).toEqual(["reserva:0", "presentado:1"]);
+            expect(steps).toEqual(["reserva BOOK:00", "presentado BOOK:10", "reserva F2051:10", "presentado F2051:11"]);
+            expect(log.presented).toEqual(["202610"]);
             expect(log.filed).toEqual(["202610"]);
             expect(log.declaration).toEqual(["csv:F2051_PERCEPCIONES.csv", "saldo:250,10"]);
             expect(result!.lines.filter((l) => !l.ok)).toEqual([]);
@@ -181,7 +185,8 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         it("si ARCA no confirma, no repite el clic ni lo informa como presentado", async () => {
             const { log, steps, error } = await submit({ submit: "stuck" });
             expect(log.filed).toEqual(["202610"]);
-            expect(steps).toEqual(["reserva:0"]);
+            expect(steps).toEqual(["reserva BOOK:00"]);
+            expect(log.presented).toEqual([]);
             expect(error).toBe("ARCA_TIMEOUT_SUBMIT");
         });
 
@@ -191,6 +196,33 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
                 ["Percepciones impositivas", "1400.00"], ["Libre disponibilidad admitida por ARCA", "100.00"], ["Libre disponibilidad a favor", "1500.25"],
             ]);
             expect(log.declaration).toEqual(["csv:F2051_PERCEPCIONES.csv"]);
+            expect(log.presented).toEqual([]);
+        });
+
+        it("adjunta el archivo aunque «Adjuntar» no sea un botón ni haya un campo en el diálogo", async () => {
+            const { error, log } = await submit({ declaration: { attach: "late", imported: "1.500,25", rows: rows() } });
+            expect([error, log.declaration[0], log.presented]).toEqual([null, "csv:F2051_PERCEPCIONES.csv", ["202610"]]);
+        });
+
+        const ready = { perceptions: "1.500,25", freeBalance: "250,10" };
+        it("un centavo de diferencia o un importe que la app no calcula dejan la declaración en borrador", async () => {
+            for (const [changed, label] of [[rows("1.023,40"), "Libre disponibilidad a favor"], [[...rows(), ["Pagos a cuenta", "0,01"]] as Array<[string, string]>, "Otro importe que ARCA suma y la app no"]] as const) {
+                const { result, log, steps } = await submit({ declaration: { ...ready, rows: changed } });
+                expect(result!.lines.filter((l) => !l.ok).map((l) => l.label)).toEqual([label]);
+                expect([log.presented, steps.length]).toEqual([[], 2]);
+            }
+        });
+
+        it("no presenta la declaración si la vista previa cambió o si el servidor no reserva su clic", async () => {
+            const changed = await submit({ declaration: { ...ready, rows: rows(), previewRows: rows("1.023,38") } });
+            expect([changed.error, changed.log.presented, changed.steps.length]).toEqual(["ARCA_FILING_CHANGED", [], 2]);
+            const refused = await submit({ declaration: { ...ready, rows: rows() } }, "BOOK");
+            expect([refused.error, refused.log.presented, refused.steps.length]).toEqual(["ARCA_FILING_CHANGED", [], 3]);
+        });
+
+        it("si ARCA no confirma la declaración, no repite el clic ni la informa como presentada", async () => {
+            const { error, log, steps } = await submit({ declaration: { ...ready, rows: rows(), present: "stuck" } });
+            expect([error, log.presented, steps.at(-1)]).toEqual(["ARCA_TIMEOUT_DECLARE", ["202610"], "reserva F2051:10"]);
         });
 
         it("no toca una declaración que no es el borrador original", async () => {

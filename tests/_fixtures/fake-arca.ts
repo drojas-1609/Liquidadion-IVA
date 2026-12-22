@@ -64,7 +64,14 @@ export interface FakeArcaOptions {
             computableGlobal?: string;
             /** Al presentar el Libro ARCA pasa a la declaración (F.2051); «stuck»: no responde. */
             submit?: "stuck";
-            declaration?: { perceptions?: string; imported?: string; freeBalance?: string; freeLimit?: string; rows?: Array<[string, string]>; state?: string };
+            declaration?: { perceptions?: string; imported?: string; freeBalance?: string; freeLimit?: string; rows?: Array<[string, string]>; state?: string;
+                /** «Adjuntar» como etiqueta de un campo suelto, sin campo en el diálogo hasta el clic. */
+                attach?: "late";
+                /** Renglones de la vista previa, si ARCA los cambia respecto de la determinación. */
+                previewRows?: Array<[string, string]>;
+                /** ARCA no responde después de «Aceptar». */
+                present?: "stuck";
+            };
         };
     };
 }
@@ -82,7 +89,7 @@ export interface FakeArcaLog {
     proration: string[][];
     /** Clics que llegaron a «Finalizar registración y continuar»: vacío salvo en una presentación confirmada. */
     filed: string[];
-    /** Cambios en el F.2051 y clics en «Presentar»: esto último debe quedar siempre vacío. */
+    /** Cambios en el F.2051 y presentaciones aceptadas de la declaración (y clics en «Generar VEP»). */
     declaration: string[];
     presented: string[];
 }
@@ -389,12 +396,13 @@ export function fakeArca(options: FakeArcaOptions) {
                 else if (at === "impositivas" && busy > 0) { busy--; app.innerHTML = side + head("Percepciones impositivas") + "<p>Este proceso puede demorar unos minutos. Ingresá nuevamente más tarde.</p>" + back + "<p>Total neto de percepciones $ 0,00</p>" + back; }
                 else if (at === "impositivas") {
                     app.innerHTML = side + head("Percepciones impositivas") + '<button id="csv">Importar CSV</button><p>Total neto de percepciones <b id="t">$ 0,00</b></p>' + back
-                        + '<div role="dialog" id="dlg" hidden><h2>Importación de archivo</h2><input type="file" id="f" style="display:none"><button id="adj">Adjuntar</button><p id="n"></p><p>Al importar se eliminarán la totalidad de las percepciones.</p><button>Cancelar</button><button id="imp">Importar</button></div>';
+                        + '<div role="dialog" id="dlg" hidden><h2>Importación de archivo</h2>${d.attach === "late" ? '<label id="adj"><span>Adjuntar</span></label>' : '<input type="file" id="f" style="display:none"><span id="adj">Adjuntar</span>'}<p id="n"></p><p>Al importar se eliminarán la totalidad de las percepciones.</p><button>Cancelar</button><button id="imp">Importar</button></div>';
                     setTimeout(() => { const t = document.getElementById("t"); if (t) t.textContent = "$ " + perceptions; }, 200);
                     const $ = (i) => document.getElementById(i);
                     $("csv").onclick = () => { $("dlg").hidden = false; };
-                    $("adj").onclick = () => $("f").click();
-                    $("f").onchange = () => { file = $("f").files[0].name; $("n").textContent = file; };
+                    const took = (e) => { file = e.target.files[0].name; $("n").textContent = file; };
+                    if ($("f")) $("f").onchange = took;
+                    $("adj").onclick = () => { const f = $("f") || Object.assign(document.createElement("input"), { type: "file", onchange: took }); f.click(); };
                     $("imp").onclick = () => { log("csv:" + file); perceptions = "${d.imported ?? "0,00"}"; busy = 2; render(); };
                 } else if (at === "saldoLibrePerAnt") {
                     app.innerHTML = head("Utilización del saldo de libre disponibilidad del período anterior") + '<label>Saldo a favor del período anterior $ <input id="s"></label><p id="e"></p><button onclick="go(\\'declaracion.container\\')">Cancelar</button><button id="ok">Aceptar</button>';
@@ -404,7 +412,16 @@ export function fakeArca(options: FakeArcaOptions) {
                 } else if (at === "determinacionImpuesto") {
                     const rows = ${JSON.stringify(d.rows ?? [])};
                     app.innerHTML = head("Determinación del impuesto") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l + "</td><td>$ " + v + "</td></tr>").join("") + "</table>" + back;
-                } else if (at === "vistaPrevia") app.innerHTML = head("Vista Previa") + '<button id="p">Presentar</button>', document.getElementById("p").onclick = () => fetch("presentar");
+                } else if (at === "vistaPrevia") {
+                    const rows = ${JSON.stringify(d.previewRows ?? d.rows ?? [])};
+                    app.innerHTML = head("Vista Previa") + "<table>" + rows.map(([l, v]) => "<tr><td>" + l + "</td><td>$ " + v + "</td></tr>").join("") + '</table><button id="p">Presentar</button>'
+                        + '<div role="dialog" id="dlg" hidden><h2>Presentar declaración jurada</h2><button>Cancelar</button><button id="ok">Aceptar</button></div>';
+                    document.getElementById("p").onclick = () => { document.getElementById("dlg").hidden = false; };
+                    document.getElementById("ok").onclick = () => fetch("presentar").then(() => { ${d.present === "stuck" ? "" : 'go("resultado");'} });
+                } else if (at === "resultado") {
+                    app.innerHTML = "<h1>Listo, la declaración jurada se presentó con éxito</h1><button id=v>Generar VEP</button><button>Descargar acuse</button>";
+                    document.getElementById("v").onclick = () => fetch("presentar?vep");
+                }
             }
             window.onhashchange = render; render();
         </script>`);

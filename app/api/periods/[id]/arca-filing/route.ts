@@ -4,7 +4,7 @@ import { requireAuthenticatedProfile, requirePeriodAccess, withApiAuthz } from "
 import { recordAudit } from "@/lib/auth/audit";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_READ } from "@/lib/auth/roles";
-import { filingStatus, reviewLoadedBook, startFiling } from "@/lib/arca-sync/filing";
+import { filingStatus, startFiling } from "@/lib/arca-sync/filing";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -12,10 +12,6 @@ type Context = { params: Promise<{ id: string }> };
 export const GET = withApiAuthz(async (request: Request, context: Context) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
-    if (new URL(request.url).searchParams.get("review") === "book") {
-        const { organizationId } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
-        return NextResponse.json(await reviewLoadedBook({ organizationId, periodId: id }), { headers: { "Cache-Control": "private, no-store" } });
-    }
     const { organizationId } = await requirePeriodAccess(profileId, id, ROLES_READ);
     const screenshot = new URL(request.url).searchParams.get("screenshot");
     if (screenshot === null) return NextResponse.json(await filingStatus({ organizationId, periodId: id }));
@@ -24,19 +20,19 @@ export const GET = withApiAuthz(async (request: Request, context: Context) => {
     return new NextResponse(new Uint8Array(run.screenshot), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
 });
 
-// POST: carga el período en el borrador de ARCA. Sólo con una confirmación explícita presenta el Libro IVA. Sólo OWNER/ADMIN.
+// POST: carga el período en el borrador de ARCA. Sólo con una confirmación explícita presenta el Libro IVA y la declaración. Sólo OWNER/ADMIN.
 export const POST = withApiAuthz(async (request: Request, context: Context) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId, period } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
-    // Sin cuerpo: cargar sin presentar. Con cuerpo: presentar el Libro, sólo con la confirmación completa.
+    // Sin cuerpo: cargar y comparar. Con cuerpo: presentar, sólo con la confirmación completa.
     const text = await request.text();
-    let confirmed: { runId: string; contentHash: string } | undefined;
+    let confirmed: string | undefined;
     if (text) {
         const body = (() => { try { return JSON.parse(text); } catch { return null; } })();
-        if (body?.submit !== "BOOK" || body.confirmed !== true || typeof body.runId !== "string" || typeof body.contentHash !== "string")
-            throw new ValidationError("Falta confirmar la presentación del Libro IVA.", "confirmed");
-        confirmed = { runId: body.runId, contentHash: body.contentHash };
+        if (body?.submit !== "IVA" || body.confirmed !== true || typeof body.contentHash !== "string" || !body.contentHash)
+            throw new ValidationError("Falta confirmar la presentación del IVA.", "confirmed");
+        confirmed = body.contentHash;
     }
     await startFiling({ organizationId, periodId: id }, period.clientId, profileId, confirmed);
     return NextResponse.json(await filingStatus({ organizationId, periodId: id }), { status: 202 });

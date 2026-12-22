@@ -86,7 +86,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
                     {data.client.name} · CUIT {data.client.cuit} · Período {per} · {open ? "Abierto (borrador)" : current ? `Cerrado — versión ${current.version}` : "Cerrado"}
                 </p>
                 <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
-                    La aplicación genera los archivos y puede cargarlos en el borrador de ARCA. El Libro IVA se presenta sólo con tu confirmación; la declaración jurada la presentás vos en Portal IVA.
+                    La aplicación genera los archivos y puede cargarlos en el borrador de ARCA. El Libro IVA y la declaración jurada se presentan sólo con tu confirmación y si todo coincide.
                 </p>
             </div>
 
