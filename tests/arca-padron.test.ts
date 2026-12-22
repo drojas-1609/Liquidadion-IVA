@@ -26,7 +26,7 @@ const envelope = (body: string) =>
 const personaResponse = (inner: string) =>
     envelope(`<ns2:getPersona_v2Response xmlns:ns2="http://a5.soap.ws.server.puc.sr/"><personaReturn>${inner}</personaReturn></ns2:getPersona_v2Response>`);
 const FOUND = personaResponse(
-    `<datosGenerales><domicilioFiscal><codPostal>1000</codPostal><descripcionProvincia>CIUDAD AUTONOMA BUENOS AIRES</descripcionProvincia>` +
+    `<datosGenerales><caracterizacion><descripcionCaracterizacion>REGIMEN SINTETICO</descripcionCaracterizacion><fechaSolicitud>20250610</fechaSolicitud><idCaracterizacion>519</idCaracterizacion><periodo>202601</periodo></caracterizacion><domicilioFiscal><codPostal>1000</codPostal><descripcionProvincia>CIUDAD AUTONOMA BUENOS AIRES</descripcionProvincia>` +
         `<direccion>CALLE SINTETICA 123</direccion><idProvincia>0</idProvincia><localidad>LOCALIDAD DE PRUEBA</localidad></domicilioFiscal>` +
         `<estadoClave>ACTIVO</estadoClave><idPersona>${CUIT}</idPersona><razonSocial>EMPRESA SINTETICA &amp; ASOCIADOS SA</razonSocial>` +
         `<tipoPersona>JURIDICA</tipoPersona></datosGenerales>` +
@@ -105,7 +105,8 @@ describe("padrón ws_sr_constancia_inscripcion — getPersona_v2", () => {
                     provinceArcaId: "0",
                     provinceName: "CIUDAD AUTONOMA BUENOS AIRES",
                 },
-                taxes: [{ id: "30", description: "IVA", status: "AC" }],
+                taxes: [{ id: "30", description: "IVA", status: "AC", period: "201801" }],
+                characterizations: [{ id: "519", description: "REGIMEN SINTETICO", period: "202601", requestedOn: "20250610" }],
                 monotributoCategory: null,
                 activities: [{ code: "620100", description: "SERVICIOS SINTETICOS", nomenclator: "883", order: 1, period: "201801" }],
                 notices: [],

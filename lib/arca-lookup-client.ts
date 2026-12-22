@@ -30,7 +30,8 @@ export interface ArcaPersonDTO {
         provinceArcaId: string | null;
         provinceName: string | null;
     } | null;
-    taxes: Array<{ id: string; description: string; status: string | null }>;
+    taxes: Array<{ id: string; description: string; status: string | null; period?: string | null }>;
+    characterizations?: Array<{ id: string; description: string; period: string | null; requestedOn: string | null }>;
     monotributoCategory: string | null;
     activities: Array<{ code: string; description: string; nomenclator: string | null; order: number | null; period: string | null }>;
     notices: string[];

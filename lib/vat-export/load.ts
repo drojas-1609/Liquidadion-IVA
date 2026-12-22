@@ -1,4 +1,4 @@
-import { effectiveVatPrevious } from "@/lib/closed-balances";
+import { effectiveVatPrevious, effectiveVatReduction } from "@/lib/closed-balances";
 import "server-only";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -58,7 +58,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
         where: { id: scope.periodId, organizationId: scope.organizationId },
         select: {
             id: true, clientId: true, month: true, year: true, status: true, updatedAt: true,
-            client: { select: { name: true, cuit: true, defaultIibbRate: true, iibbRegistration: true, jurisdictions: { select: { jurisdictionCode: true } } } },
+            client: { select: { name: true, cuit: true, defaultIibbRate: true, iibbRegistration: true, vatReductionFirstYear: true, jurisdictions: { select: { jurisdictionCode: true } } } },
             iibbPosition: { select: { previousBalance: true, paymentsOnAccount: true, otherCredits: true, otherDebits: true } },
             vatSettings: { select: { creditProrationMode: true, globalCoefficient: true, turivaIncluded: true, previousTechnicalBalance: true, previousTechnicalBalanceReference: true, previousFreeBalance: true, previousFreeBalanceReference: true } },
             vatCreditAdjustments: { select: { regime: true, contributionsAmount: true, computableAmount: true, reference: true }, orderBy: { regime: "asc" } },
@@ -132,6 +132,7 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
             client: { fiscalOnly:true, defaultIibbRate: null, iibbJurisdiction: localIibbJurisdiction(p.client) },
             iibbPosition: p.iibbPosition,
             vatSettings: s ? { creditProrationMode: s.creditProrationMode, globalCoefficient: s.globalCoefficient, turivaIncluded: s.turivaIncluded, previousTechnicalBalance: s.previousTechnicalBalance, previousFreeBalance: s.previousFreeBalance } : null,
+            vatReductionPercent: await effectiveVatReduction(db, { ...scope, year: p.year, status: p.status }, p.client.vatReductionFirstYear),
             vatCreditAdjustments: p.vatCreditAdjustments,
         },
     };

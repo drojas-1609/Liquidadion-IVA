@@ -74,7 +74,7 @@ export function filingPlan(input: PlanInput): FilingPlan {
 }
 
 type Determination = Record<"withholdings" | "perceptions" | "customsPerceptions" | "previousFreeBalance" | "previousTechnicalBalance"
-    | "technicalBalanceArca" | "technicalBalanceInFavor" | "balanceToPay" | "freeBalanceInFavor", Prisma.Decimal>;
+    | "technicalReduction" | "technicalBalanceArca" | "technicalBalanceInFavor" | "balanceToPay" | "freeBalanceInFavor", Prisma.Decimal>;
 
 /** Lo que se carga en el F.2051 y lo que debe mostrar su determinación. */
 export function declarationPlan(files: { name: string; data: Uint8Array }[], info: { name: string; records?: number | null }[], d: Determination): FilingDeclaration {
@@ -87,6 +87,7 @@ export function declarationPlan(files: { name: string; data: Uint8Array }[], inf
         perceptions: taxes(F2051_FILE_NAMES.PERCEPTIONS, d.perceptions),
         customs: taxes(F2051_FILE_NAMES.CUSTOMS, d.customsPerceptions),
         previousFreeBalance: d.previousFreeBalance.toFixed(2), previousTechnicalBalance: d.previousTechnicalBalance.toFixed(2),
+        technicalReduction: d.technicalReduction.toFixed(2),
         technicalBalanceArca: d.technicalBalanceArca.toFixed(2), technicalBalanceInFavor: d.technicalBalanceInFavor.toFixed(2),
         balanceToPay: d.balanceToPay.toFixed(2), freeBalanceInFavor: d.freeBalanceInFavor.toFixed(2),
         taxesTotal: d.withholdings.plus(d.perceptions).plus(d.customsPerceptions).toFixed(2),

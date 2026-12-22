@@ -245,7 +245,10 @@ export interface LiquidationDTO {
     creditSocialSecurityArt91Declared: string;
     creditSocialSecurityArt91: string;
     previousTechnicalBalance: string;
-    /** Saldo técnico con signo (débito − crédito − saldo técnico anterior). */
+    /** Reducción del saldo técnico (Ley 27.618, art. 12): se omite si no aplica. */
+    technicalReductionPercent?: number;
+    technicalReduction?: string;
+    /** Saldo técnico con signo (débito − crédito − reducción − saldo técnico anterior). */
     balance: string;
     technicalBalanceArca: string;
     technicalBalanceInFavor: string;
@@ -289,6 +292,7 @@ export function serializeLiquidation(r: LiquidationResult): LiquidationDTO {
       creditSocialSecurityArt91Declared: money(r.iva.creditSocialSecurityArt91Declared),
       creditSocialSecurityArt91: money(r.iva.creditSocialSecurityArt91),
       previousTechnicalBalance: money(r.iva.previousTechnicalBalance),
+      ...(r.iva.technicalReductionPercent ? { technicalReductionPercent: r.iva.technicalReductionPercent, technicalReduction: money(r.iva.technicalReduction) } : {}),
       balance: money(r.iva.balance),
       technicalBalanceArca: money(r.iva.technicalBalanceArca),
       technicalBalanceInFavor: money(r.iva.technicalBalanceInFavor),

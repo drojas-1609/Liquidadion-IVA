@@ -1,3 +1,4 @@
+import { VAT_REDUCTION_LABEL } from "@/lib/vat-reduction";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
@@ -133,6 +134,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
                         ["Total del débito fiscal", liq.iva.debit],
                         ["Total del crédito fiscal", liq.iva.credit],
                         ["Saldo técnico a favor del contribuyente del período anterior", liq.iva.previousTechnicalBalance],
+                        ...(liq.iva.technicalReduction ? [[`${VAT_REDUCTION_LABEL} ${liq.iva.technicalReductionPercent} %`, liq.iva.technicalReduction]] : []),
                         ["Saldo técnico a favor de ARCA", liq.iva.technicalBalanceArca],
                         ["Saldo técnico a favor del contribuyente", liq.iva.technicalBalanceInFavor],
                         ["Libre disponibilidad del período anterior", liq.iva.previousFreeBalance],

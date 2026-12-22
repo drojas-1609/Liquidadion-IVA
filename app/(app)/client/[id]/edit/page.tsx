@@ -5,6 +5,7 @@ import { NotFoundError } from "@/lib/auth/errors";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { loadIibbProfile } from "@/lib/client-iibb-store";
 import { ClientProfileForm } from "../../../clients/_components/client-profile-form";
+import { VatReductionPanel } from "../../../clients/_components/vat-reduction-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,7 @@ export default async function EditClientPage({ params }: { params: Promise<{ id:
     const { client, iibb } = guard.data;
 
     return (
+        <>
         <ClientProfileForm
             mode="edit"
             canManageArca={guard.data.canManageArca}
@@ -57,5 +59,7 @@ export default async function EditClientPage({ params }: { params: Promise<{ id:
                 grossIncomes: Object.fromEntries(guard.data.grossIncomes.map((g) => [g.incomeYear, g.amount.toFixed(2)])),
             }}
         />
+        {client.condition === "Responsable Inscripto" && <VatReductionPanel clientId={client.id} cuit={client.cuit} firstYear={client.vatReductionFirstYear} currentYear={new Date().getFullYear()} />}
+        </>
     );
 }

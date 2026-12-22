@@ -123,6 +123,7 @@ const EXPECTED = {
   // Sueldos: responden importes como texto (toFixed) o identificadores.
   "app/api/periods/[id]/payroll-f931/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/payroll-zone/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/vat-reduction/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/union-slips/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/union-slips/[slipId]/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/accounting-profile/route.ts": { models: [], serializer: null },

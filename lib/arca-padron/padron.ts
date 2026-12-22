@@ -63,6 +63,17 @@ export interface PadronTax {
     id: string;
     description: string;
     status: string | null;
+    /** Alta del impuesto (AAAAMM). */
+    period: string | null;
+}
+
+/** Caracterización del Sistema Registral (p. ej. 519, reducción de IVA de la Ley 27.618). */
+export interface PadronCharacterization {
+    id: string;
+    description: string;
+    /** AAAAMM. */
+    period: string | null;
+    requestedOn: string | null;
 }
 
 export interface PadronPerson {
@@ -81,6 +92,7 @@ export interface PadronPerson {
         provinceName: string | null;
     } | null;
     taxes: PadronTax[];
+    characterizations: PadronCharacterization[];
     monotributoCategory: string | null;
     activities: PadronActivity[];
     /** Mensajes de errorConstancia / errorRegimenGeneral / errorMonotributo (texto de ARCA). */
@@ -124,6 +136,7 @@ function taxesOf(el: XmlElement | undefined): PadronTax[] {
             id: childText(t, "idImpuesto") ?? "",
             description: clip(childText(t, "descripcionImpuesto")) ?? "",
             status: childText(t, "estadoImpuesto"),
+            period: childText(t, "periodo"),
         }))
         .filter((t) => t.id !== "" && t.description !== "");
 }
@@ -216,6 +229,12 @@ export function parseGetPersonaV2Response(xml: string, expectedIdPersona: string
             keyStatus: childText(generales, "estadoClave"),
             fiscalAddress,
             taxes: [...taxesOf(regimen), ...taxesOf(mono)],
+            characterizations: childrenNamed(generales, "caracterizacion")
+                .map((c) => ({
+                    id: childText(c, "idCaracterizacion") ?? "", description: clip(childText(c, "descripcionCaracterizacion")) ?? "",
+                    period: childText(c, "periodo"), requestedOn: childText(c, "fechaSolicitud"),
+                }))
+                .filter((c) => c.id !== ""),
             monotributoCategory: clip(childText(child(mono, "categoriaMonotributo"), "descripcionCategoria")),
             activities: uniqueActivities,
             notices,

@@ -418,8 +418,18 @@ Botón «Presentar IVA completo», aparte de «Cargar y comparar, sin presentar�
 - **Sin verificar contra ARCA real:** desde ese adjunto en adelante. Aduaneras no se vio con datos.
 - **Retomar la declaración** («Continuar con la declaración jurada», PRE-13): aparece con el Libro confirmado por ARCA y la declaración sin presentar. Portal IVA → Nueva declaración jurada → período → tarjeta «Declaración · Estado BORRADOR» → CONTINUAR, y sigue el mismo recorrido, con las mismas condiciones al centavo. No vuelve a cargar el Libro. Al lado está ELIMINAR: el robot lo tiene bloqueado. Si la tarjeta no dice BORRADOR (por ejemplo, porque ya se presentó a mano), se detiene. Corre como `action: "F2051"`, sin migración.
 - **Vista previa:** ARCA rotula las percepciones como «Total de retenciones, percepciones y pagos a cuenta neto de restituciones», distinto de la determinación. Se aceptan los dos.
-- **Reducción del saldo técnico, «Beneficio a pequeños contribuyentes cumplidores, art. 12»:** la calcula ARCA y la app no. Con importe, el robot la nombra como diferencia y no presenta.
+- **Reducción del saldo técnico (Ley 27.618, art. 12):** se coteja con la que calcula la app; ver la sección siguiente.
 - **Falta:** descargar los acuses.
+
+## Reducción del saldo técnico (Ley 27.618, art. 12)
+
+Para quien dejó el Monotributo. Norma: segundo artículo sin número a continuación del art. 21 del Anexo de la Ley 24.977, incorporado por el art. 12 de la Ley 27.618.
+
+- **Cálculo** (`lib/liquidation-calc.ts`): 50 % el primer año, 30 % el segundo y 10 % el tercero, sobre débito − crédito del mes si es positivo, antes de restar el saldo técnico anterior. Coincide con lo que mostró IVA Simple en la grabación del 22/12/2026. Empieza en enero del año siguiente a la exclusión o renuncia.
+- **Cómo saber si corresponde:** ARCA la otorga a pedido y la marca con la **caracterización 519** del Sistema Registral. El código surge de una fuente profesional, no de una norma. El padrón (`getPersona_v2`) informa las caracterizaciones y el mes de alta de cada impuesto; la constancia en PDF no trae las caracterizaciones.
+- **Ficha del cliente** (`Client.vatReductionFirstYear`): «Consultar en ARCA» sugiere el año siguiente al alta en IVA sólo si figura la 519. Si el alta en Autónomos es de otro año, no sugiere. Siempre lo confirma el usuario; vacío es «No aplica».
+- **Períodos cerrados:** conservan el porcentaje con que se cerraron. Cambiar la ficha sólo afecta a los abiertos.
+- **Asiento de IVA:** la reducción va al Haber en la cuenta con el uso «Reducción de IVA (Ley 27.618, art. 12)». Los planes nuevos lo traen en Otros ingresos; en los existentes hay que asignarlo.
 
 ## Presentación y descargas (relevado el 21/12/2026, PRE-01 etapas 2 y 3)
 

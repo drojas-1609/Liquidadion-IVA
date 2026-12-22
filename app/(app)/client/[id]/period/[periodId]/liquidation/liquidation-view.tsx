@@ -1,3 +1,4 @@
+import { VAT_REDUCTION_LABEL } from "@/lib/vat-reduction";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -168,6 +169,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
                     ...(r.iva.creditTurIva.isZero() ? [] : [["Crédito fiscal por TurIVA", r.iva.creditTurIva] as const]),
                     ["Total del crédito fiscal del período", r.iva.credit],
                     ["Saldo técnico a favor del contribuyente del período anterior", r.iva.previousTechnicalBalance],
+                    ...(r.iva.technicalReductionPercent ? [[`${VAT_REDUCTION_LABEL} ${r.iva.technicalReductionPercent} %`, r.iva.technicalReduction] as const] : []),
                 ].map(([label, value]) => (
                     <div key={label as string} style={{ display: "flex", justifyContent: "space-between", gap: "var(--spacing-md)", marginBottom: "var(--spacing-sm)" }}>
                         <span>{label as string}</span>
