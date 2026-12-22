@@ -17,9 +17,14 @@ import type { FilingLine } from "./filing-plan";
 export interface FilingFile { name: string; content: string }
 export interface FilingBook { cbte: FilingFile; aliquots: FilingFile | null; records: number }
 export interface FilingAdjustment { contributions: string; computable: string }
+/** Campos de «CF Computable Global», con punto decimal. «Global» lo calcula ARCA y se coteja. */
+export interface FilingProration { direct: string; prorated: string; global: string; nonComputable: string; restitute: string }
 export interface ArcaFilingTask extends ArcaPortalTask {
     sales: FilingBook | null;
+    /** Pestaña «Ventas por TurIVA». */
+    salesTurIva: FilingBook | null;
     purchases: FilingBook | null;
+    proration: FilingProration | null;
     annexI: FilingAdjustment | null;
     art91: FilingAdjustment | null;
     /** En el orden de las pantallas de ARCA; null: el paquete no trae ese archivo. */
@@ -94,6 +99,26 @@ async function loadBook(page: Page, book: FilingBook) {
     }));
     await page.reload({ waitUntil: "domcontentloaded" });
     await verifySession(page);
+}
+
+/** Pestaña «CF Computable Global» del Libro Compras (relevada el 21/12/2026). */
+async function loadProration(page: Page, p: FilingProration, lines: FilingLine[]) {
+    await proceed(page, "filing-proration-open", /^\s*cf computable global\s*$/i, "verComprasCreditoFiscalComputableGlobal.do");
+    const field = (label: RegExp) => page.locator("div,p,section").filter({ has: page.locator("label").filter({ hasText: label }) }).last().locator("input").first();
+    const fields = [
+        [/computable con asignaci[oó]n directa/i, p.direct], [/computable determinado por prorrateo/i, p.prorated],
+        [/no computable global/i, p.nonComputable], [/computable a restituir/i, p.restitute],
+    ] as const;
+    for (const [label, amount] of fields) {
+        const input = field(label);
+        await traceStep("filing-proration-field", () => input.waitFor());
+        await input.fill(amount === "0.00" ? "" : amount);
+        if (Number(await input.inputValue() || 0) !== Number(amount)) fail("ARCA_PAGE", "filing-proration-value");
+    }
+    await save(page, "filing-proration-save");
+    const global = (await field(/^\s*importe cr[eé]dito fiscal computable global\s*$/i).inputValue()).trim();
+    lines.push({ label: "Crédito Fiscal Computable Global", app: p.global, arca: global, ok: Number(global) === Number(p.global), money: true });
+    await proceed(page, "filing-proration-back", /^\s*libro compras\s*$/i, "verCompras.do");
 }
 
 async function save(page: Page, step: string) {
@@ -172,6 +197,16 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
             const app = book?.records ?? 0, arca = await bookTotal(page);
             lines.push({ label, app: String(app), arca: String(arca), ok: app === arca });
             if (app !== arca) return false;
+            if (label === "Comprobantes de ventas" && task.salesTurIva) {
+                await traceStep("filing-turiva-tab", () => control(page, /^\s*ventas por turiva\s*$/i).click());
+                await traceStep("filing-turiva-wait", () => page.getByText(/registros.* de un total de/i).filter({ visible: true }).first().waitFor());
+                await verifySession(page);
+                await loadBook(page, task.salesTurIva);
+                const tApp = task.salesTurIva.records, tArca = await bookTotal(page);
+                lines.push({ label: "Ventas por TurIVA", app: String(tApp), arca: String(tArca), ok: tApp === tArca });
+                if (tApp !== tArca) return false;
+            }
+            if (label === "Comprobantes de compras" && task.proration) await loadProration(page, task.proration, lines);
         }
         await proceed(page, "filing-to-adjustments", /^\s*continuar a ajustes\s*$/i, "menuAjustes.jsp");
         return true;

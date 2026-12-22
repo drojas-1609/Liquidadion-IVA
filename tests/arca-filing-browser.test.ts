@@ -27,6 +27,7 @@ function task(extra: Partial<ArcaFilingTask> = {}): ArcaFilingTask {
         cuit: COMPANY, clientId: "client", organizationId: "org", storedCredential: { targetCuit: COMPANY, envelope },
         year: 2026, month: 10, condition: "Responsable Inscripto", initialData: null,
         sales: { cbte: file("V.txt", "a\r\nb\r\n"), aliquots: file("VA.txt", "a"), records: 2 },
+        salesTurIva: null, proration: null,
         purchases: { cbte: file("C.txt", "a\r\nb\r\nc\r\n"), aliquots: null, records: 3 },
         annexI: { contributions: "1000.50", computable: "73.04" }, art91: null,
         opening: { credit: file("CRED.csv", "x"), creditRestitution: null, debit: file("DEB.csv", "x"), debitRestitution: null },

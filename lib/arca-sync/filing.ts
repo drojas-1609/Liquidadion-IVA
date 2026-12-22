@@ -29,7 +29,19 @@ async function readyPackage(scope: Scope) {
     const files = readZip(pkg.zip);
     const unsupported = filingUnsupported({ files, creditProrationMode: data.settings.creditProrationMode });
     if (unsupported) throw new ConflictError(unsupported);
-    return { data, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: readiness.liquidation!.iva.creditSocialSecurityArt91 };
+    const iva = readiness.liquidation!.iva;
+    const global = data.settings.creditProrationMode === "GLOBAL" || data.settings.creditProrationMode === "DIRECT_AND_GLOBAL";
+    // Mismas fórmulas que el LEEME y la pantalla de liquidación.
+    const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
+    const notes = D(iva.globalProrationVatCreditNotes);
+    const proration = global ? {
+        direct: D(iva.creditDirect).toFixed(2),
+        prorated: D(iva.creditProrated).minus(notes).toFixed(2),
+        global: D(iva.creditDirect).plus(iva.creditProrated).minus(notes).toFixed(2),
+        nonComputable: D(iva.globalProrationVat).minus(iva.creditProrated).toFixed(2),
+        restitute: notes.negated().toFixed(2),
+    } : null;
+    return { data, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
 }
 
 export async function filingStatus(scope: Scope) {
@@ -95,12 +107,12 @@ export async function filingTask(id: string, lease: Date): Promise<ArcaFilingTas
     });
     if (!run) return null;
     const { organizationId, clientId } = run;
-    const { data, files, info, contentHash, creditArt91Applied } = await readyPackage({ organizationId, periodId: run.periodId });
+    const { data, files, info, contentHash, creditArt91Applied, proration } = await readyPackage({ organizationId, periodId: run.periodId });
     if (contentHash !== run.contentHash) return null;
     const { period } = run;
     return {
         ...filingPlan({
-            files, info, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied,
+            files, info, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration,
         }),
         storedCredential: await prisma.arcaClientCredential.findUnique({
             where: { clientId_organizationId: { clientId, organizationId } }, select: { envelope: true, targetCuit: true },
