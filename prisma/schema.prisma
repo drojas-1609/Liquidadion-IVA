@@ -210,6 +210,7 @@ model Client {
   billingIssuers          BillingIssuer[]
   billingProducts         BillingProduct[]
   issuedVouchers          IssuedVoucher[]
+  mailbox                 ClientMailbox?
   cmPoints        ClientCmPoint[]
   id              String           @id @default(cuid())
   name            String
@@ -2797,7 +2798,43 @@ model IssuedVoucher {
   client             Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Restrict)
   invoice            Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
 
+  emails             VoucherEmail[]
+
   @@index([clientId, organizationId, createdAt])
+}
+
+/// Gmail del cliente, vinculado por él mismo con un enlace. Sólo permite enviar.
+model ClientMailbox {
+  clientId        String
+  organizationId  String
+  email           String?   @db.VarChar(254)
+  /// Token de Google cifrado (AES-256-GCM). NULL: sin vincular.
+  tokenSealed     String?
+  connectedAt     DateTime?
+  /// Huella del enlace vigente: sirve una vez.
+  inviteHash      String?   @unique @db.Char(64)
+  inviteExpiresAt DateTime?
+  createdById     String    @db.Uuid
+  updatedAt       DateTime  @updatedAt
+  client          Client    @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@id([clientId, organizationId])
+}
+
+/// Envío de un comprobante desde el Gmail del cliente.
+model VoucherEmail {
+  /// Lo genera la pantalla: repetir el pedido no envía dos veces.
+  id          String        @id @db.Uuid
+  voucherId   String        @db.Uuid
+  sender      String        @db.VarChar(254)
+  recipient   String        @db.VarChar(254)
+  /// SENDING: pedido, sin respuesta confirmada | SENT | FAILED.
+  status      String        @default("SENDING") @db.VarChar(7)
+  createdById String        @db.Uuid
+  createdAt   DateTime      @default(now())
+  voucher     IssuedVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  @@index([voucherId, createdAt])
 }
 
 model BillingDraft {

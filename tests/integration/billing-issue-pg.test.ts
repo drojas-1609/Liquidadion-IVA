@@ -2,12 +2,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { PrismaClient } from "@prisma/client";
 import { extractText } from "unpdf";
 
-const H = vi.hoisted(() => ({ sub: null as string | null, db: { current: null as unknown } }));
+const H = vi.hoisted(() => ({ jar: new Map<string, string>(), sub: null as string | null, db: { current: null as unknown } }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => (H.sub ? { sub: H.sub, email: `${H.sub}@example.invalid`, authRole: "authenticated", raw: {} } : null) }));
 vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (H.jar.has(n) ? { value: H.jar.get(n) } : undefined), delete: ({ name }: { name: string }) => H.jar.delete(name) }) }));
 import { DELETE as DELETE_INVOICE } from "@/app/api/invoices/[id]/route";
 import { GET as PDF } from "@/app/api/clients/[id]/billing-vouchers/[voucherId]/route";
+import { POST as EMAIL } from "@/app/api/clients/[id]/billing-vouchers/[voucherId]/email/route";
+import { DELETE as UNLINK, POST as INVITE } from "@/app/api/clients/[id]/mailbox/route";
+import { GET as LINK_BACK } from "@/app/api/vincular-gmail/callback/route";
+import { GET as LINK_INFO, POST as LINK_START } from "@/app/api/vincular-gmail/route";
 import { POST as VOUCHERS } from "@/app/api/clients/[id]/billing-vouchers/route";
 import { confirmation, findOriginal, issuedViews, issueVoucher, parseIssueInput, prepareIssue, reclassifyItem, settle, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
 import { assertNotIssued } from "@/lib/arca-billing/issued-guard";
@@ -263,5 +268,87 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         const logs = JSON.stringify(await db.auditLog.findMany({ where: { organizationId: ORG }, select: { action: true, metadata: true } }));
         expect(logs).toContain("billing.voucher");
         for (const secret of ["30999999995", CUIT, "Sintético", "4849"]) expect(logs).not.toContain(secret);
+    });
+
+    it("el cliente vincula su Gmail con un enlace de un solo uso y el comprobante sale una sola vez", async () => {
+        const row = await issue(invoice()), ctx = { params: Promise.resolve({ id: CLIENT }) }, vctx = { params: Promise.resolve({ id: CLIENT, voucherId: row.id }) };
+        const google = { scope: "openid https://www.googleapis.com/auth/gmail.send", send: 200 as number | "cut", refresh: 200, sent: [] as string[], revoked: 0 };
+        vi.stubEnv("GOOGLE_MAIL_CLIENT_ID", "cliente"); vi.stubEnv("GOOGLE_MAIL_CLIENT_SECRET", "secreto"); vi.stubEnv("DRIVE_TOKEN_KEY", "ab".repeat(32));
+        vi.stubGlobal("fetch", async (target: string, init?: RequestInit) => {
+            const body = String(init?.body ?? "");
+            if (target === "https://oauth2.googleapis.com/token") {
+                if (!body.includes("grant_type=refresh_token")) return Response.json({ access_token: "a", refresh_token: "token-sintetico", scope: google.scope });
+                expect(body).toContain("refresh_token=token-sintetico");
+                return google.refresh === 200 ? Response.json({ access_token: "b" }) : Response.json({ error: "invalid_grant" }, { status: 400 });
+            }
+            if (target.endsWith("/userinfo")) return Response.json({ email: "emisor@example.invalid" });
+            if (target.endsWith("/revoke")) { google.revoked++; return new Response(); }
+            expect(target).toBe("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+            if (google.send === "cut") throw new TypeError("fetch failed");
+            if (google.send === 200) google.sent.push(Buffer.from(JSON.parse(body).raw, "base64url").toString());
+            return Response.json({}, { status: google.send });
+        });
+        const web = (method: string, body?: unknown, headers = {}) => new Request("http://localhost:3000/x", { method, headers, ...(body !== undefined && { body: JSON.stringify(body) }) });
+        const mail = async (over = {}) => { const r = await EMAIL(web("POST", { id: crypto.randomUUID(), to: "comprador@example.invalid", message: "Hola, ñandú", ...over }), vctx); return { status: r.status, body: await r.json() }; };
+        const invite = async () => String((await (await INVITE(web("POST"), ctx)).json()).link).split("#")[1];
+        const back = async (token: string, state?: string) => {
+            const started = await LINK_START(web("POST", undefined, { "x-vincular": token }));
+            if (started.status !== 200) return started.status;
+            const asked = new URL((await started.json()).url);
+            expect([asked.host, asked.searchParams.get("scope"), asked.searchParams.get("access_type")]).toEqual(["accounts.google.com", "openid email https://www.googleapis.com/auth/gmail.send", "offline"]);
+            H.jar.set("gmail_link", /gmail_link=([^;]+)/.exec(started.headers.get("set-cookie")!)![1]);
+            const r = await LINK_BACK(new Request(`http://localhost:3000/x?code=c&state=${state ?? asked.searchParams.get("state")}`));
+            return new URL(r.headers.get("location")!).searchParams.get("resultado");
+        };
+        try {
+            H.sub = VIEWER;
+            expect((await INVITE(web("POST"), ctx)).status).toBe(403);
+            expect((await mail()).status).toBe(403);
+            H.sub = OWNER;
+            expect((await mail()).body.error.message).toContain("ya no está vinculado");
+
+            const old = await invite(), token = await invite();
+            H.sub = null;
+            expect((await LINK_INFO(web("GET", undefined, { "x-vincular": old }))).status).toBe(404);
+            expect(await (await LINK_INFO(web("GET", undefined, { "x-vincular": token }))).json()).toEqual({ client: "EMISOR SINTETICO" });
+            expect(await back(token, "0".repeat(48))).toBe("enlace");
+            google.scope = "openid";
+            expect(await back(token)).toBe("permiso");
+            google.scope = "openid https://www.googleapis.com/auth/gmail.send";
+            expect(await back(token)).toBe("ok");
+            expect(await back(token)).toBe(404);
+            const box = await db.clientMailbox.findFirstOrThrow({ where: { clientId: CLIENT } });
+            expect([box.email, box.inviteHash, box.tokenSealed!.includes("token-sintetico")]).toEqual(["emisor@example.invalid", null, false]);
+
+            H.sub = OWNER;
+            for (const to of ["", "a@b", "a@example.invalid, b@example.invalid", "a@example.invalid\r\nBcc: x@example.invalid"]) expect((await mail({ to })).status).toBe(422);
+            const id = crypto.randomUUID(), done = await mail({ id });
+            expect(done.body.vouchers[0].email).toMatchObject({ to: "comprador@example.invalid", status: "SENT" });
+            expect((await mail({ id })).status).toBe(409);
+            expect(google.sent).toHaveLength(1);
+            const [text, pdf] = [...google.sent[0].matchAll(/base64\r\n\r\n([\s\S]*?)\r\n--/g)].map((m) => Buffer.from(m[1], "base64"));
+            expect([text.toString(), pdf.subarray(0, 5).toString()]).toEqual(["Hola, ñandú", "%PDF-"]);
+            expect(google.sent[0]).toContain('filename="factura-A-00005-00000001.pdf"');
+
+            // Un corte no se informa como enviado ni como fallado.
+            google.send = "cut";
+            expect((await mail()).body.error.message).toContain("no confirmó");
+            expect((await issuedViews(scope, db))[0].email!.status).toBe("SENDING");
+            google.send = 429;
+            expect((await mail()).body.error.message).toContain("límite");
+            expect((await issuedViews(scope, db))[0].email!.status).toBe("FAILED");
+            // El cliente quitó el permiso en Google: queda sin vincular.
+            google.refresh = 400;
+            expect((await mail()).body.error.message).toContain("enlace nuevo");
+            expect(await db.clientMailbox.count({ where: { clientId: CLIENT, tokenSealed: null, email: null } })).toBe(1);
+            H.sub = null;
+            const again = await (async () => { H.sub = OWNER; return invite(); })();
+            expect(await back(again)).toBe("ok");
+            expect((await (await UNLINK(web("DELETE"), ctx)).json()).mailbox.email).toBeNull();
+            expect([google.revoked, await db.clientMailbox.count({ where: { clientId: CLIENT } })]).toEqual([1, 0]);
+            const audit = JSON.stringify(await db.auditLog.findMany({ where: { organizationId: ORG, action: { in: ["client.mailbox", "billing.voucher_email"] } }, select: { action: true, metadata: true } }));
+            expect(audit).toContain("connected");
+            expect(audit).not.toContain("@");
+        } finally { H.sub = null; H.jar.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
     });
 });

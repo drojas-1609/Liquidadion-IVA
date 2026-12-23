@@ -19,28 +19,30 @@ const CONDITIONS = [[1, "Responsable inscripto"], [6, "Monotributo"], [4, "Exent
 const SYMBOL = { PES: "$", DOL: "USD", "060": "EUR" } as const;
 /** Lo que puede corregir una nota, por código de ARCA. */
 const ORIGINALS = [[1, "Factura A"], [2, "Nota de débito A"], [3, "Nota de crédito A"], [6, "Factura B"], [7, "Nota de débito B"], [8, "Nota de crédito B"], [11, "Factura C"], [12, "Nota de débito C"], [13, "Nota de crédito C"]] as const;
+const MAILED = { SENT: "Enviado a", SENDING: "Envío sin confirmar a", FAILED: "No se envió a" } as const;
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
 interface Line { key: number; productId: string; description: string; quantity: string; price: string }
 const emptyLine = (key: number): Line => ({ key, productId: "", description: "", quantity: "1", price: "" });
 
 
-export function Vouchers({ clientId, enabled, canEdit, products, activities, initial, today }: { clientId: string; enabled: boolean; canEdit: boolean; products: ProductView[]; activities: Activities; initial: IssuedView[]; today: string }) {
+export function Vouchers({ clientId, enabled, canEdit, products, activities, initial, today, mailbox }: { mailbox: string | null; clientId: string; enabled: boolean; canEdit: boolean; products: ProductView[]; activities: Activities; initial: IssuedView[]; today: string }) {
     const router = useRouter();
     const [vouchers, setVouchers] = useState(initial);
     const [form, setForm] = useState<{ id: string; kind: VoucherKind; original?: IssuedView } | null>(null);
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState<{ tone: "status" | "alert"; text: string } | null>(null);
+    const [mailing, setMailing] = useState<{ voucher: string; id: string } | null>(null);
     const [reviewing, setReviewing] = useState<string | null>(null);
 
-    async function call(url: string, method: "POST" | "PATCH", body: unknown) {
+    async function call(url: string, method: "POST" | "PATCH", body: unknown, cut?: string) {
         setBusy(true); setMessage(null);
         try {
             const response = await fetch(`/api/clients/${clientId}/billing-vouchers${url}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
             const data = await response.json().catch(() => null);
             if (response.ok) return data;
             // Sin una respuesta propia no se sabe si se emitió: la lista lo aclara.
-            setMessage({ tone: "alert", text: data?.error?.message ?? "No llegó la respuesta. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." });
-        } catch { setMessage({ tone: "alert", text: "Se cortó la conexión. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." }); }
+            setMessage({ tone: "alert", text: data?.error?.message ?? cut ?? "No llegó la respuesta. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." });
+        } catch { setMessage({ tone: "alert", text: cut ?? "Se cortó la conexión. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." }); }
         finally { setBusy(false); }
         return null;
     }
@@ -66,14 +68,27 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
                 <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th style={{ textAlign: "right" }}>Total</th><th>Estado</th><th aria-label="Acciones" /></tr></thead>
                 <tbody>{vouchers.map((v) => <tr key={v.id}>
                     <td>{dmy(v.date)}</td><td>{KIND[v.kind]} {v.letter} {v.label}</td><td>{v.receiver}</td><td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
-                    <td>{STATUS[v.status]}{v.status === "AUTHORIZED" && !v.registered && " · falta en ventas"}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</td>
+                    <td>{v.email && <small className="muted" style={{ display: "block" }}>{MAILED[v.email.status]} {v.email.to}</small>}{STATUS[v.status]}{v.status === "AUTHORIZED" && !v.registered && " · falta en ventas"}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</td>
                     <td><div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
                         {v.status === "AUTHORIZED" && <a className="btn btn-secondary" href={`/api/clients/${clientId}/billing-vouchers/${v.id}`}>PDF</a>}
+                        {canEdit && mailbox && v.status === "AUTHORIZED" && <button type="button" className="btn btn-secondary" aria-expanded={mailing?.voucher === v.id} onClick={() => setMailing(mailing?.voucher === v.id ? null : { voucher: v.id, id: crypto.randomUUID() })}>Enviar por mail</button>}
                         {canEdit && v.status === "RESERVED" && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void retry(v.id)}>Consultar en ARCA</button>}
                         {canEdit && v.status === "AUTHORIZED" && !v.registered && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void retry(v.id)}>Registrar en ventas</button>}
                         {canEdit && enabled && !form && v.status === "AUTHORIZED" && <><button type="button" className="btn btn-secondary" onClick={() => start("CREDITO", v)}>Nota de crédito</button><button type="button" className="btn btn-secondary" onClick={() => start("DEBITO", v)}>Nota de débito</button></>}
                         {canEdit && v.items.length > 0 && <button type="button" className="btn btn-secondary" aria-expanded={reviewing === v.id} onClick={() => setReviewing(reviewing === v.id ? null : v.id)}>Actividades</button>}
                     </div>
+                    {mailing?.voucher === v.id && <form className="stack" style={{ marginTop: "var(--spacing-sm)" }} onSubmit={async (e: FormEvent<HTMLFormElement>) => {
+                        e.preventDefault();
+                        const data = await call(`/${v.id}/email`, "POST", { id: mailing.id, ...Object.fromEntries(new FormData(e.currentTarget)) }, "Se cortó la conexión. Antes de repetirlo, recargá la página y fijate cómo quedó el envío.");
+                        // Otro intento es otro envío.
+                        if (!data) return setMailing({ ...mailing, id: crypto.randomUUID() });
+                        setVouchers(data.vouchers); setMailing(null); setMessage({ tone: "status", text: `${KIND[v.kind]} ${v.letter} ${v.label} enviada desde ${mailbox}.` }); router.refresh();
+                    }}>
+                        <p className="muted">Sale desde {mailbox}, con el PDF adjunto.</p>
+                        <label className="field"><span>Mail de quien lo recibe</span><input className="input" type="email" name="to" required maxLength={254} defaultValue={v.email?.to} /></label>
+                        <label className="field"><span>Mensaje</span><textarea className="input" name="message" required maxLength={2000} rows={5} defaultValue={`Hola:\n\nTe adjunto la ${KIND[v.kind].toLowerCase()} ${v.letter} ${v.label} por ${SYMBOL[v.currency]} ${formatMoney(v.total)}.\n\nSaludos.`} /></label>
+                        <div><button className="btn btn-primary" disabled={busy}>{busy ? "Enviando…" : "Enviar"}</button></div>
+                    </form>}
                     {reviewing === v.id && v.items.map((item) => {
                         const change = async (next: Partial<typeof item>) => { const data = await call(`/${v.id}`, "PATCH", { ...item, ...next }); if (data) { setVouchers(data.vouchers); setMessage({ tone: "status", text: "Actividad cambiada. El comprobante no se modificó." }); router.refresh(); } };
                         return <fieldset key={item.position} className="stack" style={{ marginTop: "var(--spacing-sm)" }}><legend>{item.description}</legend>

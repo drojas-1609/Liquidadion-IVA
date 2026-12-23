@@ -23,12 +23,12 @@ export function driveOAuthConfig() {
     return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
-export function authUrl(clientId: string, redirectUri: string, state: string): string {
+export function authUrl(clientId: string, redirectUri: string, state: string, scopes: readonly string[] = DRIVE_SCOPES): string {
     const p = new URLSearchParams({
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: "code",
-        scope: DRIVE_SCOPES.join(" "),
+        scope: scopes.join(" "),
         access_type: "offline",
         prompt: "consent",
         include_granted_scopes: "true",

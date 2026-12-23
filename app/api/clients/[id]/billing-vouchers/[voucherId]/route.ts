@@ -3,7 +3,7 @@ import { parseJsonBody, requireAuthenticatedProfile, requireClientAccess, withAp
 import { ValidationError } from "@/lib/auth/errors";
 import { ROLES_BILLING, ROLES_EXPORT } from "@/lib/auth/roles";
 import { issuedForPdf, issuedViews, reclassifyItem } from "@/lib/arca-billing/issue";
-import { renderVoucherPdf } from "@/lib/arca-billing/voucher-pdf";
+import { renderVoucherPdf, voucherPdfName } from "@/lib/arca-billing/voucher-pdf";
 
 type Context = { params: Promise<{ id: string; voucherId: string }> };
 
@@ -13,9 +13,8 @@ export const GET = withApiAuthz(async (_request: Request, context: Context) => {
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_EXPORT, { module: "IVA" });
     const { voucher, auth, print, environment } = await issuedForPdf({ organizationId, clientId: id }, voucherId);
-    const name = `${voucher.kind.toLowerCase()}-${voucher.letter}-${String(voucher.point).padStart(5, "0")}-${String(auth.number).padStart(8, "0")}.pdf`;
     return new NextResponse(Buffer.from(await renderVoucherPdf(voucher, auth, print, environment)), {
-        headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+        headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${voucherPdfName(voucher, auth)}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
     });
 });
 

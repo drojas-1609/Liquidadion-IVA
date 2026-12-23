@@ -5,11 +5,13 @@ import { issuerViews } from "@/lib/arca-billing/issuer";
 import { guardPage, requireAuthenticatedProfile, requireClientAccess } from "@/lib/auth/authz";
 import { VAT_CONDITION_RI } from "@/lib/arca/catalogs";
 import { clientConditionCode } from "@/lib/client-condition";
-import { ROLES_BILLING, ROLES_READ, roleAllows } from "@/lib/auth/roles";
+import { mailboxView } from "@/lib/client-mail";
+import { ROLES_BILLING, ROLES_CONFIG, ROLES_READ, roleAllows } from "@/lib/auth/roles";
 import { billingActivities, productViews } from "@/lib/arca-billing/products";
 import { issuedViews } from "@/lib/arca-billing/issue";
 import { today } from "@/lib/client-dispatch";
 import { IssuerSetup } from "./issuer-setup";
+import { Mailbox } from "./mailbox";
 import { Products } from "./products";
 import { Vouchers } from "./vouchers";
 
@@ -22,13 +24,13 @@ export default async function BillingIssuerPage({ params }: { params: Promise<{ 
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
         const scope = { organizationId, clientId: id };
-        const [issuers, products, activities, vouchers] = await Promise.all([
-            issuerViews({ ...scope, targetCuit: client.cuit.replace(/\D/g, "") }), productViews(scope), billingActivities(scope), issuedViews(scope),
+        const [issuers, products, activities, vouchers, mailbox] = await Promise.all([
+            issuerViews({ ...scope, targetCuit: client.cuit.replace(/\D/g, "") }), productViews(scope), billingActivities(scope), issuedViews(scope), mailboxView(scope),
         ]);
-        return { client, issuers, products, activities, vouchers, canEdit: roleAllows(ROLES_BILLING, role), isOwner: role === "OWNER", today: today() };
+        return { client, issuers, products, activities, vouchers, mailbox, canManage: roleAllows(ROLES_CONFIG, role), canEdit: roleAllows(ROLES_BILLING, role), isOwner: role === "OWNER", today: today() };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { client, issuers, products, activities, vouchers, canEdit, isOwner, today: date } = guard.data;
+    const { client, issuers, products, activities, vouchers, mailbox, canManage, canEdit, isOwner, today: date } = guard.data;
     const enabled = issuers.some((i) => i.service === "WSFE" && i.enabled);
     const condition = clientConditionCode(client.condition);
     return (
@@ -38,8 +40,9 @@ export default async function BillingIssuerPage({ params }: { params: Promise<{ 
                 <h1>Emisión electrónica</h1>
                 <p className="muted">{client.name} · CUIT {client.cuit} · {client.condition}. {enabled ? "La emisión está activada: lo que emitas acá es válido ante ARCA." : "La emisión está apagada."}</p>
             </div>
-            <Vouchers clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} />
+            <Vouchers clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} mailbox={mailbox.email} />
             <Products clientId={id} initial={products} activities={activities} canEdit={canEdit} />
+            <Mailbox clientId={id} initial={mailbox} canManage={canManage} />
             <IssuerSetup clientId={id} isOwner={isOwner} client={{ name: client.name, address: client.address ?? "" }} representative={certificateCuit()} initial={issuers} canEdit={canEdit}
                 letters={condition === VAT_CONDITION_RI ? "A y B" : condition === null ? "A, B o C" : "C"} />
         </div>

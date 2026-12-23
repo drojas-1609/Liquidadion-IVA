@@ -146,6 +146,10 @@ const EXPECTED = {
   // Los importes de la revisión y de la lista ya son texto; la descarga es un PDF.
   "app/api/clients/[id]/billing-vouchers/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/billing-vouchers/[voucherId]/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/billing-vouchers/[voucherId]/email/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/mailbox/route.ts": { models: [], serializer: null },
+  "app/api/vincular-gmail/route.ts": { models: [], serializer: null },
+  "app/api/vincular-gmail/callback/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-sync/route.ts": { models: [], serializer: null },
   // Confirmar o descartar la vista previa: responde el estado de las fuentes; los importes del resumen ya son texto.
