@@ -3,6 +3,8 @@ import { PDFDocument } from "pdf-lib";
 import { extractText } from "unpdf";
 import { describe, expect, it } from "vitest";
 import { authorize, RejectedError, reserve, UncertainError, type EmitDeps } from "../lib/arca-billing/emit";
+import { LookupFailure } from "../lib/arca-padron/http";
+import { D } from "../lib/decimal";
 import { qrMatrix, qrUrl } from "../lib/arca-billing/qr";
 import { amountInWords } from "../lib/arca-billing/words";
 import { buildVoucher, checkIdentified, type VoucherInput } from "../lib/arca-billing/voucher";
@@ -154,6 +156,15 @@ describe("pedido de CAE", () => {
         await authorize(ok.deps, v, await reserve(ok.deps, v));
         expect(ok.body("FECAESolicitar")).toContain("<CbtesAsoc><CbteAsoc><Tipo>1</Tipo><PtoVta>5</PtoVta><Nro>3</Nro><Cuit>20123456786</Cuit><CbteFch>20261220</CbteFch></CbteAsoc></CbtesAsoc>");
         for (const reply of [err(602), stored({ CbteFch: "20261220", DocNro: "20123456786" }), stored({ CbteFch: "20261220", MonId: "DOL" })]) await expect(reserve(arca({ FECompConsultar: reply }).deps, v)).rejects.toThrow("asociado no coincide");
+    });
+    it("nota sobre un comprobante de otro sistema: si ARCA no lo muestra, alcanza con que esté en las ventas; el tope cuenta lo acreditado", async () => {
+        const note = (over = {}) => build({ kind: "CREDITO", associated: { code: 1, point: 9, number: 3, date: "2026-12-20" }, ...over }), inBooks = { inBooks: true, credited: D(0) };
+        const pos = (consultar: Reply) => arca({ FECompConsultar: consultar, FECompUltimoAutorizado: last(0, 3), FEParamGetCotizacion: err(602) }).deps;
+        for (const reply of [err(602), err(10104)]) expect(await reserve(pos(reply), note(), inBooks)).toMatchObject({ number: 1, rate: "1" });
+        await expect(reserve(pos(err(602)), note({ currency: "DOL" }), inBooks)).rejects.toThrow("cotización");
+        await expect(reserve(pos(cut), note(), inBooks)).rejects.toBeInstanceOf(LookupFailure);
+        await expect(reserve(pos(err(602)), note(), { ...inBooks, inBooks: false })).rejects.toThrow("no coincide");
+        await expect(reserve(pos(stored({ CbteFch: "20261220" })), note(), { inBooks: false, credited: D(1) })).rejects.toThrow("supera");
     });
 });
 

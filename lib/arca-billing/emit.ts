@@ -95,7 +95,7 @@ export async function officialRate(deps: EmitDeps, ws: BillingService, cuit: str
 interface Issued { cae: string; caeDue: string; rate: string; date: string; total: string; currency: string; receiver: string; country: string | null; serviceFrom: string | null; serviceTo: string | null; net: string | null; id: string | null }
 
 /** Lo que ARCA tiene registrado con ese número, o null si no existe. */
-async function consult(deps: EmitDeps, ws: BillingService, cuit: string, code: number, point: number, number: number): Promise<Issued | null> {
+export async function consult(deps: EmitDeps, ws: BillingService, cuit: string, code: number, point: number, number: number): Promise<Issued | null> {
     const fe = ws === "WSFE";
     const result = fe
         ? await call(deps, ws, "FECompConsultar", cuit, `<FeCompConsReq>${tag("CbteTipo", code)}${tag("CbteNro", number)}${tag("PtoVta", point)}</FeCompConsReq>`)
@@ -118,12 +118,23 @@ async function consult(deps: EmitDeps, ws: BillingService, cuit: string, code: n
 
 const receiverKey = (v: Voucher) => (v.ws === "WSFE" ? `${v.receiver.docType}|${v.receiver.doc}` : v.receiver.taxId!.trim());
 
+/** `consult`, salvo que ARCA conteste sin datos útiles (por ejemplo, un punto de venta de otro sistema): null. Un corte sigue siendo error. */
+export async function consultOther(...args: Parameters<typeof consult>): Promise<Issued | null> {
+    try { return await consult(...args); } catch (e) { if (e instanceof LookupFailure && e.code === "INVALID_RESPONSE") return null; throw e; }
+}
+
+/** Lo que la app ya sabe del comprobante que corrige la nota. */
+export interface OriginalCheck { /** Figura en las ventas de la app: puede no estar al alcance de esta consulta de ARCA. */ inBooks: boolean; /** Ya acreditado por otras notas, neto de débitos. */ credited: Voucher["totals"]["total"] }
+
 /** Mira en ARCA el comprobante que corrige la nota y toma la cotización que corresponde. Después reserva el próximo número. */
-export async function reserve(deps: EmitDeps, v: Voucher): Promise<Reservation> {
+export async function reserve(deps: EmitDeps, v: Voucher, check?: OriginalCheck): Promise<Reservation> {
     const { ws, issuer: { cuit }, associated: a } = v;
-    const original = a ? await consult(deps, ws, cuit, a.code, a.point, a.number) : null;
-    if (a && (!original || original.receiver !== receiverKey(v) || original.currency !== v.currency || original.date !== ymd(a.date) || (ws === "WSFEX" && Number(original.country) !== v.receiver.country)))
+    const original = a ? await (check?.inBooks ? consultOther : consult)(deps, ws, cuit, a.code, a.point, a.number) : null;
+    if (a && !original && check?.inBooks) {
+        if (v.currency !== "PES") throw new VoucherError("ARCA no informa la cotización del comprobante asociado: hacé esta nota en el sistema que lo emitió.");
+    } else if (a && (!original || original.receiver !== receiverKey(v) || original.currency !== v.currency || original.date !== ymd(a.date) || (ws === "WSFEX" && Number(original.country) !== v.receiver.country)))
         throw new VoucherError("El comprobante asociado no coincide con el que tiene ARCA (número, fecha, cliente o moneda).");
+    if (original && v.kind === "CREDITO" && v.totals.total.plus(check?.credited ?? 0).greaterThan(original.total)) throw new VoucherError("La nota de crédito supera lo que queda del comprobante.");
     // La nota repite la cotización de la factura: en exportación lo exige ARCA (2053); en las demás es criterio del estudio, porque la nota la anula.
     const rate = original && v.currency !== "PES" ? original.rate : await officialRate(deps, ws, cuit, v.currency, v.date);
     checkIdentified(v, rate);

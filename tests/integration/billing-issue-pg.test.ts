@@ -9,7 +9,7 @@ vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
 import { DELETE as DELETE_INVOICE } from "@/app/api/invoices/[id]/route";
 import { GET as PDF } from "@/app/api/clients/[id]/billing-vouchers/[voucherId]/route";
 import { POST as VOUCHERS } from "@/app/api/clients/[id]/billing-vouchers/route";
-import { confirmation, issuedViews, issueVoucher, prepareIssue, reclassifyItem, settle, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
+import { confirmation, findOriginal, issuedViews, issueVoucher, parseIssueInput, prepareIssue, reclassifyItem, settle, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
 import { assertNotIssued } from "@/lib/arca-billing/issued-guard";
 import { chooseIssuerPoint, setIssuerEnabled, verifyIssuer } from "@/lib/arca-billing/issuer";
 import { productViews, saveProduct } from "@/lib/arca-billing/products";
@@ -138,6 +138,11 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         expect(input.iibbActivities!.slices.map((s) => [s.manualCode, s.base.toFixed(2)])).toEqual([["551010", "3000.33"], ["492190", "500.00"], ["791201", "666.66"]]);
     });
 
+    it("la condición de venta sale de la lista de ARCA", () => {
+        expect(parseIssueInput(invoice({ payment: "Transferencia Bancaria" })).payment).toBe("Transferencia Bancaria");
+        expect(() => parseIssueInput(invoice({ payment: "Fiado" }))).toThrow("condición de venta");
+    });
+
     it("repetir el mismo pedido no emite dos veces", async () => {
         const input = invoice(), first = await issue(input);
         const again = await issueVoucher(scope, OWNER, input, "cualquiera", arca.deps, db);
@@ -207,6 +212,24 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         expect(new Set(sales.map((s) => s.counterpartyDocNumber))).toEqual(new Set(["30999999995"]));
         const { iibbActivities } = (await loadPeriodLiquidationInput(db, { organizationId: ORG, periodId: id, clientId: CLIENT } as never))!;
         expect(iibbActivities!.slices.filter((s) => s.manualCode === "492190").map((s) => s.base.toFixed(2)).sort()).toEqual(["-300.00", "500.00"]);
+    });
+
+    it("nota sobre una factura de otro sistema: la toma de las ventas, no de lo que manda la pantalla", async () => {
+        const first = await issue(invoice()), ref = { code: 1, point: 9, number: 44 };
+        // La misma venta, como si la hubiera emitido otro sistema y la trajera el importador.
+        await db.issuedVoucher.delete({ where: { id: first.id } });
+        await db.invoice.update({ where: { id: first.invoiceId! }, data: { pointOfSale: 9, number: 44, numberTo: 44 } });
+        expect(await findOriginal(scope, ref, arca.deps, db)).toMatchObject({ associatedId: null, inArca: false, date: TODAY, currency: "PES", total: "4849.56", receiver: { docType: 80, doc: "30999999995" } });
+        await expect(findOriginal(scope, { ...ref, number: 45 }, arca.deps, db)).rejects.toThrow("No encontramos");
+        const note = (price: string, over: Partial<IssueInput> = {}) => invoice({ kind: "CREDITO", associated: { ...ref, date: "2020-01-01" }, receiver: { condition: 1, docType: 80, doc: "27-33333333-4", name: "Comprador Sintético SA", address: "" }, lines: [{ productId: product.bus, description: "", quantity: "1", price }], ...over });
+        const row = await issue(note("300"));
+        expect(row).toMatchObject({ status: "AUTHORIZED", code: 3, point: 5 });
+        const sent = arca.issued.get("3")![0].body;
+        expect(sent).toContain(`<Tipo>1</Tipo><PtoVta>9</PtoVta><Nro>44</Nro><Cuit>${CUIT}</Cuit><CbteFch>${ymd}</CbteFch>`);
+        expect(sent).toContain("<DocNro>30999999995</DocNro>");
+        await expect(issue(note("4100"))).rejects.toThrow("supera");
+        // Una emitida desde la app se reconoce aunque se busque por número.
+        expect(await findOriginal(scope, { code: 3, point: 5, number: row.number }, arca.deps, db)).toMatchObject({ associatedId: row.id });
     });
 
     it("lo emitido no se edita ni se borra; la actividad de un renglón sí se corrige", async () => {
