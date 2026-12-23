@@ -68,6 +68,8 @@ export async function checkIssuer(
         return parsePoints(xml, input.service);
     } catch (error) {
         if (error instanceof TicketUnavailable) return { kind: "RETRY_LATER", seconds: Math.max(1, Math.ceil((error.retryAt - deps.nowMs()) / 1000)) };
+        // Sólo etapa y códigos: sin esto una falla de conexión no deja rastro.
+        if (error instanceof LookupFailure) console.warn("[arca-billing] check failure", { service: input.service, stage, code: error.code, ...error.diagnostic });
         if (error instanceof LookupFailure) return stage === "TICKET" && error.code === "AUTH" ? { kind: "CERTIFICATE" } : { kind: "ERROR", code: error.code };
         if (error instanceof XmlParseError) return { kind: "ERROR", code: "INVALID_RESPONSE" };
         if (error instanceof TicketStoreFailure) return { kind: "ERROR", code: "STORE_UNAVAILABLE" };

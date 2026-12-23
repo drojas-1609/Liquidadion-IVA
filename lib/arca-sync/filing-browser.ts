@@ -91,6 +91,9 @@ async function bookTotal(page: Page) {
     return Number(/total de ([\d.]+)/i.exec(await info.innerText())![1].replaceAll(".", ""));
 }
 
+/** ARCA procesa el archivo a su ritmo: con miles de comprobantes tarda más de dos minutos (visto el 23/12/2026). */
+const PROCESS_MS = 8 * 60_000;
+
 async function loadBook(page: Page, book: FilingBook) {
     await traceStep("filing-open-import", () => page.getByRole("button", { name: "Importar", exact: true }).first().click());
     await traceStep("filing-import-files", () => page.getByRole("link", { name: /importar archivos/i }).click());
@@ -114,11 +117,15 @@ async function loadBook(page: Page, book: FilingBook) {
             const row = await history.locator("tbody tr").first().innerText();
             if (/error|rechaz/i.test(row)) fail("ARCA_FILING_REJECTED", "filing-import-state");
             if (/importaci[oó]n de archivo/i.test(row) && /procesada/i.test(row)) return;
-            if (Date.now() >= until) throw Object.assign(new Error("ARCA_WAIT_LIMIT"), { name: "TimeoutError" });
+            if (Date.now() >= until) {
+                // Sólo el estado: la fila puede traer nombres y CUIT.
+                console.warn(`[arca-filing] import pending file=${/importaci[oó]n de archivo/i.test(row)} state=${/en proceso|en espera|procesando|procesada|pendiente|encolad[ao]|enviad[ao]/i.exec(row)?.[0].toLowerCase() ?? "otro"}`);
+                throw Object.assign(new Error("ARCA_WAIT_LIMIT"), { name: "TimeoutError" });
+            }
             await page.waitForTimeout(1500);
             await history.getByRole("button", { name: /^actualizar$/i }).click();
         }
-    }));
+    }, PROCESS_MS));
     await page.reload({ waitUntil: "domcontentloaded" });
     await verifySession(page);
 }

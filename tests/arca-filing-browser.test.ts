@@ -109,6 +109,16 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         expect(await failure(run(arca({ reject })))).toBe("ARCA_FILING_REJECTED");
     });
 
+    it("si ARCA no termina de procesar el libro, se detiene y registra sólo el estado", async () => {
+        const fake = arca({ reject: "slow" });
+        expect(await failure(run(fake))).toBe("ARCA_TIMEOUT_UPLOAD");
+        expect(fake.log.uploads.map((u) => u.screen)).toEqual(["ventas"]);
+        expect(fake.log.filed).toEqual([]);
+        const logged = warn.mock.calls.flat().join(" ");
+        expect(logged).toContain("import pending file=true state=procesando");
+        expect(logged).not.toContain(COMPANY);
+    });
+
     it("no toca una declaración que no es el borrador original", async () => {
         const fake = arca({ state: "Rectificativa 1 - Borrador" });
         expect(await failure(run(fake))).toBe("ARCA_FILING_NOT_ORIGINAL");

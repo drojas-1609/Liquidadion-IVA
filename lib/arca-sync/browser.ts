@@ -48,9 +48,9 @@ export async function report(stage: ArcaTimeoutStage, retry = 0) {
     catch { /* La descarga puede continuar sin telemetría. */ }
 }
 
-export function observe(page: Page, stage: ArcaTimeoutStage, wait: (timeout: number) => Promise<unknown>) {
+export function observe(page: Page, stage: ArcaTimeoutStage, wait: (timeout: number) => Promise<unknown>, budget = stage === "LEDGER" ? 240000 : 120000) {
     const options = execution.getStore()?.options;
-    return waitReadOnly(wait, options?.prepareContext ? 4000 : stage === "LEDGER" ? 240000 : 120000,
+    return waitReadOnly(wait, options?.prepareContext ? 4000 : budget,
         options?.deadline ?? Infinity, async retry => {
             await verifySession(page);
             await report(stage, retry);

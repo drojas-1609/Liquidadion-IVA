@@ -57,7 +57,8 @@ export interface FakeArcaOptions {
             /** Comprobantes que ya estaban en el borrador y no están en los archivos. */
             extra?: { ventas?: number; compras?: number };
             state?: string;
-            reject?: "book" | "csv";
+            /** «slow»: el archivo del libro queda procesándose. */
+            reject?: "book" | "csv" | "slow";
             debit?: string;
             credit?: string;
             /** Lo que ARCA muestra en «Importe Crédito Fiscal Computable Global». */
@@ -361,7 +362,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 document.getElementById("nueva").innerHTML = "<td>21/12/2026</td><td>Importación de Archivo</td><td>Procesando</td>";
                 document.getElementById("uphist").hidden = false;
             };
-            document.getElementById("upact").onclick = () => { document.getElementById("nueva").lastChild.textContent = "${filing?.reject === "book" ? "Rechazada" : "Procesada"}"; };
+            document.getElementById("upact").onclick = () => { document.getElementById("nueva").lastChild.textContent = "${filing?.reject === "book" ? "Rechazada" : filing?.reject === "slow" ? "Procesando V_30222222223.txt" : "Procesada"}"; };
             let polls = 0;
             document.getElementById("imp").onclick = () => { document.getElementById("menu").hidden = false; };
             document.getElementById("arca").onclick = (e) => { e.preventDefault(); document.getElementById("menu").hidden = true; document.getElementById("dlg").hidden = false; };
