@@ -1,0 +1,34 @@
+import { NextResponse } from "next/server";
+import { requireAuthenticatedProfile, requireClientAccess, withApiAuthz } from "@/lib/auth/authz";
+import { ValidationError } from "@/lib/auth/errors";
+import { ROLES_BILLING } from "@/lib/auth/roles";
+import { chooseIssuerPoint, issuerViews, verifyIssuer, type IssuerScope } from "@/lib/arca-billing/issuer";
+import { isBillingService } from "@/lib/arca-billing/services";
+
+type Context = { params: Promise<{ id: string }> };
+export const maxDuration = 26;
+
+async function open(request: Request, context: Context) {
+    const { id } = await context.params;
+    const { profileId } = await requireAuthenticatedProfile();
+    const { organizationId, client } = await requireClientAccess(profileId, id, ROLES_BILLING, { module: "IVA" });
+    const body = await request.json().catch(() => null) as { service?: unknown; point?: unknown } | null;
+    if (!isBillingService(body?.service)) throw new ValidationError("Servicio inválido.", "service");
+    const scope: IssuerScope = { organizationId, clientId: id, targetCuit: client.cuit.replace(/\D/g, "") };
+    return { profileId, scope, service: body.service, point: body.point };
+}
+const reply = async (scope: IssuerScope) => NextResponse.json({ issuers: await issuerViews(scope) }, { headers: { "Cache-Control": "private, no-store" } });
+
+// POST: le pregunta a ARCA si el cliente delegó el servicio y qué puntos de venta tiene. No emite nada.
+export const POST = withApiAuthz(async (request: Request, context: Context) => {
+    const { profileId, scope, service } = await open(request, context);
+    await verifyIssuer(scope, profileId, service);
+    return reply(scope);
+});
+
+// PUT: elige con qué punto de venta va a emitir.
+export const PUT = withApiAuthz(async (request: Request, context: Context) => {
+    const { profileId, scope, service, point } = await open(request, context);
+    await chooseIssuerPoint(scope, profileId, service, Number(point));
+    return reply(scope);
+});

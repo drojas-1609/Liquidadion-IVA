@@ -207,6 +207,7 @@ model Client {
   deroReviews     DeroReview[]
   paymentReceipts PaymentReceipt[]
   billingAccess   BillingAccess[]
+  billingIssuers          BillingIssuer[]
   cmPoints        ClientCmPoint[]
   id              String           @id @default(cuid())
   name            String
@@ -2639,6 +2640,29 @@ model BillingAccess {
   drafts         BillingDraft[]
 
   @@unique([userId, clientId, organizationId])
+}
+
+/// Habilitación de un cliente para emitir comprobantes con el certificado del estudio, por servicio de ARCA. No emite nada.
+model BillingIssuer {
+  clientId           String
+  organizationId     String
+  /// WSFE (facturas A, B y C) | WSFEX (factura E, exportación).
+  service            String   @db.VarChar(5)
+  /// CUIT del cliente y titular del certificado con los que se comprobó: si alguno cambia, hay que comprobar de nuevo.
+  targetCuit         String   @db.Char(11)
+  representativeCuit String   @db.Char(11)
+  /// OK | NO_POINTS: delegó, sin punto de venta utilizable | NOT_DELEGATED.
+  status             String   @db.VarChar(16)
+  /// Puntos de venta utilizables que informó ARCA.
+  points             Int[]
+  /// Punto elegido por el estudio.
+  point              Int?
+  checkedAt          DateTime
+  checkedById        String   @db.Uuid
+  client             Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@id([clientId, service])
+  @@index([clientId, organizationId])
 }
 
 model BillingDraft {

@@ -97,11 +97,11 @@ async function ticketFor(deps: LookupDeps, config: Extract<ArcaConfigStatus, { c
     const issued=await issueTicket(deps,config);deps.ticketCache.set(issued);return issued;
 }
 
-async function issueTicket(deps:LookupDeps,config:Extract<ArcaConfigStatus,{configured:true}>):Promise<WsaaTicket>{
+export async function issueTicket(deps:LookupDeps,config:Extract<ArcaConfigStatus,{configured:true}>,service:string=PADRON_SERVICE):Promise<WsaaTicket>{
     const now=deps.nowMs();
     let cms: string;
     try {
-        cms = await config.signer(buildLoginTicketRequest({ service: PADRON_SERVICE, nowMs: now, uniqueId: Math.floor(now / 1000) }));
+        cms = await config.signer(buildLoginTicketRequest({ service, nowMs: now, uniqueId: Math.floor(now / 1000) }));
     } catch {
         throw new LookupFailure("AUTH");
     }
