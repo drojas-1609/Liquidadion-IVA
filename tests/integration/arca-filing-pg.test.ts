@@ -260,6 +260,24 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "SUBMITTED", active: false, errorCode: null, declaration: "SUBMITTED", lines: declared() });
             expect((await start(OWNER)).status).toBe(409);
             expect((await present(OWNER, body)).status).toBe(409);
+            // Volver a bajar los comprobantes: abre la corrida presentada, que nunca puede reservar un clic.
+            expect((await present(OPERATOR, { receipts: true })).status).toBe(403);
+            const again = await present(OWNER, { receipts: true });
+            expect([again.status, again.body.run.active, again.body.run.declaration]).toEqual([202, true, "SUBMITTED"]);
+            expect((await present(OWNER, { receipts: true })).status).toBe(409);
+            const receiptsTask = (await worker({ action: "task" })).body;
+            expect(receiptsTask).toMatchObject({ receipts: true, cuit: CUIT, year: 2027, month: 3 });
+            expect(receiptsTask).not.toHaveProperty("sales");
+            for (const target of ["BOOK", "F2051"]) expect((await reserve(target, declared())).status).toBe(409);
+            expect((await receipt("F2051")).status).toBe(200);
+            expect((await worker({ action: "release" })).status).toBe(200);
+            expect((await worker({ action: "release" })).status).toBe(409);
+            expect((await receipt("F2051")).status).toBe(409);
+            expect((await read()).body.run).toMatchObject({ status: "SUBMITTED", active: false, errorCode: null, declaration: "SUBMITTED", lines: declared() });
+            status = 500;
+            expect((await present(OWNER, { receipts: true })).status).toBe(409);
+            expect((await read()).body.run).toMatchObject({ active: false, declaration: "SUBMITTED" });
+            status = 202;
             const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.submit" }, orderBy: { createdAt: "asc" } });
             expect(audit.slice(-6).map((a) => { const m = a.metadata as { status: string; target?: string }; return `${m.target ?? ""} ${m.status}`; }))
                 .toEqual(["BOOK RUNNING", "BOOK VERIFY_IN_ARCA", "BOOK SUBMITTED", "F2051 VERIFY_IN_ARCA", "F2051 SUBMITTED", "BOOK SUBMITTED"]);

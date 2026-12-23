@@ -448,7 +448,7 @@ Grabaciones del cierre de un 11/2026 real. Sólo se anota la estructura.
 **Qué falta implementar (para continuar):**
 
 1. **Etapa 2, presentar:** hecha, ver «Presentar IVA completo».
-2. **Etapa 3, guardar:** hecha para lo que presenta la app, ver «Acuses y formulario». Falta bajar los de una declaración ya presentada (`#/anteriores` → Declaración Jurada de IVA → CONSULTAR, pantalla no relevada).
+2. **Etapa 3, guardar:** hecha para lo que presenta la app, ver «Acuses y formulario».
 3. **Guardas:** revisar antes si la DDJJ ya figura en `#/anteriores` (no presentar dos veces); sin reintento automático después del clic en FINALIZAR o ACEPTAR; CAPTCHA o MFA → frenar; auditoría `vat.filing.submit`; sin importes ni CUIT en los registros.
 
 ## Acuses y formulario (PRE-01, etapa 3)
@@ -464,4 +464,6 @@ Con la declaración confirmada por ARCA, el robot sigue en la misma sesión y gu
 - **Controles:** cada pantalla debe mostrar el CUIT y el período presentados; si no, ese PDF no se guarda. El servidor exige la corrida vigente, esa parte en `SUBMITTED`, firma `%PDF-` y hasta 4 MB.
 - **Una falla no cambia lo presentado:** cada descarga es independiente, no se reintenta y tiene 3 minutos en total. Lo que falte se baja a mano de Portal IVA. RECTIFICAR, ELIMINAR y «Generar VEP» siguen bloqueados.
 - **Cierre del período:** con el formulario guardado, el cotejo del cierre carga solo su huella y los saldos que ARCA mostró en la determinación. Elegir un PDF a mano lo reemplaza.
-- **Sin verificar contra ARCA real:** todo el recorrido sale de las grabaciones; en particular, los íconos de la fila del Libro IVA (se usa el segundo, el ojo).
+- **Descargar después** («Descargar comprobantes de ARCA», PRE-22): aparece si la app presentó la declaración y falta algún PDF. Vuelve a abrir la corrida `F2051` ya `SUBMITTED`: el servidor no le puede reservar un clic que presente y al terminar conserva su cotejo y su captura. Sin migración. Auditoría `vat.filing.receipts`. No sirve para lo presentado fuera de la app.
+- **Listas de lo presentado (relevadas el 22/12/2026):** `#/livas.anteriores` tiene hoja y ojo por fila; `#/declaraciones.anteriores` tiene hoja (acuse, pestaña nueva), ojo (ver), PDF (formulario, misma pestaña), `$` (VEP) y RECTIFICAR. El robot exige esa cantidad exacta de íconos; si no, omite el PDF. «$» también queda bloqueado. La fila se busca por la celda del período: la fecha de presentación contiene el mes siguiente.
+- **Sin verificar contra ARCA real:** todo el recorrido sale de las grabaciones.

@@ -97,6 +97,7 @@ export const AUDIT_ACTIONS = [
   // Carga del Libro IVA en el borrador del Portal IVA: inicio y resultado (PRE-01, etapa 1).
   "vat.filing.load",
   "vat.filing.configure",
+  "vat.filing.receipts",
   // Presentación del Libro IVA: confirmación, reserva del clic y resultado (PRE-01, etapa 2).
   "vat.filing.submit",
   "iibb.f5680.export",
@@ -266,6 +267,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "invoice.classification_change": ["periodId", "category", "count", "changedFields"],
   // Modo (DRAFT/FINAL), versión y huella del ZIP entregado. Sin importes.
   "vat.filing.configure": ["enabled"],
+  "vat.filing.receipts": ["periodId", "clientId"],
   "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode", "target"],
   "vat.filing.load": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode"],
   "vat.package.export": ["periodId", "clientId", "month", "year", "mode", "version", "packageSha256"],

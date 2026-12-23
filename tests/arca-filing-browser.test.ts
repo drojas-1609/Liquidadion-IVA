@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { existsSync } from "node:fs";
 import type { BrowserContext } from "playwright-core";
 import { ArcaBrowserError } from "@/lib/arca-sync/browser";
-import { loadFiling, type ArcaFilingTask, type FilingReceipt, type SubmissionHooks } from "@/lib/arca-sync/filing-browser";
+import { downloadReceipts, loadFiling, type ArcaFilingTask, type FilingReceipt, type SubmissionHooks } from "@/lib/arca-sync/filing-browser";
 import { sealCredential } from "@/lib/arca-sync/credential-crypto";
 import { fakeArca, type FakeArcaOptions } from "./_fixtures/fake-arca";
 
@@ -163,6 +163,24 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             for (const r of saved) expect(Buffer.from(r.content, "base64").toString("latin1", 0, 5)).toBe("%PDF-");
             expect(steps.at(-1)).toBe("presentado F2051:11");
             expect([log.filed, log.presented]).toEqual([["202610"], ["202610"]]);
+        });
+
+        const listed = async (filing: Parameters<typeof arca>[0] = {}) => {
+            const fake = arca(filing), saved: FilingReceipt[] = [];
+            await downloadReceipts(task(), { executablePath, prepareContext: async (context) => { await fake.install(context); } }, async (r) => { saved.push(r); });
+            return { saved: saved.map((r) => [r.kind, r.transaction]), log: fake.log };
+        };
+
+        it("de lo ya presentado baja los comprobantes de la original del período, sin tocar VEP ni rectificar", async () => {
+            const { saved, log } = await listed();
+            expect(saved).toEqual([["F2051", "900000001"], ["FORM", "900000002"], ["BOOK", "900000003"]]);
+            expect([log.filed, log.presented, log.uploads]).toEqual([[], [], []]);
+        });
+
+        it("si la fila no tiene los cuatro íconos conocidos no adivina: omite los de la declaración", async () => {
+            const { saved, log } = await listed({ declaration: { noVep: true } });
+            expect(saved).toEqual([["BOOK", "900000003"]]);
+            expect(log.presented).toEqual([]);
         });
 
         it("un acuse ajeno o que no se pudo guardar se omite: lo presentado no cambia ni se repite", async () => {
