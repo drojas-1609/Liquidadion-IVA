@@ -1,3 +1,4 @@
+import { ITEM_IIBB_SELECT, iibbItemSlices } from "./invoice-items";
 import { effectiveVatPrevious, effectiveVatReduction } from "./closed-balances";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
 import "server-only";
@@ -270,10 +271,10 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
     let iibbActivities: PeriodForCalc["iibbActivities"] = null;
     const fiscal = jur ? profileActivities(period.client) : [];
     if (jur && fiscal.length > 0) {
-        const [modeledSales, legacySales] = await Promise.all([
+        const [modeledSales, legacySales, itemized] = await Promise.all([
             db.invoice.groupBy({
                 by: ["voucherCode", "pointOfSale", "iibbActivityCode"],
-                where: { ...inPeriod, ...MODELED, category: "SALES" },
+                where: { ...inPeriod, ...MODELED, category: "SALES", items: { none: {} } },
                 _sum: { grossIncomeTaxBaseAmount: true, taxedNetAmount: true, netWithoutVatBreakdownAmount: true },
                 orderBy: [{ voucherCode: "asc" }, { pointOfSale: "asc" }, { iibbActivityCode: "asc" }],
             }),
@@ -282,6 +283,11 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                 where: { ...inPeriod, NOT: MODELED, category: "SALES" },
                 _sum: { netAmount: true },
                 orderBy: [{ pointOfSale: "asc" }, { iibbActivityCode: "asc" }],
+            }),
+            // Ventas con renglones clasificados: cada renglón va a su actividad.
+            db.invoice.findMany({
+                where: { ...inPeriod, ...MODELED, category: "SALES", items: { some: {} } },
+                select: { voucherCode: true, pointOfSale: true, iibbActivityCode: true, items: { select: ITEM_IIBB_SELECT } },
             }),
         ]);
         // Misma base con signo que la liquidación (normalizeInvoiceRow).
@@ -296,6 +302,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                 return { pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: n.grossIncomeTaxBase, taxedBase: n.signedNet };
             }),
             ...legacySales.map((g) => ({ pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: z(g._sum.netAmount) })),
+            ...itemized.flatMap((i) => iibbItemSlices({ ...i, voucherCode: i.voucherCode as number })),
         ];
         // F2: alícuota del año del período; si no está confirmada, la de la ficha (con advertencia).
         const yearRows = await db.clientIibbRateYear.findMany({

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import type { IssuerView } from "@/lib/arca-billing/issuer";
 import type { BillingService } from "@/lib/arca-billing/services";
 
@@ -15,18 +16,19 @@ const HINT = {
     NOT_DELEGATED: "Revisá los pasos 1 y 2. Si los hiciste recién, puede demorar hasta 12 horas: ARCA renueva el permiso del estudio en ese plazo.",
 } as const;
 
-export function IssuerSetup({ clientId, representative, initial, canEdit, letters }: { clientId: string; representative: string | null; initial: IssuerView[]; canEdit: boolean; letters: string }) {
+export function IssuerSetup({ clientId, representative, initial, canEdit, letters, isOwner, client }: { clientId: string; representative: string | null; initial: IssuerView[]; canEdit: boolean; letters: string; isOwner: boolean; client: { name: string; address: string } }) {
+    const router = useRouter();
     const [issuers, setIssuers] = useState(initial);
     const [busy, setBusy] = useState<BillingService | null>(null);
     const [error, setError] = useState<{ service: BillingService; text: string } | null>(null);
 
-    async function send(method: "POST" | "PUT", service: BillingService, point?: number) {
+    async function send(method: "POST" | "PUT" | "PATCH", service: BillingService, extra: { point?: number; enabled?: boolean; print?: unknown } = {}) {
         setBusy(service);
         setError(null);
         try {
-            const response = await fetch(`/api/clients/${clientId}/billing-issuer`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service, point }) });
+            const response = await fetch(`/api/clients/${clientId}/billing-issuer`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service, ...extra }) });
             const data = await response.json().catch(() => null);
-            if (response.ok) setIssuers(data.issuers);
+            if (response.ok) { setIssuers(data.issuers); router.refresh(); }
             else setError({ service, text: data?.error?.message ?? data?.error ?? "No se pudo completar. Probá de nuevo." });
         } catch {
             setError({ service, text: "Sin conexión. Probá de nuevo." });
@@ -59,11 +61,22 @@ export function IssuerSetup({ clientId, representative, initial, canEdit, letter
                 {canEdit && <div style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "end" }}>
                     <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => void send("POST", service)}>{busy === service ? "Consultando…" : "Comprobar en ARCA"}</button>
                     {issuer?.status === "OK" && <label>Punto de venta para emitir{" "}
-                        <select className="input" value={issuer.point ?? ""} disabled={busy !== null} onChange={(e) => void send("PUT", service, Number(e.target.value))}>
+                        <select className="input" value={issuer.point ?? ""} disabled={busy !== null} onChange={(e) => void send("PUT", service, { point: Number(e.target.value) })}>
                             <option value="" disabled>Elegir</option>
                             {issuer.points.map((p) => <option key={p} value={p}>{String(p).padStart(5, "0")}</option>)}
                         </select></label>}
                 </div>}
+                {service === "WSFE" && issuer && isOwner && (ready || issuer.enabled) && (issuer.enabled
+                    ? <div><button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => void send("PATCH", service, { enabled: false })}>Apagar la emisión</button></div>
+                    : <form className="stack" onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); void send("PATCH", service, { enabled: true, print: Object.fromEntries(new FormData(e.currentTarget)) }); }}>
+                        <h3>Activar la emisión real</h3>
+                        <p className="muted">Estos datos salen impresos en cada comprobante. Desde que la actives, las facturas son válidas ante ARCA.</p>
+                        <label className="field"><span>Razón social</span><input className="input" name="name" required maxLength={200} defaultValue={issuer.print?.name ?? client.name} /></label>
+                        <label className="field"><span>Domicilio comercial</span><input className="input" name="address" required maxLength={300} defaultValue={issuer.print?.address ?? client.address} /></label>
+                        <label className="field"><span>Ingresos Brutos (número o «Exento»)</span><input className="input" name="grossIncome" required maxLength={40} defaultValue={issuer.print?.grossIncome} /></label>
+                        <label className="field"><span>Inicio de actividades</span><input className="input" name="activityStart" type="date" required defaultValue={issuer.print?.activityStart} /></label>
+                        <div><button className="btn btn-primary" disabled={busy !== null}>Activar la emisión</button></div>
+                    </form>)}
                 {error?.service === service && <p role="alert" className="text-error">{error.text}</p>}
             </section>
         );

@@ -1,6 +1,7 @@
 import "server-only";
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont } from "pdf-lib";
 import { VAT_CONDITIONS } from "../arca/catalogs";
+import type { ArcaEnvironment } from "../arca-padron/padron";
 import { D } from "../decimal";
 import { money } from "../exports/pdf-table";
 import type { Authorization } from "./emit";
@@ -43,8 +44,9 @@ function wrap(font: PDFFont, text: string, size: number, width: number): string[
     return out;
 }
 
-/** Comprobante de PRUEBA: el CAE es del ambiente de homologación y cada hoja lo dice. */
-export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: IssuerPrint): Promise<Uint8Array> {
+/** Si el CAE es del ambiente de homologación, cada hoja dice que es una prueba. */
+export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: IssuerPrint, environment: ArcaEnvironment): Promise<Uint8Array> {
+    const test = environment !== "produccion";
     const doc = await PDFDocument.create();
     doc.setTitle(`${KIND[v.kind]} ${v.letter} ${number(v.point, auth.number)}`);
     doc.setCreator("Dero Company Gestión");
@@ -62,7 +64,7 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     const cols = { qty: 350, price: 430, rate: 478 };
 
     const header = () => {
-        page.drawText("PRUEBA - SIN VALIDEZ FISCAL", { x: 90, y: 220, size: 34, font: bold, rotate: degrees(50), color: rgb(0.88, 0.88, 0.88) });
+        if (test) page.drawText("PRUEBA - SIN VALIDEZ FISCAL", { x: 90, y: 220, size: 34, font: bold, rotate: degrees(50), color: rgb(0.88, 0.88, 0.88) });
         put("ORIGINAL", W / 2 - 22, 812, 9, bold);
         page.drawRectangle({ x: W / 2 - 18, y: 762, width: 36, height: 42, borderWidth: 1, borderColor: rgb(0, 0, 0) });
         put(v.letter, W / 2 - bold.widthOfTextAtSize(v.letter, 26) / 2, 776, 26, bold);
@@ -142,7 +144,7 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     page.drawSvgPath(path, { x: L, y: top, scale: unit, color: rgb(0, 0, 0) });
     right(`CAE N.º: ${auth.cae}`, R, top - 40, 10, bold);
     right(`Vencimiento del CAE: ${auth.caeDue.replace(/^(\d{4})(\d{2})(\d{2})$/, "$3/$2/$1")}`, R, top - 55, 10);
-    right("Autorizado en el ambiente de prueba de ARCA: sin validez fiscal", R, top - 70, 8);
+    right(test ? "Autorizado en el ambiente de prueba de ARCA: sin validez fiscal" : "Comprobante autorizado por ARCA", R, top - 70, 8);
 
     doc.getPages().forEach((p, i, all) => p.drawText(`Hoja ${i + 1} de ${all.length}`, { x: R - 50, y: 30, size: 8, font: regular }));
     return doc.save();

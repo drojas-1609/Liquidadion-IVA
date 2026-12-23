@@ -29,6 +29,8 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if (!parsed.ok) throw new ValidationError(parsed.error, parsed.field);
             const byCode = new Map<string | null, string[]>();
             for (const a of parsed.value.assignments) byCode.set(a.code, [...(byCode.get(a.code) ?? []), a.invoiceId]);
+            if (await tx.invoiceItem.count({ where: { organizationId, invoiceId: { in: parsed.value.assignments.map((a) => a.invoiceId) } } }))
+                throw new ValidationError("Hay facturas emitidas desde la app: su actividad se cambia por renglón, en Emisión electrónica.", "assignments");
             let n = 0;
             for (const [code, ids] of byCode) {
                 n += (await tx.invoice.updateMany({ where: { id: { in: ids }, periodId: id, organizationId, category: "SALES" }, data: { iibbActivityCode: code } })).count;

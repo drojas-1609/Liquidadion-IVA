@@ -1,3 +1,4 @@
+import { assertNotIssued } from "@/lib/arca-billing/issued-guard";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { lockPeriodForWrite } from "@/lib/period-lock";
@@ -95,6 +96,7 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if (locked.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()) throw new ConflictError(STALE_MESSAGE);
         if (locked.periodId !== periodId || locked.clientId !== clientId) throw new ConflictError(STALE_MESSAGE);
 
+        await assertNotIssued(tx, id);
         const row = await tx.invoice.findFirst({ where: { id, organizationId }, select: FULL_SELECT });
         if (!row) throw new NotFoundError();
         const editable = detailedEditability(row);

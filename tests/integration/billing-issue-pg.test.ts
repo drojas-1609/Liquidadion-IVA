@@ -1,0 +1,244 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PrismaClient } from "@prisma/client";
+import { extractText } from "unpdf";
+
+const H = vi.hoisted(() => ({ sub: null as string | null, db: { current: null as unknown } }));
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => (H.sub ? { sub: H.sub, email: `${H.sub}@example.invalid`, authRole: "authenticated", raw: {} } : null) }));
+vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
+import { DELETE as DELETE_INVOICE } from "@/app/api/invoices/[id]/route";
+import { GET as PDF } from "@/app/api/clients/[id]/billing-vouchers/[voucherId]/route";
+import { POST as VOUCHERS } from "@/app/api/clients/[id]/billing-vouchers/route";
+import { confirmation, issuedViews, issueVoucher, prepareIssue, reclassifyItem, settle, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
+import { assertNotIssued } from "@/lib/arca-billing/issued-guard";
+import { chooseIssuerPoint, setIssuerEnabled, verifyIssuer } from "@/lib/arca-billing/issuer";
+import { productViews, saveProduct } from "@/lib/arca-billing/products";
+import { argentinaDay } from "@/lib/arca-billing/voucher";
+import { loadPeriodLiquidationInput } from "@/lib/liquidation-totals";
+import { loadPeriodExportData } from "@/lib/vat-export/load";
+import { IVA_SIMPLE_FILE_NAMES, writeIvaSimpleFiles } from "@/lib/vat-export/iva-simple-csv";
+
+/** Emisión real contra un ARCA simulado, en PostgreSQL local y con datos sintéticos. */
+const url = process.env.PR17_LOCAL_PG_URL;
+const local = url && /@(127\.0\.0\.1|localhost)[:/]/.test(url) ? url : null;
+const ORG = "org_issue", CLIENT = "cliissue0001", SECOND = "cliissue0002", REP = "20111111112", CUIT = "20123456786";
+const OWNER = "eeeeeeee-0000-4000-8000-0000000000f1", VIEWER = "eeeeeeee-0000-4000-8000-0000000000f2";
+const scope = { organizationId: ORG, clientId: CLIENT }, issuer = { ...scope, targetCuit: CUIT };
+const TODAY = argentinaDay(Date.now()), [YEAR, MONTH] = TODAY.split("-").map(Number), ymd = TODAY.replaceAll("-", "");
+const print = { name: "EMISOR SINTETICO", address: "Calle Inventada 1", grossIncome: "901-000000-1", activityStart: "1998-05-01" };
+
+/** Un ARCA con memoria: numera, autoriza, y puede cortar la respuesta antes o después de autorizar. */
+function fakeArca() {
+    const issued = new Map<string, { number: number; body: string }[]>();
+    const state = { cut: null as null | "before" | "after" | "all", reject: false, asked: 0 };
+    const tagOf = (s: string, name: string) => new RegExp(`<(?:\\w+:)?${name}>([^<]*)<`).exec(s)?.[1] ?? "";
+    const fetchImpl = (async (target: string, init: RequestInit) => {
+        expect(new URL(target).host).toBe("servicios1.afip.gov.ar");
+        const action = String(new Headers(init.headers).get("SOAPAction")).replaceAll('"', ""), method = action.split("/").pop()!, ns = action.slice(0, -method.length), body = String(init.body);
+        const reply = (xml: string) => new Response(`<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><${method}Response xmlns="${ns}"><${method}Result>${xml}</${method}Result></${method}Response></Body></Envelope>`);
+        const code = tagOf(body, "CbteTipo"), list = issued.get(code) ?? [];
+        if (method === "FECompUltimoAutorizado") return reply(`<PtoVta>5</PtoVta><CbteTipo>${code}</CbteTipo><CbteNro>${list.length}</CbteNro>`);
+        if (state.cut === "all") throw new TypeError("fetch failed");
+        if (method === "FECAESolicitar") {
+            state.asked++;
+            const n = Number(tagOf(body, "CbteDesde"));
+            const head = (r: string) => `<FeCabResp><Cuit>${CUIT}</Cuit><PtoVta>5</PtoVta><CbteTipo>${code}</CbteTipo><Resultado>${r}</Resultado></FeCabResp>`;
+            const no = (c: number, text: string) => reply(`${head("R")}<FeDetResp><FECAEDetResponse><Resultado>R</Resultado><Observaciones><Obs><Code>${c}</Code><Msg>${text}</Msg></Obs></Observaciones></FECAEDetResponse></FeDetResp>`);
+            if (state.reject) return no(10999, "Motivo de prueba");
+            if (state.cut === "before") throw new TypeError("fetch failed");
+            if (n !== list.length + 1) return no(10016, "No es el próximo");
+            issued.set(code, [...list, { number: n, body }]);
+            if (state.cut === "after") throw new TypeError("fetch failed");
+            return reply(`${head("A")}<FeDetResp><FECAEDetResponse><CbteDesde>${n}</CbteDesde><CbteHasta>${n}</CbteHasta><Resultado>A</Resultado><CAE>${String(n).padStart(14, "7")}</CAE><CAEFchVto>${ymd}</CAEFchVto></FECAEDetResponse></FeDetResp>`);
+        }
+        if (method === "FECompConsultar") {
+            const n = Number(tagOf(body, "CbteNro")), found = list.find((x) => x.number === n);
+            if (!found) return reply("<Errors><Err><Code>602</Code><Msg>No existe</Msg></Err></Errors>");
+            const same = ["DocTipo", "DocNro", "CbteFch", "ImpTotal", "ImpNeto", "FchServDesde", "FchServHasta", "MonId", "MonCotiz"].map((t) => `<${t}>${tagOf(found.body, t)}</${t}>`).join("");
+            return reply(`<ResultGet>${same}<CodAutorizacion>${String(n).padStart(14, "7")}</CodAutorizacion><FchVto>${ymd}</FchVto></ResultGet>`);
+        }
+        throw new Error(`método inesperado ${method}`);
+    }) as typeof fetch;
+    const deps: IssueDeps = { representative: REP, emit: { environment: "produccion", fetchImpl, timeoutMs: 2000, nowMs: Date.now, ticket: async () => ({ token: "t", sign: "s", expiresAt: Date.now() + 3_600_000 }) } };
+    return { deps, state, issued };
+}
+
+describe.skipIf(!local)("emisión real en PostgreSQL", () => {
+    const db = new PrismaClient({ datasources: { db: { url: local ?? "postgresql://x" } } });
+    let arca = fakeArca(), product: Record<string, string> = {};
+    const invoice = (over: Partial<IssueInput> = {}): IssueInput => ({
+        id: crypto.randomUUID(), kind: "FACTURA", date: TODAY, service: { from: TODAY, to: TODAY }, due: TODAY, currency: "PES", paidInCurrency: false, payment: "Contado",
+        receiver: { condition: 1, docType: 80, doc: "30-99999999-5", name: "Comprador Sintético SA", address: "Otra Calle 2" },
+        lines: [{ productId: product.hotel, description: "Alojamiento 3 noches", quantity: "3", price: "1000.11" }, { productId: product.bus, description: "", quantity: "1", price: "500" }, { productId: product.tour, description: "", quantity: "2", price: "333.33" }],
+        ...over,
+    });
+    const issue = async (input: IssueInput) => issueVoucher(scope, OWNER, input, confirmation((await prepareIssue(scope, input, REP, Date.now(), db)).voucher), arca.deps, db);
+    const period = () => db.period.findFirstOrThrow({ where: { ...scope, year: YEAR, month: MONTH } });
+    const wipe = async () => {
+        await db.issuedVoucher.deleteMany({ where: { organizationId: ORG } });
+        await db.invoice.deleteMany({ where: { organizationId: ORG } });
+        await db.period.deleteMany({ where: { organizationId: ORG } });
+    };
+    const clean = async () => {
+        await wipe();
+        await db.auditLog.deleteMany({ where: { organizationId: ORG } });
+        await db.client.deleteMany({ where: { organizationId: ORG } });
+        await db.organization.deleteMany({ where: { id: ORG } });
+        await db.profile.deleteMany({ where: { id: { in: [OWNER, VIEWER] } } });
+    };
+
+    beforeAll(async () => {
+        H.db.current = db;
+        await clean();
+        await db.organization.create({ data: { id: ORG, name: "Sintética" } });
+        for (const [id, role] of [[OWNER, "OWNER"], [VIEWER, "VIEWER"]] as const) {
+            await db.profile.create({ data: { id, email: `${id}@example.invalid` } });
+            await db.membership.create({ data: { profileId: id, organizationId: ORG, role, clientScope: "ALL" } });
+        }
+        for (const [id, cuit] of [[CLIENT, CUIT], [SECOND, "27333333334"]]) await db.client.create({ data: {
+            id, organizationId: ORG, name: "EMISOR SINTETICO", cuit, condition: "Responsable Inscripto", iibbRegistration: "LOCAL", iibbPrincipalActivityCode: "551010",
+            jurisdictions: { create: { jurisdictionCode: "901" } },
+            activities: { create: [["ARCA", "551022"], ["ARCA", "492180"], ["ARCA", "791200"], ["NAES", "551010"], ["NAES", "492190"], ["NAES", "791201"]].map(([nomenclator, code]) => ({ nomenclator, code, description: `Actividad ${code}` })) as never },
+        } });
+        for (const s of [issuer, { ...issuer, clientId: SECOND, targetCuit: "27333333334" }]) {
+            await verifyIssuer(s, OWNER, "WSFE", async () => ({ kind: "RESULT", status: "OK", points: [5] }), REP, db);
+            await chooseIssuerPoint(s, OWNER, "WSFE", 5, REP, db);
+        }
+        for (const [name, vat, activityCode, iibbActivityCode] of [["Hotel", "21", "551022", "551010"], ["Micro", "10.5", "492180", "492190"], ["Excursión", "EXENTO", "791200", "791201"]] as const)
+            await saveProduct(scope, OWNER, { name, kind: "SERVICE", vat, activityCode, iibbActivityCode, active: true }, db);
+        const views = await productViews(scope, db), of = (n: string) => views.find((p) => p.name === n)!.id;
+        product = { hotel: of("Hotel"), bus: of("Micro"), tour: of("Excursión") };
+    }, 60_000);
+    beforeEach(async () => { await wipe(); arca = fakeArca(); });
+    afterAll(async () => { await clean(); await db.$disconnect(); });
+
+    it("apagada no emite; se activa de a un cliente y con los datos impresos completos", async () => {
+        await expect(prepareIssue(scope, invoice(), REP, Date.now(), db)).rejects.toThrow("no está activada");
+        await expect(setIssuerEnabled(issuer, OWNER, true, { ...print, grossIncome: "" }, REP, db)).rejects.toThrow("Ingresos Brutos");
+        await setIssuerEnabled(issuer, OWNER, true, print, REP, db);
+        await expect(setIssuerEnabled({ ...issuer, clientId: SECOND, targetCuit: "27333333334" }, OWNER, true, print, REP, db)).rejects.toThrow("otro cliente");
+        await expect(prepareIssue(scope, invoice(), "20222222223", Date.now(), db)).rejects.toThrow("no está activada");
+    });
+
+    it("una factura con tres servicios liquida cada uno en su actividad, en IVA y en IIBB", async () => {
+        const row = await issue(invoice());
+        expect(row).toMatchObject({ status: "AUTHORIZED", code: 1, point: 5, number: 1, cae: "77777777777771" });
+        const sale = await db.invoice.findUniqueOrThrow({ where: { id: row.invoiceId! }, include: { items: { orderBy: { position: "asc" } }, vatLines: true } });
+        expect(sale.items.map((i) => [i.activityCode, i.iibbActivityCode, i.netAmount.toFixed(2), i.vatAmount.toFixed(2), i.exemptAmount.toFixed(2)])).toEqual([
+            ["551022", "551010", "3000.33", "630.07", "0.00"], ["492180", "492190", "500.00", "52.50", "0.00"], ["791200", "791201", "0.00", "0.00", "666.66"],
+        ]);
+        expect([sale.voucherTotalAmount, sale.grossIncomeTaxBaseAmount].map(String)).toEqual(["4849.56", "4166.99"]);
+
+        const data = (await loadPeriodExportData(db, { organizationId: ORG, periodId: sale.periodId }))!;
+        const csv = writeIvaSimpleFiles(data.invoices).files.find((f) => f.name === IVA_SIMPLE_FILE_NAMES.DEBIT)!;
+        const rows = Buffer.from(csv.bytes).toString("latin1").trim().split(/\r?\n/).slice(1).map((l) => l.replaceAll('"', "").split(";"));
+        expect(Object.fromEntries(rows.map((r) => [r[0], [r[4], r[5], r[7]]]))).toEqual({ "551022": ["3000,33", "630,07", ""], "492180": ["500,00", "52,50", ""], "791200": ["", "", "666,66"] });
+
+        const input = (await loadPeriodLiquidationInput(db, { organizationId: ORG, periodId: sale.periodId, clientId: CLIENT } as never))!;
+        expect(input.iibbActivities!.slices.map((s) => [s.manualCode, s.base.toFixed(2)])).toEqual([["551010", "3000.33"], ["492190", "500.00"], ["791201", "666.66"]]);
+    });
+
+    it("repetir el mismo pedido no emite dos veces", async () => {
+        const input = invoice(), first = await issue(input);
+        const again = await issueVoucher(scope, OWNER, input, "cualquiera", arca.deps, db);
+        expect(again.id).toBe(first.id);
+        expect(arca.state.asked).toBe(1);
+        await expect(issueVoucher(scope, OWNER, invoice(), "otra revisión", arca.deps, db)).rejects.toThrow("cambió");
+    });
+
+    it("dos pedidos a la vez: sólo uno sale", async () => {
+        const results = await Promise.allSettled([issue(invoice()), issue(invoice())]);
+        const rows = await db.issuedVoucher.findMany({ where: scope });
+        expect(new Set(rows.map((r) => r.number)).size).toBe(rows.length);
+        expect(arca.issued.get("1")!.length).toBe(rows.length);
+        expect(results.filter((r) => r.status === "fulfilled").length).toBe(rows.length);
+    });
+
+    it("se corta después de autorizar: recupera el CAE; si no contesta nada, espera y no deja emitir otra", async () => {
+        arca.state.cut = "after";
+        expect(await issue(invoice())).toMatchObject({ status: "AUTHORIZED", number: 1, invoiceId: expect.any(String) });
+        arca.state.cut = "all";
+        const waiting = await issue(invoice());
+        expect(waiting).toMatchObject({ status: "RESERVED", number: 2, cae: null, invoiceId: null });
+        await expect(issue(invoice())).rejects.toThrow("esperando respuesta");
+        arca.state.cut = null;
+        expect(await settle(waiting, OWNER, arca.deps, db)).toMatchObject({ status: "AUTHORIZED", number: 2, invoiceId: expect.any(String) });
+        expect(await db.invoice.count({ where: scope })).toBe(2);
+    });
+
+    it("rechazada: guarda el motivo, no registra venta y libera el número", async () => {
+        arca.state.reject = true;
+        const row = await issue(invoice());
+        expect(row).toMatchObject({ status: "REJECTED", invoiceId: null });
+        expect((await issuedViews(scope, db))[0].messages).toEqual([{ code: "10999", text: "Motivo de prueba" }]);
+        arca.state.reject = false;
+        expect(await issue(invoice())).toMatchObject({ status: "AUTHORIZED", number: 1 });
+        expect(await db.invoice.count({ where: scope })).toBe(1);
+    });
+
+    it("mes cerrado: no emite; si se cierra en el medio, conserva el CAE y se registra al reabrir", async () => {
+        const first = await issue(invoice()), { id } = await period();
+        await db.issuedVoucher.update({ where: { id: first.id }, data: { invoiceId: null } });
+        await db.invoice.delete({ where: { id: first.invoiceId! } });
+        await db.period.update({ where: { id }, data: { status: "CLOSED", closedAt: new Date(), closedById: OWNER } });
+        await expect(issue(invoice())).rejects.toThrow("está cerrado");
+        const pending = await db.issuedVoucher.findUniqueOrThrow({ where: { id: first.id } });
+        await expect(settle(pending, OWNER, null, db)).rejects.toThrow("está cerrado");
+        await db.period.update({ where: { id }, data: { status: "OPEN", closedAt: null, closedById: null } });
+        expect((await settle(pending, OWNER, null, db)).invoiceId).not.toBeNull();
+        expect(arca.state.asked).toBe(1);
+    });
+
+    it("si el importador la cargó antes, completa esa venta en lugar de duplicarla", async () => {
+        const first = await issue(invoice());
+        await db.issuedVoucher.update({ where: { id: first.id }, data: { invoiceId: null } });
+        await db.invoiceItem.deleteMany({ where: { invoiceId: first.invoiceId! } });
+        const again = await settle(await db.issuedVoucher.findUniqueOrThrow({ where: { id: first.id } }), OWNER, null, db);
+        expect(again.invoiceId).toBe(first.invoiceId);
+        expect(await db.invoiceItem.count({ where: { invoiceId: first.invoiceId! } })).toBe(3);
+    });
+
+    it("nota de crédito: mismo cliente, resta en su actividad y no supera lo facturado", async () => {
+        const original = await issue(invoice());
+        const note = (price: string) => invoice({ kind: "CREDITO", associatedId: original.id, receiver: { condition: 5, docType: 99, doc: "", name: "Otro", address: "" }, lines: [{ productId: product.bus, description: "", quantity: "1", price }] });
+        expect(await issue(note("300"))).toMatchObject({ status: "AUTHORIZED", code: 3 });
+        await expect(issue(note("5000"))).rejects.toThrow("supera");
+        const { id } = await period(), sales = await db.invoice.findMany({ where: scope });
+        expect(new Set(sales.map((s) => s.counterpartyDocNumber))).toEqual(new Set(["30999999995"]));
+        const { iibbActivities } = (await loadPeriodLiquidationInput(db, { organizationId: ORG, periodId: id, clientId: CLIENT } as never))!;
+        expect(iibbActivities!.slices.filter((s) => s.manualCode === "492190").map((s) => s.base.toFixed(2)).sort()).toEqual(["-300.00", "500.00"]);
+    });
+
+    it("lo emitido no se edita ni se borra; la actividad de un renglón sí se corrige", async () => {
+        const row = await issue(invoice()), ctx = { params: Promise.resolve({ id: row.invoiceId! }) };
+        H.sub = OWNER;
+        const sale = await db.invoice.findUniqueOrThrow({ where: { id: row.invoiceId! } });
+        const del = await DELETE_INVOICE(new Request(`http://localhost/x?expectedUpdatedAt=${encodeURIComponent(sale.updatedAt.toISOString())}`, { method: "DELETE" }), ctx);
+        expect(del.status).toBe(409);
+        expect(JSON.stringify(await del.json())).toContain("nota de crédito");
+        await expect(assertNotIssued(db, row.invoiceId!)).rejects.toThrow("no se puede modificar");
+        await expect(db.invoice.delete({ where: { id: row.invoiceId! } })).rejects.toThrow();
+        await reclassifyItem(scope, OWNER, row.id, 1, { activityCode: "791200", iibbActivityCode: "791201" }, db);
+        expect((await issuedViews(scope, db))[0].items[1]).toMatchObject({ activityCode: "791200", iibbActivityCode: "791201" });
+        await expect(reclassifyItem(scope, OWNER, row.id, 1, { activityCode: "999999", iibbActivityCode: "791201" }, db)).rejects.toThrow("actividad");
+    });
+
+    it("el PDF sale sin leyenda de prueba; sólo lectura lo baja pero no emite", async () => {
+        const row = await issue(invoice());
+        H.sub = VIEWER;
+        const response = await PDF(new Request("http://localhost/x"), { params: Promise.resolve({ id: CLIENT, voucherId: row.id }) });
+        expect(response.status).toBe(200);
+        const text = (await extractText(new Uint8Array(await response.arrayBuffer()), { mergePages: true })).text;
+        expect(text).toContain("77777777777771");
+        expect(text).not.toMatch(/prueba|sin validez/i);
+        const post = await VOUCHERS(new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ action: "preview", input: invoice() }) }), { params: Promise.resolve({ id: CLIENT }) });
+        expect(post.status).toBe(403);
+    });
+
+    it("la auditoría no guarda CUIT, nombres ni importes", async () => {
+        await issue(invoice());
+        const logs = JSON.stringify(await db.auditLog.findMany({ where: { organizationId: ORG }, select: { action: true, metadata: true } }));
+        expect(logs).toContain("billing.voucher");
+        for (const secret of ["30999999995", CUIT, "Sintético", "4849"]) expect(logs).not.toContain(secret);
+    });
+});

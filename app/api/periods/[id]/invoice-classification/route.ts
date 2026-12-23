@@ -78,6 +78,9 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
             const notZero = rows.filter((r) => !needsZeroRateRecord({ category: r.category, voucherCode: r.voucherCode, vatLines: r.vatLines } as unknown as ExportInvoice));
             if (notZero.length > 0) throw new ValidationError("el código de operación sólo corresponde a operaciones al 0 % o sin IVA", "operationCode");
         }
+        if (changes.activityCode !== undefined && await tx.invoiceItem.count({ where: { organizationId, invoiceId: { in: invoiceIds } } })) {
+            throw new ValidationError("hay facturas emitidas desde la app: su actividad se cambia por renglón, en Emisión electrónica", "activityCode");
+        }
         if (changes.activityCode) {
             const period = await tx.period.findFirst({ where: { id, organizationId }, select: { clientId: true } });
             if (!period) throw new NotFoundError();

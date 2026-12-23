@@ -208,6 +208,8 @@ model Client {
   paymentReceipts PaymentReceipt[]
   billingAccess   BillingAccess[]
   billingIssuers          BillingIssuer[]
+  billingProducts         BillingProduct[]
+  issuedVouchers          IssuedVoucher[]
   cmPoints        ClientCmPoint[]
   id              String           @id @default(cuid())
   name            String
@@ -658,6 +660,9 @@ model Invoice {
   periodClient Period? @relation("InvoicePeriodClient", fields: [periodId, clientId, organizationId], references: [id, clientId, organizationId], onUpdate: Cascade, onDelete: Restrict)
 
   vatLines         InvoiceVatLine[]
+  /// Renglones con su actividad. Si hay, IVA e IIBB clasifican por renglón y no por comprobante.
+  items            InvoiceItem[]
+  issued           IssuedVoucher?
   /// Reparto manual del costo de un prestador por actividad (base de IIBB por diferencia).
   iibbCostSplits   InvoiceIibbCostSplit[]
   /// Percepción registrada como TaxRecord a partir de este comprobante (a lo
@@ -2703,10 +2708,96 @@ model BillingIssuer {
   point              Int?
   checkedAt          DateTime
   checkedById        String   @db.Uuid
+  /// Emisión real activada por el titular del estudio. Un solo cliente por organización y servicio (índice único parcial).
+  enabled            Boolean  @default(false)
+  /// Datos del emisor que van impresos: { name, address, grossIncome, activityStart }.
+  print              Json?
   client             Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@id([clientId, service])
   @@index([clientId, organizationId])
+}
+
+/// Producto o servicio que vende el cliente, con su actividad para IVA (código ARCA) y para IIBB (código de la ficha).
+model BillingProduct {
+  id               String   @id @default(cuid())
+  organizationId   String
+  clientId         String
+  name             String   @db.VarChar(200)
+  /// PRODUCT | SERVICE.
+  kind             String   @db.VarChar(7)
+  /// Alícuota o tratamiento (LineVat de lib/arca-billing/voucher). NULL si el emisor no discrimina IVA.
+  vat              String?  @db.VarChar(10)
+  activityCode     String?  @db.VarChar(6)
+  iibbActivityCode String?  @db.VarChar(12)
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  client           Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([clientId, name])
+  @@index([clientId, organizationId])
+}
+
+/// Renglón de una venta, en pesos y siempre positivo (el signo lo da el comprobante). La suma de los renglones es el comprobante.
+model InvoiceItem {
+  id               String  @id @default(cuid())
+  organizationId   String
+  invoiceId        String
+  position         Int
+  description      String  @db.VarChar(1000)
+  /// PRODUCT | SERVICE.
+  kind             String  @db.VarChar(7)
+  /// Código ARCA de la alícuota. NULL: sin IVA discriminado, exento o no gravado.
+  vatRateCode      Int?
+  /// Neto gravado, o importe sin IVA discriminado.
+  netAmount        Decimal @db.Decimal(18, 2)
+  vatAmount        Decimal @db.Decimal(18, 2)
+  exemptAmount     Decimal @db.Decimal(18, 2)
+  nonTaxedAmount   Decimal @db.Decimal(18, 2)
+  /// Actividad para IVA (código ARCA) y para IIBB (código de la ficha). NULL: la del comprobante.
+  activityCode     String? @db.VarChar(6)
+  iibbActivityCode String? @db.VarChar(12)
+  invoice          Invoice @relation(fields: [invoiceId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([invoiceId, position])
+  @@index([invoiceId, organizationId])
+}
+
+/// Comprobante emitido desde la app. Se guarda ANTES de pedir el CAE: si se corta la conexión, se consulta con este mismo número.
+model IssuedVoucher {
+  /// Lo genera la pantalla: repetir el pedido no emite dos veces.
+  id                 String   @id @db.Uuid
+  organizationId     String
+  clientId           String
+  /// WSFE | WSFEX.
+  service            String   @db.VarChar(5)
+  issuerCuit         String   @db.Char(11)
+  representativeCuit String   @db.Char(11)
+  code               Int
+  point              Int
+  number             Int
+  /// Identificador del pedido en WSFEX (0 en WSFE).
+  requestId          BigInt
+  date               DateTime @db.Date
+  rate               String   @db.VarChar(20)
+  /// RESERVED: pedido, sin respuesta confirmada | AUTHORIZED | REJECTED.
+  status             String   @default("RESERVED") @db.VarChar(10)
+  /// Lo que se pidió, la clasificación de cada renglón y los datos impresos del emisor.
+  data               Json
+  cae                String?  @db.Char(14)
+  caeDue             DateTime? @db.Date
+  /// Motivos de ARCA: [{ code, text }].
+  messages           Json     @default("[]")
+  /// Venta registrada en el período. NULL: autorizado y todavía sin registrar.
+  invoiceId          String?  @unique
+  createdById        String   @db.Uuid
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  client             Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  invoice            Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([clientId, organizationId, createdAt])
 }
 
 model BillingDraft {

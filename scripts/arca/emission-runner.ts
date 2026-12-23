@@ -40,7 +40,7 @@ async function main() {
     // ARCA entrega un permiso por servicio cada 12 horas: se guarda en la misma carpeta privada para poder repetir el ensayo.
     const tickets = new Map<string, WsaaTicket>();
     const deps: EmitDeps = {
-        fetchImpl: fetch, timeoutMs: 30_000, nowMs: Date.now,
+        environment: "homologacion", fetchImpl: fetch, timeoutMs: 30_000, nowMs: Date.now,
         ticket: async (service) => {
             const path = join(dir, `ticket-${service}-homologacion.json`);
             const saved = tickets.get(service) ?? await readFile(path, "utf8").then((s) => JSON.parse(s) as WsaaTicket).catch(() => null);
@@ -77,7 +77,7 @@ async function main() {
         try {
             const v = buildVoucher({ ...base, ...over }, today), r = await reserve(deps, v);
             const auth = await authorize(deps, v, r).catch((e) => { if (e instanceof UncertainError) return authorize(deps, v, e.reservation); throw e; });
-            await writeFile(join(out, `${name}-${v.letter}.pdf`), await renderVoucherPdf(v, auth, { name: "EMISOR DE PRUEBA", address: "Domicilio de prueba 456", grossIncome: "000-000000-0", activityStart: "2020-01-01" }), { mode: 0o600 });
+            await writeFile(join(out, `${name}-${v.letter}.pdf`), await renderVoucherPdf(v, auth, { name: "EMISOR DE PRUEBA", address: "Domicilio de prueba 456", grossIncome: "000-000000-0", activityStart: "2020-01-01" }, "homologacion"), { mode: 0o600 });
             summary.push({ caso: name, letra: v.letter, resultado: auth.recovered ? "AUTORIZADO (recuperado)" : "AUTORIZADO", cotizacion: auth.rate });
             return { v, auth };
         } catch (e) {

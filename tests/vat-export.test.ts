@@ -522,6 +522,10 @@ describe("Huella del contenido (versiones cerradas)", () => {
         expect(contentHashFor("v1", d)).toBe(h);
         expect(contentHashFor(undefined, d)).toBe(contentHashV0(d));
         expect(contentHashFor("v9", d)).toBeNull();
+        // Renglones clasificados: sin ellos la huella no cambia; con ellos, cambiar la actividad de uno sí.
+        const items = (activityCode: string) => ({ ...d, invoices: d.invoices.map((i, k) => (k === 0 ? { ...i, items: [{ vatRateCode: 5, netAmount: D(1), vatAmount: D(0), exemptAmount: D(0), nonTaxedAmount: D(0), activityCode }] } : i)) });
+        expect(contentHash({ ...d, invoices: d.invoices.map((i) => ({ ...i, items: [] })) })).toBe(h);
+        expect(new Set([h, contentHash(items("551022")), contentHash(items("492180"))]).size).toBe(3);
     });
 });
 

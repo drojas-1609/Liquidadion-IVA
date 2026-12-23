@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const H = vi.hoisted(() => ({ claims: null as unknown, db: null as unknown, verify: vi.fn(), choose: vi.fn() }));
+const H = vi.hoisted(() => ({ claims: null as unknown, db: null as unknown, verify: vi.fn(), choose: vi.fn(), enable: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => H.claims }));
 vi.mock("@/lib/prisma", () => ({ get default() { return H.db; } }));
-vi.mock("@/lib/arca-billing/issuer", () => ({ verifyIssuer: H.verify, chooseIssuerPoint: H.choose, issuerViews: async () => [] }));
+vi.mock("@/lib/arca-billing/issuer", () => ({ verifyIssuer: H.verify, chooseIssuerPoint: H.choose, issuerViews: async () => [], setIssuerEnabled: H.enable }));
 
 import { claimsFor, freshDbMock, freshRecorder, makeWorld, SUB_ACCOUNTANT_A, SUB_ADMIN_A, SUB_OWNER_A, SUB_OWNER_B, SUB_VIEWER_A, wireDb } from "./_harness";
-import { POST, PUT } from "@/app/api/clients/[id]/billing-issuer/route";
+import { PATCH, POST, PUT } from "@/app/api/clients/[id]/billing-issuer/route";
 
 const call = (handler: typeof POST, body: unknown, id = "c_a") => handler(new Request("http://localhost/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
 
@@ -20,6 +20,7 @@ beforeEach(() => {
     H.claims = claimsFor(SUB_OWNER_A);
     H.verify.mockReset();
     H.choose.mockReset();
+    H.enable.mockReset();
 });
 
 describe("alta de emisores: quién puede", () => {
@@ -45,6 +46,15 @@ describe("alta de emisores: quién puede", () => {
         expect((await call(PUT, { service: "WSFE", point: 1 })).status).toBe(status);
         expect(H.verify).not.toHaveBeenCalled();
         expect(H.choose).not.toHaveBeenCalled();
+    });
+    it("sólo el titular activa la emisión real, y sólo para facturas del país", async () => {
+        H.claims = claimsFor(SUB_ADMIN_A);
+        expect((await call(PATCH, { service: "WSFE", enabled: true })).status).toBe(403);
+        H.claims = claimsFor(SUB_OWNER_A);
+        expect((await call(PATCH, { service: "WSFEX", enabled: true })).status).toBe(422);
+        expect(H.enable).not.toHaveBeenCalled();
+        expect((await call(PATCH, { service: "WSFE", enabled: true, print: {} })).status).toBe(200);
+        expect(H.enable).toHaveBeenCalledTimes(1);
     });
     it("rechaza un servicio desconocido", async () => {
         expect((await call(POST, { service: "wsfe" })).status).toBe(422);
