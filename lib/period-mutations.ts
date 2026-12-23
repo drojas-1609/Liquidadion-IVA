@@ -119,7 +119,7 @@ const TRANSITION_TARGET: Record<PeriodTransition, PeriodStatusValue> = { close: 
  * debe permitir repetirla hasta ver una versión verificable o recargar.
  */
 export type PeriodTransitionResult =
-    | { ok: true; confirmed: PeriodVersion }
+    | { ok: true; confirmed: PeriodVersion; /** Cierre: asientos que no se pudieron registrar. */ notices?: string[] }
     | { ok: false; uncertain: boolean; message: string };
 
 /** `{ periodId, status, updatedAt }` del 200, sólo si corresponde a este período y a esta transición. */
@@ -159,7 +159,9 @@ export async function submitPeriodTransition(
     const body: unknown = await res.json().catch(() => null);
     if (res.ok) {
         const confirmed = parsePeriodTransitionResponse(body, transition, periodId);
-        return confirmed ? { ok: true, confirmed } : uncertain;
+        if (!confirmed) return uncertain;
+        const { notices } = body as { notices?: unknown };
+        return Array.isArray(notices) && notices.length ? { ok: true, confirmed, notices: notices.map(String) } : { ok: true, confirmed };
     }
     if (res.status >= 500 || !readApiError(body)) return uncertain;
     return { ok: false, uncertain: false, message: periodTransitionErrorMessage(transition, body) };

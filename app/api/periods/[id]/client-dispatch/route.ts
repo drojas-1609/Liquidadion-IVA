@@ -23,20 +23,21 @@ export const GET = withApiAuthz(async (request: Request, context: Context) => {
 });
 
 // POST: sin `digest` sólo devuelve el mensaje que se enviaría; con el `digest` de ese mensaje lo deja listo para Dero Gestión.
-// IIBB lleva en el cuerpo el PDF presentado. Vale también con el período cerrado: no toca su contenido. Sólo OWNER/ADMIN.
+// Los PDF presentados a mano van en el formulario (IIBB siempre; IVA si no la presentó la app). Vale también con el período cerrado: no toca su contenido. Sólo OWNER/ADMIN.
 export const POST = withApiAuthz(async (request: Request, context: Context) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId, period } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
     const query = new URL(request.url).searchParams, tax = taxOf(query), scope = { organizationId, periodId: id };
-    if (Number(request.headers.get("content-length")) > MAX_DISPATCH_PDF) throw new ValidationError("Elegí un PDF de hasta 4 MB.", "pdf");
-    const upload = tax === "IIBB" ? new Uint8Array(await request.arrayBuffer()) : undefined;
+    if (Number(request.headers.get("content-length")) > MAX_DISPATCH_PDF + 10_000) throw new ValidationError("Elegí hasta 4 MB en PDF.", "pdf");
+    const files = request.headers.get("content-type")?.startsWith("multipart/form-data") ? (await request.formData()).getAll("pdf") : [];
+    const uploads = await Promise.all(files.filter((file) => file instanceof File).map(async (file) => new Uint8Array(await file.arrayBuffer())));
     const digest = query.get("digest");
     if (digest === null) {
-        const { subject, message, attached, missing, digest: current } = await draftDispatch(scope, tax, upload);
+        const { subject, message, attached, missing, digest: current } = await draftDispatch(scope, tax, uploads);
         return NextResponse.json({ subject, message, attached, missing, digest: current }, { headers: noStore });
     }
-    await createDispatch(scope, period.clientId, profileId, tax, digest, query.get("again") === "1", upload);
+    await createDispatch(scope, period.clientId, profileId, tax, digest, query.get("again") === "1", uploads);
     return NextResponse.json({ enabled: true, last: await lastDispatch(scope, tax) }, { status: 202, headers: noStore });
 });
 

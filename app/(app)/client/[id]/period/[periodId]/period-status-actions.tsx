@@ -54,6 +54,7 @@ export function PeriodStatusActions({
     const inFlight = useRef(false);
     const [filing,setFiling]=useState<unknown>(null);
     const [reason, setReason] = useState("");
+    const [notices, setNotices] = useState<string[]>([]);
 
     const view: PeriodVersion = { status: closed ? "CLOSED" : "OPEN", updatedAt };
     const display = periodTransitionDisplay(state, view);
@@ -72,6 +73,7 @@ export function PeriodStatusActions({
         try {
             const result = await submitPeriodTransition(transition, periodId, updatedAt, fetch, transition === "reopen" ? reason : undefined,filing);
             if (result.ok) {
+                setNotices(result.notices ?? []);
                 dispatch({ type: "succeed", confirmed: result.confirmed, view });
             } else if (result.uncertain) {
                 dispatch({ type: "uncertain", message: result.message, view });
@@ -87,9 +89,17 @@ export function PeriodStatusActions({
         }
     }
 
+    const pending = notices.length > 0 && (
+        <div role="alert" className="callout callout-warning" style={{ maxWidth: "420px" }}>
+            <strong>El período quedó cerrado, con algo para revisar:</strong>
+            <ul>{notices.map((text) => <li key={text}>{text}</li>)}</ul>
+        </div>
+    );
+
     if (notice) {
         return (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "var(--spacing-sm)" }}>
+                {pending}
                 <div
                     role={notice.tone}
                     aria-live="polite"
@@ -106,11 +116,12 @@ export function PeriodStatusActions({
         );
     }
 
-    if (!allowed) return null;
+    if (!allowed) return pending || null;
 
     const label = closed ? "Reabrir período" : closeLabel;
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "var(--spacing-sm)" }}>
+            {pending}
             {!confirming && (
                 <button type="button" className="btn btn-secondary" disabled={!canStart} onClick={() => dispatch({ type: "open", view })}>
                     {label}

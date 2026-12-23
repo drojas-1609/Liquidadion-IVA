@@ -39,7 +39,7 @@ export const PERIOD_CLOSE_SCOPE_NOTICE =
  * siendo informativo y se calcula con la alícuota vigente del cliente.
  */
 export const PERIOD_CLOSE_IIBB_NOTICE =
-    "El cierre guarda una versión de la liquidación de IVA y, si no hay bloqueos de exportación, su paquete de presentación. El IIBB no se congela: se revisa según la configuración fiscal por actividad y jurisdicción.";
+    "El cierre guarda una versión de la liquidación de IVA y, si no hay bloqueos de exportación, su paquete de presentación, y registra los asientos de IVA e Ingresos Brutos. El IIBB no se congela: se revisa según la configuración fiscal por actividad y jurisdicción.";
 
 /**
  * Nuevo `Period.updatedAt` de una transición de estado: el instante actual,

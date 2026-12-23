@@ -4,6 +4,7 @@ const H = vi.hoisted(() => ({
   claims: { throw: null as unknown, value: null as unknown },
   db: { current: null as unknown },
   snapshot: { calls: [] as unknown[][], packageReady: true },
+  closing: { calls: [] as unknown[][], notices: [] as string[], fail: false },
 }));
 // La versión cerrada (carga del período, motor y paquete) se prueba contra
 // PostgreSQL en tests/integration/vat-export-close-pg.test.ts; acá sólo el
@@ -20,6 +21,8 @@ vi.mock("@/lib/vat-export/service", () => ({
     };
   },
 }));
+// Asientos y seguimiento del pago: tests/integration/tax-due-pg.test.ts.
+vi.mock("@/lib/tax-due", () => ({ registerClosing: async (...args: unknown[]) => { H.closing.calls.push(args); if (H.closing.fail) throw new Error("x"); return H.closing.notices; } }));
 vi.mock("@/lib/auth/claims", () => ({
   getAuthClaims: async () => {
     if (H.claims.throw) throw H.claims.throw;
@@ -137,7 +140,7 @@ describe("POST /api/periods/[id]/close", () => {
     expect(p.closedById).toBe(sub);
     expect(p.updatedById).toBe(sub);
     expect(p.updatedAt.getTime()).toBeGreaterThan(new Date(T0).getTime());
-    expect(body).toEqual({ periodId: "p_a", status: "CLOSED", updatedAt: p.updatedAt.toISOString(), version: 1, packageReady: true });
+    expect(body).toEqual({ periodId: "p_a", status: "CLOSED", updatedAt: p.updatedAt.toISOString(), version: 1, packageReady: true, notices: [] });
     expect(rec.audits).toEqual([
       {
         organizationId: ORG_A,
@@ -198,6 +201,18 @@ describe("POST /api/periods/[id]/close", () => {
     expect((await res.json()).packageReady).toBe(false);
     expect(world.liquidationVersions![0]).toMatchObject({ packageZip: null, packageSha256: null });
     expect(rec.audits[0].metadata).toMatchObject({ version: 1, packageReady: false });
+  });
+
+  it("ya cerrado registra los asientos; si no se puede, queda cerrado igual y lo avisa", async () => {
+    H.closing.calls = [];
+    H.closing.fail = true;
+    try {
+      const res = await close();
+      expect(res.status).toBe(200);
+      expect((await res.json()).notices).toEqual(["No se pudieron registrar los asientos: generalos desde el libro diario."]);
+      expect(period("p_a").status).toBe("CLOSED");
+      expect(H.closing.calls).toEqual([[{ organizationId: ORG_A, periodId: "p_a", clientId: period("p_a").clientId }, expect.any(String)]]);
+    } finally { H.closing.fail = false; }
   });
 
   it("cierre posterior a una reapertura -> versión siguiente", async () => {

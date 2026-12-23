@@ -10,7 +10,7 @@ export function ClientDispatch({ periodId, tax }: { periodId: string; tax: "IVA"
     const url = `/api/periods/${encodeURIComponent(periodId)}/client-dispatch?tax=${tax}`;
     const [state, setState] = useState<{ enabled: boolean; last: Last } | null>(null);
     const [draft, setDraft] = useState<Draft | null>(null);
-    const [file, setFile] = useState<File | null>(null);
+    const [files, setFiles] = useState<File[]>([]);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const last = state?.last ?? null, open = last?.status === "PENDING" || last?.status === "TAKEN";
@@ -29,7 +29,9 @@ export function ClientDispatch({ periodId, tax }: { periodId: string; tax: "IVA"
     async function call(method: string, suffix: string, done: (body: never) => void) {
         setBusy(true);
         setError("");
-        const response = await fetch(url + suffix, { method, ...(method === "POST" && file && { body: file, headers: { "Content-Type": "application/pdf" } }) }).catch(() => null);
+        const form = new FormData();
+        files.forEach((file) => form.append("pdf", file));
+        const response = await fetch(url + suffix, { method, ...(method === "POST" && files.length > 0 && { body: form }) }).catch(() => null);
         const body = await response?.json().catch(() => null);
         if (response?.ok) done(body as never);
         else setError(body?.error?.message ?? "No se pudo completar. Volvé a intentar.");
@@ -42,9 +44,9 @@ export function ClientDispatch({ periodId, tax }: { periodId: string; tax: "IVA"
     return (
         <div className="stack">
             <p>Dero Gestión le manda al cliente un mail y un WhatsApp con el resultado y los comprobantes. La Mac del estudio tiene que estar encendida.</p>
-            {tax === "IIBB" && !open && <label className="stack">PDF de la declaración presentada
-                <input type="file" accept=".pdf" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setDraft(null); setError(""); }} /></label>}
-            {!open && !draft && <div><button type="button" className="btn btn-primary" disabled={busy || (tax === "IIBB" && !file)} onClick={() => void call("POST", "", setDraft)}>{last ? "Enviar otra vez" : "Enviar al cliente"}</button></div>}
+            {!open && <label className="stack">{tax === "IIBB" ? "PDF de la declaración presentada" : "Si la presentaste a mano, elegí el formulario y los acuses en PDF (hasta 5)"}
+                <input type="file" accept=".pdf" multiple={tax === "IVA"} disabled={busy} onChange={(e) => { setFiles([...e.target.files ?? []]); setDraft(null); setError(""); }} /></label>}
+            {!open && !draft && <div><button type="button" className="btn btn-primary" disabled={busy || (tax === "IIBB" && !files.length)} onClick={() => void call("POST", "", setDraft)}>{last ? "Enviar otra vez" : "Enviar al cliente"}</button></div>}
             {draft && <div role="group" aria-label="Confirmar el envío" className="stack">
                 <p><strong>{draft.subject}</strong></p>
                 <p className="callout" style={{ whiteSpace: "pre-wrap" }}>{draft.message}</p>

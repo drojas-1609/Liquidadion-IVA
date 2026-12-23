@@ -6,10 +6,12 @@ import { recordAudit } from "./auth/audit";
 import { ConflictError, NotFoundError, ValidationError } from "./auth/errors";
 import { lastCuitDigit, monthDueDates, SCHEDULES } from "./calendar/arca-due-dates";
 import { hasHolidayCalendar, isoDate } from "./calendar/holidays";
+import type { Amounts } from "./filing-check";
 import { readFiling } from "./filing-pdf";
 import { formatMoney } from "./format";
 import { JURISDICTIONS } from "./iibb/jurisdictions";
 import prisma from "./prisma";
+import { withReceiptLink } from "./receipt-link";
 import { writeZip, type ZipEntry } from "./vat-export/zip";
 
 /**
@@ -28,10 +30,12 @@ const OPEN = ["PENDING", "TAKEN"];
 /** Dero Gestión pertenece a un único estudio. */
 export const dispatchEnabled = (organizationId: string) => !!process.env.DERO_SALES_KEY && process.env.DERO_ORG_ID === organizationId;
 
-const money = (value: string) => `$${formatMoney(value)}`;
+export const money = (value: string) => `$${formatMoney(value)}`;
+/** Hoy en Argentina, AAAA-MM-DD. */
+export const today = (now = new Date()) => now.toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
 const positive = (value: string | undefined) => Number(value) > 0;
 /** «PÉREZ ANA» → «Pérez Ana»; las siglas societarias quedan como están. */
-const personName = (name: string) => name !== name.toUpperCase() ? name
+export const personName = (name: string) => name !== name.toUpperCase() ? name
     : name.toLowerCase().replace(/\S+/g, (word) => /^(s\.?r\.?l|s\.?a\.?s?|s\.?h|s\.?c\.?s?)\.?$/.test(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1));
 
 export function ivaBalance(values: Record<string, string>, due: string | null, today: string): string {
@@ -58,7 +62,7 @@ export function iibbBalance(values: Record<string, string>): string {
 }
 
 /** Vencimiento de IVA del período; sin feriados cargados para ese año no se informa una fecha. */
-function vatDue(cuit: string, year: number, month: number): string | null {
+export function vatDue(cuit: string, year: number, month: number): string | null {
     const y = month === 12 ? year + 1 : year, digit = lastCuitDigit(cuit);
     if (digit === null || !hasHolidayCalendar(y)) return null;
     return isoDate(monthDueDates("IVA", y, month === 12 ? 1 : month + 1)[SCHEDULES.IVA.groups.findIndex((group) => group.digits.includes(digit))]);
@@ -67,8 +71,8 @@ function vatDue(cuit: string, year: number, month: number): string | null {
 const FILE_NAME = { F2051: "acuse-declaracion", FORM: "formulario-declaracion", BOOK: "acuse-libro-iva", BOOKFORM: "formulario-libro-iva" };
 const ATTACHED = { F2051: "Acuse de la declaración", FORM: "Formulario de la declaración (F.2051)", BOOK: "Acuse del Libro IVA", BOOKFORM: "Formulario del Libro IVA (F.2083)" };
 
-/** Arma el aviso sin guardar nada. IVA: con lo que presentó la app. IIBB: con el PDF presentado, que se controla contra el cliente y el período. */
-export async function draftDispatch(scope: Scope, tax: DispatchTax, upload?: Uint8Array) {
+/** Arma el aviso sin guardar nada. IVA: con lo que presentó la app o, si se presentó a mano, con los PDF subidos. IIBB: con el PDF presentado. Los PDF se controlan contra el cliente y el período. */
+export async function draftDispatch(scope: Scope, tax: DispatchTax, uploads: Uint8Array[] = []) {
     const period = await prisma.period.findFirst({
         where: { id: scope.periodId, organizationId: scope.organizationId },
         select: { year: true, month: true, iibbPosition: { select: { filedBalanceDgr: true, filedBalanceTaxpayer: true } },
@@ -77,17 +81,36 @@ export async function draftDispatch(scope: Scope, tax: DispatchTax, upload?: Uin
     if (!period) throw new NotFoundError();
     const { client, year, month } = period, label = `${String(month).padStart(2, "0")}/${year}`, yyyymm = `${year}${String(month).padStart(2, "0")}`;
     let sources: Source[], balance: string, attached: string[], missing: string[] = [];
-    if (tax === "IVA") {
+    if (uploads.length > 5 || uploads.reduce((total, file) => total + file.length, 0) > MAX_DISPATCH_PDF || uploads.some((file) => new TextDecoder("latin1").decode(file.slice(0, 5)) !== "%PDF-"))
+        throw new ValidationError("Elegí hasta 5 PDF, de 4 MB en total.", "pdf");
+    if (tax === "IVA" && uploads.length) {
+        let values: Amounts = {};
+        for (const file of uploads) {
+            const read = await readFiling(file, { tax, period: yyyymm, cuit: client.cuit, cm: false, codes: [] }).catch(() => ({ values: {} as Amounts, error: undefined }));
+            if (read.error) throw new ValidationError(read.error, "pdf");
+            if (Object.keys(read.values).length) values = read.values;
+        }
+        if (!Object.keys(values).length) {
+            // El cierre ya cotejó los saldos presentados.
+            const closed = await prisma.periodLiquidationVersion.findFirst({ where: { ...scope, supersededAt: null }, select: { summary: true } });
+            values = (closed?.summary as { filing?: { values?: Amounts } } | undefined)?.filing?.values ?? {};
+        }
+        if (!values["IVA a pagar"]) throw new ValidationError("No se pudieron leer los saldos. Incluí el formulario F.2051 presentado.", "pdf");
+        sources = uploads.map((data, i) => ({ name: `IVA-${yyyymm}-presentado-${i + 1}.pdf`, data }));
+        attached = [uploads.length === 1 ? "El PDF que elegiste" : `Los ${uploads.length} PDF que elegiste`];
+        balance = ivaBalance(values, vatDue(client.cuit, year, month), today());
+    } else if (tax === "IVA") {
         const filed = await filedDeclaration(scope);
         const receipts = await prisma.arcaFilingReceipt.findMany({ where: { ...scope, kind: { in: Object.keys(ATTACHED) } }, select: { kind: true, content: true } });
         const kinds = (Object.keys(ATTACHED) as Array<keyof typeof ATTACHED>).map((kind) => ({ kind, content: receipts.find((r) => r.kind === kind)?.content }));
-        if (!filed || !kinds.slice(0, 2).every((k) => k.content)) throw new ConflictError("Faltan el acuse o el formulario de la declaración presentada. Descargalos de ARCA y volvé a intentar.");
+        if (!filed || !kinds.slice(0, 2).every((k) => k.content)) throw new ConflictError("Faltan el acuse o el formulario de la declaración presentada. Descargalos de ARCA o, si la presentaste a mano, elegí los PDF.");
         sources = kinds.flatMap((k) => k.content ? [{ name: `IVA-${yyyymm}-${FILE_NAME[k.kind]}.pdf`, data: new Uint8Array(k.content) }] : []);
         attached = kinds.filter((k) => k.content).map((k) => ATTACHED[k.kind]);
         missing = kinds.filter((k) => !k.content).map((k) => ATTACHED[k.kind]);
-        balance = ivaBalance(filed.values, vatDue(client.cuit, year, month), new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }));
+        balance = ivaBalance(filed.values, vatDue(client.cuit, year, month), today());
     } else {
-        if (!upload || upload.length > MAX_DISPATCH_PDF || new TextDecoder("latin1").decode(upload.slice(0, 5)) !== "%PDF-") throw new ValidationError("Elegí el PDF de la declaración presentada, de hasta 4 MB.", "pdf");
+        const upload = uploads[0];
+        if (uploads.length !== 1) throw new ValidationError("Elegí el PDF de la declaración presentada, de hasta 4 MB.", "pdf");
         const codes = client.jurisdictions.map((j) => j.jurisdictionCode), cm = client.iibbRegistration === "CONVENIO_MULTILATERAL";
         const read = await readFiling(upload, { tax, period: yyyymm, cuit: client.cuit, cm, codes }).catch(() => ({ values: {} as Record<string, string>, error: undefined }));
         if (read.error) throw new ValidationError(read.error, "pdf");
@@ -126,18 +149,18 @@ export async function bundle(fileName: string, sources: Source[]): Promise<{ fil
 }
 
 /** Deja el aviso listo para que lo retire Dero Gestión. `again`: ya se envió antes y el usuario quiere repetirlo. */
-export async function createDispatch(scope: Scope, clientId: string, actorProfileId: string, tax: DispatchTax, digest: string, again: boolean, upload?: Uint8Array) {
+export async function createDispatch(scope: Scope, clientId: string, actorProfileId: string, tax: DispatchTax, digest: string, again: boolean, uploads: Uint8Array[] = []) {
     if (!dispatchEnabled(scope.organizationId)) throw new ConflictError("El envío con Dero Gestión no está configurado para este estudio.");
-    const { sources, subject, message, fileName: base, digest: current } = await draftDispatch(scope, tax, upload);
+    const { sources, subject, message, fileName: base, digest: current } = await draftDispatch(scope, tax, uploads);
     if (digest !== current) throw new ConflictError("Los datos cambiaron desde que viste el mensaje. Volvé a revisarlo.");
     const { fileName, content } = await bundle(base, sources);
     if (content.length > MAX_DISPATCH_PDF) throw new ConflictError("Los comprobantes juntos superan 4 MB. Envialos a mano.");
     const sha256 = createHash("sha256").update(content).digest("hex");
     try {
         await prisma.$transaction(async (tx) => {
-            if (!again && await tx.clientDispatch.count({ where: { ...scope, tax, status: "DONE" } })) throw new ConflictError("Este aviso ya se envió. Confirmá que querés enviarlo otra vez.");
+            if (!again && await tx.clientDispatch.count({ where: { ...scope, tax, kind: "FILING", status: "DONE" } })) throw new ConflictError("Este aviso ya se envió. Confirmá que querés enviarlo otra vez.");
             await tx.clientDispatch.create({ data: { ...scope, clientId, tax, subject, message, fileName, content, sha256, createdById: actorProfileId } });
-            await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId, action: "client.dispatch.create", targetType: "Period", targetId: scope.periodId, metadata: { periodId: scope.periodId, clientId, tax, sha256 } });
+            await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId, action: "client.dispatch.create", targetType: "Period", targetId: scope.periodId, metadata: { periodId: scope.periodId, clientId, tax, kind: "FILING", sha256 } });
         });
     } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ConflictError("Ya hay un envío en curso para este período.");
@@ -148,14 +171,14 @@ export async function createDispatch(scope: Scope, clientId: string, actorProfil
 /** Sólo mientras Dero Gestión no lo retiró. */
 export async function cancelDispatch(scope: Scope, clientId: string, actorProfileId: string, tax: DispatchTax) {
     await prisma.$transaction(async (tx) => {
-        const { count } = await tx.clientDispatch.updateMany({ where: { ...scope, tax, status: "PENDING" }, data: { status: "CANCELLED" } });
+        const { count } = await tx.clientDispatch.updateMany({ where: { ...scope, tax, kind: "FILING", status: "PENDING" }, data: { status: "CANCELLED" } });
         if (!count) throw new ConflictError("Dero Gestión ya retiró este envío: no se puede cancelar.");
         await recordAudit(tx, { organizationId: scope.organizationId, actorProfileId, action: "client.dispatch.cancel", targetType: "Period", targetId: scope.periodId, metadata: { periodId: scope.periodId, clientId, tax } });
     });
 }
 
 export const lastDispatch = (scope: Scope, tax: DispatchTax) => prisma.clientDispatch.findFirst({
-    where: { ...scope, tax, status: { not: "CANCELLED" } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { status: true, results: true, createdAt: true },
+    where: { ...scope, tax, kind: "FILING", status: { not: "CANCELLED" } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { status: true, results: true, createdAt: true },
 });
 
 // ---- Canal de Dero Gestión ----
@@ -168,7 +191,7 @@ export async function nextDispatch(organizationId: string) {
     });
     if (!found) return null;
     const { period, content, ...rest } = found;
-    return { ...rest, cuit: period.client.cuit.replace(/\D/g, ""), content: Buffer.from(content).toString("base64") };
+    return { ...rest, message: withReceiptLink(rest.message), cuit: period.client.cuit.replace(/\D/g, ""), content: Buffer.from(content).toString("base64") };
 }
 
 /** Repetirlo no cambia nada. `false`: se canceló y no se debe enviar. */
