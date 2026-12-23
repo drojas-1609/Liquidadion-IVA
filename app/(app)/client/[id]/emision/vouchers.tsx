@@ -105,7 +105,7 @@ function VoucherForm({ id, kind: initialKind, original, products, activities, to
     const chosen = lines.map((l) => products.find((p) => p.id === l.productId));
     const hasService = chosen.some((p) => p?.kind === "SERVICE");
     const external = kind !== "FACTURA" && !original;
-    const corrects = original ? `${KIND[original.kind].toLowerCase()} ${original.letter} ${original.label}` : external && found ? `${ORIGINALS.find(([c]) => c === ref.code)![1].toLowerCase()} ${ref.point.padStart(5, "0")}-${ref.number.padStart(8, "0")}` : null;
+    const corrects = original ? `${KIND[original.kind]} ${original.letter} ${original.label}` : external && found ? `${ORIGINALS.find(([c]) => c === ref.code)![1]} ${ref.point.padStart(5, "0")}-${ref.number.padStart(8, "0")}` : null;
     const netPrice = original ? original.letter === "A" : external ? ref.code <= 3 : [1, 6, 13, 16].includes(Number(receiver.condition));
     const edit = (key: number, change: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...change } : l)));
 
