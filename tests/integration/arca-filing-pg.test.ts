@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 
 const H = vi.hoisted(() => ({ sub: null as string | null, db: { current: null as unknown } }));
 vi.mock("@/lib/auth/claims", () => ({
@@ -11,6 +11,9 @@ vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
 import { POST as PREVIEW } from "@/app/api/periods/[id]/libro-iva-import/preview/route";
 import { POST as CONFIRM } from "@/app/api/periods/[id]/libro-iva-import/confirm/route";
 import { GET, POST, PATCH } from "@/app/api/periods/[id]/arca-filing/route";
+import { DELETE as UNDISPATCH, GET as DISPATCHED, POST as DISPATCH } from "@/app/api/periods/[id]/client-dispatch/route";
+import { POST as DERO } from "@/app/api/internal/dero/envios/route";
+import { PDFDocument } from "pdf-lib";
 import { POST as INTERNAL } from "@/app/api/internal/arca-filing/route";
 import { ansiFile, cuit, purchaseAliquotLine, purchaseVoucherLine, salesAliquotLine, salesVoucherLine } from "../helpers/libro-iva-synth";
 
@@ -278,6 +281,56 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             expect((await present(OWNER, { receipts: true })).status).toBe(409);
             expect((await read()).body.run).toMatchObject({ active: false, declaration: "SUBMITTED" });
             status = 202;
+            // Aviso al cliente: se arma con lo presentado, lo retira Dero Gestión por el canal firmado e informa el resultado.
+            const KEY = "cd".repeat(32);
+            vi.stubEnv("DERO_SALES_KEY", KEY);
+            vi.stubEnv("DERO_ORG_ID", ORG);
+            const page = async () => { const doc = await PDFDocument.create(); doc.addPage(); return Buffer.from(await doc.save()); };
+            for (const kind of ["F2051", "FORM"]) await db.arcaFilingReceipt.update({ where: { periodId_organizationId_kind: { periodId: period, organizationId: ORG, kind } }, data: { content: await page() } });
+            await db.arcaFilingReceipt.deleteMany({ where: { periodId: period, kind: "BOOK" } });
+            const send = async (search = "", as = OWNER) => { H.sub = as; const res = await DISPATCH(new Request(`http://localhost/x?tax=IVA${search}`, { method: "POST" }), ctx(period)); return { status: res.status, body: await res.json() }; };
+            const dero = async (body: object, key = KEY) => {
+                const text = JSON.stringify(body), ts = String(Math.floor(Date.now() / 1000));
+                const res = await DERO(new Request("http://localhost/x", { method: "POST", body: text, headers: { "Content-Type": "application/json", "X-Dero-Time": ts, "X-Dero-Signature": createHmac("sha256", Buffer.from(key, "hex")).update(`${ts}.${text}`).digest("hex") } }));
+                return { status: res.status, body: await res.json() };
+            };
+            expect((await send("", OPERATOR)).status).toBe(403);
+            expect((await send("", FOREIGN)).status).toBe(404);
+            const seen = (await send()).body;
+            expect(seen).toMatchObject({ attached: ["Acuse de la declaración", "Formulario de la declaración (F.2051)"], missing: ["Acuse del Libro IVA", "Formulario del Libro IVA (F.2083)"] });
+            expect(seen.message).toMatch(/^Hola Cliente Sintetico:\n\nTe informamos que presentamos la declaración jurada de IVA de 03\/2027\. /);
+            expect(await db.clientDispatch.count()).toBe(0);
+            expect((await send("&digest=otro")).status).toBe(409);
+            expect((await send(`&digest=${seen.digest}`)).body.last.status).toBe("PENDING");
+            expect((await send(`&digest=${seen.digest}`)).status).toBe(409);
+            expect((await dero({ action: "next" }, "ef".repeat(32))).status).toBe(401);
+            const job = (await dero({ action: "next" })).body.dispatch;
+            expect(job).toMatchObject({ cuit: CUIT, tax: "IVA", message: seen.message, fileName: "IVA-202703-comprobantes.pdf" });
+            const joined = Buffer.from(job.content, "base64");
+            expect(createHash("sha256").update(joined).digest("hex")).toBe(job.sha256);
+            expect((await PDFDocument.load(joined)).getPageCount()).toBe(2);
+            // Cancelado antes de retirarlo: Dero Gestión no debe enviarlo.
+            H.sub = OWNER;
+            expect((await UNDISPATCH(new Request("http://localhost/x?tax=IVA", { method: "DELETE" }), ctx(period))).status).toBe(200);
+            expect((await dero({ action: "take", id: job.id })).body).toEqual({ ok: false });
+            expect((await dero({ action: "next" })).body).toEqual({ dispatch: null });
+            await send(`&digest=${seen.digest}`);
+            const { id } = (await dero({ action: "next" })).body.dispatch;
+            for (let i = 0; i < 2; i++) expect((await dero({ action: "take", id })).body).toEqual({ ok: true });
+            expect((await UNDISPATCH(new Request("http://localhost/x?tax=IVA", { method: "DELETE" }), ctx(period))).status).toBe(409);
+            const results = [{ channel: "mail", ok: true, detail: "cliente@example.invalid" }, { channel: "whatsapp", ok: false, detail: "sin WhatsApp" }];
+            expect((await dero({ action: "result", id, results: [{ channel: "fax", ok: true, detail: "" }], done: true })).status).toBe(400);
+            expect((await dero({ action: "result", id, results: results.slice(0, 1), done: false })).body).toEqual({ ok: true });
+            expect((await dero({ action: "result", id, results, done: true })).body).toEqual({ ok: true });
+            H.sub = OPERATOR;
+            expect((await (await DISPATCHED(new Request("http://localhost/x?tax=IVA"), ctx(period))).json())).toMatchObject({ enabled: true, last: { status: "DONE", results } });
+            expect((await send(`&digest=${seen.digest}`)).status).toBe(409);
+            expect((await send(`&digest=${seen.digest}&again=1`)).status).toBe(202);
+            vi.stubEnv("DERO_ORG_ID", OTHER);
+            expect((await dero({ action: "next" })).body).toEqual({ dispatch: null });
+            // IIBB: el PDF tiene que ser del cliente y del período.
+            H.sub = OWNER;
+            expect((await DISPATCH(new Request("http://localhost/x?tax=IIBB", { method: "POST", body: "no es un PDF" }), ctx(period))).status).toBe(422);
             const audit = await db.auditLog.findMany({ where: { organizationId: ORG, action: "vat.filing.submit" }, orderBy: { createdAt: "asc" } });
             expect(audit.slice(-6).map((a) => { const m = a.metadata as { status: string; target?: string }; return `${m.target ?? ""} ${m.status}`; }))
                 .toEqual(["BOOK RUNNING", "BOOK VERIFY_IN_ARCA", "BOOK SUBMITTED", "F2051 VERIFY_IN_ARCA", "F2051 SUBMITTED", "BOOK SUBMITTED"]);

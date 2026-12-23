@@ -7,7 +7,7 @@ import { formatMoney } from "@/lib/format";
 
 type Run = { id: string; action: string; active: boolean; declaration: string | null; screenshotId: string; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string; receipts: Array<{ kind: string; transaction: string | null }> };
 
-const RECEIPTS: Record<string, string> = { BOOK: "Acuse del Libro IVA", F2051: "Acuse de la declaración", FORM: "Formulario presentado" };
+const RECEIPTS: Record<string, string> = { BOOK: "Acuse del Libro IVA", BOOKFORM: "Formulario del Libro IVA (F.2083)", BOOKVIEW: "Vista previa del Libro IVA", F2051: "Acuse de la declaración", FORM: "Formulario presentado" };
 
 const ERRORS: Record<string, string> = {
     ARCA_FILING_NOT_ORIGINAL: "ARCA no muestra el borrador original del período: puede estar presentado o ser una rectificativa. No se cargó nada.",
@@ -113,7 +113,7 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
                 {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA{run.declaration === "SUBMITTED" ? (run.receipts.some((r) => r.kind === "FORM") ? " y la declaración jurada. Ya podés cerrar el período: el formulario presentado queda cargado en el cierre." : " y la declaración jurada. Para cerrar el período falta el formulario presentado: descargalo acá o cargá su PDF en el cierre.") : "."}</p>}
                 {run && declared && !running && run.receipts.length > 0 &&
                     <div className="toolbar">{run.receipts.map((r) => <a key={r.kind} className="btn btn-secondary" href={`${url}?receipt=${r.kind}`}>{RECEIPTS[r.kind]}{r.transaction && ` · Nº ${r.transaction}`}</a>)}</div>}
-                {run?.declaration === "SUBMITTED" && !running && run.receipts.length < 3 && <>
+                {run?.declaration === "SUBMITTED" && !running && run.receipts.length < Object.keys(RECEIPTS).length && <>
                     <p className="muted">Faltan comprobantes de ARCA: {Object.keys(RECEIPTS).filter((kind) => !run.receipts.some((r) => r.kind === kind)).map((kind) => RECEIPTS[kind]).join(", ")}. También están en Portal IVA → Declaraciones juradas presentadas.</p>
                     {canLoad && <div><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void start({ receipts: true })}>Descargar comprobantes de ARCA</button></div>}
                 </>}

@@ -35,7 +35,7 @@ export type FilingTarget = "BOOK" | "F2051";
 export interface SubmissionHooks { reserve: (target: FilingTarget, lines: FilingLine[]) => Promise<boolean>; submitted: (target: FilingTarget) => Promise<void>;
     /** Guarda un PDF que ARCA entrega después de presentar. */
     receipt?: (receipt: FilingReceipt) => Promise<void> }
-export type ReceiptKind = FilingTarget | "FORM";
+export type ReceiptKind = FilingTarget | "FORM" | "BOOKFORM" | "BOOKVIEW";
 export interface FilingReceipt { kind: ReceiptKind; content: string; transaction: string | null }
 export interface ArcaFilingTask extends ArcaPortalTask {
     sales: FilingBook | null;
@@ -434,18 +434,27 @@ async function filedIcons(page: Page, task: ArcaPortalTask, card: 0 | 1) {
     return icons;
 }
 
-/** Acuse del Libro IVA: la original del período → ver → «Acuse». */
-async function bookReceipt(page: Page, task: ArcaPortalTask): Promise<FilingReceipt> {
+/** Comprobantes del Libro IVA: la original del período → ver → «Acuse», «Presentación» (F.2083) y la propia vista previa. */
+async function bookReceipts(page: Page, task: ArcaPortalTask): Promise<Array<() => Promise<FilingReceipt>>> {
     const period = `${String(task.month).padStart(2, "0")}/${task.year}`, icons = await filedIcons(page, task, 0);
     await traceStep("receipt-book-view", () => icons.nth(1).click({ noWaitAfter: true }));
     await traceStep("receipt-book-preview", () => page.waitForURL(at("verVistaPrevia.do"), { waitUntil: "domcontentloaded" }));
     await verifySession(page);
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "receipt-book-period");
-    const [download] = await traceStep("receipt-book-download", () => Promise.all([page.waitForEvent("download"), control(page, /^\s*acuse\s*$/i).click()]));
-    // acuse_presentacion_libro_iva_<cuit>_<n>_<transacción>.pdf
-    const name = /_(\d{11})_\d+_(\d{4,20})\.pdf$/i.exec(download.suggestedFilename());
-    if (name?.[1] !== task.cuit) fail("REPRESENTATION_REQUIRED", "receipt-book-name");
-    return { kind: "BOOK", content: (await readFile(await download.path())).toString("base64"), transaction: name[2] };
+    let transaction: string | null = null;
+    const download = async (kind: ReceiptKind, button: RegExp, prefix: string): Promise<FilingReceipt> => {
+        const [file] = await traceStep("receipt-book-download", () => Promise.all([page.waitForEvent("download"), control(page, button).click()]));
+        // acuse_presentacion_libro_iva_<cuit>_<n>_<transacción>.pdf | formulario_2083_300_<cuit>_<n>_<transacción>.pdf
+        const suggested = file.suggestedFilename(), name = /_(\d{11})_\d+_(\d{4,20})\.pdf$/i.exec(suggested);
+        if (name?.[1] !== task.cuit || !suggested.startsWith(prefix)) fail("REPRESENTATION_REQUIRED", "receipt-book-name");
+        transaction = name[2];
+        return { kind, content: (await readFile(await file.path())).toString("base64"), transaction };
+    };
+    return [
+        () => download("BOOK", /^\s*acuse\s*$/i, "acuse_"),
+        () => download("BOOKFORM", /^\s*presentaci[oó]n\s*$/i, "formulario_2083_"),
+        async () => ({ kind: "BOOKVIEW", content: (await page.pdf({ format: "A4", printBackground: true })).toString("base64"), transaction }),
+    ];
 }
 
 /** Después de presentar: guarda lo que ARCA entrega. Que falle no cambia nada de lo presentado. */
@@ -453,7 +462,8 @@ async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<
     const limit = Math.min(timeout, 45_000);
     page.setDefaultTimeout(limit);
     const month = String(task.month).padStart(2, "0");
-    const steps: Array<() => Promise<FilingReceipt>> = [
+    type Step = () => Promise<FilingReceipt | Step[]>;
+    const steps: Step[] = [
         async () => {
             const open = listed ? (await filedIcons(page, task, 1)).nth(0) : labelled(page, /^\s*descargar acuse\s*$/i);
             const [ticket] = await traceStep("receipt-declaration-open", () => Promise.all([page.waitForEvent("popup"), open.click()]));
@@ -471,14 +481,17 @@ async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<
             // El formulario sale de Portal IVA y volver por la dirección no muestra la lista: se abre otra vez el servicio.
             const fresh = await traceStep("receipt-portal-reopen", reopen);
             fresh.setDefaultTimeout(limit);
-            return bookReceipt(fresh, task);
+            return bookReceipts(fresh, task);
         },
     ];
     let timer: ReturnType<typeof setTimeout> | undefined, over = false;
     const work = async () => {
-        for (const step of steps) {
+        for (let step = steps.shift(); step; step = steps.shift()) {
             if (over) return;
-            try { await save(await step()); } catch (error) { console.warn(`[arca-filing] receipt skipped error=${error instanceof Error ? error.name : "unknown"}`); }
+            try {
+                const got = await step();
+                if (Array.isArray(got)) steps.unshift(...got); else await save(got);
+            } catch (error) { console.warn(`[arca-filing] receipt skipped error=${error instanceof Error ? error.name : "unknown"}`); }
         }
     };
     await Promise.race([work(), new Promise<void>((resolve) => { timer = setTimeout(() => { over = true; resolve(); }, RECEIPTS_MS); })]);

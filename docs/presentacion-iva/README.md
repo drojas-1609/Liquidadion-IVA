@@ -467,3 +467,13 @@ Con la declaración confirmada por ARCA, el robot sigue en la misma sesión y gu
 - **Descargar después** («Descargar comprobantes de ARCA», PRE-22): aparece si la app presentó la declaración y falta algún PDF. Vuelve a abrir la corrida `F2051` ya `SUBMITTED`: el servidor no le puede reservar un clic que presente y al terminar conserva su cotejo y su captura. Sin migración. Auditoría `vat.filing.receipts`. No sirve para lo presentado fuera de la app.
 - **Listas de lo presentado (relevadas el 22/12/2026):** `#/livas.anteriores` tiene hoja y ojo por fila; `#/declaraciones.anteriores` tiene hoja (acuse, pestaña nueva), ojo (ver), PDF (formulario, misma pestaña), `$` (VEP) y RECTIFICAR. El robot exige esa cantidad exacta de íconos; si no, omite el PDF. «$» también queda bloqueado. La fila se busca por la celda del período: la fecha de presentación contiene el mes siguiente.
 - **Primera descarga real (22/12/2026):** bajaron el acuse y el formulario de la declaración. El acuse del Libro IVA no (`receipt-list-cards`): el formulario sale de Portal IVA y, al volver por la dirección, la lista no aparece. Desde PRE-23 el robot abre otra vez el servicio antes de buscarlo; falta verlo contra ARCA real.
+
+## Aviso al cliente (PRE-24)
+
+«Enviar al cliente» (titular o administrador) muestra el mensaje y, al confirmarlo, lo deja en `ClientDispatch` con los comprobantes en un solo PDF. Está en «Presentación ARCA» (IVA) y en la liquidación de Ingresos Brutos.
+
+- **IVA:** sólo con lo que presentó la app. Exige acuse y formulario de la declaración; agrega el acuse y el F.2083 del Libro si están. La vista previa del Libro se guarda, pero no se envía. Con saldo a pagar informa el importe y el vencimiento calculado; no espera al VEP.
+- **IIBB:** el usuario elige el PDF presentado. Se controla CUIT y período con el mismo lector del cierre (`lib/filing-pdf.ts`). Si los saldos no se leen, usa «DDJJ presentada» de la posición de IIBB (una sola jurisdicción).
+- **Quién envía:** Dero Gestión, en la Mac del estudio (`avisos.py`), con su Gmail y su WhatsApp. Usa `POST /api/internal/dero/envios` con la misma firma que las facturas: `next` → lo guarda → `take` → envía → `result`. Busca la ficha por CUIT. La app no guarda claves ni datos de contacto; muestra el destino que informa Dero Gestión.
+- **No duplicar:** un solo envío abierto por período e impuesto (índice único); Dero Gestión anota cada canal antes de enviarlo y, si se corta, no lo repite: lo informa. Repetir un envío pide confirmación.
+- **Límite:** repetir manda por los dos canales, aunque uno haya salido bien.

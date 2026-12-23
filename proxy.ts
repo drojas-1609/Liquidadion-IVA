@@ -59,7 +59,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       : jsonDeny(401, "UNAUTHENTICATED", "No autenticado.");
   }
 
-  if(pathname==="/api/internal/dero"){
+  if(pathname==="/api/internal/dero"||pathname==="/api/internal/dero/envios"){
     return deroEnvelope(request)?NextResponse.next():jsonDeny(401,"UNAUTHENTICATED","No autenticado.");
   }
   if(pathname===driveCronPath){

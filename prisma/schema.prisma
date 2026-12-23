@@ -466,6 +466,7 @@ model Period {
   arcaSyncTasks        ArcaSyncTask[]
   arcaFilingRuns       ArcaFilingRun[]
   arcaFilingReceipts ArcaFilingReceipt[]
+  clientDispatches   ClientDispatch[]
   /// Datos iniciales de IVA Simple elegidos para este período (si falta, los del cliente).
   arcaSetting          ArcaPeriodSetting?
 
@@ -1742,7 +1743,8 @@ model ArcaFilingReceipt {
   id             String   @id @default(cuid())
   organizationId String
   periodId       String
-  /// BOOK: acuse del Libro IVA | F2051: acuse de la declaración | FORM: formulario presentado.
+  /// BOOK: acuse del Libro IVA | BOOKFORM: formulario del Libro (F.2083) | BOOKVIEW: vista previa del Libro |
+  /// F2051: acuse de la declaración | FORM: formulario presentado.
   kind           String   @db.VarChar(8)
   content        Bytes
   sha256         String   @db.Char(64)
@@ -1753,6 +1755,33 @@ model ArcaFilingReceipt {
   period Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
 
   @@unique([periodId, organizationId, kind])
+}
+
+/// Aviso al cliente de una declaración presentada, con sus comprobantes. Lo retira y lo envía Dero Gestión (mail y WhatsApp).
+model ClientDispatch {
+  id             String   @id @default(cuid())
+  organizationId String
+  periodId       String
+  clientId       String
+  /// IVA | IIBB.
+  tax            String   @db.VarChar(4)
+  subject        String   @db.VarChar(200)
+  message        String   @db.VarChar(2000)
+  fileName       String   @db.VarChar(120)
+  content        Bytes
+  sha256         String   @db.Char(64)
+  /// PENDING: esperando a Dero Gestión | TAKEN: ya lo retiró | DONE: terminó | CANCELLED: anulado antes de retirarlo.
+  status         String   @default("PENDING") @db.VarChar(10)
+  /// [{ channel, ok, detail }] que informó Dero Gestión.
+  results        Json     @default("[]")
+  createdById    String   @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  period Period @relation(fields: [periodId, clientId, organizationId], references: [id, clientId, organizationId], onUpdate: Cascade, onDelete: Cascade)
+
+  @@index([periodId, clientId, organizationId])
+  @@index([organizationId, status, createdAt])
 }
 
 model ArcaClientCredential {

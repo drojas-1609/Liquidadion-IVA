@@ -10,6 +10,7 @@ import { effectiveBuyerType } from "@/lib/vat-export/classification";
 import { ISSUE_HELP, LEVEL_LABEL } from "@/lib/vat-export/issue-help";
 import { voucherDisplayLabel } from "@/lib/invoice-model";
 import { formatIsoDate, formatMoney } from "@/lib/format";
+import { ClientDispatch } from "../client-dispatch";
 import { ArcaFilingPanel } from "./arca-filing-panel";
 import { ClassificationBatch, type ClassificationRow } from "./classification-batch";
 
@@ -124,6 +125,13 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
                 <section className="card" style={box} aria-labelledby="arca">
                     <h2 id="arca" style={h2}>Carga en ARCA</h2>
                     <ArcaFilingPanel submissionEnabled={filingSettings.arcaSubmissionEnabled} periodId={periodId} contentHash={readiness.contentHash} canLoad={roleAllows(ROLES_CONFIG, role)} />
+                </section>
+            )}
+
+            {roleAllows(ROLES_CONFIG, role) && (
+                <section className="card" style={box} aria-labelledby="aviso">
+                    <h2 id="aviso" style={h2}>Aviso al cliente</h2>
+                    <ClientDispatch periodId={periodId} tax="IVA" />
                 </section>
             )}
 

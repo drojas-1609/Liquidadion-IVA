@@ -159,7 +159,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             const saved: FilingReceipt[] = [];
             const { error, log, steps } = await submit({}, true, {}, async (r) => { saved.push(r); });
             expect(error).toBeNull();
-            expect(saved.map((r) => [r.kind, r.transaction])).toEqual([["F2051", "900000001"], ["FORM", "900000002"], ["BOOK", "900000003"]]);
+            expect(saved.map((r) => [r.kind, r.transaction])).toEqual([["F2051", "900000001"], ["FORM", "900000002"], ["BOOK", "900000003"], ["BOOKFORM", "900000003"], ["BOOKVIEW", "900000003"]]);
             for (const r of saved) expect(Buffer.from(r.content, "base64").toString("latin1", 0, 5)).toBe("%PDF-");
             expect(steps.at(-1)).toBe("presentado F2051:11");
             expect([log.filed, log.presented]).toEqual([["202610"], ["202610"]]);
@@ -173,13 +173,13 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
 
         it("de lo ya presentado baja los comprobantes de la original del período, sin tocar VEP ni rectificar", async () => {
             const { saved, log } = await listed();
-            expect(saved).toEqual([["F2051", "900000001"], ["FORM", "900000002"], ["BOOK", "900000003"]]);
+            expect(saved).toEqual([["F2051", "900000001"], ["FORM", "900000002"], ["BOOK", "900000003"], ["BOOKFORM", "900000003"], ["BOOKVIEW", "900000003"]]);
             expect([log.filed, log.presented, log.uploads]).toEqual([[], [], []]);
         });
 
         it("si la fila no tiene los cuatro íconos conocidos no adivina: omite los de la declaración", async () => {
             const { saved, log } = await listed({ declaration: { noVep: true } });
-            expect(saved).toEqual([["BOOK", "900000003"]]);
+            expect(saved).toEqual([["BOOK", "900000003"], ["BOOKFORM", "900000003"], ["BOOKVIEW", "900000003"]]);
             expect(log.presented).toEqual([]);
         });
 
@@ -191,7 +191,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             });
             expect(error).toBeNull();
             expect(result?.lines.every((l) => l.ok)).toBe(true);
-            expect(saved).toEqual(["BOOK"]);
+            expect(saved).toEqual(["BOOK", "BOOKFORM", "BOOKVIEW"]);
             expect([log.filed, log.presented]).toEqual([["202610"], ["202610"]]);
         });
 

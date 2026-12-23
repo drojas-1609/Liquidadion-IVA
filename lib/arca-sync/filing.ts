@@ -259,12 +259,12 @@ export async function confirmSubmission(id: string, lease: Date, target: FilingT
     });
 }
 
-export const RECEIPT_KINDS: readonly string[] = ["BOOK", "F2051", "FORM"] satisfies ReceiptKind[];
+export const RECEIPT_KINDS: readonly string[] = ["BOOK", "BOOKFORM", "BOOKVIEW", "F2051", "FORM"] satisfies ReceiptKind[];
 
 /** Guarda un PDF de ARCA mientras la corrida sigue abierta y sólo si esa parte figura presentada. */
 export async function saveReceipt(id: string, lease: Date, receipt: { kind: ReceiptKind; content: Uint8Array; transaction: string | null }) {
     const run = await prisma.arcaFilingRun.findFirst({ where: { id, status: { in: RESERVED }, leaseUntil: { equals: lease, gt: new Date() } }, select: { organizationId: true, periodId: true } });
-    if (!run || !await prisma.arcaFilingRun.count({ where: { ...run, action: receipt.kind === "BOOK" ? "BOOK" : "F2051", status: "SUBMITTED" } })) return false;
+    if (!run || !await prisma.arcaFilingRun.count({ where: { ...run, action: receipt.kind.startsWith("BOOK") ? "BOOK" : "F2051", status: "SUBMITTED" } })) return false;
     const { kind, transaction } = receipt, content = Buffer.from(receipt.content);
     const data = { content, transaction, sha256: createHash("sha256").update(content).digest("hex") };
     await prisma.arcaFilingReceipt.upsert({ where: { periodId_organizationId_kind: { ...run, kind } }, create: { ...run, kind, ...data }, update: data });
