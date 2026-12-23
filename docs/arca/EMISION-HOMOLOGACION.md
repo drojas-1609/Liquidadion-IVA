@@ -37,6 +37,10 @@ Pide la contraseña local de la clave (no se muestra), la condición del emisor,
 | IVA contenido en factura B a consumidor final. La C no lo lleva: las que emite ARCA tampoco | RG 5614/2024; factura C de ARCA vista el 23/12/2026 |
 | Código QR | Especificación de ARCA, versión 1 |
 
+## Resultado contra ARCA (23/12/2026)
+
+Emisor responsable inscripto: 15 de 15 casos nacionales autorizados (A y B, productos, servicios, pesos, dólares y euros, con notas). La primera corrida de factura E no reconoció la respuesta por el nombre de un campo (`Cbte_tipo`); corregido, falta repetirla.
+
 ## Pendiente de confirmar en el ensayo
 
 - Qué contesta la consulta de cotización para un día sin datos (el código retrocede hasta 10 días).

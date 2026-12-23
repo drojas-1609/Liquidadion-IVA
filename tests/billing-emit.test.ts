@@ -208,7 +208,7 @@ describe("notas en moneda extranjera, productos y MiPyME", () => {
 });
 
 describe("factura E", () => {
-    const authorized = (id: number, again = "N") => `<FEXResultAuth><Id>${id}</Id><Cuit>20123456786</Cuit><Cae>${CAE}</Cae><Cbte_Tipo>19</Cbte_Tipo><Punto_vta>5</Punto_vta><Cbte_nro>8</Cbte_nro><Fch_venc_Cae>20270102</Fch_venc_Cae><Resultado>A</Resultado><Reproceso>${again}</Reproceso></FEXResultAuth><FEXErr><ErrCode>0</ErrCode><ErrMsg>OK</ErrMsg></FEXErr>`;
+    const authorized = (id: number, again = "N") => `<FEXResultAuth><Id>${id}</Id><Cuit>20123456786</Cuit><Cae>${CAE}</Cae><Cbte_tipo>19</Cbte_tipo><Punto_vta>5</Punto_vta><Cbte_nro>8</Cbte_nro><Fch_venc_Cae>20270102</Fch_venc_Cae><Resultado>A</Resultado><Reproceso>${again}</Reproceso></FEXResultAuth><FEXErr><ErrCode>0</ErrCode><ErrMsg>OK</ErrMsg></FEXErr>`;
     const replies = { FEXGetPARAM_Ctz: "<FEXResultGet><Mon_ctz>1450.5</Mon_ctz><Mon_fecha>20261222</Mon_fecha></FEXResultGet>", FEXGetLast_CMP: "<FEXResult_LastCMP><Cbte_nro>7</Cbte_nro></FEXResult_LastCMP>", FEXGetLast_ID: "<FEXResultGet><Id>41</Id></FEXResultGet>" };
     const v = build({ ...exportInvoice, lines: [...noVat] });
     it("reserva número e identificador y manda el pedido de servicios", async () => {
@@ -222,7 +222,11 @@ describe("factura E", () => {
     it("tras un corte reconoce el pedido por su identificador", async () => {
         const saved = (id: number) => `<FEXResultGet><Id>${id}</Id><Fecha_cbte>20261223</Fecha_cbte><Dst_cmp>212</Dst_cmp><Id_impositivo>98-7654321</Id_impositivo><Moneda_Id>DOL</Moneda_Id><Moneda_ctz>1450.5</Moneda_ctz><Imp_total>301</Imp_total><Fch_venc_Cae>20270102</Fch_venc_Cae><Cae>${CAE}</Cae></FEXResultGet><FEXErr><ErrCode>0</ErrCode></FEXErr>`;
         const r = { number: 8, id: 42, rate: "1450.5" };
-        expect(await authorize(arca({ FEXAuthorize: cut, FEXGetCMP: saved(42) }).deps, v, r)).toMatchObject({ cae: CAE, recovered: true });
+        const back = arca({ FEXAuthorize: cut, FEXGetCMP: saved(42) });
+        expect(await authorize(back.deps, v, r)).toMatchObject({ cae: CAE, recovered: true });
+        // El WSDL usa Cbte_Tipo para autorizar y Cbte_tipo para consultar y contestar.
+        expect(back.body("FEXAuthorize")).toContain("<Cbte_Tipo>19</Cbte_Tipo>");
+        expect(back.body("FEXGetCMP")).toContain("<Cmp><Cbte_tipo>19</Cbte_tipo>");
         await expect(authorize(arca({ FEXAuthorize: cut, FEXGetCMP: saved(40) }).deps, v, r)).rejects.toBeInstanceOf(RejectedError);
         // La nota repite la cotización de la factura y no lleva fecha de pago.
         const note = build({ ...exportInvoice, lines: [...noVat], kind: "CREDITO", associated: { code: 19, point: 5, number: 8, date: TODAY } });

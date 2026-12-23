@@ -97,7 +97,7 @@ async function consult(deps: EmitDeps, ws: BillingService, cuit: string, code: n
     const fe = ws === "WSFE";
     const result = fe
         ? await call(deps, ws, "FECompConsultar", cuit, `<FeCompConsReq>${tag("CbteTipo", code)}${tag("CbteNro", number)}${tag("PtoVta", point)}</FeCompConsReq>`)
-        : await call(deps, ws, "FEXGetCMP", cuit, `<Cmp>${tag("Cbte_Tipo", code)}${tag("Punto_vta", point)}${tag("Cbte_nro", number)}</Cmp>`);
+        : await call(deps, ws, "FEXGetCMP", cuit, `<Cmp>${tag("Cbte_tipo", code)}${tag("Punto_vta", point)}${tag("Cbte_nro", number)}</Cmp>`);
     const found = messages(result, ws);
     if (found.length) {
         if (found.every((m) => m.code === (fe ? "602" : "1020"))) return null;
@@ -181,7 +181,7 @@ async function request(deps: EmitDeps, v: Voucher, r: Reservation): Promise<Auth
     const cae = childText(row, fe ? "CAE" : "Cae") ?? "", caeDue = childText(row, fe ? "CAEFchVto" : "Fch_venc_Cae") ?? "";
     const own = fe
         ? childText(head, "Cuit") === v.issuer.cuit && Number(childText(head, "PtoVta")) === v.point && Number(childText(head, "CbteTipo")) === v.code && Number(childText(row, "CbteDesde")) === r.number && Number(childText(row, "CbteHasta")) === r.number
-        : childText(row, "Cuit") === v.issuer.cuit && Number(childText(row, "Punto_vta")) === v.point && Number(childText(row, "Cbte_Tipo")) === v.code && Number(childText(row, "Cbte_nro")) === r.number && Number(childText(row, "Id")) === r.id;
+        : childText(row, "Cuit") === v.issuer.cuit && Number(childText(row, "Punto_vta")) === v.point && Number(childText(row, "Cbte_tipo")) === v.code && Number(childText(row, "Cbte_nro")) === r.number && Number(childText(row, "Id")) === r.id;
     if (!own || !/^\d{14}$/.test(cae) || !/^\d{8}$/.test(caeDue)) throw new LookupFailure("INVALID_RESPONSE");
     return { number: r.number, cae, caeDue, rate: r.rate, recovered: !fe && childText(row, "Reproceso") === "S" };
 }
