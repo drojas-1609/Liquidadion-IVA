@@ -109,6 +109,19 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         expect(await failure(run(arca({ reject })))).toBe("ARCA_FILING_REJECTED");
     });
 
+    it("si ARCA no responde al recargar el libro ya importado, vuelve a pedirlo sin importar de nuevo", async () => {
+        const fake = arca();
+        let visits = 0;
+        const result = await run(fake, {}, (context) => context.route(/verVentas\.do/, (route) => {
+            // La segunda visita es la recarga posterior a la importación: queda sin respuesta.
+            if (++visits !== 2) return route.fallback();
+        }));
+        expect(visits).toBe(3);
+        expect(result.lines.every((line) => line.ok)).toBe(true);
+        expect(fake.log.uploads.filter((u) => u.screen === "ventas")).toHaveLength(1);
+        expect(fake.log.filed).toEqual([]);
+    });
+
     it("si ARCA no termina de procesar el libro, se detiene y registra sólo el estado", async () => {
         const fake = arca({ reject: "slow" });
         expect(await failure(run(fake))).toBe("ARCA_TIMEOUT_UPLOAD");
