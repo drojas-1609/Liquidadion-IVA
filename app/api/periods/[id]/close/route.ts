@@ -8,6 +8,7 @@ import prisma from "@/lib/prisma";
 import { buildPeriodTransitionInput } from "@/lib/api-input";
 import { lockPeriodForStatusChange } from "@/lib/period-lock";
 import { nextPeriodUpdatedAt, PERIOD_STALE_MESSAGE } from "@/lib/period-status";
+import { registerClosing } from "@/lib/tax-due";
 import { closeSnapshot } from "@/lib/vat-export/service";
 import {
     requireAuthenticatedProfile,
@@ -39,6 +40,8 @@ type Ctx = { params: Promise<{ id: string }> };
 //
 // No exige que la liquidación sea calculable ni exportable: con bloqueos, la
 // versión se guarda sin paquete y la respuesta lo informa (packageReady=false).
+// Ya cerrado, registra los asientos de IVA e IIBB (registerClosing): si alguno no se
+// puede armar, el período queda cerrado igual y la respuesta lo avisa en `notices`.
 // Transacción de 40000 ms (excepción inventariada en
 // tests/_period-lock-structure.ts): carga el período en lotes y arma el paquete.
 export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
@@ -137,12 +140,16 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             targetId: id,
             metadata: { clientId: period.clientId, month: period.month, year: period.year, version, packageReady },
         });
-        return { ...updated, version, packageReady };
+        return { ...updated, version, packageReady, clientId: period.clientId };
     }, { maxWait: 5000, timeout: 40000 });
 
     if("expected" in result)return NextResponse.json({expected:result.expected},{headers:{"Cache-Control":"private, no-store","X-Filing-Scope":profileId}});
+    const notices = "clientId" in result
+        ? await registerClosing({ organizationId, periodId: id, clientId: result.clientId! }, profileId)
+            .catch(() => ["No se pudieron registrar los asientos: generalos desde el libro diario."])
+        : undefined;
     return NextResponse.json(
-        { periodId: id, status: result.status, updatedAt: result.updatedAt.toISOString(), version: result.version, packageReady: result.packageReady },
+        { periodId: id, status: result.status, updatedAt: result.updatedAt.toISOString(), version: result.version, packageReady: result.packageReady, notices },
         { status: 200 },
     );
 });

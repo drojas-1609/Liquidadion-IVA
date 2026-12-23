@@ -74,4 +74,5 @@ export const KNOWN_LATE_MIGRATIONS: readonly string[] = [
     "20261223002625_arca_filing_receipt",
     "20261223014153_client_dispatch",
     "20261223043317_billing_issuer",
+    "20261223050638_tax_due",
 ];

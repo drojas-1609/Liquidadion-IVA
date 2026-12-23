@@ -160,7 +160,7 @@ describe("isPublicPath vs rutas protegidas", () => {
   });
 
   it("match por segmento EXACTO: /logout-x, /loginX, /update-password-fake NO son públicas", () => {
-    for (const p of ["/logout-fake", "/loginX", "/login-attacker", "/update-password-data", "/auth/callbackX", "/auth/confirm-recoveryX", "/reset-password-x"]) {
+    for (const p of ["/logout-fake", "/comprobantes", "/api/comprobante/x", "/loginX", "/login-attacker", "/update-password-data", "/auth/callbackX", "/auth/confirm-recoveryX", "/reset-password-x"]) {
       expect(isPublicPath(p), p).toBe(false);
     }
   });
@@ -184,6 +184,8 @@ describe("PROXY_MATCHER y PUBLIC_PREFIXES coinciden con isPublicPath", () => {
       "/_next/static/x.js",
       "/favicon.ico",
       "/manifest.webmanifest",
+      "/comprobante",
+      "/api/comprobante",
       "/logo.svg",
     ]) {
       expect(matcherRe.test(p), p).toBe(false);

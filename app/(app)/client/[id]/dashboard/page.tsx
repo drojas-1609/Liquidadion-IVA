@@ -2,7 +2,7 @@ import {revalidatePath} from "next/cache";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
-import { ROLES_ARCA_LOGIN, ROLES_READ, ROLES_CREATE, ROLES_CLIENT_MANAGE, ROLES_DELETE, roleAllows } from "@/lib/auth/roles";
+import { ROLES_ARCA_LOGIN, ROLES_CONFIG, ROLES_READ, ROLES_CREATE, ROLES_UPDATE, ROLES_CLIENT_MANAGE, ROLES_DELETE, roleAllows } from "@/lib/auth/roles";
 import { formatPeriodLabel } from "@/lib/period";
 import { periodStatusLabel } from "@/lib/period-status";
 import { NotFoundError } from "@/lib/auth/errors";
@@ -26,6 +26,9 @@ import {
     loadPosition,
     todayInArgentina,
 } from "@/lib/client-dashboard/extras";
+import { DuePayments } from "@/app/(app)/_components/due-payments";
+import { dispatchEnabled, today as todayIso } from "@/lib/client-dispatch";
+import { pendingDues } from "@/lib/tax-due";
 import { ClientActions } from "./client-actions";
 
 export const dynamic = "force-dynamic";
@@ -94,7 +97,8 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
             select:{id:true,date:true,label:true,amount:true,targetId:true}
         }):[];
         const canLogin = roleAllows(ROLES_ARCA_LOGIN, role) && await prisma.arcaClientCredential.count({ where: { ...scope, targetCuit: full.cuit.replace(/\D/g, "") } }) > 0;
-        return { reviews, canLogin, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
+        const payments = hasIva ? await pendingDues(organizationId, { id }) : [];
+        return { payments, sends: dispatchEnabled(organizationId), reviews, canLogin, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, role, hasIva, hasClients, position, backups, activity, employer, chart, drive } = guard.data;
@@ -174,6 +178,8 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
                     </li>
                 </ul>
             </section>
+
+            <DuePayments rows={guard.data.payments} today={todayIso()} sends={guard.data.sends} canSend={roleAllows(ROLES_CONFIG, role)} canEdit={roleAllows(ROLES_UPDATE, role)} />
 
             <div className="dash-grid">
                 {hasIva && (

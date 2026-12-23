@@ -101,6 +101,8 @@ export const AUDIT_ACTIONS = [
   // Aviso al cliente con los comprobantes de lo presentado (lo envía Dero Gestión).
   "client.dispatch.create",
   "client.dispatch.cancel",
+  // Pago de una declaración: VEP cargado, vencimiento, comprobante descartado o marcada como pagada.
+  "tax.due.update",
   // Alta de un cliente como emisor de comprobantes: comprobación en ARCA y punto de venta elegido.
   "client.billing_issuer",
   // Ingreso directo a ARCA con la clave guardada: quién, qué cliente y resultado. NUNCA la clave ni el pase.
@@ -276,7 +278,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "vat.filing.configure": ["enabled"],
   "vat.filing.receipts": ["periodId", "clientId"],
   "client.arca_login": ["status", "envelope"],
-  "client.dispatch.create": ["periodId", "clientId", "tax", "sha256"],
+  "tax.due.update": ["periodId", "clientId", "tax", "change"],
+  "client.dispatch.create": ["periodId", "clientId", "tax", "kind", "sha256"],
   "client.billing_issuer": ["service", "status", "point"],
   "client.dispatch.cancel": ["periodId", "clientId", "tax"],
   "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode", "target"],
