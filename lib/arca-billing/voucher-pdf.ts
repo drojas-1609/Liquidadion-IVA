@@ -149,3 +149,5 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     doc.getPages().forEach((p, i, all) => p.drawText(`Hoja ${i + 1} de ${all.length}`, { x: R - 50, y: 30, size: 8, font: regular }));
     return doc.save();
 }
+
+export const voucherPdfName = (v: Voucher, auth: Pick<Authorization, "number">) => `${v.kind.toLowerCase()}-${v.letter}-${String(v.point).padStart(5, "0")}-${String(auth.number).padStart(8, "0")}.pdf`;

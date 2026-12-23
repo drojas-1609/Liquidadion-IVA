@@ -329,17 +329,20 @@ export async function reclassifyItem(scope: ClientScope, profileId: string, vouc
 
 export interface IssuedView {
     id: string; status: "RESERVED" | "AUTHORIZED" | "REJECTED"; letter: string; kind: VoucherKind; code: number; label: string; date: string; receiver: string; currency: Currency; total: string; registered: boolean; messages: ArcaMessage[];
+    /** Último envío por mail. */
+    email: { to: string; status: "SENDING" | "SENT" | "FAILED"; at: string } | null;
     items: { description: string; position: number; activityCode: string | null; iibbActivityCode: string | null }[];
     /** Para armar una nota. */
     lines: { description: string; quantity: string; price: string }[];
 }
 export async function issuedViews(scope: ClientScope, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<IssuedView[]> {
-    const rows = await db.issuedVoucher.findMany({ where: scope, orderBy: [{ createdAt: "desc" }], take: 100, include: { invoice: { select: { items: { select: { position: true, description: true, activityCode: true, iibbActivityCode: true }, orderBy: { position: "asc" } } } } } });
+    const rows = await db.issuedVoucher.findMany({ where: scope, orderBy: [{ createdAt: "desc" }], take: 100, include: { emails: { orderBy: { createdAt: "desc" }, take: 1 }, invoice: { select: { items: { select: { position: true, description: true, activityCode: true, iibbActivityCode: true }, orderBy: { position: "asc" } } } } } });
     return rows.map((r) => {
         const { input } = r.data as unknown as Stored, v = buildVoucher(input, day(r.date));
         return {
             id: r.id, status: r.status as IssuedView["status"], letter: v.letter, kind: v.kind, code: r.code, label: `${String(r.point).padStart(5, "0")}-${String(r.number).padStart(8, "0")}`, date: day(r.date), receiver: v.receiver.name,
             currency: v.currency, total: v.totals.total.toFixed(2), registered: r.invoiceId !== null, messages: r.messages as unknown as ArcaMessage[], items: r.invoice?.items ?? [],
+            email: r.emails[0] ? { to: r.emails[0].recipient, status: r.emails[0].status as "SENT", at: r.emails[0].createdAt.toISOString() } : null,
             lines: input.lines.map((l) => ({ description: l.description, quantity: l.quantity, price: l.price })),
         };
     });

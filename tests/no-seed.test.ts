@@ -56,6 +56,6 @@ describe("endpoint de seed eliminado (punto 5)", () => {
     const clientsApi = readdirSync(join(repo, "app/api/clients")).sort();
     expect(clientsApi).toEqual(["[id]", "route.ts"]);
     // Sub-rutas del cliente (plan de cuentas y perfil contable): ninguna se llama «seed».
-    expect(readdirSync(join(repo, "app/api/clients/[id]")).sort()).toEqual(["account-rules", "accounting-profile", "accounts", "arca-login", "backups", "bank-entries", "bank-movements", "bank-statements", "billing-issuer", "billing-products", "billing-vouchers", "card-statements", "cm-points", "conciliacion-report", "counterparties", "eecc", "fiscal-years", "fixed-assets", "gross-income", "iibb-activities", "iibb-annual-review", "journal", "payroll-zone", "route.ts", "union-slips", "vat-reduction"]);
+    expect(readdirSync(join(repo, "app/api/clients/[id]")).sort()).toEqual(["account-rules", "accounting-profile", "accounts", "arca-login", "backups", "bank-entries", "bank-movements", "bank-statements", "billing-issuer", "billing-products", "billing-vouchers", "card-statements", "cm-points", "conciliacion-report", "counterparties", "eecc", "fiscal-years", "fixed-assets", "gross-income", "iibb-activities", "iibb-annual-review", "journal", "mailbox", "payroll-zone", "route.ts", "union-slips", "vat-reduction"]);
   });
 });

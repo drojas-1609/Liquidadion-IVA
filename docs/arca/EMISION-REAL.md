@@ -35,4 +35,4 @@ Repetir el mismo pedido no emite dos veces. Si el importador trajo la venta ante
 
 ## Sin incluir
 
-Exportación, factura MiPyME, TurIVA, envío al cliente (parte 2) y emisión por el propio cliente (etapa 4).
+Exportación, factura MiPyME, TurIVA, envío por WhatsApp y emisión por el propio cliente (etapa 4).
