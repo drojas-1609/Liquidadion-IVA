@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { syncAuthorized } from "@/lib/arca-sync/auth";
-import { confirmSubmission, filingProgress, filingTask, finishFiling, RECEIPT_KINDS, reserveSubmission, saveReceipt } from "@/lib/arca-sync/filing";
+import { confirmSubmission, filingProgress, filingTask, finishFiling, RECEIPT_KINDS, releaseReceipts, reserveSubmission, saveReceipt } from "@/lib/arca-sync/filing";
 import type { ReceiptKind } from "@/lib/arca-sync/filing-browser";
 import type { FilingLine } from "@/lib/arca-sync/filing-plan";
 import { progressOf } from "@/lib/arca-sync/progress";
@@ -51,6 +51,10 @@ export const POST = withApiAuthz(async (request: Request) => {
         const transaction = typeof body.transaction === "string" && /^\d{1,20}$/.test(body.transaction) ? body.transaction : null;
         if (!RECEIPT_KINDS.includes(body.kind as string) || !content || content.length > MAX_SCREENSHOT || content.toString("latin1", 0, 5) !== "%PDF-") return response({ error: "INVALID_RECEIPT" }, 400);
         const ok = await saveReceipt(body.taskId, lease, { kind: body.kind as ReceiptKind, content, transaction });
+        return response({ ok }, ok ? 200 : 409);
+    }
+    if (body.action === "release") {
+        const ok = await releaseReceipts(body.taskId, lease);
         return response({ ok }, ok ? 200 : 409);
     }
     if (body.action !== "finish") return response({ error: "INVALID_ACTION" }, 400);

@@ -1,5 +1,5 @@
 import { syncAuthorized, syncOrigin } from "../../lib/arca-sync/auth";
-import { loadFiling, type ArcaFilingTask } from "../../lib/arca-sync/filing-browser";
+import { downloadReceipts, loadFiling, type ArcaFilingTask, type FilingReceipt } from "../../lib/arca-sync/filing-browser";
 import { downloadArca, ArcaBrowserError, type ArcaDownloadTask } from "../../lib/arca-sync/browser";
 
 export const config = { background: true, path: "/_arca-sync/worker", method: "POST" };
@@ -18,18 +18,27 @@ export default async function arcaDownload(request: Request) {
     const details = await command("task");
     if (!details.ok) return new Response(null, { status: 204 });
     if (input.filing === true) {
-        const task = await details.json() as ArcaFilingTask;
+        const task = await details.json() as ArcaFilingTask & { receipts?: true };
+        const options = {
+            onProgress: async (stage: string, retry: number) => { await command("progress", { stage, retry }, 2500).catch(() => undefined); },
+            deadline: Date.parse(input.lease) - 60000,
+        };
+        const receipt = async (saved: FilingReceipt) => { if (!(await command("receipt", { ...saved }, 20000)).ok) throw new Error("RECEIPT_REJECTED"); };
+        if (task.receipts) {
+            await downloadReceipts(task, options, receipt).catch((error) => {
+                console.warn("[arca-filing] receipts failure", { code: error instanceof ArcaBrowserError ? error.code : "ARCA_PAGE" });
+            });
+            await command("release");
+            return new Response(null, { status: 204 });
+        }
         try {
-            const result = await loadFiling(task, {
-                onProgress: async (stage, retry) => { await command("progress", { stage, retry }, 2500).catch(() => undefined); },
-                deadline: Date.parse(input.lease) - 60000,
-            }, {
+            const result = await loadFiling(task, options, {
                 reserve: async (target, lines) => (await command("reserve", { target, lines })).ok,
                 // Si no se puede avisar, la corrida queda «verificar en ARCA»: nunca como no presentada.
                 submitted: async (target) => {
                     for (let i = 0; i < 3; i++) if ((await command("submitted", { target }, 10000).catch(() => null))?.ok) return;
                 },
-                receipt: async (receipt) => { if (!(await command("receipt", { ...receipt }, 20000)).ok) throw new Error("RECEIPT_REJECTED"); },
+                receipt,
             });
             await command("finish", { ...result });
         } catch (error) {
