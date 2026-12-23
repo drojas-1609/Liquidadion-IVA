@@ -152,7 +152,7 @@ export function buildPackage(input: PackageInput): PackageResult {
         files.push(...simple.files);
         omitted.push(...simple.omitted);
     }
-    const f2051: F2051Result | null = attempt("Retenciones y percepciones del F.2051", ["F2051_*.csv"], () => writeF2051Files(input.taxRecords));
+    const f2051: F2051Result | null = attempt("Retenciones y percepciones del F.2051", ["F2051_*.csv"], () => writeF2051Files(input.taxRecords, input.invoices));
     if (f2051) {
         files.push(...f2051.files);
         omitted.push(...f2051.omitted);
