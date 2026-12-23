@@ -416,11 +416,11 @@ Botón «Presentar IVA completo», aparte de «Cargar y comparar, sin presentar�
 - **Percepciones:** si ARCA ya muestra el total de la app no se tocan. Si no, se importa el CSV del paquete, que reemplaza las que haya; ARCA puede descartar filas sin avisar, por eso se vuelve a leer el total.
 - **Primera corrida real (22/12/2026):** presentó el Libro IVA. Se detuvo en la declaración, al adjuntar el CSV de percepciones: «Adjuntar» no abrió el selector como se suponía. Ahora se carga directo en el campo de archivo, con el selector como alternativa.
 - **Segunda corrida real (22/12/2026):** adjuntó el CSV y se trabó en «IMPORTAR» del cuadro, que no es un `<button>`. Los botones de la declaración se buscan por su texto exacto. Después de importar, el robot sale a «Retenciones» y vuelve a «Percepciones impositivas»: así ARCA muestra lo importado (indicado por el usuario y visto en su grabación).
-- **Sin verificar contra ARCA real:** desde ese «IMPORTAR» en adelante. Aduaneras no se vio con datos.
+- **Primera presentación real completa (22/12/2026):** Libro IVA y declaración, con los 12 renglones iguales al centavo. Aduaneras todavía no se vio con datos.
 - **Retomar la declaración** («Continuar con la declaración jurada», PRE-13): aparece con el Libro confirmado por ARCA y la declaración sin presentar. Portal IVA → Nueva declaración jurada → período → tarjeta «Declaración · Estado BORRADOR» → CONTINUAR, y sigue el mismo recorrido, con las mismas condiciones al centavo. No vuelve a cargar el Libro. Al lado está ELIMINAR: el robot lo tiene bloqueado. Si la tarjeta no dice BORRADOR (por ejemplo, porque ya se presentó a mano), se detiene. Corre como `action: "F2051"`, sin migración.
 - **Vista previa:** ARCA rotula las percepciones como «Total de retenciones, percepciones y pagos a cuenta neto de restituciones», distinto de la determinación. Se aceptan los dos.
 - **Reducción del saldo técnico (Ley 27.618, art. 12):** se coteja con la que calcula la app; ver la sección siguiente.
-- **Falta:** descargar los acuses.
+- **Acuses:** se descargan al final de la misma corrida; ver «Acuses y formulario».
 
 ## Reducción del saldo técnico (Ley 27.618, art. 12)
 
@@ -448,5 +448,20 @@ Grabaciones del cierre de un 11/2026 real. Sólo se anota la estructura.
 **Qué falta implementar (para continuar):**
 
 1. **Etapa 2, presentar:** hecha, ver «Presentar IVA completo».
-2. **Etapa 3, guardar.** Descargar el acuse del Libro IVA (paso 1), el acuse de la DDJJ (paso 4, `page.pdf()` o captura) y el formulario (paso 5). Adjuntar el formulario como el PDF presentado que exige el cierre del período y guardar número de transacción y verificador en `ArcaFilingRun`.
+2. **Etapa 3, guardar:** hecha para lo que presenta la app, ver «Acuses y formulario». Falta bajar los de una declaración ya presentada (`#/anteriores` → Declaración Jurada de IVA → CONSULTAR, pantalla no relevada).
 3. **Guardas:** revisar antes si la DDJJ ya figura en `#/anteriores` (no presentar dos veces); sin reintento automático después del clic en FINALIZAR o ACEPTAR; CAPTCHA o MFA → frenar; auditoría `vat.filing.submit`; sin importes ni CUIT en los registros.
+
+## Acuses y formulario (PRE-01, etapa 3)
+
+Con la declaración confirmada por ARCA, el robot sigue en la misma sesión y guarda tres PDF en `ArcaFilingReceipt`, uno de cada tipo por período:
+
+| Tipo | De dónde sale |
+|---|---|
+| `F2051` | DESCARGAR ACUSE: pestaña nueva (paso 4), guardada con `page.pdf()` |
+| `FORM` | DESCARGAR FORMULARIO: paso 5, guardado con `page.pdf()` |
+| `BOOK` | Paso 6 → Libro IVA → fila «DJ Original» del período → vista previa → ACUSE (archivo de ARCA) |
+
+- **Controles:** cada pantalla debe mostrar el CUIT y el período presentados; si no, ese PDF no se guarda. El servidor exige la corrida vigente, esa parte en `SUBMITTED`, firma `%PDF-` y hasta 4 MB.
+- **Una falla no cambia lo presentado:** cada descarga es independiente, no se reintenta y tiene 3 minutos en total. Lo que falte se baja a mano de Portal IVA. RECTIFICAR, ELIMINAR y «Generar VEP» siguen bloqueados.
+- **Cierre del período:** con el formulario guardado, el cotejo del cierre carga solo su huella y los saldos que ARCA mostró en la determinación. Elegir un PDF a mano lo reemplaza.
+- **Sin verificar contra ARCA real:** todo el recorrido sale de las grabaciones; en particular, los íconos de la fila del Libro IVA (se usa el segundo, el ojo).

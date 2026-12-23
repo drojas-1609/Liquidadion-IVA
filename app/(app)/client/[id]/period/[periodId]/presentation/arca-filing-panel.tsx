@@ -5,7 +5,9 @@ import { progressLabel } from "@/lib/arca-sync/progress";
 import type { FilingLine } from "@/lib/arca-sync/filing-plan";
 import { formatMoney } from "@/lib/format";
 
-type Run = { id: string; action: string; active: boolean; declaration: string | null; screenshotId: string; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string };
+type Run = { id: string; action: string; active: boolean; declaration: string | null; screenshotId: string; contentHash: string; status: string; progress: unknown; errorCode: string | null; lines: FilingLine[]; createdAt: string; receipts: Array<{ kind: string; transaction: string | null }> };
+
+const RECEIPTS: Record<string, string> = { BOOK: "Acuse del Libro IVA", F2051: "Acuse de la declaración", FORM: "Formulario presentado" };
 
 const ERRORS: Record<string, string> = {
     ARCA_FILING_NOT_ORIGINAL: "ARCA no muestra el borrador original del período: puede estar presentado o ser una rectificativa. No se cargó nada.",
@@ -108,7 +110,10 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
                 {run?.status === "DIFFERENCES" && <p role="alert" className="callout callout-error">ARCA no coincide con la app. {book ? "No se presentó nada. Resolvé" : "No presentes hasta resolver"} los renglones marcados.</p>}
                 {book && !submitted && !running && run?.status !== "DIFFERENCES" && <p role="alert" className="callout callout-error">No se presentó el Libro IVA.</p>}
                 {run?.status === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió el Libro IVA. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
-                {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA{run.declaration === "SUBMITTED" ? " y la declaración jurada. Descargá el formulario presentado de Portal IVA y cerrá el período con ese PDF." : "."}</p>}
+                {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA{run.declaration === "SUBMITTED" ? (run.receipts.some((r) => r.kind === "FORM") ? " y la declaración jurada. Ya podés cerrar el período: el formulario presentado queda cargado en el cierre." : " y la declaración jurada. Descargá el formulario presentado de Portal IVA y cerrá el período con ese PDF.") : "."}</p>}
+                {run && declared && !running && (run.receipts.length > 0
+                    ? <div className="toolbar">{run.receipts.map((r) => <a key={r.kind} className="btn btn-secondary" href={`${url}?receipt=${r.kind}`}>{RECEIPTS[r.kind]}{r.transaction && ` · Nº ${r.transaction}`}</a>)}</div>
+                    : <p className="muted">Los acuses no se descargaron: bajalos de Portal IVA → Declaraciones juradas presentadas.</p>)}
                 {run?.declaration === "SUBMITTED" && toPay && Number(toPay.arca) > 0 && <p role="note" className="callout callout-warning">Saldo a pagar: <strong>${formatMoney(toPay.arca)}</strong>. Generá el VEP desde Portal IVA.</p>}
                 {run?.declaration === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió la declaración jurada. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
                 {run && pending && !running && <p role="alert" className="callout callout-error">

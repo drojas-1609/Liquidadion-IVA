@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { existsSync } from "node:fs";
 import type { BrowserContext } from "playwright-core";
 import { ArcaBrowserError } from "@/lib/arca-sync/browser";
-import { loadFiling, type ArcaFilingTask } from "@/lib/arca-sync/filing-browser";
+import { loadFiling, type ArcaFilingTask, type FilingReceipt, type SubmissionHooks } from "@/lib/arca-sync/filing-browser";
 import { sealCredential } from "@/lib/arca-sync/credential-crypto";
 import { fakeArca, type FakeArcaOptions } from "./_fixtures/fake-arca";
 
@@ -140,7 +140,7 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             ["Saldo a favor de libre disponibilidad del período anterior neto de usos", "250,10"], ["Total retenciones y percepciones en el período", "1.500,25"],
             ["Saldo de libre disponibilidad a favor del contribuyente del período", free],
         ];
-        const submit = async (filing: Parameters<typeof arca>[0] = {}, reserve: boolean | "BOOK" = true, extra: Partial<ArcaFilingTask> = {}) => {
+        const submit = async (filing: Parameters<typeof arca>[0] = {}, reserve: boolean | "BOOK" = true, extra: Partial<ArcaFilingTask> = {}, receipt?: SubmissionHooks["receipt"]) => {
             const fake = arca({ declaration: { imported: "1.500,25", rows: rows() }, ...filing });
             const steps: string[] = [];
             const outcome = await loadFiling(task({ declaration, ...extra }), { executablePath, prepareContext: async (context) => { await fake.install(context); } }, {
@@ -150,9 +150,32 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
                     return reserve === true || reserve === target;
                 },
                 submitted: async (target) => { steps.push(`presentado ${target}:${fake.log.filed.length}${fake.log.presented.length}`); },
+                receipt,
             }).then((result) => ({ result, error: null }), (error) => ({ result: null, error: error instanceof ArcaBrowserError ? error.code : String(error) }));
             return { ...outcome, log: fake.log, steps };
         };
+
+        it("después de presentar guarda el acuse, el formulario y el acuse del Libro", async () => {
+            const saved: FilingReceipt[] = [];
+            const { error, log, steps } = await submit({}, true, {}, async (r) => { saved.push(r); });
+            expect(error).toBeNull();
+            expect(saved.map((r) => [r.kind, r.transaction])).toEqual([["F2051", "900000001"], ["FORM", "900000002"], ["BOOK", "900000003"]]);
+            for (const r of saved) expect(Buffer.from(r.content, "base64").toString("latin1", 0, 5)).toBe("%PDF-");
+            expect(steps.at(-1)).toBe("presentado F2051:11");
+            expect([log.filed, log.presented]).toEqual([["202610"], ["202610"]]);
+        });
+
+        it("un acuse ajeno o que no se pudo guardar se omite: lo presentado no cambia ni se repite", async () => {
+            const saved: string[] = [];
+            const { result, error, log } = await submit({ declaration: { imported: "1.500,25", rows: rows(), receiptCuit: ADMIN } }, true, {}, async (r) => {
+                if (r.kind === "FORM") throw new Error("RECEIPT_REJECTED");
+                saved.push(r.kind);
+            });
+            expect(error).toBeNull();
+            expect(result?.lines.every((l) => l.ok)).toBe(true);
+            expect(saved).toEqual(["BOOK"]);
+            expect([log.filed, log.presented]).toEqual([["202610"], ["202610"]]);
+        });
 
         it("si todo coincide presenta el Libro y después la declaración, un solo clic reservado cada uno", async () => {
             const { result, error, log, steps } = await submit();

@@ -4,16 +4,31 @@ import { requireAuthenticatedProfile, requirePeriodAccess, withApiAuthz } from "
 import { recordAudit } from "@/lib/auth/audit";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_READ } from "@/lib/auth/roles";
-import { filingStatus, startFiling } from "@/lib/arca-sync/filing";
+import { filedDeclaration, filingStatus, startFiling } from "@/lib/arca-sync/filing";
 
 type Context = { params: Promise<{ id: string }> };
 
-// GET: estado de la última carga del Libro IVA en ARCA. Con ?screenshot=<id>, la captura de esa corrida.
+// GET: estado de la última carga del Libro IVA en ARCA. Con ?screenshot=<id>, la captura de esa corrida; con
+// ?receipt=<tipo>, el PDF que entregó ARCA; con ?declared=1, los saldos presentados para el control del cierre.
 export const GET = withApiAuthz(async (request: Request, context: Context) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requirePeriodAccess(profileId, id, ROLES_READ);
-    const screenshot = new URL(request.url).searchParams.get("screenshot");
+    const query = new URL(request.url).searchParams;
+    if (query.has("declared")) return NextResponse.json({ declared: await filedDeclaration({ organizationId, periodId: id }) }, { headers: { "Cache-Control": "private, no-store" } });
+    const kind = query.get("receipt");
+    if (kind !== null) {
+        const receipt = await prisma.arcaFilingReceipt.findUnique({
+            where: { periodId_organizationId_kind: { periodId: id, organizationId, kind } }, select: { content: true, period: { select: { year: true, month: true } } },
+        });
+        if (!receipt) throw new NotFoundError();
+        const name = { BOOK: "acuse-libro-iva", F2051: "acuse-declaracion-iva", FORM: "formulario-2051" }[kind];
+        return new NextResponse(new Uint8Array(receipt.content), { headers: {
+            "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}-${receipt.period.year}${String(receipt.period.month).padStart(2, "0")}.pdf"`,
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        } });
+    }
+    const screenshot = query.get("screenshot");
     if (screenshot === null) return NextResponse.json(await filingStatus({ organizationId, periodId: id }));
     const run = await prisma.arcaFilingRun.findFirst({ where: { id: screenshot, organizationId, periodId: id }, select: { screenshot: true } });
     if (!run?.screenshot) throw new NotFoundError();

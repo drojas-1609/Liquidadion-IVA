@@ -465,6 +465,7 @@ model Period {
   liquidationVersions  PeriodLiquidationVersion[]
   arcaSyncTasks        ArcaSyncTask[]
   arcaFilingRuns       ArcaFilingRun[]
+  arcaFilingReceipts ArcaFilingReceipt[]
   /// Datos iniciales de IVA Simple elegidos para este período (si falta, los del cliente).
   arcaSetting          ArcaPeriodSetting?
 
@@ -1734,6 +1735,24 @@ model ArcaFilingRun {
 
   @@index([periodId, clientId, organizationId])
   @@index([organizationId, clientId])
+}
+
+/// PDF que ARCA entrega al presentar; el robot guarda uno de cada tipo por período.
+model ArcaFilingReceipt {
+  id             String   @id @default(cuid())
+  organizationId String
+  periodId       String
+  /// BOOK: acuse del Libro IVA | F2051: acuse de la declaración | FORM: formulario presentado.
+  kind           String   @db.VarChar(8)
+  content        Bytes
+  sha256         String   @db.Char(64)
+  /// Número de transacción de ARCA.
+  transaction    String?  @db.VarChar(20)
+  createdAt      DateTime @default(now())
+
+  period Period @relation(fields: [periodId, organizationId], references: [id, organizationId], onUpdate: Cascade, onDelete: Cascade)
+
+  @@unique([periodId, organizationId, kind])
 }
 
 model ArcaClientCredential {

@@ -39,6 +39,18 @@ export function FilingReview({periodId,updatedAt,tax:moduleTax,onChange}:{period
                     if(draft.reason)reasons.push(draft.reason);
                 }catch{/* Sin borrador utilizable. */}
             }
+            // Presentada por el robot: el formulario ya está guardado; un PDF elegido a mano lo reemplaza.
+            const ivaKeys=Object.keys(data.expected).filter(k=>taxOf(k)==="IVA");
+            if(ivaKeys.length&&!hashes.IVA){
+                const found=await fetch("/api/periods/"+encodeURIComponent(periodId)+"/arca-filing?declared=1",{cache:"no-store",signal:controller.signal})
+                    .then(r=>r.ok?r.json():null).catch(()=>null);
+                if(controller.signal.aborted)return;
+                if(found?.declared){
+                    for(const k of ivaKeys)if(found.declared.values[k])restored[k]=found.declared.values[k];
+                    hashes.IVA=found.declared.sha256;
+                    setNotices({IVA:"Formulario presentado por la app: PDF y saldos recuperados."});
+                }
+            }
             setValues(restored);setFiles(hashes);setReason(reasons.join(" / ").slice(0,500));
             setExpected(data.expected);
         }).catch(e=>{if(!controller.signal.aborted)setError(e.message);});

@@ -73,6 +73,8 @@ export interface FakeArcaOptions {
                 previewRows?: Array<[string, string]>;
                 /** ARCA no responde después de «Aceptar». */
                 present?: "stuck";
+                /** CUIT que muestra el acuse, si no es el del contribuyente. */
+                receiptCuit?: string;
                 /** El Libro ya está presentado: Portal IVA ofrece la declaración en borrador. «popup»: la abre en otra pestaña. */
                 draft?: true | "popup";
             };
@@ -252,6 +254,13 @@ export function fakeArca(options: FakeArcaOptions) {
                         document.getElementById("dj").innerHTML = '<h3>Registración y declaración</h3><button type="button" aria-label="Sin texto (iva.btn.home.liva.alt)" id="liva">Ingresar</button>';
                         document.getElementById("liva").onclick = () => { location.href = "https://liva.afip.gob.ar/liva/jsp/mostrarMenu.do?p=" + p; };
                     };
+                } else if (hash === "#/anteriores") {
+                    app.innerHTML = '<div><h2>Libro IVA</h2><button id="libros">Consultar</button></div><div><h2>Declaración Jurada de IVA</h2><button>Consultar</button></div>';
+                    document.getElementById("libros").onclick = () => { location.hash = "#/livas.anteriores"; };
+                } else if (hash === "#/livas.anteriores") {
+                    const row = (p, s, n) => '<tr><td>F2083</td><td>' + p + '</td><td>' + s + '</td><td><button title="Detalle"></button><button class="ver" data-n="' + n + '">&#128065;</button><button>RECTIFICAR</button></td></tr>';
+                    app.innerHTML = "<table>" + row("11/2026", "DJ Original", "202611") + row("10/2026", "DJ 1° rectificativa", "202609") + row("10/2026", "DJ Original", "202610") + "</table>";
+                    app.querySelectorAll(".ver").forEach((el) => el.onclick = () => { location.href = "https://liva.afip.gob.ar/liva/jsp/verVistaPrevia.do?consulta=" + el.dataset.n; });
                 } else {
                     app.innerHTML = '<h2>Portal IVA</h2><button type="button" aria-label="Sin texto (iva.home.btn.nueva.declaracion.alt)" id="nueva">Ingresar</button>';
                     document.getElementById("nueva").onclick = () => { location.hash = "#/nueva.declaracion.jurada"; };
@@ -433,8 +442,12 @@ export function fakeArca(options: FakeArcaOptions) {
                     document.getElementById("p").onclick = () => { document.getElementById("dlg").hidden = false; };
                     document.getElementById("ok").onclick = () => fetch("presentar").then(() => { ${d.present === "stuck" ? "" : 'go("resultado");'} });
                 } else if (at === "resultado") {
-                    app.innerHTML = "<h1>Listo, la declaración jurada se presentó con éxito</h1><button id=v>Generar VEP</button><button>Descargar acuse</button>";
+                    app.innerHTML = "<h1>Listo, la declaración jurada se presentó con éxito</h1><button id=v>Generar VEP</button><button id=a>Descargar acuse</button><button id=f>Descargar formulario</button>";
+                    document.getElementById("a").onclick = () => window.open("https://seti.afip.gob.ar/setiweb/ticket?p=${requested}");
+                    document.getElementById("f").onclick = () => go("report.comprobante");
                     document.getElementById("v").onclick = () => fetch("presentar?vep");
+                } else if (at === "report.comprobante") {
+                    app.innerHTML = "<p>Original - Presentada</p><p>CUIT ${dashed(portalPerson)}</p><p>Período ${requested}</p><p>Nro. de Transacción 900000002</p>";
                 }
             }
             window.onhashchange = render; render();
@@ -509,6 +522,12 @@ export function fakeArca(options: FakeArcaOptions) {
             if (name === "verInfoAdicionalProgreso.do") return page(html(`<p>Calculando Totales y Subtotales...</p><script>setTimeout(() => location.replace("${openings[0][0]}"), 200)</script>`));
             const opening = openings.findIndex(([path]) => path === name);
             if (opening >= 0) return page(openingPage(opening));
+            const filed = url.searchParams.get("consulta");
+            if (name === "verVistaPrevia.do" && filed) return page(livaChrome(`<h1>Vista Previa | ${filed.slice(4)}/${filed.slice(0, 4)}</h1><p>Presentación enviada</p><a href="acuse.do">Acuse</a><a href="#">Presentación</a>`));
+            if (name === "acuse.do") return route.fulfill({
+                status: 200, contentType: "application/pdf", body: "%PDF-1.4 acuse sintético",
+                headers: { "Content-Disposition": `attachment; filename="acuse_presentacion_libro_iva_${portalPerson}_1_900000003.pdf"` },
+            });
             if (name === "verVistaPrevia.do") return page(previewPage());
             if (name === "importar.do") {
                 const book = url.searchParams.get("book")!;
@@ -570,6 +589,8 @@ export function fakeArca(options: FakeArcaOptions) {
                 });
             }
         }
+        if (url.hostname === "seti.afip.gob.ar" && url.pathname === "/setiweb/ticket")
+            return page(html(`<p>Formulario: 2051</p><p>CUIT: ${dashed(filing?.declaration?.receiptCuit ?? portalPerson)}</p><p>Período: ${requested.slice(0, 4)}-${requested.slice(4)}</p><p>Nro. de Transacción: 900000001</p>`));
         if (url.hostname === "seti.afip.gob.ar" && url.pathname === "/misret/consultaMisRetenciones.do") {
             if (options.legacySessionExpired) return page(legacyChrome("<p>Usted no se encuentra logueado</p>"), "text/html; charset=windows-1252");
             const method = url.searchParams.get("method");
