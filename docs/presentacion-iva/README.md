@@ -470,7 +470,7 @@ Con la declaración confirmada por ARCA, el robot sigue en la misma sesión y gu
 
 ## Aviso al cliente (PRE-24)
 
-«Enviar al cliente» (titular o administrador) muestra el mensaje y, al confirmarlo, lo deja en `ClientDispatch` con los comprobantes en un solo PDF. Está en «Presentación ARCA» (IVA) y en la liquidación de Ingresos Brutos.
+«Enviar al cliente» (titular o administrador) muestra el mensaje y, al confirmarlo, lo deja en `ClientDispatch` con los comprobantes en un solo PDF. ARCA protege los PDF del Libro IVA contra modificaciones: esos van aparte, sin tocarlos (PRE-26); con más de un archivo se guarda un ZIP, que Dero Gestión abre para mandar un mail con todos los PDF y un mensaje de WhatsApp por archivo (cada uno cuenta para el tope diario). Está en «Presentación ARCA» (IVA) y en la liquidación de Ingresos Brutos.
 
 - **IVA:** sólo con lo que presentó la app. Exige acuse y formulario de la declaración; agrega el acuse y el F.2083 del Libro si están. La vista previa del Libro se guarda, pero no se envía. Con saldo a pagar informa el importe y el vencimiento calculado; no espera al VEP.
 - **IIBB:** el usuario elige el PDF presentado. Se controla CUIT y período con el mismo lector del cierre (`lib/filing-pdf.ts`). Si los saldos no se leen, usa «DDJJ presentada» de la posición de IIBB (una sola jurisdicción).

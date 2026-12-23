@@ -10,6 +10,7 @@ import { readFiling } from "./filing-pdf";
 import { formatMoney } from "./format";
 import { JURISDICTIONS } from "./iibb/jurisdictions";
 import prisma from "./prisma";
+import { writeZip, type ZipEntry } from "./vat-export/zip";
 
 /**
  * Aviso al cliente de una declaración presentada (IVA o IIBB), con sus comprobantes en un solo PDF.
@@ -63,6 +64,7 @@ function vatDue(cuit: string, year: number, month: number): string | null {
     return isoDate(monthDueDates("IVA", y, month === 12 ? 1 : month + 1)[SCHEDULES.IVA.groups.findIndex((group) => group.digits.includes(digit))]);
 }
 
+const FILE_NAME = { F2051: "acuse-declaracion", FORM: "formulario-declaracion", BOOK: "acuse-libro-iva", BOOKFORM: "formulario-libro-iva" };
 const ATTACHED = { F2051: "Acuse de la declaración", FORM: "Formulario de la declaración (F.2051)", BOOK: "Acuse del Libro IVA", BOOKFORM: "Formulario del Libro IVA (F.2083)" };
 
 /** Arma el aviso sin guardar nada. IVA: con lo que presentó la app. IIBB: con el PDF presentado, que se controla contra el cliente y el período. */
@@ -74,13 +76,13 @@ export async function draftDispatch(scope: Scope, tax: DispatchTax, upload?: Uin
     });
     if (!period) throw new NotFoundError();
     const { client, year, month } = period, label = `${String(month).padStart(2, "0")}/${year}`, yyyymm = `${year}${String(month).padStart(2, "0")}`;
-    let sources: Uint8Array[], balance: string, attached: string[], missing: string[] = [];
+    let sources: Source[], balance: string, attached: string[], missing: string[] = [];
     if (tax === "IVA") {
         const filed = await filedDeclaration(scope);
         const receipts = await prisma.arcaFilingReceipt.findMany({ where: { ...scope, kind: { in: Object.keys(ATTACHED) } }, select: { kind: true, content: true } });
         const kinds = (Object.keys(ATTACHED) as Array<keyof typeof ATTACHED>).map((kind) => ({ kind, content: receipts.find((r) => r.kind === kind)?.content }));
         if (!filed || !kinds.slice(0, 2).every((k) => k.content)) throw new ConflictError("Faltan el acuse o el formulario de la declaración presentada. Descargalos de ARCA y volvé a intentar.");
-        sources = kinds.flatMap((k) => k.content ? [new Uint8Array(k.content)] : []);
+        sources = kinds.flatMap((k) => k.content ? [{ name: `IVA-${yyyymm}-${FILE_NAME[k.kind]}.pdf`, data: new Uint8Array(k.content) }] : []);
         attached = kinds.filter((k) => k.content).map((k) => ATTACHED[k.kind]);
         missing = kinds.filter((k) => !k.content).map((k) => ATTACHED[k.kind]);
         balance = ivaBalance(filed.values, vatDue(client.cuit, year, month), new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }));
@@ -94,7 +96,7 @@ export async function draftDispatch(scope: Scope, tax: DispatchTax, upload?: Uin
         if (!Object.keys(values).length && !cm && codes.length === 1 && filed && (filed.filedBalanceDgr || filed.filedBalanceTaxpayer))
             values = { [`${codes[0]} a pagar`]: (filed.filedBalanceDgr ?? 0).toString(), [`${codes[0]} a favor`]: (filed.filedBalanceTaxpayer ?? 0).toString() };
         if (!Object.keys(values).length) throw new ValidationError("No se pudieron leer los saldos del PDF. Cargá los totales en «DDJJ presentada» de la posición de IIBB y volvé a intentar.", "pdf");
-        sources = [upload];
+        sources = [{ name: `IIBB-${yyyymm}-declaracion.pdf`, data: upload }];
         attached = ["Declaración jurada presentada"];
         balance = iibbBalance(values);
     }
@@ -102,26 +104,33 @@ export async function draftDispatch(scope: Scope, tax: DispatchTax, upload?: Uin
     const subject = `Declaración jurada de ${what} ${label} — Dero Company`;
     const message = `Hola ${personName(client.name.trim())}:\n\nTe informamos que presentamos la declaración jurada de ${what} de ${label}. ${balance}\n\nAdjuntamos los comprobantes.\n\nDero Company`;
     // Lo que se confirma es exactamente lo que se vio: texto y archivos.
-    const digest = createHash("sha256").update(JSON.stringify([subject, message, sources.map((source) => createHash("sha256").update(source).digest("hex"))])).digest("hex");
-    return { subject, message, attached, missing, digest, sources, fileName: `${tax}-${yyyymm}-comprobantes.pdf` };
+    const digest = createHash("sha256").update(JSON.stringify([subject, message, sources.map((source) => createHash("sha256").update(source.data).digest("hex"))])).digest("hex");
+    return { subject, message, attached, missing, digest, sources, fileName: `${tax}-${yyyymm}-comprobantes` };
 }
 
-async function joined(sources: Uint8Array[]) {
-    if (sources.length === 1) return sources[0];
-    const target = await PDFDocument.create();
+type Source = ZipEntry;
+
+/**
+ * Un solo PDF con todo lo que se puede unir. ARCA protege los del Libro IVA contra modificaciones: esos van aparte,
+ * tal como los emitió. Con más de un archivo viajan en un ZIP que Dero Gestión abre: al cliente le llegan los PDF.
+ */
+export async function bundle(fileName: string, sources: Source[]): Promise<{ fileName: string; content: Buffer<ArrayBuffer> }> {
+    if (sources.length === 1) return { fileName: `${fileName}.pdf`, content: Buffer.from(sources[0].data) };
+    const target = await PDFDocument.create(), apart: Source[] = [];
     for (const source of sources) {
-        const from = await PDFDocument.load(source);
-        for (const page of await target.copyPages(from, from.getPageIndices())) target.addPage(page);
+        const pages = await PDFDocument.load(source.data).then((from) => target.copyPages(from, from.getPageIndices())).catch(() => null);
+        if (pages) pages.forEach((page) => target.addPage(page)); else apart.push(source);
     }
-    return target.save();
+    const files = target.getPages().length ? [{ name: `${fileName}.pdf`, data: await target.save() }, ...apart] : apart;
+    return files.length === 1 ? { fileName: files[0].name, content: Buffer.from(files[0].data) } : { fileName: `${fileName}.zip`, content: Buffer.from(writeZip(files, new Date())) };
 }
 
 /** Deja el aviso listo para que lo retire Dero Gestión. `again`: ya se envió antes y el usuario quiere repetirlo. */
 export async function createDispatch(scope: Scope, clientId: string, actorProfileId: string, tax: DispatchTax, digest: string, again: boolean, upload?: Uint8Array) {
     if (!dispatchEnabled(scope.organizationId)) throw new ConflictError("El envío con Dero Gestión no está configurado para este estudio.");
-    const { sources, subject, message, fileName, digest: current } = await draftDispatch(scope, tax, upload);
+    const { sources, subject, message, fileName: base, digest: current } = await draftDispatch(scope, tax, upload);
     if (digest !== current) throw new ConflictError("Los datos cambiaron desde que viste el mensaje. Volvé a revisarlo.");
-    const content = Buffer.from(await joined(sources));
+    const { fileName, content } = await bundle(base, sources);
     if (content.length > MAX_DISPATCH_PDF) throw new ConflictError("Los comprobantes juntos superan 4 MB. Envialos a mano.");
     const sha256 = createHash("sha256").update(content).digest("hex");
     try {
