@@ -190,6 +190,25 @@ async function loadOpening(page: Page, file: FilingFile | null) {
     await save(page, "filing-csv-save");
 }
 
+/**
+ * ARCA no admite la presentación si «Totales Ingresados» difiere de «Totales de Comprobantes», aunque el débito coincida.
+ * Null si coinciden o si la pantalla no muestra los dos cuadros con los mismos renglones.
+ */
+async function openingDifference(page: Page): Promise<{ app: string; arca: string } | null> {
+    const read = async () => {
+        const [, own = "", books = ""] = /totales ingresados([\s\S]*?)totales de comprobantes([\s\S]*)/i.exec(await page.locator("body").innerText()) ?? [];
+        const [a, b] = [own, books].map((text) => text.match(/-?\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)/g) ?? []);
+        const rows = a.length === b.length ? a.flatMap((value, i) => (value === b[i] ? [] : [[value, b[i]]])) : [];
+        return rows.length ? { app: rows.map(([x]) => x).join(" · "), arca: rows.map(([, x]) => x).join(" · ") } : null;
+    };
+    if (!await read()) return null;
+    // Los cuadros pueden haber quedado como antes de guardar.
+    await traceStep("filing-opening-reload", () => page.reload({ waitUntil: "domcontentloaded" }));
+    await traceStep("filing-opening-reload-ready", () => control(page, /^\s*importar csv/i).waitFor());
+    await verifySession(page);
+    return read();
+}
+
 /** Importe de ARCA («1.162.791,06») con punto decimal; null si la fila no está. */
 async function previewAmount(page: Page, label: string) {
     const row = page.locator("tr").filter({ has: page.getByText(label, { exact: true }) });
@@ -614,6 +633,8 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
         await loadOpening(page, task.opening.creditRestitution);
         await proceed(page, "filing-opening-debit", /^\s*continuar a op\..*d[eé]b/i, "verInfoAdicionalDebitoFiscal.do");
         await loadOpening(page, task.opening.debit);
+        const difference = await openingDifference(page);
+        if (difference) lines.push({ label: "Apertura del Débito Fiscal (ingresado / comprobantes)", ...difference, ok: false });
         await proceed(page, "filing-opening-debit-restitution", /^\s*continuar a op\. rest\. d[eé]b/i, "verInfoAdicionalRestDebitoFiscal.do");
         await loadOpening(page, task.opening.debitRestitution);
         await proceed(page, "filing-opening-preview", /^\s*continuar a vista previa\s*$/i, "verVistaPrevia.do");

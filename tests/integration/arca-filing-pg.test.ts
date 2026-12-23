@@ -395,6 +395,14 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             expect((await worker({ action: "finish", errorCode: "ARCA_TIMEOUT_SUBMIT" })).status).toBe(200);
             expect((await read()).body.run).toMatchObject({ status: "VERIFY_IN_ARCA", active: false, errorCode: "ARCA_TIMEOUT_SUBMIT", declaration: null });
             expect((await start(OWNER)).status).toBe(409);
+            // Sólo se destraba cuando alguien con permiso verificó en ARCA; queda auditado y vuelve a pedir confirmación.
+            expect((await present(OPERATOR, { notSubmitted: true })).status).toBe(403);
+            expect((await present(OWNER, { notSubmitted: true })).body.run).toMatchObject({ status: "FAILED", errorCode: "NOT_SUBMITTED" });
+            expect((await present(OWNER, { notSubmitted: true })).status).toBe(409);
+            await present(OWNER, await confirmation());
+            expect((await present(OWNER, { notSubmitted: true })).status).toBe(409);
+            await reserve("BOOK");
+            expect((await present(OWNER, { notSubmitted: true })).status).toBe(409);
             await clean();
             await present(OWNER, await confirmation());
             await reserve("BOOK");

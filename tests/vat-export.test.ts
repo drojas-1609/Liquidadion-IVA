@@ -72,6 +72,19 @@ function inv(p: Partial<ExportInvoice> & Pick<ExportInvoice, "category" | "vouch
 
 const SETTINGS = { creditProrationMode: "NONE", turivaIncluded: false } as const;
 
+describe("neto al 0 % en la apertura", () => {
+    const zero = (over: Partial<ExportInvoice> = {}) => inv({ category: "SALES", voucherCode: 6, buyerType: "CONSUMIDOR_FINAL_EXENTO_NO_ALCANZADO", operationCode: "N", exemptAmount: D(30), vatLines: [line(3, "100", "0")], ...over });
+    const rows = (name: string, invoices: ExportInvoice[]) => Buffer.from(byName(writeIvaSimpleFiles(invoices).files, name)).toString("latin1").split("\r\n").slice(1);
+    it("va con su tipo de sujeto y alícuota 3, separado de lo exento; en notas también", () => {
+        expect(rows(IVA_SIMPLE_FILE_NAMES.DEBIT, [zero(), zero({ exemptAmount: D(0), vatLines: [line(3, "50", "0"), line(5, "10", "2.10")] })])).toEqual(["620100;1;3;3;150,00;0,00;;", "620100;1;3;5;10,00;2,10;;", "620100;3;;;;;;30,00"]);
+        expect(rows(IVA_SIMPLE_FILE_NAMES.DEBIT_RESTITUTION, [zero({ voucherCode: 8 })])).toEqual(["620100;1;3;3;100,00;0,00;", "620100;2;;;;;30,00"]);
+    });
+    it("sin neto al 0 % no agrega renglón; con neto pide la clasificación", () => {
+        expect(rows(IVA_SIMPLE_FILE_NAMES.DEBIT, [zero({ vatLines: [line(3, "0", "0")], saleOperationType: null })])).toEqual(["620100;3;;;;;;30,00"]);
+        expect(invoiceIssues(zero({ saleOperationType: null }), SETTINGS).map((i) => i.code)).toContain("SALE_OPERATION_TYPE_MISSING");
+    });
+});
+
 describe("compras por $0,00", () => {
     const zero = () => inv({ category: "PURCHASES", voucherCode: 1, purchaseCreditConcept: null });
     const full = () => inv({ category: "PURCHASES", voucherCode: 1, vatLines: [line(5, "100", "21", "DIRECT_COMPUTABLE", "21")] });

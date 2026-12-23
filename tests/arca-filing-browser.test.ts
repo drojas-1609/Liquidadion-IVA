@@ -251,6 +251,14 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect([refused.log.filed, refused.error]).toEqual([[], "ARCA_FILING_CHANGED"]);
         });
 
+        it("no presenta si la apertura del débito no coincide con los comprobantes, aunque el IVA coincida", async () => {
+            const { result, log, steps } = await submit({ openingTotals: { own: "1.500,00", books: "1.400,00" } });
+            expect(result!.lines.filter((l) => !l.ok)).toEqual([{ label: "Apertura del Débito Fiscal (ingresado / comprobantes)", app: "1.500,00", arca: "1.400,00", ok: false }]);
+            expect([steps, log.filed]).toEqual([[], []]);
+            // Un cuadro viejo no frena: se recarga la pantalla antes de decidir.
+            expect((await submit({ openingTotals: { own: "1.500,00", books: "1.500,00", stale: true } })).log.filed).toEqual(["202610"]);
+        });
+
         it("si ARCA no confirma, no repite el clic ni lo informa como presentado", async () => {
             const { log, steps, error } = await submit({ submit: "stuck" });
             expect(log.filed).toEqual(["202610"]);

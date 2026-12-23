@@ -59,6 +59,8 @@ export interface FakeArcaOptions {
             state?: string;
             /** «slow»: el archivo del libro queda procesándose. */
             reject?: "book" | "csv" | "slow";
+            /** Cuadros de la apertura del débito: ingresado y de comprobantes. `stale`: hasta recargar muestra ceros. */
+            openingTotals?: { own: string; books: string; stale?: boolean };
             debit?: string;
             credit?: string;
             /** Lo que ARCA muestra en «Importe Crédito Fiscal Computable Global». */
@@ -401,8 +403,11 @@ export function fakeArca(options: FakeArcaOptions) {
         </script>`);
     const openings = [["verInfoAdicionalCreditoFiscal.do", "Continuar a Op. Rest. Créd. Fiscal"], ["verInfoAdicionalRestCreditoFiscal.do", "Continuar a Op. Déb. Fiscal"],
         ["verInfoAdicionalDebitoFiscal.do", "Continuar a Op. Rest. Déb. Fiscal"], ["verInfoAdicionalRestDebitoFiscal.do", "Continuar a Vista Previa"]];
+    let openingSeen = 0;
     const openingPage = (index: number) => livaChrome(`<button type="button" id="csv">Importar CSV...</button>
         <div role="dialog" id="dlg" hidden><h4>Importar CSV</h4><input type="file" id="f"><button type="button" id="go">Importar</button></div><p id="msg"></p>
+        ${index === 2 && filing?.openingTotals ? `<table><tr><th>Totales Ingresados</th><th>Alícuota IVA</th></tr><tr><td>Consumidores Finales 10,5 %</td><td>${filing.openingTotals.stale && !openingSeen++ ? "0,00" : filing.openingTotals.own}</td></tr>
+            <tr><th>Totales de Comprobantes</th></tr><tr><td>Consumidores Finales 10,5 %</td><td>${filing.openingTotals.books}</td></tr></table>` : ""}
         <button type="button" id="g">Guardar</button><a href="${openings[index + 1]?.[0] ?? "verVistaPrevia.do"}">${openings[index][1]}</a>
         <script>
             document.getElementById("csv").onclick = () => { document.getElementById("dlg").hidden = false; };

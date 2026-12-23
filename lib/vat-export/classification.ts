@@ -170,8 +170,7 @@ export function invoiceIssues(inv: ExportInvoice, settings: ExportSettings): Exp
             add("INFO", "EXPORT_VOUCHER", "exportación: no integra la apertura de débito fiscal; su importe figura en los conceptos a cargar en ARCA");
         } else {
             if (inv.activityCode === null) add("EXPORT", "SALE_ACTIVITY_MISSING", "falta la actividad de la operación (código ARCA de 6 dígitos)");
-            const zeroRateOnly = inv.vatLines.length > 0 && inv.vatLines.every((l) => l.vatRateCode === 3);
-            if (hasTaxed && !zeroRateOnly) {
+            if (hasTaxed) {
                 if (inv.saleOperationType === null) add("EXPORT", "SALE_OPERATION_TYPE_MISSING", "falta el tipo de operación (cosas muebles, obras, locaciones y servicios, o bienes de uso)");
                 if (effectiveBuyerType(inv) === null && inv.buyerType !== null) {
                     add("EXPORT", "SALE_BUYER_TYPE_LETTER", "comprobante A o M clasificado como consumidor final, exento o no alcanzado: ARCA lo cuenta con responsables inscriptos y monotributistas; elegí cuál de los dos");
