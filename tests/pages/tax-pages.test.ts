@@ -50,10 +50,12 @@ import {
 } from "../api/_harness";
 import { PeriodClosedNotice } from "@/app/(app)/client/[id]/period/[periodId]/_components/period-closed-notice";
 import { AccessNotice } from "@/app/_components/access-notice";
+import { FilterTable } from "@/app/(app)/_components/column-filters";
 import TaxesPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/page";
 import NewTaxPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/new/page";
 import EditTaxPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/[taxId]/edit/page";
 import { TaxForm, type TaxFormProps } from "@/app/(app)/client/[id]/period/[periodId]/taxes/_components/tax-form";
+import { ExcludeTax } from "@/app/(app)/client/[id]/period/[periodId]/taxes/_components/exclude-tax";
 import { TaxRowActions } from "@/app/(app)/client/[id]/period/[periodId]/taxes/_components/tax-row-actions";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -92,6 +94,8 @@ function findAll(node: any, type: unknown, out: any[] = []): any[] {
   else if (node && typeof node === "object" && "props" in node) {
     if (node.type === type) out.push(node);
     findAll(node.props.children, type, out);
+    // FilterTable recibe las filas ya dibujadas.
+    if (node.type === FilterTable) findAll(node.props.rows.map((r: any) => r.node), type, out);
   }
   return out;
 }
@@ -177,8 +181,8 @@ describe("listado de retenciones/percepciones", () => {
     async (tz) => {
       process.env.TZ = tz;
       const markup = html(await call());
-      expect(markup).toContain("<td>10/05/2026</td>");
-      expect(markup).toContain("<td>31/05/2026</td>");
+      expect(markup).toContain(">10/05/2026</td>");
+      expect(markup).toContain(">31/05/2026</td>");
       expect(markup).not.toMatch(/30\/05\/2026|01\/06\/2026|09\/05\/2026/);
     },
   );
@@ -187,6 +191,20 @@ describe("listado de retenciones/percepciones", () => {
     await call();
     expect(db.taxRecord.findMany).toHaveBeenCalledWith({ where: { periodId: "p_a", organizationId: ORG_A }, orderBy: { date: "desc" } });
     expect(findAll(await call(), TaxRowActions).map((a) => a.props.taxId).sort()).toEqual(["t_a", "t_legacy"]);
+  });
+
+  it("«Excluir» está en cada fila con decisión; la excluida ofrece volver a computar y muestra el motivo", async () => {
+    world.taxRecords = [
+      { ...taxRecordRow("viva", "p_a", ORG_A), type: "PERCEPCION IVA", review: "REPORTED" },
+      { ...taxRecordRow("fuera", "p_a", ORG_A), type: "PERCEPCION IVA", review: "REJECTED", evidence: "Repetida" },
+      { ...taxRecordRow("otra", "p_a", ORG_A), type: "RETENCION GANANCIAS" },
+    ] as never;
+    expect(findAll(await call(), ExcludeTax).map((e) => [e.props.record, e.props.excluded])).toEqual([["viva", false], ["fuera", true]]);
+    const markup = html(await call());
+    expect(markup).toContain("Excluida: no se computa");
+    expect(markup).toContain("Motivo: Repetida");
+    as(SUB_VIEWER_A);
+    expect(findAll(await call(), ExcludeTax)).toHaveLength(0);
   });
 
   it("percepciones para revisar: muestra la informada con la que puede repetirse y permite decidir", async () => {
@@ -201,11 +219,11 @@ describe("listado de retenciones/percepciones", () => {
     expect(markup).toContain("Excluir");
   });
 
-  it("lista vacía: fila de aviso que abarca todas las columnas (5 con acciones, 4 sin)", async () => {
+  it("lista vacía: fila de aviso que abarca todas las columnas (6 con acciones, 5 sin)", async () => {
     world.taxRecords = [];
-    expect(html(await call())).toContain('<td colSpan="5"');
+    expect(html(await call())).toContain('<td colSpan="6"');
     as(SUB_VIEWER_A);
-    expect(html(await call())).toContain('<td colSpan="4"');
+    expect(html(await call())).toContain('<td colSpan="5"');
   });
 });
 
@@ -489,7 +507,7 @@ describe("retenciones/percepciones — período cerrado", () => {
     const el = await list();
     expect(hrefs(el)).not.toContain("/client/c_a/period/p_a/taxes/new");
     expect(findAll(el, TaxRowActions)).toHaveLength(0);
-    expect(allNodesOf(el).filter((n) => n.type === "tr").length).toBeGreaterThan(1);
+    expect(findAll(el, FilterTable)[0].props.rows.length).toBeGreaterThan(1);
   });
 
   it("alta en período cerrado -> aviso, sin formulario", async () => {

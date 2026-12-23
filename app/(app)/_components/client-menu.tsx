@@ -2,47 +2,53 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { SidebarClient } from "@/lib/navigation/sidebar-data";
-import { activeHref, buildClientMenu, parseRoute, periodHref } from "@/lib/navigation/menu";
+import { activeItem, buildClientMenu, parseRoute, periodHref } from "@/lib/navigation/menu";
 import { rememberClient } from "./remember-client";
 
-/**
- * Módulos del cliente activo en la barra lateral (Impuestos, Contabilidad,
- * Sueldos, Respaldos). El cliente activo sale de la ruta; si la ruta no es de
- * un cliente, del último elegido en el selector (cookie).
- */
-export function ClientMenu({ clients, hasIva, rememberedId }: { clients: SidebarClient[]; hasIva: boolean; rememberedId: string | null }) {
+/** Cliente activo, período del menú y pantalla actual, según la ruta (o el último cliente elegido, en la cookie). */
+function useClientMenu(clients: SidebarClient[], hasIva: boolean, rememberedId: string | null) {
     const pathname = usePathname() ?? "/";
-    const router = useRouter();
+    const search = useSearchParams()?.toString() ?? "";
     const route = parseRoute(pathname);
     const client = clients.find((c) => c.id === (route.clientId ?? rememberedId)) ?? null;
+    if (!client) return null;
+    const period = client.periods.find((p) => p.id === route.periodId) ?? client.periods[0] ?? null;
+    const groups = buildClientMenu({ clientId: client.id, periodId: period?.id ?? null, hasIva });
+    return { client, route, period, groups, current: activeItem(pathname, search, groups) };
+}
+
+/** Módulos del cliente activo en la barra lateral. Queda abierto el módulo de la pantalla actual; el resto se despliega al tocarlo. */
+export function ClientMenu({ clients, hasIva, rememberedId }: { clients: SidebarClient[]; hasIva: boolean; rememberedId: string | null }) {
+    const router = useRouter();
+    const menu = useClientMenu(clients, hasIva, rememberedId);
+    const routeClientId = menu?.route.clientId ?? null;
 
     // Recordar el cliente que se está viendo, para volver a él desde otras secciones.
     useEffect(() => {
-        if (route.clientId && route.clientId !== rememberedId && clients.some((c) => c.id === route.clientId)) rememberClient(route.clientId);
-    }, [route.clientId, rememberedId, clients]);
+        if (routeClientId && routeClientId !== rememberedId) rememberClient(routeClientId);
+    }, [routeClientId, rememberedId]);
 
-    if (!client) return null;
-    const periodId = client.periods.some((p) => p.id === route.periodId) ? route.periodId : client.periods[0]?.id ?? null;
-    const groups = buildClientMenu({ clientId: client.id, periodId, hasIva });
-    const current = activeHref(pathname, groups);
+    if (!menu) return null;
+    const { client, route, period, groups, current } = menu;
+    const openKey = !current || current.group.key === "cliente" ? "impuestos" : current.group.key;
 
     return (
-        <div className="client-menu">
+        <nav className="client-menu" aria-label="Módulos del cliente">
             <Link href={`/client/${client.id}/dashboard`} className="client-menu-head" title={`${client.name} · ${client.cuit}`}>
-                <small>Cliente</small>
                 <strong>{client.name}</strong>
                 <span>{client.cuit}</span>
             </Link>
             {groups.map((g) => (
-                <details key={g.key} className="menu-group" open={g.key !== "cliente" || g.items.some((i) => i.href === current)}>
+                <details key={g.key} className="menu-group" open={g.key === openKey || g === current?.group}>
                     <summary>{g.label}</summary>
-                    {g.key === "impuestos" && periodId && client.periods.length > 1 && (
+                    {g.key === "impuestos" && period && client.periods.length > 1 && (
                         <label className="menu-period">
-                            <span className="sr-only">Período</span>
+                            <span>Período</span>
                             <select
-                                value={periodId}
+                                className="input"
+                                value={period.id}
                                 onChange={(e) => router.push(periodHref(client.id, e.target.value, route.periodId ? route.periodPage : "liquidation"))}
                             >
                                 {client.periods.map((p) => (
@@ -54,25 +60,30 @@ export function ClientMenu({ clients, hasIva, rememberedId }: { clients: Sidebar
                             </select>
                         </label>
                     )}
-                    {g.key === "impuestos" && periodId && client.periods.length === 1 && (
-                        <p className="menu-period-single">Período {client.periods[0].label}</p>
-                    )}
+                    {g.key === "impuestos" && period && client.periods.length === 1 && <p className="menu-period">Período {period.label}</p>}
                     {g.items.map((it, i) => [
                         it.section && it.section !== g.items[i - 1]?.section && (
                             <p key={`s-${it.section}`} className="menu-section">{it.section}</p>
                         ),
-                        it.href ? (
-                            <Link key={it.label} href={it.href} className="menu-item" aria-current={it.href === current ? "page" : undefined}>
-                                {it.label}
-                            </Link>
-                        ) : (
-                            <span key={it.label} className="menu-item is-soon" title={it.hint} aria-disabled="true">
-                                {it.label} <em>próximamente</em>
-                            </span>
-                        ),
+                        <Link key={it.label} href={it.href} className="menu-item" aria-current={it === current?.item ? "page" : undefined}>
+                            {it.label}
+                        </Link>,
                     ])}
                 </details>
             ))}
-        </div>
+        </nav>
+    );
+}
+
+/** Dónde estoy: módulo, sección y pantalla, arriba del contenido (en el teléfono el menú está plegado). */
+export function MenuTrail({ clients, hasIva, rememberedId }: { clients: SidebarClient[]; hasIva: boolean; rememberedId: string | null }) {
+    const menu = useClientMenu(clients, hasIva, rememberedId);
+    if (!menu?.current || !menu.route.clientId) return null;
+    const { group, item } = menu.current;
+    return (
+        <p className="menu-trail">
+            {group.label} <span aria-hidden="true">›</span> <Link href={item.href}>{item.label}</Link>
+            {menu.route.periodId && menu.period && <span className="badge badge-plain">{menu.period.label}{menu.period.closed ? " · cerrado" : ""}</span>}
+        </p>
     );
 }

@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { AppSidebar } from "./_components/app-sidebar";
 import { FilesAside } from "./_components/files-aside";
 import { NavLink } from "./_components/nav-link";
-import { ClientMenu } from "./_components/client-menu";
+import { ClientMenu, MenuTrail } from "./_components/client-menu";
 import { ClientSwitcher } from "./_components/client-switcher";
 import { loadSidebarData, ACTIVE_CLIENT_COOKIE } from "@/lib/navigation/sidebar-data";
 
@@ -54,7 +54,7 @@ export default async function AppShellLayout({
         }
       >
         <nav className="app-nav" aria-label="Secciones">
-          <NavLink href="/">Dashboard</NavLink>
+          <NavLink href="/">Inicio</NavLink>
           <NavLink href="/clients">Clientes</NavLink>
           <NavLink href="/settings">Configuración</NavLink>
         </nav>
@@ -77,6 +77,7 @@ export default async function AppShellLayout({
         {nav && nav.clients.length > 0 && (
           <div className="app-topbar">
             <ClientSwitcher clients={nav.clients} rememberedId={rememberedId} />
+            <MenuTrail clients={nav.clients} hasIva={nav.hasIva} rememberedId={rememberedId} />
           </div>
         )}
         {process.env.ARCA_LOCAL_HOMO==='1'&&<p role="status" style={{padding:"1rem",border:"1px solid var(--primary)",marginBottom:"1rem"}}>Prueba local · ARCA homologación · DEV. Guardar y modificar datos está deshabilitado. Los datos propuestos quedan sólo en el formulario.</p>}

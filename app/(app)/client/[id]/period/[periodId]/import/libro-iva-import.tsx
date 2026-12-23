@@ -3,6 +3,8 @@
 import { hasExemptSaleWithoutCode, hasRoundingDifference, hasSmallReportedVatDifference, hasZeroRateWithoutCode } from "@/lib/libro-iva-import/rounding";
 import { OPERATION_CODES } from "@/lib/arca/catalogs";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
+import type { FilterColumn } from "@/lib/table-filter";
 import { useRouter } from "next/navigation";
 import { readApiError } from "@/lib/new-client-submit";
 import { failureText, operatorState, RESULT_WAIT_MS, resultText, type Attempt, type ImportOperationView, type OperationResult } from "@/lib/libro-iva-import/operation";
@@ -115,6 +117,13 @@ const doneKey = (periodId: string) => `lid-import-done:${periodId}`;
  * cargadas): siguen visibles después de confirmar, con su motivo. Sin
  * documento ni importes: sólo línea, estado, comprobante y motivo.
  */
+const PREVIEW_COLUMNS: FilterColumn<PreviewRow>[] = [
+    { key: "linea", label: "Línea", text: (r) => String(r.line) }, { key: "estado", label: "Estado", kind: "options", text: (r) => STATUS_LABEL[r.status] },
+    { key: "comprobante", label: "Comprobante", text: (r) => `${r.voucherCode ?? "—"} ${r.pointOfSale ?? ""}-${r.number ?? ""}` }, { key: "fecha", label: "Fecha", kind: "date", text: (r) => r.date ?? "—" },
+    { key: "documento", label: "Documento", text: (r) => r.docNumber ?? "—" }, { key: "denominacion", label: "Denominación", text: (r) => r.name ?? "—" },
+    { key: "total", label: "Total archivo", kind: "amount", text: (r) => r.informedTotal ?? "—" }, { key: "neto", label: "Neto", kind: "amount", text: (r) => r.taxedNet ?? "—" }, { key: "iva", label: "IVA", kind: "amount", text: (r) => r.vat ?? "—" },
+    { key: "detalle", label: "Detalle", text: (r) => [...r.messages, ...r.warnings].join(" · ") },
+];
 interface PendingAfterConfirm { line: number; status: string; voucher: string; date: string | null; reason: string }
 function pendingOf(p: Preview | null): PendingAfterConfirm[] {
     if (!p) return [];
@@ -453,14 +462,17 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                 <div className="card" style={{ marginBottom: "var(--spacing-md)" }}>
                     <h3 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "var(--spacing-xs)" }}>No importados en esta confirmación ({donePending.length})</h3>
                     <p style={{ fontSize: "0.85rem", color: "var(--secondary)" }}>Quedan fuera de los totales importados. Corregí el archivo o cargalos a mano.</p>
-                    <table aria-label="No importados en esta confirmación" className="data-table">
-                        <thead><tr><th>Línea</th><th>Estado</th><th>Comprobante</th><th>Fecha</th><th>Motivo</th></tr></thead>
+                    <ColumnFilters rows={donePending} columns={[
+                        { key: "linea", label: "Línea", text: (r) => String(r.line) }, { key: "estado", label: "Estado", kind: "options", text: (r) => (r.status === "REVIEW" ? "Revisar" : r.status === "ERROR" ? "Error" : "Ya cargado") },
+                        { key: "comprobante", label: "Comprobante", text: (r) => r.voucher }, { key: "fecha", label: "Fecha", kind: "date", text: (r) => r.date ?? "—" }, { key: "motivo", label: "Motivo", text: (r) => r.reason },
+                    ]}>{(f) => <>{f.bar()}<table aria-label="No importados en esta confirmación" className="data-table">
+                        <thead><tr><th>{f.head("linea")}</th><th>{f.head("estado")}</th><th>{f.head("comprobante")}</th><th>{f.head("fecha")}</th><th>{f.head("motivo")}</th></tr></thead>
                         <tbody>
-                            {donePending.map((r) => (
+                            {f.rows.map((r) => (
                                 <tr key={r.line}><td>{r.line}</td><td>{r.status === "REVIEW" ? "Revisar" : r.status === "ERROR" ? "Error" : "Ya cargado"}</td><td>{r.voucher}</td><td>{r.date ?? "—"}</td><td>{r.reason}</td></tr>
                             ))}
                         </tbody>
-                    </table>
+                    </table></>}</ColumnFilters>
                 </div>
             )}
             {tracking && <div role="status" data-tracking className="callout callout-info" style={{ marginBottom: "var(--spacing-md)" }}>{trackingNote || "Verificando el resultado de la confirmación…"}</div>}
@@ -534,10 +546,10 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                         )}
                     </div>
                     <div className="card" style={{ marginBottom: "var(--spacing-md)", overflowX: "auto" }}>
-                        <table className="table">
-                            <thead><tr><th>Línea</th><th>Estado</th><th>Comprobante</th><th>Fecha</th><th>Documento</th><th>Denominación</th><th>Total archivo</th><th>Neto</th><th>IVA</th><th>Detalle</th></tr></thead>
+                        <ColumnFilters rows={preview.rows} columns={PREVIEW_COLUMNS}>{(f) => <>{f.bar("El filtro no cambia lo que se importa.")}<table className="table">
+                            <thead><tr>{PREVIEW_COLUMNS.map((c) => <th key={c.key}>{f.head(c.key)}</th>)}</tr></thead>
                             <tbody>
-                                {preview.rows.map((r) => (
+                                {f.rows.map((r) => (
                                     <tr key={r.line} data-status={r.status}>
                                         <td>{r.line}{r.aliquotLines.length > 0 ? ` (alíc. ${r.aliquotLines.join(", ")})` : ""}</td>
                                         <td>{STATUS_LABEL[r.status]}</td>
@@ -552,7 +564,7 @@ export function LibroIvaImport({ clientId, periodId, turivaIncluded, prorationMo
                                     </tr>
                                 ))}
                             </tbody>
-                        </table>
+                        </table></>}</ColumnFilters>
                     </div>
                     {!preview.periodOpen && <p role="alert">El período está cerrado: no se puede confirmar.</p>}
                     <p data-confirm-summary style={{ marginBottom: "var(--spacing-sm)" }}>

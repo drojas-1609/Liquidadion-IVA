@@ -37,7 +37,7 @@ export default async function BillingIssuerPage({ params }: { params: Promise<{ 
         <div className="container" style={{ maxWidth: "860px" }}>
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <Link href={`/client/${id}/dashboard`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Volver al cliente</Link>
-                <h1>Emisión electrónica</h1>
+                <h1>Emitir comprobantes</h1>
                 <p className="muted">{client.name} · CUIT {client.cuit} · {client.condition}. {enabled ? "La emisión está activada: lo que emitas acá es válido ante ARCA." : "La emisión está apagada."}</p>
             </div>
             <Vouchers clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} mailbox={mailbox.email} />

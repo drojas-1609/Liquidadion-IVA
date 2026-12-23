@@ -129,7 +129,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
         <div className="container" style={{ maxWidth: "800px" }}>
             <div style={{ marginBottom: "var(--spacing-xl)" }}>
                 <Link href={`/client/${id}/period/${periodId}`} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
-                    &larr; Volver al Periodo
+                    &larr; Volver al período
                 </Link>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <h1>{view === "IVA" ? "Liquidación de IVA" : "Liquidación de Ingresos Brutos"}</h1>

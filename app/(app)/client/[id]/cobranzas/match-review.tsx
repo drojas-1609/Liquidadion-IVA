@@ -2,6 +2,8 @@
 import {useRouter} from "next/navigation";
 import {useState} from "react";
 import type {MatchPreview, PreviewRow} from "@/lib/bank-statements/collections";
+import type {FilterColumn} from "@/lib/table-filter";
+import {ColumnFilters, useColumnFilters} from "@/app/(app)/_components/column-filters";
 
 // TES-02: vista previa de sólo lectura del cruce con extractos y confirmación de los pares elegidos.
 // Entrar, filtrar o cancelar no escribe nada. Sólo se pueden marcar coincidencias únicas.
@@ -21,6 +23,16 @@ const REASON: Record<PreviewRow["reason"], string> = {
     NO_INVOICE: "Ninguna factura de la ficha tiene ese saldo.",
 };
 const ORDER: PreviewRow["state"][] = ["UNIQUE", "AMBIGUOUS", "PARTIAL", "NO_MATCH"];
+const factura = (r: PreviewRow) => r.proposal ? r.proposal.label : r.candidates ? r.candidates + " factura(s) de la ficha" : "—";
+const COLUMNS: FilterColumn<PreviewRow>[] = [
+    {key: "fecha", label: "Fecha", kind: "date", text: r => dmy(r.date)}, {key: "banco", label: "Banco o billetera", kind: "options", text: r => r.account},
+    {key: "referencia", label: "Referencia", text: r => r.description ?? ""}, {key: "contraparte", label: "Contraparte", text: r => r.counterparty ?? ""},
+    {key: "disponible", label: "Disponible", kind: "amount", text: r => ars(r.available)}, {key: "factura", label: "Factura", text: factura},
+    {key: "saldo", label: "Saldo anterior", kind: "amount", text: r => r.proposal ? ars(r.proposal.due) : "—"},
+    {key: "aplicar", label: "A aplicar", kind: "amount", text: r => r.proposal && r.state === "UNIQUE" ? ars(r.proposal.apply) : "—"},
+    {key: "resultante", label: "Saldo resultante", kind: "amount", text: r => r.proposal && r.state === "UNIQUE" ? ars(r.proposal.after) : "—"},
+    {key: "razon", label: "Razón", kind: "options", text: r => REASON[r.reason]},
+];
 
 export function MatchReview({clientId, sales, query}: {clientId: string; sales: boolean; query: string}) {
     const router = useRouter();
@@ -42,7 +54,9 @@ export function MatchReview({clientId, sales, query}: {clientId: string; sales: 
             setPicked(new Set(data.rows.filter(r => r.state === "UNIQUE").map(r => r.movementId)));
         } catch (e) { setMessage((e as Error).message); } finally { setBusy(false); }
     };
-    const selected = preview?.rows.filter(r => r.state === "UNIQUE" && picked.has(r.movementId)) ?? [];
+    // Se aplica sólo lo marcado que está a la vista: lo que oculta un filtro no se toca.
+    const unique = useColumnFilters(preview?.rows.filter(r => r.state === "UNIQUE") ?? [], COLUMNS);
+    const selected = unique.rows.filter(r => picked.has(r.movementId));
     const total = selected.reduce((s, r) => s + Math.round(Number(r.proposal!.apply) * 100), 0) / 100;
     const confirm = async () => {
         if (!selected.length || !window.confirm(`¿Aplicar ${selected.length} cruce(s) por ${ars(total.toFixed(2))}? No genera asientos ni cambia la liquidación de impuestos.`)) return;
@@ -76,20 +90,21 @@ export function MatchReview({clientId, sales, query}: {clientId: string; sales: 
             if (!rows.length) return null;
             return <details key={s} open={s === "UNIQUE"}>
                 <summary>{STATE[s]} · {rows.length}</summary>
-                <div style={{overflowX: "auto"}}>
+                <ColumnFilters rows={rows} columns={COLUMNS}>{own => { const f = s === "UNIQUE" ? unique : own; return <div style={{overflowX: "auto"}}>
+                    {f.bar(s === "UNIQUE" ? "Se aplican sólo los marcados que se ven." : "")}
                     <table className="table">
-                        <thead><tr>{s === "UNIQUE" && <th scope="col">Aplicar</th>}<th scope="col">Fecha</th><th scope="col">Banco o billetera</th><th scope="col">Referencia</th><th scope="col">Contraparte</th><th scope="col">Disponible</th><th scope="col">Factura</th><th scope="col">Saldo anterior</th><th scope="col">A aplicar</th><th scope="col">Saldo resultante</th><th scope="col">Razón</th></tr></thead>
-                        <tbody>{rows.map(r => <tr key={r.movementId}>
+                        <thead><tr>{s === "UNIQUE" && <th scope="col">Aplicar</th>}{COLUMNS.map(c => <th key={c.key} scope="col">{f.head(c.key)}</th>)}</tr></thead>
+                        <tbody>{f.rows.map(r => <tr key={r.movementId}>
                             {s === "UNIQUE" && <td><input type="checkbox" aria-label={"Aplicar movimiento del " + dmy(r.date)} checked={picked.has(r.movementId)} onChange={() => toggle(r.movementId)} disabled={busy}/></td>}
                             <td>{dmy(r.date)}</td><td>{r.account}</td><td>{r.description}</td><td>{r.counterparty}</td><td>{ars(r.available)}</td>
-                            <td>{r.proposal ? r.proposal.label : r.candidates ? r.candidates + " factura(s) de la ficha" : "—"}</td>
+                            <td>{factura(r)}</td>
                             <td>{r.proposal ? ars(r.proposal.due) : "—"}</td>
                             <td>{r.proposal && s === "UNIQUE" ? ars(r.proposal.apply) : "—"}</td>
                             <td>{r.proposal && s === "UNIQUE" ? ars(r.proposal.after) : "—"}</td>
                             <td>{REASON[r.reason]}</td>
                         </tr>)}</tbody>
                     </table>
-                </div>
+                </div>; }}</ColumnFilters>
             </details>;
         })}
         <p>Seleccionados: <strong>{selected.length} · {ars(total.toFixed(2))}</strong>. Lo no seleccionado queda disponible para la distribución manual de abajo.</p>

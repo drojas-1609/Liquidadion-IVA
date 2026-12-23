@@ -26,7 +26,7 @@ export default async function ReconciliationReportPage({ params, searchParams }:
     const [y, m] = ym.split("-");
     return (
         <div className="container">
-            <Link href={`/client/${id}/conciliacion`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Pagos y conciliación</Link>
+            <Link href={`/client/${id}/conciliacion`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Conciliación bancaria</Link>
             <h1>Reporte de conciliación · {m}/{y}</h1>
             <p className="muted">{clientName} · al último día del mes: saldo según los extractos (bancos y billeteras) o los resúmenes (tarjetas: total a pagar en pesos más los dólares al tipo de cambio cargado) contra el saldo contable de la cuenta del plan en el libro diario.</p>
             <form method="get" style={{ display: "flex", gap: "var(--spacing-md)", alignItems: "flex-end", margin: "var(--spacing-md) 0" }}>

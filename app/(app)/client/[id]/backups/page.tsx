@@ -7,6 +7,7 @@ import { NotFoundError } from "@/lib/auth/errors";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { BACKUP_CATEGORY_LABEL, clientFolderName, type BackupCategory } from "@/lib/drive/naming";
 import { BackupActions } from "./backup-actions";
+import { FilterTable } from "@/app/(app)/_components/column-filters";
 
 export const dynamic = "force-dynamic";
 
@@ -51,11 +52,9 @@ export default async function BackupsPage({ params }: { params: Promise<{ id: st
             <section className="card" aria-labelledby="list-title">
                 <h2 id="list-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Archivos respaldados ({client.documentBackups.length})</h2>
                 {client.documentBackups.length === 0 ? <p>Todavía no hay respaldos.</p> : (
-                    <table className="table" style={{ width: "100%" }}>
-                        <thead><tr><th>Fecha</th><th>Tipo</th><th>Archivo</th><th>Estado</th></tr></thead>
-                        <tbody>
-                            {client.documentBackups.map((b) => (
-                                <tr key={b.id}>
+                    <div className="table-wrap"><FilterTable columns={[{ key: "fecha", label: "Fecha", kind: "date" }, { key: "tipo", label: "Tipo", kind: "options" }, { key: "archivo", label: "Archivo" }, { key: "estado", label: "Estado", kind: "options" }]}
+                        rows={client.documentBackups.map((b) => ({ id: b.id, cells: { fecha: fmt(b.createdAt), tipo: BACKUP_CATEGORY_LABEL[b.category as BackupCategory] ?? b.category, archivo: `${b.fileName} ${b.folderPath}`, estado: STATUS[b.status] ?? b.status }, node: (
+                                <tr>
                                     <td>{fmt(b.createdAt)}</td>
                                     <td>{BACKUP_CATEGORY_LABEL[b.category as BackupCategory] ?? b.category}</td>
                                     <td>
@@ -64,9 +63,7 @@ export default async function BackupsPage({ params }: { params: Promise<{ id: st
                                     </td>
                                     <td>{STATUS[b.status] ?? b.status}{b.lastError ? <div className="hint">{b.lastError}</div> : null}</td>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                            ) }))} /></div>
                 )}
             </section>
         </div>

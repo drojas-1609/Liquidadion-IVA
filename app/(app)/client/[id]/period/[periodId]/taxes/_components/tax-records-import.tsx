@@ -14,6 +14,8 @@ import { useRouter } from "next/navigation";
 
 type Kind = "RETENTIONS" | "PERCEPTIONS";
 type Status = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
+
 interface Row { line: number; status: Status; messages: string[]; regimeCode: number | null; date: string | null; voucherTypeCode: number | null; voucherNumber: string | null; certificateNumber: string | null; amount: string | null; integerAmount: boolean }
 interface Preview { kind: Kind; layout: string | null; fileErrors: string[]; counts: Record<Status, number>; importableTotal: string; excludedTotal: string; token: string; ownerUnverified: boolean; rows: Row[] }
 
@@ -81,10 +83,14 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
     const pending = preview?.rows.filter((r) => r.status !== "OK") ?? [];
     const importable = done ? [] : (preview?.rows.filter((r) => r.status === "OK") ?? []);
     const table = (rows: Row[], label: string) => (
-        <table aria-label={label} style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", marginBottom: "var(--spacing-md)" }}>
-            <thead><tr><th style={{ textAlign: "left" }}>Línea</th><th style={{ textAlign: "left" }}>Estado</th><th style={{ textAlign: "left" }}>Fecha</th><th style={{ textAlign: "left" }}>Régimen</th><th style={{ textAlign: "left" }}>Comprobante</th>{kind === "RETENTIONS" && <th style={{ textAlign: "left" }}>Certificado</th>}<th style={{ textAlign: "right" }}>Importe</th><th style={{ textAlign: "left" }}>Detalle</th></tr></thead>
+        <ColumnFilters rows={rows} columns={[
+            { key: "linea", label: "Línea", text: (r) => String(r.line) }, { key: "estado", label: "Estado", kind: "options", text: (r) => STATUS_LABEL[r.status] }, { key: "fecha", label: "Fecha", kind: "date", text: (r) => r.date ?? "—" },
+            { key: "regimen", label: "Régimen", kind: "options", text: (r) => String(r.regimeCode ?? "—") }, { key: "comprobante", label: "Comprobante", text: (r) => `${r.voucherTypeCode ?? "—"} · ${r.voucherNumber ?? "—"}` },
+            { key: "certificado", label: "Certificado", text: (r) => r.certificateNumber ?? "—" }, { key: "importe", label: "Importe", kind: "amount", text: (r) => r.amount ?? "—" }, { key: "detalle", label: "Detalle", text: (r) => r.messages.join(" · ") },
+        ]}>{(f) => <>{f.bar("El filtro no cambia lo que se importa.")}<table aria-label={label} style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", marginBottom: "var(--spacing-md)" }}>
+            <thead><tr><th style={{ textAlign: "left" }}>{f.head("linea")}</th><th style={{ textAlign: "left" }}>{f.head("estado")}</th><th style={{ textAlign: "left" }}>{f.head("fecha")}</th><th style={{ textAlign: "left" }}>{f.head("regimen")}</th><th style={{ textAlign: "left" }}>{f.head("comprobante")}</th>{kind === "RETENTIONS" && <th style={{ textAlign: "left" }}>{f.head("certificado")}</th>}<th style={{ textAlign: "right" }}>{f.head("importe", "right")}</th><th style={{ textAlign: "left" }}>{f.head("detalle")}</th></tr></thead>
             <tbody>
-                {rows.map((r) => (
+                {f.rows.map((r) => (
                     <tr key={r.line} style={{ borderTop: "1px solid var(--border)" }}>
                         <td>{r.line}</td><td>{STATUS_LABEL[r.status]}</td><td>{r.date ?? "—"}</td><td>{r.regimeCode ?? "—"}</td>
                         <td>{r.voucherTypeCode ?? "—"} · {r.voucherNumber ?? "—"}</td>{kind === "RETENTIONS" && <td>{r.certificateNumber ?? "—"}</td>}
@@ -93,7 +99,7 @@ export function TaxRecordsImport({ periodId }: { periodId: string }) {
                     </tr>
                 ))}
             </tbody>
-        </table>
+        </table></>}</ColumnFilters>
     );
 
     return (

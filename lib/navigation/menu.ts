@@ -5,15 +5,13 @@
 
 export interface MenuItem {
     label: string;
-    /** Sin href: ítem anunciado pero todavía no disponible. */
-    href?: string;
-    hint?: string;
+    href: string;
     /** Subtítulo dentro del grupo (p. ej. «IVA» e «Ingresos Brutos» en Impuestos). */
     section?: string;
 }
 
 export interface MenuGroup {
-    key: "resumen" | "impuestos" | "contabilidad" | "sueldos" | "respaldos" | "cliente";
+    key: "cliente" | "impuestos" | "comprobantes" | "bancos" | "contabilidad" | "sueldos";
     label: string;
     items: MenuItem[];
 }
@@ -41,55 +39,72 @@ export function periodHref(clientId: string, periodId: string, page: string | nu
     return page && (PERIOD_PAGES as readonly string[]).includes(page) ? `${base}/${page}` : base;
 }
 
-export const FINANCIAL_STATEMENTS = [
-    "Estado de situación patrimonial",
-    "Estado de resultados",
-    "Estado de evolución del patrimonio neto",
-    "Estado de flujo de efectivo",
-    "Anexos y notas",
-    "Informe del auditor",
-] as const;
-
+/** Cada tarea figura una sola vez, en el módulo donde se la busca: lo del mes en Impuestos, lo de todos los meses en Comprobantes. */
 export function buildClientMenu(opts: { clientId: string; periodId: string | null; hasIva: boolean }): MenuGroup[] {
     const c = `/client/${opts.clientId}`;
-    const groups: MenuGroup[] = [{ key: "resumen", label: "Resumen", items: [{ label: "Resumen del cliente", href: `${c}/dashboard` }] }];
+    const p = opts.periodId && `${c}/period/${opts.periodId}`;
+    const groups: MenuGroup[] = [
+        {
+            key: "cliente",
+            label: "Cliente",
+            items: [
+                { label: "Resumen", href: `${c}/dashboard` },
+                { label: "Datos del cliente", href: `${c}/edit` },
+                { label: "Respaldos en Drive", href: `${c}/backups` },
+            ],
+        },
+    ];
     if (opts.hasIva) {
-        const p = opts.periodId;
-        groups.push({
-            key: "impuestos",
-            label: "Impuestos",
-            items: p
-                ? [
-                      { label: "Período", href: `${c}/period/${p}` },
-                      { section: "Comprobantes", label: "Comprobantes de ventas", href: `${c}/comprobantes?libro=ventas` },
-                      { section: "Comprobantes", label: "Comprobantes de compras", href: `${c}/comprobantes?libro=compras` },
-                      { section: "Comprobantes", label: "Proveedores", href: `${c}/contrapartes?tipo=proveedores` },
-                      { section: "Comprobantes", label: "Clientes", href: `${c}/contrapartes?tipo=clientes` },
-                      { section: "Comprobantes", label: "Emisión electrónica", href: `${c}/emision` },
-                      { section: "IVA", label: "Libro IVA ventas", href: `${c}/period/${p}/sales` },
-                      { section: "IVA", label: "Libro IVA compras", href: `${c}/period/${p}/purchases` },
-                      { section: "IVA", label: "Liquidación de IVA", href: `${c}/period/${p}/liquidation` },
-                      { section: "IVA", label: "Presentación ARCA", href: `${c}/period/${p}/presentation` },
-                      { section: "IVA", label: "Importar Libro IVA Digital", href: `${c}/period/${p}/import` },
-                      { section: "Ingresos Brutos", label: "Liquidación de IIBB", href: `${c}/period/${p}/iibb-liquidation` },
-                      { section: "Ingresos Brutos", label: "Ventas por actividad", href: `${c}/period/${p}/iibb-activities` },
-                      { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
-                      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
-                      { section: "IVA e IIBB", label: "Retenciones y percepciones", href: `${c}/period/${p}/taxes` },
-                  ]
-                : [
-                      { label: "Crear el primer período", href: `${c}/period/new` },
-                      { section: "Comprobantes", label: "Comprobantes de ventas", href: `${c}/comprobantes?libro=ventas` },
-                      { section: "Comprobantes", label: "Comprobantes de compras", href: `${c}/comprobantes?libro=compras` },
-                      { section: "Comprobantes", label: "Proveedores", href: `${c}/contrapartes?tipo=proveedores` },
-                      { section: "Comprobantes", label: "Clientes", href: `${c}/contrapartes?tipo=clientes` },
-                      { section: "Comprobantes", label: "Emisión electrónica", href: `${c}/emision` },
-                      { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
-                      { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
-                  ],
-        });
+        groups.push(
+            {
+                key: "impuestos",
+                label: "Impuestos",
+                items: [
+                    ...(p
+                        ? [
+                              { label: "Resumen del período", href: p },
+                              { section: "Datos del mes", label: "Importar Libro IVA Digital", href: `${p}/import` },
+                              { section: "Datos del mes", label: "Ventas del mes", href: `${p}/sales` },
+                              { section: "Datos del mes", label: "Compras del mes", href: `${p}/purchases` },
+                              { section: "Datos del mes", label: "Retenciones y percepciones", href: `${p}/taxes` },
+                              { section: "IVA", label: "Liquidación de IVA", href: `${p}/liquidation` },
+                              { section: "IVA", label: "Presentación en ARCA", href: `${p}/presentation` },
+                              { section: "Ingresos Brutos", label: "Ventas por actividad", href: `${p}/iibb-activities` },
+                              { section: "Ingresos Brutos", label: "Liquidación de IIBB", href: `${p}/iibb-liquidation` },
+                          ]
+                        : [{ label: "Crear el primer período", href: `${c}/period/new` }]),
+                    { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
+                    { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
+                ],
+            },
+            {
+                key: "comprobantes",
+                label: "Comprobantes",
+                items: [
+                    { label: "Emitir comprobantes", href: `${c}/emision` },
+                    { section: "Todos los períodos", label: "Ventas", href: `${c}/comprobantes?libro=ventas` },
+                    { section: "Todos los períodos", label: "Compras", href: `${c}/comprobantes?libro=compras` },
+                    { section: "Fichas", label: "Fichas de clientes", href: `${c}/contrapartes?tipo=clientes` },
+                    { section: "Fichas", label: "Fichas de proveedores", href: `${c}/contrapartes?tipo=proveedores` },
+                ],
+            },
+        );
     }
     groups.push(
+        {
+            key: "bancos",
+            label: opts.hasIva ? "Bancos, cobros y pagos" : "Bancos",
+            items: [
+                { label: "Extractos bancarios", href: `${c}/extractos` },
+                { label: "Conciliación bancaria", href: `${c}/conciliacion` },
+                ...(opts.hasIva
+                    ? [
+                          { label: "Cobranzas a clientes", href: `${c}/cobranzas` },
+                          { label: "Pagos a proveedores", href: `${c}/pagos` },
+                      ]
+                    : []),
+            ],
+        },
         {
             key: "contabilidad",
             label: "Contabilidad",
@@ -98,30 +113,29 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                 { label: "Plan de cuentas", href: `${c}/accounts` },
                 { label: "Reglas de cuentas", href: `${c}/accounts/reglas` },
                 { label: "Ejercicios contables", href: `${c}/accounts/ejercicios` },
-                { label: "Extractos bancarios", href: `${c}/extractos` },
-                ...(opts.hasIva ? [
-                { label: "Cobranzas", href: `${c}/cobranzas` },
-                { label: "Pagos", href: `${c}/pagos` },
-                ] : []),
-                { label: "Pagos y conciliación", href: `${c}/conciliacion` },
-                { label: "Estados contables", href: `${c}/eecc`, hint: `Datos de la sociedad y preparación. Próximamente: ${FINANCIAL_STATEMENTS.join(", ")}.` },
+                { label: "Estados contables", href: `${c}/eecc` },
             ],
         },
         { key: "sueldos", label: "Sueldos", items: [{ label: "F.931 y boletas sindicales", href: `${c}/payroll` }] },
-        { key: "respaldos", label: "Respaldos", items: [{ label: "Respaldos en Drive", href: `${c}/backups` }] },
-        { key: "cliente", label: "Cliente", items: [{ label: "Datos del cliente", href: `${c}/edit` }] },
     );
     return groups;
 }
 
-/** El ítem activo es el de href más largo que es prefijo de la ruta (por segmentos). */
-export function activeHref(pathname: string, groups: MenuGroup[]): string | null {
-    let best: string | null = null;
-    for (const g of groups)
-        for (const it of g.items) {
-            if (!it.href) continue;
-            const hit = pathname === it.href || pathname.startsWith(`${it.href}/`);
-            if (hit && (!best || it.href.length > best.length)) best = it.href;
+/**
+ * El ítem activo es el de ruta más larga que es prefijo de la actual (por segmentos).
+ * Si dos comparten la ruta (ventas y compras), decide el parámetro de la dirección.
+ */
+export function activeItem(pathname: string, search: string, groups: MenuGroup[]): { group: MenuGroup; item: MenuItem } | null {
+    const params = new URLSearchParams(search);
+    let best: { group: MenuGroup; item: MenuItem; rank: number } | null = null;
+    for (const group of groups)
+        for (const item of group.items) {
+            const [path, query] = item.href.split("?");
+            if (pathname !== path && !pathname.startsWith(`${path}/`)) continue;
+            const wanted = [...new URLSearchParams(query ?? "")];
+            if (wanted.some(([k, v]) => params.has(k) && params.get(k) !== v)) continue;
+            const rank = path.length * 2 + (wanted.length > 0 && wanted.every(([k, v]) => params.get(k) === v) ? 1 : 0);
+            if (!best || rank > best.rank) best = { group, item, rank };
         }
     return best;
 }

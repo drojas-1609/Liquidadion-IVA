@@ -19,7 +19,7 @@ export async function Register({id,sales,query}:{id:string;sales:boolean;query:s
     const filtered=invoices.filter(i=>i.label.toLowerCase().includes(query.toLowerCase()));
     const done=sales?"Cobrada":"Pagada";
     return <main className="container stack">
-        <h1>{sales?"Cobranzas":"Pagos a proveedores"}</h1>
+        <h1>{sales?"Cobranzas a clientes":"Pagos a proveedores"}</h1>
         <p>{name} · Facturas individuales en pesos A, B, C, M y de crédito electrónica. El saldo refleja las aplicaciones de este módulo. Los remanentes bancarios quedan a cuenta de la ficha. Verificá cancelaciones anteriores antes de aplicar.</p>
         <section className="card stack"><h2>{sales?"Por cobrar":"Por pagar"} · $ {formatMoney(sum(filtered.map(i=>i.due)).toFixed(2))}</h2>
             <form><input aria-label="Buscar" name="q" defaultValue={query} placeholder="Nombre, CUIT o factura"/> <button className="btn btn-secondary">Filtrar</button></form>

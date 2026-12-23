@@ -97,7 +97,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
         />
     );
     const statusHeader = (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "var(--spacing-sm)" }}>
+        <div className="toolbar">
             {statusActions}
             {roleAllows(ROLES_CREATE, role) && !closed && (
                 <Link href={`/client/${id}/period/${period.id}/import`} className="btn btn-secondary">
@@ -170,7 +170,7 @@ export default async function PeriodDashboard({ params }: { params: Promise<{ id
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--spacing-md)", flexWrap: "wrap", marginBottom: "var(--spacing-xl)" }}>
                 <div>
                     <Link href={`/client/${id}/dashboard`} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
-                        &larr; Volver al Cliente
+                        &larr; Volver al cliente
                     </Link>
                     <h1>
                         Período {formatPeriodLabel(period)}

@@ -11,7 +11,7 @@ import { COUNTERPARTY_SORTS, listCounterparties, type BookAccountView, type Coun
 import { PURCHASE_SOURCE_LABEL } from "@/lib/accounting/book-accounts";
 import { arcaSyncSummary } from "@/lib/counterparty-sync";
 import { ArcaSyncPanel } from "./arca-sync-panel";
-import { HeaderFilter } from "./header-filter";
+import { HeaderFilter } from "@/app/(app)/_components/header-filter";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +60,7 @@ export default async function CounterpartiesPage({ params, searchParams }: { par
                 <Link href={`/client/${id}/comprobantes?libro=${providers ? "compras" : "ventas"}`} style={{ color: "var(--secondary)", fontSize: "0.875rem", display: "inline-block", marginBottom: "var(--spacing-xs)" }}>
                     &larr; Comprobantes
                 </Link>
-                <h1>{providers ? "Proveedores" : "Clientes"}</h1>
+                <h1>{providers ? "Fichas de proveedores" : "Fichas de clientes"}</h1>
                 <p className="muted">{clientName} · según los comprobantes de todos los períodos. La ficha se usa en las cargas siguientes; al guardarla podés corregir los comprobantes de los períodos abiertos.</p>
             </div>
 

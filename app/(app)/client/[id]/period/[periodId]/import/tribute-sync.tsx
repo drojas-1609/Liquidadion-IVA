@@ -1,5 +1,6 @@
 "use client";
 
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { finishInvoicePerceptions } from "@/lib/invoice-perceptions-client";
@@ -120,10 +121,13 @@ export function TributeSync({ clientId, periodId }: { clientId: string; periodId
                             </label>
                         ))}
                     </div>
-                    <table style={{ width: "100%", fontSize: "0.8125rem", marginTop: "var(--spacing-md)", borderCollapse: "collapse" }}>
-                        <thead><tr><th style={{ textAlign: "left" }}>Proveedor</th><th style={{ textAlign: "left" }}>Comprobante</th><th style={{ textAlign: "left" }}>Cambio</th><th style={{ textAlign: "left" }}>Estado</th></tr></thead>
+                    <ColumnFilters rows={items} columns={[
+                        { key: "proveedor", label: "Proveedor", text: (i) => i.supplierName ?? "" }, { key: "comprobante", label: "Comprobante", text: (i) => i.voucher },
+                        { key: "cambio", label: "Cambio", text: (i) => i.changes.map((c) => `${c.label} ${money(c.before)} ${money(c.after)}`).join(" ") }, { key: "estado", label: "Estado", kind: "options", text: (i) => (i.excluded ? "Excluido" : i.applicable ? "Se actualiza" : i.reason ?? "") },
+                    ]}>{(f) => <>{f.bar("El filtro no cambia lo que se aplica.")}<table style={{ width: "100%", fontSize: "0.8125rem", marginTop: "var(--spacing-md)", borderCollapse: "collapse" }}>
+                        <thead><tr><th style={{ textAlign: "left" }}>{f.head("proveedor")}</th><th style={{ textAlign: "left" }}>{f.head("comprobante")}</th><th style={{ textAlign: "left" }}>{f.head("cambio")}</th><th style={{ textAlign: "left" }}>{f.head("estado")}</th></tr></thead>
                         <tbody>
-                            {items.map((i) => (
+                            {f.rows.map((i) => (
                                 <tr key={i.invoiceId} style={{ opacity: i.excluded ? 0.5 : 1, borderTop: "1px solid var(--border)" }}>
                                     <td>{i.supplierName}</td>
                                     <td>{i.voucher}</td>
@@ -132,7 +136,7 @@ export function TributeSync({ clientId, periodId }: { clientId: string; periodId
                                 </tr>
                             ))}
                         </tbody>
-                    </table>
+                    </table></>}</ColumnFilters>
                     <button type="button" className="btn btn-primary" style={{ marginTop: "var(--spacing-md)" }} disabled={busy || toApply === 0} onClick={apply}>
                         {busy ? "Aplicando…" : `Aplicar a ${toApply} comprobantes`}
                     </button>

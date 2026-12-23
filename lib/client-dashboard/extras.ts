@@ -175,11 +175,66 @@ const LABEL_ACTION: Record<string, string> = {
     "payroll.zone_update": "Zona del Anexo I actualizada",
     "payroll.union_slip": "Boleta sindical registrada",
     "payroll.union_slip_delete": "Boleta sindical eliminada",
+    "fiscal_year.create": "Ejercicio contable creado",
+    "fiscal_year.opening_save": "Asiento de apertura guardado",
+    "fiscal_year.close": "Ejercicio contable cerrado",
+    "fiscal_year.reopen": "Ejercicio contable reabierto",
+    "bank.invoice_payment": "Cobro o pago aplicado a una factura",
+    "bank.workbook": "Papel de trabajo de extractos descargado",
+    "bank.account_save": "Cuenta bancaria guardada",
+    "bank.statement_import": "Extracto importado",
+    "bank.movement_assign": "Movimiento bancario imputado",
+    "bank.movement_bulk_assign": "Movimientos bancarios imputados",
+    "bank.entry_generate": "Asiento del extracto generado",
+    "invoice.move_period": "Comprobante pasado a otro período",
+    "invoice.import_pending.confirm": "Comprobante pendiente confirmado",
+    "invoice.import_pending.discard": "Comprobante pendiente descartado",
+    "invoice.classification_change": "Clasificación de comprobantes modificada",
+    "invoice.purchase_account_change": "Cuenta de compras modificada",
+    "invoice.note_change": "Nota de un comprobante modificada",
+    "invoice.iibb_activity": "Actividad de IIBB asignada",
+    "taxrecord.invoice_perceptions": "Percepciones conciliadas con las compras",
+    "taxrecord.carry_period": "Percepción computada en otro período",
+    "tax.review": "Percepción o retención revisada",
+    "tax.due.update": "Pago pendiente actualizado",
+    "vat.filing.load": "Presentación de IVA cargada en ARCA",
+    "vat.filing.submit": "Presentación de IVA enviada a ARCA",
+    "vat.filing.receipts": "Acuses de ARCA descargados",
+    "vat.filing.configure": "Presentación de IVA configurada",
+    "iibb.lot.export": "Lote de IIBB exportado",
+    "client.dispatch.create": "Aviso al cliente preparado",
+    "client.dispatch.cancel": "Aviso al cliente cancelado",
+    "client.arca_login": "Ingreso a ARCA",
+    "client.mailbox": "Correo del cliente actualizado",
+    "client.gross_income_year": "Ingresos anuales actualizados",
+    "client.iibb_activity_config": "Actividades de IIBB actualizadas",
+    "client.iibb_annual_review": "Revisión anual de IIBB",
+    "client.arca_constancia": "Constancia de ARCA consultada",
+    "billing.voucher": "Comprobante electrónico emitido o actualizado",
+    "billing.voucher_email": "Comprobante enviado por correo",
+    "journal.entry_manual": "Asiento manual cargado",
+    "journal.entry_update": "Asiento modificado",
+    "chart.subaccount_create": "Subcuenta agregada al plan",
 };
 
-/** Texto legible de una acción de auditoría (o la clave, si no tiene etiqueta). */
+/** Lo que no tiene texto propio se nombra por su módulo. */
+const LABEL_MODULE: Record<string, string> = {
+    account_rule: "Reglas de cuentas actualizadas",
+    arca: "Consulta a ARCA",
+    billing: "Emisión de comprobantes",
+    client: "Datos del cliente modificados",
+    counterparty: "Fichas de clientes o proveedores actualizadas",
+    drive: "Conexión con Drive actualizada",
+    eecc: "Estados contables actualizados",
+    fiscal_year: "Ejercicio contable actualizado",
+    invoice: "Comprobantes actualizados",
+    period: "Período modificado",
+    supplier: "Regla de un proveedor actualizada",
+};
+
+/** Texto legible de una acción de auditoría: el propio, el de su módulo o, si no hay, la clave. */
 export function activityLabel(action: string): string {
-    return LABEL_ACTION[action] ?? action.replace(/[._]/g, " ");
+    return LABEL_ACTION[action] ?? LABEL_MODULE[action.split(".")[0]] ?? action.replace(/[._]/g, " ");
 }
 
 /** Alertas internas del cliente (no reemplazan a las de ARCA). */

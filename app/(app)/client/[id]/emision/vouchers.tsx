@@ -11,6 +11,7 @@ import { recordDataFromArca } from "@/lib/counterparty-input";
 import { formatMoney } from "@/lib/format";
 import { plainNumber, SALE_CONDITIONS } from "@/lib/arca-billing/product-types";
 import { ActivitySelect, type Activities } from "./products";
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
 
 const KIND: Record<VoucherKind, string> = { FACTURA: "Factura", DEBITO: "Nota de débito", CREDITO: "Nota de crédito" };
 const STATUS = { AUTHORIZED: "Autorizado", REJECTED: "Rechazado por ARCA", RESERVED: "Sin respuesta de ARCA" } as const;
@@ -64,9 +65,12 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
             {message && <p role={message.tone} className={message.tone === "alert" ? "text-error" : undefined}>{message.text}</p>}
             {canEdit && enabled && !form && (usable.length ? <div><button type="button" className="btn btn-primary" onClick={() => start("FACTURA")}>Nuevo comprobante</button></div> : <p>Para facturar, primero agregá los productos o servicios del cliente.</p>)}
             {form && <VoucherForm key={form.id} {...form} products={usable} activities={activities} today={today} busy={busy} call={call} onClose={() => setForm(null)} onDone={(data) => { setForm(null); settled(data); }} />}
-            {vouchers.length === 0 ? <p className="muted">Todavía no hay comprobantes emitidos desde la app.</p> : <div style={{ overflowX: "auto" }}><table className="table" style={{ width: "100%" }}>
-                <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th style={{ textAlign: "right" }}>Total</th><th>Estado</th><th aria-label="Acciones" /></tr></thead>
-                <tbody>{vouchers.map((v) => <tr key={v.id}>
+            {vouchers.length === 0 ? <p className="muted">Todavía no hay comprobantes emitidos desde la app.</p> : <ColumnFilters rows={vouchers} columns={[
+                { key: "fecha", label: "Fecha", kind: "date", text: (v) => dmy(v.date) }, { key: "comprobante", label: "Comprobante", text: (v) => `${KIND[v.kind]} ${v.letter} ${v.label}` },
+                { key: "cliente", label: "Cliente", text: (v) => v.receiver }, { key: "total", label: "Total", kind: "amount", text: (v) => formatMoney(v.total) }, { key: "estado", label: "Estado", kind: "options", text: (v) => STATUS[v.status] },
+            ]}>{(f) => <div style={{ overflowX: "auto" }}>{f.bar()}<table className="table" style={{ width: "100%" }}>
+                <thead><tr><th>{f.head("fecha")}</th><th>{f.head("comprobante")}</th><th>{f.head("cliente")}</th><th className="num">{f.head("total", "right")}</th><th>{f.head("estado")}</th><th aria-label="Acciones" /></tr></thead>
+                <tbody>{f.rows.map((v) => <tr key={v.id}>
                     <td>{dmy(v.date)}</td><td>{KIND[v.kind]} {v.letter} {v.label}</td><td>{v.receiver}</td><td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
                     <td>{v.email && <small className="muted" style={{ display: "block" }}>{MAILED[v.email.status]} {v.email.to}</small>}{STATUS[v.status]}{v.status === "AUTHORIZED" && !v.registered && " · falta en ventas"}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</td>
                     <td><div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
@@ -97,7 +101,7 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
                         </fieldset>;
                     })}</td>
                 </tr>)}</tbody>
-            </table></div>}
+            </table></div>}</ColumnFilters>}
         </section>
     );
 }

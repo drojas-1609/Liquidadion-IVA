@@ -2,7 +2,8 @@ import "server-only";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { pageWindow, type PageWindow } from "./pagination";
 import { invoiceSearchWhere } from "./invoice-search";
-import { normalizeInvoiceRow } from "./invoice-model";
+import { clientInvoiceColumns, INVOICE_TABLE_SELECT, invoiceTableRow } from "./invoice-table";
+import { filterRows, NO_FILTERS, type TableState } from "./table-filter";
 import { sum } from "./decimal";
 import { parseClientInvoiceFilters, periodKey, type ClientInvoiceFilters } from "./client-invoice-filters";
 
@@ -21,6 +22,7 @@ export async function listClientInvoices(
     scope: { organizationId: string; clientId: string },
     filters: ClientInvoiceFilters,
     requestedPage: number,
+    state: TableState = NO_FILTERS,
 ) {
     const periods = await db.period.findMany({
         where: { organizationId: scope.organizationId, clientId: scope.clientId },
@@ -37,36 +39,31 @@ export async function listClientInvoices(
         // Por período (del cliente) y no por Invoice.clientId: las filas heredadas lo tienen en NULL.
         category: filters.category,
         periodId: { in: inRange.map((p) => p.id) },
-        ...(filters.voucherCode !== null ? { voucherCode: filters.voucherCode } : {}),
-        ...(filters.source !== null ? { source: filters.source } : {}),
         ...(search ?? {}),
     };
 
-    // Totales sobre todo lo filtrado (columnas mínimas para la vista única).
-    const forTotals = await db.invoice.findMany({
+    // Todas las filas con lo mínimo: filtros de columna y totales salen de acá.
+    const all = (await db.invoice.findMany({
         where,
-        select: {
-            category: true, voucherCode: true, netAmount: true, vatAmount: true, totalAmount: true,
-            taxedNetAmount: true, totalVatAmount: true, netWithoutVatBreakdownAmount: true,
-            directComputableVatCreditAmount: true, grossIncomeTaxBaseAmount: true, voucherTotalAmount: true,
-        },
-    });
-    const views = forTotals.map((r) => normalizeInvoiceRow(r));
-    const totals = {
-        count: forTotals.length,
-        net: sum(views.map((v) => v.signedNet)),
-        vat: sum(views.map((v) => v.signedVat)),
-        total: sum(views.map((v) => v.signedTotal)),
-    };
-    const codes = [...new Set(forTotals.map((r) => r.voucherCode).filter((c): c is number => c !== null))].sort((a, b) => a - b);
-
-    const window: PageWindow = pageWindow(requestedPage, forTotals.length);
-    const invoices = await db.invoice.findMany({
-        where,
+        select: INVOICE_TABLE_SELECT,
         orderBy: [{ period: { year: "desc" } }, { period: { month: "desc" } }, { date: "desc" }, { id: "desc" }],
-        skip: window.skip,
-        take: window.pageSize,
+    })).map(invoiceTableRow);
+    const shown = filterRows(all.filter(({ inv }) => (filters.voucherCode === null || inv.voucherCode === filters.voucherCode) && (filters.source === null || inv.source === filters.source)),
+        clientInvoiceColumns(filters.category), state);
+    const totals = {
+        count: shown.length,
+        net: sum(shown.map((r) => r.view.signedNet)),
+        vat: sum(shown.map((r) => r.view.signedVat)),
+        total: sum(shown.map((r) => r.view.signedTotal)),
+    };
+    const codes = [...new Set(all.map((r) => r.inv.voucherCode).filter((c): c is number => c !== null))].sort((a, b) => a - b);
+
+    const window: PageWindow = pageWindow(requestedPage, shown.length);
+    const pageIds = shown.slice(window.skip, window.skip + window.pageSize).map((r) => r.inv.id);
+    const invoices = await db.invoice.findMany({
+        where: { ...where, id: { in: pageIds } },
         include: { period: { select: { id: true, month: true, year: true, status: true } } },
     });
+    invoices.sort((a, b) => pageIds.indexOf(a.id) - pageIds.indexOf(b.id));
     return { invoices, window, totals, periods, codes };
 }

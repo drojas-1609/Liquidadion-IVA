@@ -13,6 +13,9 @@ import { isPeriodClosed } from "@/lib/period-status";
 import { listClientInvoices } from "@/lib/client-invoice-list";
 import { clientInvoiceQuery, monthParam, parseClientInvoiceFilters } from "@/lib/client-invoice-filters";
 import { MovePeriod } from "./move-period";
+import { HeaderFilter } from "@/app/(app)/_components/header-filter";
+import { clientInvoiceColumns } from "@/lib/invoice-table";
+import { filterParam, parseTableState, tableParams } from "@/lib/table-filter";
 import { openPendingByPeriod } from "@/lib/libro-iva-import/pending-list";
 
 export const dynamic = "force-dynamic";
@@ -29,11 +32,14 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
     const sp = await searchParams;
     const filters = parseClientInvoiceFilters(sp);
     const requestedPage = parsePageParam(sp?.page);
+    const columns = clientInvoiceColumns(filters.category);
+    const state = parseTableState(sp, columns);
+    const extra = tableParams(state);
 
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
-        const data = await listClientInvoices(prisma, { organizationId, clientId: id }, filters, requestedPage);
+        const data = await listClientInvoices(prisma, { organizationId, clientId: id }, filters, requestedPage, state);
         const pendingByPeriod = await openPendingByPeriod(prisma, organizationId, id);
         return { role, clientName: client.name, pendingByPeriod, ...data };
     });
@@ -44,7 +50,7 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
     const purchases = filters.category === "PURCHASES";
     const base = `/client/${id}/comprobantes`;
     const href = (over: Partial<typeof filters>, page?: number) =>
-        `${base}?${clientInvoiceQuery({ ...filters, ...over }, page && page > 1 ? { page: String(page) } : {})}`;
+        `${base}?${clientInvoiceQuery({ ...filters, ...over }, { ...extra, ...(page && page > 1 ? { page: String(page) } : {}) })}`;
     const openPeriods = periods.filter((p) => !isPeriodClosed(p.status));
     const canMove = purchases && ROLES_UPDATE.includes(role);
     const noun = purchases ? "compras" : "ventas";
@@ -84,6 +90,8 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
 
             <form method="get" action={base} className="card" style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "flex-end", marginBottom: "var(--spacing-md)" }}>
                 <input type="hidden" name="libro" value={purchases ? "compras" : "ventas"} />
+                {/* Los filtros de las columnas se conservan al buscar. */}
+                {Object.entries({ ...extra, ...(filters.voucherCode !== null ? { tipo: String(filters.voucherCode) } : {}), ...(filters.source !== null ? { origen: filters.source === "MANUAL" ? "manual" : "importado" } : {}) }).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
                 <label>Desde<br />
                     <select name="desde" defaultValue={monthParam(filters.from)}>
                         <option value="">Todos</option>
@@ -94,21 +102,6 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
                     <select name="hasta" defaultValue={monthParam(filters.to)}>
                         <option value="">Todos</option>
                         {monthOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
-                </label>
-                <label>Tipo<br />
-                    <select name="tipo" defaultValue={filters.voucherCode === null ? "" : String(filters.voucherCode)}>
-                        <option value="">Todos</option>
-                        {[...new Set([...codes, ...(filters.voucherCode !== null ? [filters.voucherCode] : [])])].sort((a, b) => a - b).map((c) => (
-                            <option key={c} value={c}>{String(c).padStart(3, "0")} · {voucherDisplayLabel(c)}</option>
-                        ))}
-                    </select>
-                </label>
-                <label>Origen<br />
-                    <select name="origen" defaultValue={filters.source === "MANUAL" ? "manual" : filters.source === "IMPORT" ? "importado" : ""}>
-                        <option value="">Todos</option>
-                        <option value="importado">Importado</option>
-                        <option value="manual">Manual</option>
                     </select>
                 </label>
                 <label style={{ flex: "1 1 220px" }}>Buscar<br />
@@ -128,19 +121,18 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
 
             {pager}
             <div className="card invoice-list" style={{ padding: 0, overflowX: "auto" }}>
-                <table className="table">
+                <table className="table table-cards">
                     <thead>
                         <tr>
-                            <th>Período IVA</th>
-                            <th>Fecha</th>
-                            <th>Tipo</th>
-                            <th>Número</th>
-                            <th>{purchases ? "Proveedor" : "Cliente"}</th>
-                            <th className="num">Neto</th>
-                            <th className="num">IVA</th>
-                            <th>Exento, no gravado y otros</th>
-                            <th className="num">Total</th>
-                            <th>Origen</th>
+                            {columns.map((c) => (
+                                <th key={c.key} className={c.kind === "amount" ? "num" : undefined}>
+                                    <HeaderFilter label={c.label} sortKey={c.key} align={c.kind === "amount" ? "right" : "left"} filter={
+                                        c.key === "periodo" ? { kind: "options", param: filterParam(c.key), options: periods.map((p) => ({ value: formatPeriodLabel(p), label: formatPeriodLabel(p) })) }
+                                        : c.key === "comprobante" ? { kind: "options", param: "tipo", options: codes.map((k) => ({ value: String(k), label: `${String(k).padStart(3, "0")} · ${voucherDisplayLabel(k)}` })) }
+                                        : c.key === "origen" ? { kind: "options", param: "origen", options: [{ value: "importado", label: "Importado" }, { value: "manual", label: "Manual" }] }
+                                        : { kind: c.kind === "options" ? "text" : c.kind ?? "text", param: filterParam(c.key) }} />
+                                </th>
+                            ))}
                             <th>Acciones</th>
                         </tr>
                     </thead>
@@ -160,20 +152,20 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
                             const targets = openPeriods.filter((p) => p.id !== period.id).map((p) => ({ id: p.id, label: formatPeriodLabel(p) }));
                             return (
                                 <tr key={invoice.id}>
-                                    <td className="nowrap">
+                                    <td className="nowrap" data-label="Período IVA">
                                         <Link href={`/client/${id}/period/${period.id}`}>{formatPeriodLabel(period)}</Link>
                                         {closed && <div className="muted text-sm">Cerrado</div>}
                                     </td>
-                                    <td className="nowrap">{formatIsoDate(view.voucherDate)}</td>
-                                    <td>{view.voucherLabel}</td>
-                                    <td className="nowrap">{number}{range}</td>
-                                    <td>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
-                                    <td className="num">${formatMoney(view.signedNet.toFixed(2))}</td>
-                                    <td className="num">${formatMoney(view.signedVat.toFixed(2))}</td>
-                                    <td>{otherConceptsOf(columns).map((c) => <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>)}</td>
-                                    <td className="num">${formatMoney(view.signedTotal.toFixed(2))}</td>
-                                    <td>{invoice.source === "IMPORT" ? "Importado" : invoice.source === "MANUAL" ? "Manual" : "—"}</td>
-                                    <td style={{ minWidth: 160 }}>
+                                    <td className="nowrap" data-label="Fecha">{formatIsoDate(view.voucherDate)}</td>
+                                    <td data-label="Tipo">{view.voucherLabel}</td>
+                                    <td className="nowrap" data-label="Número">{number}{range}</td>
+                                    <td data-label={purchases ? "Proveedor" : "Cliente"}>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
+                                    <td className="num" data-label="Neto">${formatMoney(view.signedNet.toFixed(2))}</td>
+                                    <td className="num" data-label="IVA">${formatMoney(view.signedVat.toFixed(2))}</td>
+                                    <td data-label="Exento, no gravado y otros">{otherConceptsOf(columns).map((c) => <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>)}</td>
+                                    <td className="num" data-label="Total">${formatMoney(view.signedTotal.toFixed(2))}</td>
+                                    <td data-label="Origen">{invoice.source === "IMPORT" ? "Importado" : invoice.source === "MANUAL" ? "Manual" : "—"}</td>
+                                    <td data-label="Acciones" style={{ minWidth: 160 }}>
                                         <Link href={invoiceEditHref(purchases ? "PURCHASES" : "SALES", id, period.id, invoice.id)}>Abrir</Link>
                                         {canMove && !closed && (
                                             <div style={{ marginTop: "var(--spacing-xs)" }}>

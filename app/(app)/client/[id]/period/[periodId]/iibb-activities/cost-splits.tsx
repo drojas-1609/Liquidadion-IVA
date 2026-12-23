@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
 
 export type SplitInvoiceView = {
     id: string;
@@ -58,10 +59,14 @@ export function CostSplits({ periodId, activities, invoices, canEdit }: {
 
     return (
         <div className="stack">
-            <table className="table" style={{ width: "100%" }}>
-                <thead><tr><th>Prestador</th><th>Comprobante</th><th>Fecha</th><th style={{ textAlign: "right" }}>Neto</th><th>Reparto</th>{canEdit && <th />}</tr></thead>
+            <ColumnFilters rows={invoices} columns={[
+                { key: "prestador", label: "Prestador", text: (i) => i.providerName }, { key: "comprobante", label: "Comprobante", text: (i) => i.label },
+                { key: "fecha", label: "Fecha", kind: "date", text: (i) => (i.date ? i.date.split("-").reverse().join("/") : "—") }, { key: "neto", label: "Neto", kind: "amount", text: (i) => i.net },
+                { key: "reparto", label: "Reparto", text: (i) => `${i.pending ? "Pendiente de repartir" : i.allocation}${i.manual ? " reparto manual" : ""}` },
+            ]}>{(f) => <>{f.bar()}<table className="table" style={{ width: "100%" }}>
+                <thead><tr><th>{f.head("prestador")}</th><th>{f.head("comprobante")}</th><th>{f.head("fecha")}</th><th className="num">{f.head("neto", "right")}</th><th>{f.head("reparto")}</th>{canEdit && <th />}</tr></thead>
                 <tbody>
-                    {invoices.map((inv) => (
+                    {f.rows.map((inv) => (
                         <tr key={inv.id} className={inv.pending ? "is-warn" : undefined}>
                             <td>{inv.providerName}</td>
                             <td>{inv.label}</td>
@@ -100,7 +105,7 @@ export function CostSplits({ periodId, activities, invoices, canEdit }: {
                         </tr>
                     ))}
                 </tbody>
-            </table>
+            </table></>}</ColumnFilters>
             {msg && <p role={msg.tone}>{msg.text}</p>}
         </div>
     );

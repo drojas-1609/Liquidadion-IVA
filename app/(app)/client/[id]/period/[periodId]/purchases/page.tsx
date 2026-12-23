@@ -18,15 +18,21 @@ import { OtherTaxesRules } from "./_components/other-taxes-rules";
 import { otherTaxesBySupplier } from "@/lib/other-taxes-summary";
 import { InvoiceSearchForm } from "../_components/invoice-search-form";
 import { normalizeSearch } from "@/lib/invoice-search";
+import { HeaderFilter } from "@/app/(app)/_components/header-filter";
+import { invoiceColumns } from "@/lib/invoice-table";
+import { filterParam, isFiltered, parseTableState, tableParams } from "@/lib/table-filter";
 
 
 export const dynamic = "force-dynamic";
 
-export default async function PurchasesPage({ params, searchParams }: { params: Promise<{ id: string; periodId: string }>; searchParams?: Promise<{ page?: string | string[]; q?: string | string[] }> }) {
+export default async function PurchasesPage({ params, searchParams }: { params: Promise<{ id: string; periodId: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
     const { id, periodId } = await params;
     const sp = await searchParams;
     const requestedPage = parsePageParam(sp?.page);
     const query = normalizeSearch(sp?.q);
+    const columns = invoiceColumns("PURCHASES");
+    const state = parseTableState(sp, columns);
+    const extra = tableParams(state);
 
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
@@ -35,13 +41,13 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
         });
         // Detalle paginado (100 por página): con miles de comprobantes la lista
         // completa no entra en una respuesta.
-        const { invoices, window } = await listPeriodInvoices(prisma, { organizationId, periodId }, "PURCHASES", requestedPage, query);
+        const { invoices, window, types } = await listPeriodInvoices(prisma, { organizationId, periodId }, "PURCHASES", requestedPage, query, state);
         const otherTaxes = await otherTaxesBySupplier(prisma, { organizationId, periodId, clientId: id });
-        return { role, invoices, window, otherTaxes, closed: isPeriodClosed(period.status) };
+        return { role, invoices, window, types, otherTaxes, closed: isPeriodClosed(period.status) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { role, invoices, window, otherTaxes, closed } = guard.data;
-    const pager = <InvoicePager basePath={`/client/${id}/period/${periodId}/purchases`} window={window} noun="compras" query={query} />;
+    const { role, invoices, window, types, otherTaxes, closed } = guard.data;
+    const pager = <InvoicePager basePath={`/client/${id}/period/${periodId}/purchases`} window={window} noun="compras" query={query} extra={extra} />;
     // VIEWER o período cerrado: sin columna de acciones ni alta (sólo consulta).
     const showActions = ROLES_UPDATE.includes(role) && !closed;
 
@@ -50,7 +56,7 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
             <div style={{ marginBottom: "var(--spacing-lg)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
                     <Link href={`/client/${id}/period/${periodId}`} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
-                        &larr; Volver al Periodo
+                        &larr; Volver al período
                     </Link>
                     <h1>Compras</h1>
                 </div>
@@ -64,7 +70,7 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
             </div>
 
             <OtherTaxesRules periodId={periodId} rows={otherTaxes} canEdit={ROLES_UPDATE.includes(role) && !closed} />
-            <InvoiceSearchForm basePath={`/client/${id}/period/${periodId}/purchases`} query={query} noun="compras" matches={window.total} />
+            <InvoiceSearchForm basePath={`/client/${id}/period/${periodId}/purchases`} query={query} noun="compras" matches={window.total} extra={extra} />
             {pager}
             <div className="card invoice-list" style={{ padding: 0, overflowX: "auto" }}>
                 <p className="muted text-sm" style={{ padding: "var(--spacing-sm) var(--spacing-md)" }}>
@@ -72,17 +78,15 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                 </p>
                 {/* Retira localmente las filas cuya baja ya confirmó el servidor (204). */}
                 <DeletableInvoiceRows label="Lista de compras">
-                <table className="table">
+                <table className="table table-cards">
                     <thead>
                         <tr>
-                            <th>Fecha</th>
-                            <th>Tipo</th>
-                            <th>Número</th>
-                            <th>Proveedor</th>
-                            <th className="num">Neto</th>
-                            <th className="num">IVA</th>
-                            <th>Exento, no gravado y otros</th>
-                            <th className="num">Total</th>
+                            {columns.map((c) => (
+                                <th key={c.key} className={c.kind === "amount" ? "num" : undefined}>
+                                    <HeaderFilter label={c.label} sortKey={c.key} align={c.kind === "amount" ? "right" : "left"}
+                                        filter={c.kind === "options" ? { kind: "options", param: filterParam(c.key), options: types.map((t) => ({ value: t, label: t })) } : { kind: c.kind ?? "text", param: filterParam(c.key) }} />
+                                </th>
+                            ))}
                             {showActions && <th>Acciones</th>}
                         </tr>
                     </thead>
@@ -90,7 +94,7 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                         {invoices.length === 0 ? (
                             <tr>
                                 <td colSpan={showActions ? 9 : 8} style={{ textAlign: "center", color: "var(--secondary)" }}>
-                                    {query ? `Ninguna coincide con la búsqueda.` : "No hay compras registradas."}
+                                    {query || isFiltered(state) ? "Ninguna coincide con la búsqueda y los filtros." : "No hay compras registradas."}
                                 </td>
                             </tr>
                         ) : (
@@ -108,12 +112,12 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                                     : null;
                                 return (
                                     <DeletableInvoiceRow key={invoice.id} invoiceId={invoice.id}>
-                                        <td className="nowrap">{formatIsoDate(view.voucherDate)}</td>
-                                        <td>{view.voucherLabel}</td>
-                                        <td className="nowrap">{number}{range}</td>
-                                        <td>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
-                                        <td className="num">${formatMoney(view.signedNet.toFixed(2))}</td>
-                                        <td className="num">${formatMoney(view.signedVat.toFixed(2))}
+                                        <td className="nowrap" data-label="Fecha">{formatIsoDate(view.voucherDate)}</td>
+                                        <td data-label="Tipo">{view.voucherLabel}</td>
+                                        <td className="nowrap" data-label="Número">{number}{range}</td>
+                                        <td data-label="Proveedor">{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
+                                        <td className="num" data-label="Neto">${formatMoney(view.signedNet.toFixed(2))}</td>
+                                        <td className="num" data-label="IVA">${formatMoney(view.signedVat.toFixed(2))}
                                             {vatLines.length > 1 && view.voucherCode !== null && <details>
                                                 <summary>Detalle de IVA por alícuota</summary>
                                                 {vatLines.map((l,i) => {
@@ -123,14 +127,14 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                                                 <Link href={`/client/${id}/iibb`}>Revisar reglas de IIBB por proveedor</Link>
                                             </details>}
                                         </td>
-                                        <td>
+                                        <td data-label="Exento, no gravado y otros">
                                             {otherConceptsOf(columns).map((c) => (
                                                 <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>
                                             ))}
                                         </td>
-                                        <td className="num">${formatMoney(view.signedTotal.toFixed(2))}</td>
+                                        <td className="num" data-label="Total">${formatMoney(view.signedTotal.toFixed(2))}</td>
                                         {actions && (
-                                            <td>
+                                            <td data-label="Acciones">
                                                 {/* Sin acciones permitidas no se envía nada al cliente. key con el
                                                     token: tras recargar, el estado de la fila se reinicia. */}
                                                 {(actions.canEdit || actions.canDelete) && <InvoiceRowActions
