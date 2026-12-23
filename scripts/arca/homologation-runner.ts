@@ -78,12 +78,12 @@ export function safeResult(result:CuitLookupResult){
  if(result.status==='FOUND')return {status:'FOUND',nombre_disponible:Boolean(result.person.name),domicilio_disponible:Boolean(result.person.fiscalAddress?.street),actividades:result.person.activities.length,impuestos:result.person.taxes.length};
  return result.status==='ERROR'?{status:'ERROR',code:result.code}:{status:result.status};
 }
-async function hidden(label:string):Promise<string>{
+export async function hidden(label:string):Promise<string>{
  if(!process.stdin.isTTY)throw Error('TERMINAL_INTERACTIVA');
  process.stdout.write(label);process.stdin.setRawMode(true);process.stdin.resume();
  return new Promise((resolve,reject)=>{let value='';const finish=()=>{process.stdin.off('data',data);process.stdin.setRawMode(false);process.stdin.pause();process.stdout.write('\n');};const data=(chunk:Buffer)=>{for(const c of chunk.toString()){if(c==='\u0003'){finish();reject(Error('CANCELADO'));return;}if(c==='\r'||c==='\n'){finish();resolve(value);return;}if(c==='\u007f')value=value.slice(0,-1);else if(c>=' ')value+=c;}};process.stdin.on('data',data);});
 }
-async function ask(label:string){
+export async function ask(label:string){
  // Sin oyente, readline sólo pausa ante Ctrl+C y la pregunta quedaría pendiente.
  const r=createInterface({input:process.stdin,output:process.stdout}),abort=new AbortController();r.once('SIGINT',()=>abort.abort());
  try{return await r.question(label,{signal:abort.signal});}catch(error){if(abort.signal.aborted)throw Error('CANCELADO');throw error;}finally{r.close();}
