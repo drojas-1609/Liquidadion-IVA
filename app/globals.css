@@ -328,6 +328,8 @@ summary::before {
 details[open] > summary::before { transform: rotate(45deg); }
 details[open] > summary { border-bottom: 1px solid var(--border); }
 details > :not(summary) { margin: var(--spacing-md); }
+/* Tarjeta plegable: el título ya trae su propio espacio. */
+details.card { padding: 0; }
 
 /* ── Tablas ────────────────────────────────────────────────────────────── */
 
@@ -411,7 +413,7 @@ details > :not(summary) { margin: var(--spacing-md); }
 /* ── Contenedores ──────────────────────────────────────────────────────── */
 
 .container {
-  max-width: 1200px;
+  max-width: 1440px;
   margin: 0 auto;
   padding: 0 var(--spacing-md);
 }
@@ -684,7 +686,7 @@ a.card:hover { border-color: var(--primary); box-shadow: var(--shadow-md), var(-
   position: sticky;
   top: 0;
   height: 100vh;
-  width: 236px;
+  width: 256px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -745,51 +747,37 @@ a.card:hover { border-color: var(--primary); box-shadow: var(--shadow-md), var(-
 
 .client-menu-head { display: flex; flex-direction: column; padding: 0.5rem 0.75rem; border-radius: var(--radius-md); background: var(--surface-2); margin-bottom: 0.25rem; }
 .client-menu-head:hover { background: var(--surface-hover); }
-.client-menu-head small { font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
 .client-menu-head strong { font-size: 0.85rem; line-height: 1.25; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .client-menu-head span { font-size: 0.75rem; color: var(--text-muted); }
 
-.menu-group summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.4rem 0.75rem;
-  border-radius: var(--radius-md);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.menu-group summary::-webkit-details-marker { display: none; }
-.menu-group summary::after { content: "▸"; font-size: 0.7rem; transition: transform 0.15s; }
-.menu-group[open] summary::after { transform: rotate(90deg); }
-.menu-group summary:hover { color: var(--foreground); }
+/* Los módulos no son recuadros: se anulan el marco y los márgenes generales de <details>. */
+.menu-group, .menu-group + .menu-group { margin: 0; border: none; background: none; }
+.menu-group > summary { justify-content: space-between; padding: 0.45rem 0.75rem; border: none; border-radius: var(--radius-md); font-size: 0.88rem; font-weight: 600; color: var(--foreground); }
+.menu-group > summary::before { order: 1; width: 0.4rem; height: 0.4rem; }
+.menu-group > summary:hover { background: var(--surface-hover); }
+.menu-group[open] { padding-bottom: 0.4rem; }
+.menu-group > :not(summary) { margin: 0 0 0 0.75rem; }
 
-.menu-item {
-  display: block;
-  padding: 0.35rem 0.75rem 0.35rem 1.1rem;
-  margin-left: 0.4rem;
-  border-left: 1px solid var(--border);
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
+.menu-group > .menu-item { display: flex; align-items: center; padding: 0.32rem 0.75rem; border-left: 1px solid var(--border); font-size: 0.85rem; line-height: 1.35; color: var(--text-muted); }
 .menu-item:hover { color: var(--foreground); background: var(--surface-hover); }
-.menu-item[aria-current="page"] { color: #bfdbfe; border-left-color: var(--primary); background: var(--primary-soft); }
-.menu-item.is-soon { cursor: default; opacity: 0.6; }
-.menu-item.is-soon:hover { background: none; color: var(--text-muted); }
-.menu-item em { font-style: normal; font-size: 0.68rem; margin-left: 0.2rem; padding: 0 0.35rem; border-radius: var(--radius-full); background: var(--neutral-soft); }
+.menu-group > .menu-item[aria-current="page"] { color: #bfdbfe; font-weight: 600; border-left-color: var(--primary); background: var(--primary-soft); }
 
-.menu-period { display: block; margin: 0.15rem 0 0.3rem 0.4rem; }
-.menu-period select { width: 100%; padding: 0.3rem 0.5rem; font-size: 0.8rem; }
-.menu-period-single { margin: 0.1rem 0 0.3rem 1.1rem; font-size: 0.78rem; color: var(--text-muted); }
-.menu-section { margin: 0.5rem 0 0.1rem 0.75rem; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.menu-group > .menu-period { display: flex; align-items: center; gap: 0.5rem; margin: 0.15rem 0 0.35rem 0.75rem; font-size: 0.8rem; color: var(--text-muted); }
+.menu-period select { flex: 1; min-width: 0; min-height: 2rem; padding: 0.25rem 0.5rem; font-size: 0.82rem; }
+.menu-group > .menu-section { padding: 0.5rem 0.75rem 0.15rem; border-left: 1px solid var(--border); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+
+/* Dónde estoy, junto al buscador de cliente. */
+.menu-trail { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; margin: 0; font-size: 0.85rem; color: var(--text-muted); }
+
+/* Lista principal de una pantalla: título, filas que no se computan y acciones de cada fila. */
+.app-main .list-title { margin: 0; padding: var(--spacing-md) var(--spacing-md) 0.25rem; font-size: 1.05rem; }
+.table tr.is-out td:not([data-label="Acciones"]) { color: var(--text-muted); }
+.table tr.is-out td.num { text-decoration: line-through; }
+.row-actions, .row-decision { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.row-actions .btn { min-height: 2rem; padding: 0.3rem 0.65rem; font-size: 0.82rem; }
+.row-decision .input { flex: 1 1 12rem; }
 
 /* ── Resumen del cliente ───────────────────────────────────────────────── */
-
-.client-dashboard { max-width: 1280px; }
 
 .dash-head { display: grid; grid-template-columns: 1fr auto; gap: var(--spacing-md); align-items: start; margin-bottom: var(--spacing-lg); }
 .dash-head-main small { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
@@ -892,7 +880,7 @@ a.card:hover { border-color: var(--primary); box-shadow: var(--shadow-md), var(-
 
 /* ── Barra superior: selector de cliente ───────────────────────────────── */
 
-.app-topbar { display: flex; justify-content: flex-start; margin: calc(-1 * var(--spacing-md)) 0 var(--spacing-lg); }
+.app-topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem var(--spacing-md); margin: calc(-1 * var(--spacing-md)) 0 var(--spacing-lg); }
 
 .client-switcher { position: relative; width: min(100%, 30rem); }
 
@@ -969,7 +957,11 @@ a.card:hover { border-color: var(--primary); box-shadow: var(--shadow-md), var(-
 .client-switcher-clear { margin-top: 0.35rem; padding: 0.3rem 0.6rem; border: none; background: none; color: var(--text-muted); font-size: 0.8rem; cursor: pointer; }
 .client-switcher-clear:hover { color: var(--foreground); }
 
-@media (max-width: 800px) {
+/* Una tabla más ancha que su recuadro se desliza en vez de cortarse (algunos recuadros recortan con un estilo en línea). */
+.app-main :has(> .table), .app-main :has(> .data-table) { overflow-x: auto !important; }
+
+/* Teléfono y tableta vertical: el menú pasa arriba para que el contenido use todo el ancho. */
+@media (max-width: 960px) {
   .client-menu { width: 100%; }
   .app-topbar { margin-top: 0; }
   .app-shell { flex-direction: column; }
@@ -979,16 +971,12 @@ a.card:hover { border-color: var(--primary); box-shadow: var(--shadow-md), var(-
   .app-sidebar-body { display: none; }
   .app-sidebar-body.is-open { display: flex; flex-direction: column; gap: var(--spacing-md); }
   .app-main { padding: var(--spacing-md); padding-bottom: 6rem; }
-  .menu-item, .nav-link, .menu-group summary { min-height: 2.75rem; display: flex; align-items: center; }
+  .menu-group > .menu-item, .nav-link, .menu-group > summary { min-height: 2.75rem; }
+  .row-actions .btn { min-height: 2.5rem; }
   .arca-login-icon { min-height: 2.75rem; }
   .container { padding: 0; }
   /* Las tablas anchas se deslizan solas: el texto y los botones de alrededor quedan quietos. */
   .app-main table { display: block; max-width: 100%; overflow-x: auto; }
-  /* Lista corta: cada fila, una ficha. */
-  .app-main .table-cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .app-main .table-cards tbody, .app-main .table-cards tr, .app-main .table-cards td { display: block; }
-  .app-main .table-cards tr { padding: var(--spacing-sm) var(--spacing-xs); border-bottom: 1px solid var(--border); }
-  .app-main .table-cards td { padding: 0.2rem 0.75rem; border: none; }
   /* Anchos pensados para la computadora, escritos en cada pantalla. */
   .app-main [style*="display:flex"]:not(label, [style*="column"]), .app-main [style*="display: flex"]:not(label, [style*="column"]) { flex-wrap: wrap !important; }
   .app-main [style*="grid-template-columns"]:not([style*="auto-fi"]) { grid-template-columns: minmax(0, 1fr) !important; }
@@ -1001,6 +989,19 @@ a.card:hover { border-color: var(--primary); box-shadow: var(--shadow-md), var(-
   .chart-actions { margin-left: auto; }
   /* Con letra menor a 16 px, el iPhone agranda la pantalla al tocar un campo. */
   input, select, textarea, .input { font-size: 1rem !important; }
+}
+
+/* Teléfono: cada fila de una lista, una ficha con el nombre de cada dato. */
+@media (max-width: 700px) {
+  .app-main .table-cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .app-main .table-cards tbody, .app-main .table-cards tr, .app-main .table-cards td { display: block; }
+  .app-main .table-cards tr { padding: var(--spacing-sm) var(--spacing-xs); border-bottom: 1px solid var(--border); }
+  .app-main .table-cards td, .app-main .invoice-list .table-cards td { padding: 0.15rem 0.75rem; border: none; }
+  .app-main .table-cards td[data-label] { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); column-gap: 0.75rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .app-main .table-cards td[data-label]::before { content: attr(data-label); grid-row: 1 / span 20; color: var(--text-muted); font-size: 0.78rem; line-height: 1.7; }
+  .app-main .table-cards td[data-label] > * { grid-column: 2; justify-self: start; max-width: 100%; }
+  .app-main .table-cards td[data-label]:empty { display: none; }
+  .app-main .table-cards td[data-label="Total"], .app-main .table-cards td[data-label="Monto"] { font-weight: 700; }
 }
 
 /* ── Importación desde ARCA ────────────────────────────────────────────── */

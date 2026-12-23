@@ -128,7 +128,7 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
 
             {pager}
             <div className="card invoice-list" style={{ padding: 0, overflowX: "auto" }}>
-                <table className="table">
+                <table className="table table-cards">
                     <thead>
                         <tr>
                             <th>Período IVA</th>
@@ -160,20 +160,20 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
                             const targets = openPeriods.filter((p) => p.id !== period.id).map((p) => ({ id: p.id, label: formatPeriodLabel(p) }));
                             return (
                                 <tr key={invoice.id}>
-                                    <td className="nowrap">
+                                    <td className="nowrap" data-label="Período IVA">
                                         <Link href={`/client/${id}/period/${period.id}`}>{formatPeriodLabel(period)}</Link>
                                         {closed && <div className="muted text-sm">Cerrado</div>}
                                     </td>
-                                    <td className="nowrap">{formatIsoDate(view.voucherDate)}</td>
-                                    <td>{view.voucherLabel}</td>
-                                    <td className="nowrap">{number}{range}</td>
-                                    <td>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
-                                    <td className="num">${formatMoney(view.signedNet.toFixed(2))}</td>
-                                    <td className="num">${formatMoney(view.signedVat.toFixed(2))}</td>
-                                    <td>{otherConceptsOf(columns).map((c) => <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>)}</td>
-                                    <td className="num">${formatMoney(view.signedTotal.toFixed(2))}</td>
-                                    <td>{invoice.source === "IMPORT" ? "Importado" : invoice.source === "MANUAL" ? "Manual" : "—"}</td>
-                                    <td style={{ minWidth: 160 }}>
+                                    <td className="nowrap" data-label="Fecha">{formatIsoDate(view.voucherDate)}</td>
+                                    <td data-label="Tipo">{view.voucherLabel}</td>
+                                    <td className="nowrap" data-label="Número">{number}{range}</td>
+                                    <td data-label={purchases ? "Proveedor" : "Cliente"}>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
+                                    <td className="num" data-label="Neto">${formatMoney(view.signedNet.toFixed(2))}</td>
+                                    <td className="num" data-label="IVA">${formatMoney(view.signedVat.toFixed(2))}</td>
+                                    <td data-label="Exento, no gravado y otros">{otherConceptsOf(columns).map((c) => <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>)}</td>
+                                    <td className="num" data-label="Total">${formatMoney(view.signedTotal.toFixed(2))}</td>
+                                    <td data-label="Origen">{invoice.source === "IMPORT" ? "Importado" : invoice.source === "MANUAL" ? "Manual" : "—"}</td>
+                                    <td data-label="Acciones" style={{ minWidth: 160 }}>
                                         <Link href={invoiceEditHref(purchases ? "PURCHASES" : "SALES", id, period.id, invoice.id)}>Abrir</Link>
                                         {canMove && !closed && (
                                             <div style={{ marginTop: "var(--spacing-xs)" }}>

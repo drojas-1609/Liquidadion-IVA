@@ -23,9 +23,9 @@ export default async function Home() {
     <div className="container">
       <header style={{ marginBottom: "var(--spacing-xl)" }}>
         <h1 style={{ marginBottom: "var(--spacing-sm)" }}>
-          Dashboard
+          Inicio
         </h1>
-        <p className="muted">Bienvenido al sistema de liquidación de impuestos.</p>
+        <p className="muted">Elegí un cliente en el buscador de arriba o entrá a la lista completa.</p>
       </header>
 
       <DuePayments rows={rows} today={today()} sends={sends} canSend={roleAllows(ROLES_CONFIG, role)} canEdit={roleAllows(ROLES_UPDATE, role)} showClient />
@@ -34,19 +34,21 @@ export default async function Home() {
         <div className="card">
           <h3 style={{ fontSize: "1.25rem", marginBottom: "var(--spacing-md)" }}>Clientes</h3>
           <p style={{ marginBottom: "var(--spacing-lg)", color: "var(--secondary)" }}>
-            Gestiona tus clientes y sus datos fiscales.
+            Fichas, impuestos y contabilidad de cada cliente.
           </p>
           <Link href="/clients" className="btn btn-primary">
-            Ver Clientes
+            Ver clientes
           </Link>
         </div>
 
         <div className="card">
-          <h3 style={{ fontSize: "1.25rem", marginBottom: "var(--spacing-md)" }}>Liquidaciones Recientes</h3>
+          <h3 style={{ fontSize: "1.25rem", marginBottom: "var(--spacing-md)" }}>Configuración</h3>
           <p style={{ marginBottom: "var(--spacing-lg)", color: "var(--secondary)" }}>
-            Accede a las últimas liquidaciones generadas.
+            Usuarios, respaldo en Drive, contadores que firman e índices.
           </p>
-          <button className="btn btn-secondary">Ver Historial</button>
+          <Link href="/settings" className="btn btn-secondary">
+            Abrir configuración
+          </Link>
         </div>
       </div>
     </div>

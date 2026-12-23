@@ -63,7 +63,7 @@ export default async function MonthPage({ params, searchParams }: { params: Prom
 
     return (
         <div className="container">
-            <Link href={`/client/${id}/conciliacion`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Pagos y conciliación</Link>
+            <Link href={`/client/${id}/conciliacion`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Conciliación bancaria</Link>
             <h1>{fa.label} · {String(m).padStart(2, "0")}/{y}</h1>
             <p className="muted">{clientName}{isCard && " · resumen de tarjeta: las compras en cuotas se registran por el total la primera vez que aparecen"} · {count("CONFIRMED")} confirmados · {count("SUGGESTED")} sugeridos · {count("PENDING")} sin imputar. Los sugeridos y sin imputar se pueden revisar acá; el asiento del mes los toma como están (los sin imputar van a «Partidas pendientes de imputación»).</p>
             <nav style={{ display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", margin: "var(--spacing-md) 0" }}>

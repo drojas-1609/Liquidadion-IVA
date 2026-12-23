@@ -50,7 +50,7 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
             <div style={{ marginBottom: "var(--spacing-lg)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
                     <Link href={`/client/${id}/period/${periodId}`} style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
-                        &larr; Volver al Periodo
+                        &larr; Volver al período
                     </Link>
                     <h1>Compras</h1>
                 </div>
@@ -72,7 +72,7 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                 </p>
                 {/* Retira localmente las filas cuya baja ya confirmó el servidor (204). */}
                 <DeletableInvoiceRows label="Lista de compras">
-                <table className="table">
+                <table className="table table-cards">
                     <thead>
                         <tr>
                             <th>Fecha</th>
@@ -108,12 +108,12 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                                     : null;
                                 return (
                                     <DeletableInvoiceRow key={invoice.id} invoiceId={invoice.id}>
-                                        <td className="nowrap">{formatIsoDate(view.voucherDate)}</td>
-                                        <td>{view.voucherLabel}</td>
-                                        <td className="nowrap">{number}{range}</td>
-                                        <td>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
-                                        <td className="num">${formatMoney(view.signedNet.toFixed(2))}</td>
-                                        <td className="num">${formatMoney(view.signedVat.toFixed(2))}
+                                        <td className="nowrap" data-label="Fecha">{formatIsoDate(view.voucherDate)}</td>
+                                        <td data-label="Tipo">{view.voucherLabel}</td>
+                                        <td className="nowrap" data-label="Número">{number}{range}</td>
+                                        <td data-label="Proveedor">{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
+                                        <td className="num" data-label="Neto">${formatMoney(view.signedNet.toFixed(2))}</td>
+                                        <td className="num" data-label="IVA">${formatMoney(view.signedVat.toFixed(2))}
                                             {vatLines.length > 1 && view.voucherCode !== null && <details>
                                                 <summary>Detalle de IVA por alícuota</summary>
                                                 {vatLines.map((l,i) => {
@@ -123,14 +123,14 @@ export default async function PurchasesPage({ params, searchParams }: { params: 
                                                 <Link href={`/client/${id}/iibb`}>Revisar reglas de IIBB por proveedor</Link>
                                             </details>}
                                         </td>
-                                        <td>
+                                        <td data-label="Exento, no gravado y otros">
                                             {otherConceptsOf(columns).map((c) => (
                                                 <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>
                                             ))}
                                         </td>
-                                        <td className="num">${formatMoney(view.signedTotal.toFixed(2))}</td>
+                                        <td className="num" data-label="Total">${formatMoney(view.signedTotal.toFixed(2))}</td>
                                         {actions && (
-                                            <td>
+                                            <td data-label="Acciones">
                                                 {/* Sin acciones permitidas no se envía nada al cliente. key con el
                                                     token: tras recargar, el estado de la fila se reinicia. */}
                                                 {(actions.canEdit || actions.canDelete) && <InvoiceRowActions

@@ -96,7 +96,7 @@ export default async function ClientsPage() {
                                     <td>
                                         <div className="toolbar">
                                         <Link href={`/client/${client.id}/dashboard`} className="btn btn-secondary" style={{ padding: "0.25rem 0.75rem", fontSize: "0.875rem" }}>
-                                            Gestionar Liquidación
+                                            Abrir cliente
                                         </Link>
                                         {withArca.has(client.id) && <ArcaLogin clientId={client.id} clientName={client.name} />}
                                         </div>

@@ -74,7 +74,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
     return (
         <div className="container">
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
-                <h1>Pagos y conciliación</h1>
+                <h1>Conciliación bancaria</h1>
                 <p><Link href={`/client/${id}/conciliacion/reporte`}>Reporte de conciliación (extractos vs. saldo contable)</Link></p>
                 <p className="muted">
                     {clientName} · cargá cada mes los extractos en PDF de bancos y billeteras (Banco Nación, Galicia, Santander y Mercado Pago), los Excel de Hipotecario (CA, XLSX) y Santa Cruz (XLS) y los resúmenes de tarjetas de crédito (Santander, Galicia, Banco Nación y Visa Signature del Hipotecario).
@@ -103,7 +103,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                                 : <> · último extracto {fmtDate(fa.statements[0].dateFrom)} al {fmtDate(fa.statements[0].dateTo)}, saldo {formatMoney(fa.statements[0].closing.toString())}</>)}
                         </p>
                         {canEdit&&fa.currency==="USD"&&fa.active&&<UsdImport clientId={id} accountId={fa.id}/>}
-                        <table className="table">
+                        <table className="table table-cards">
                             <thead><tr><th>Mes</th><th>Movimientos</th><th>Para revisar</th><th>{fa.kind === "CARD" ? "Consumos del mes (pesos)" : "Neto del mes"}</th><th>Asiento</th><th></th></tr></thead>
                             <tbody>
                                 {ms.map((m) => {
@@ -113,12 +113,12 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
                                     const entry = entryBy.get(`${fa.kind === "CARD" ? "CARD" : "BANK"}:${fa.id}:${m.ym}`);
                                     return (
                                         <tr key={m.ym}>
-                                            <td><Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{String(mo).padStart(2, "0")}/{y}</Link></td>
-                                            <td>{m.total}</td>
-                                            <td>{m.pending + m.suggested === 0 ? "—" : <Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{m.pending > 0 ? `${m.pending} sin imputar` : ""}{m.pending > 0 && m.suggested > 0 ? " · " : ""}{m.suggested > 0 ? `${m.suggested} sugeridos` : ""}</Link>}</td>
-                                            <td>{formatMoney((fa.kind === "CARD" ? m.net.neg() : m.net).toString())}
+                                            <td data-label="Mes"><Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{String(mo).padStart(2, "0")}/{y}</Link></td>
+                                            <td data-label="Movimientos">{m.total}</td>
+                                            <td data-label="Para revisar">{m.pending + m.suggested === 0 ? "—" : <Link href={`/client/${id}/conciliacion/${fa.id}/${m.ym}`}>{m.pending > 0 ? `${m.pending} sin imputar` : ""}{m.pending > 0 && m.suggested > 0 ? " · " : ""}{m.suggested > 0 ? `${m.suggested} sugeridos` : ""}</Link>}</td>
+                                            <td data-label={fa.kind === "CARD" ? "Consumos" : "Neto"}>{formatMoney((fa.kind === "CARD" ? m.net.neg() : m.net).toString())}
                                             {usd&&<div className="text-sm">Cierre USD {usd.usdClosing?.toFixed(2)} · TC {usd.exchangeRate?.toString()} · ARS {formatMoney(usd.closing.toFixed(2))}<br/>Diferencia de cambio $ {formatMoney(usd.closing.minus(usd.opening).minus(m.net).toFixed(2))}</div>}</td>
-                                            <td>{entry ? `N° ${entry.number}` : idle ? "Sin variación" : <span className="muted">sin generar</span>}</td>
+                                            <td data-label="Asiento">{entry ? `N° ${entry.number}` : idle ? "Sin variación" : <span className="muted">sin generar</span>}</td>
                                             <td>{canEdit && !idle && <EntryButton clientId={id} financialAccountId={fa.id} year={y} month={mo} regenerate={!!entry} />}</td>
                                         </tr>
                                     );

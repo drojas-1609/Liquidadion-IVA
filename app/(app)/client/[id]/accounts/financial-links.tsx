@@ -67,7 +67,7 @@ export function FinancialLinks({clientId,links,options,canEdit}:{
                     <option value="">Elegí una cuenta imputable</option>
                     {options.map(a=><option key={a.code} value={a.code}>{a.code} · {a.name}</option>)}
                 </select></label>
-                <p>Para cuentas USD usá la carga mensual en dólares de Pagos y conciliación.</p>
+                <p>Para cuentas USD usá la carga mensual en dólares de Conciliación bancaria.</p>
                 <button className="btn btn-primary">Guardar vínculo</button>
                 <button type="button" className="btn btn-secondary" onClick={()=>edit(null)}>Cancelar</button>
             </fieldset>
