@@ -20,6 +20,7 @@ const ERRORS: Record<string, string> = {
     CREDENTIALS_MISSING: "Falta configurar el acceso a ARCA de este cliente.",
     ARCA_FILING_CHANGED: "El período o la habilitación del cliente cambiaron durante la carga. No se presentó nada: revisá los importes y volvé a intentar.",
     ARCA_TIMEOUT_UPLOAD: "ARCA no terminó de cargar los libros a tiempo. No se presentó nada. Mirá el historial de importaciones del Libro IVA en Portal IVA: cuando figure «Procesada», volvé a intentar.",
+    NOT_SUBMITTED: "Confirmaste en Portal IVA que ARCA no lo recibió. Ya podés volver a intentar.",
     DISPATCH_FAILED: "No se pudo iniciar la carga. Volvé a intentar.",
 };
 const INTERRUPTED = "La carga se interrumpió. Revisá el borrador en Portal IVA antes de volver a cargar: puede haber quedado a medias.";
@@ -31,6 +32,7 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
     const [busy, setBusy] = useState(false);
     const [enabled, setEnabled] = useState(submissionEnabled);
     const [confirming, setConfirming] = useState(false);
+    const [verified, setVerified] = useState(false);
     const running = !!run && (run.status === "RUNNING" || run.active);
     const book = run?.action === "BOOK";
     const submitted = run?.status === "SUBMITTED" || run?.status === "VERIFY_IN_ARCA";
@@ -55,7 +57,7 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
         setError("");
         const response = await fetch(url, { method: "POST", ...(confirmation && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(confirmation) }) }).catch(() => null);
         const body = await response?.json().catch(() => null);
-        if (response?.ok) { setRun(body.run); setConfirming(false); }
+        if (response?.ok) { setRun(body.run); setConfirming(false); setVerified(false); }
         else setError(body?.error?.message ?? "No se pudo iniciar la carga. Volvé a intentar.");
         setBusy(false);
     }
@@ -110,7 +112,11 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
                 {run?.status === "LOADED" && run.contentHash === contentHash && <p className="callout callout-success">ARCA coincide con la app. Todavía no se presentó nada.</p>}
                 {run?.status === "DIFFERENCES" && <p role="alert" className="callout callout-error">ARCA no coincide con la app. {book ? "No se presentó nada. Resolvé" : "No presentes hasta resolver"} los renglones marcados.</p>}
                 {book && !submitted && !running && run?.status !== "DIFFERENCES" && <p role="alert" className="callout callout-error">No se presentó el Libro IVA.</p>}
-                {run?.status === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió el Libro IVA. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
+                {run?.status === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió el Libro IVA. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo hasta que lo verifiques.</p>}
+                {canLoad && !running && (run?.status === "VERIFY_IN_ARCA" || run?.declaration === "VERIFY_IN_ARCA") && <div className="stack">
+                    <label className="check"><input type="checkbox" checked={verified} disabled={busy} onChange={(e) => setVerified(e.target.checked)} /> Lo verifiqué en Portal IVA: sigue en borrador y no figura en «Declaraciones juradas presentadas».</label>
+                    <div><button type="button" className="btn btn-secondary" disabled={busy || !verified} onClick={() => void start({ notSubmitted: true })}>ARCA no lo recibió: habilitar otro intento</button></div>
+                </div>}
                 {run?.status === "SUBMITTED" && <p className="callout callout-success">ARCA recibió el Libro IVA{run.declaration === "SUBMITTED" ? (run.receipts.some((r) => r.kind === "FORM") ? " y la declaración jurada. Ya podés cerrar el período: el formulario presentado queda cargado en el cierre." : " y la declaración jurada. Para cerrar el período falta el formulario presentado: descargalo acá o cargá su PDF en el cierre.") : "."}</p>}
                 {run && declared && !running && run.receipts.length > 0 &&
                     <div className="toolbar">{run.receipts.map((r) => <a key={r.kind} className="btn btn-secondary" href={`${url}?receipt=${r.kind}`}>{RECEIPTS[r.kind]}{r.transaction && ` · Nº ${r.transaction}`}</a>)}</div>}
@@ -119,9 +125,9 @@ export function ArcaFilingPanel({ periodId, contentHash, canLoad, submissionEnab
                     {canLoad && <div><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void start({ receipts: true })}>Descargar comprobantes de ARCA</button></div>}
                 </>}
                 {run?.declaration === "SUBMITTED" && toPay && Number(toPay.arca) > 0 && <p role="note" className="callout callout-warning">Saldo a pagar: <strong>${formatMoney(toPay.arca)}</strong>. Generá el VEP desde Portal IVA.</p>}
-                {run?.declaration === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió la declaración jurada. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo.</p>}
+                {run?.declaration === "VERIFY_IN_ARCA" && !running && <p role="alert" className="callout callout-error">No se pudo confirmar si ARCA recibió la declaración jurada. Verificalo en Portal IVA → Declaraciones juradas presentadas antes de hacer cualquier otra cosa. La app no va a volver a intentarlo hasta que lo verifiques.</p>}
                 {run && pending && !running && <p role="alert" className="callout callout-error">
-                    <strong>La declaración jurada no se presentó.</strong> {run.errorCode ? `El robot no pudo completarla (${run.errorCode}).` : "No coincide con la app: revisá los renglones marcados."} {" "}Corregí la diferencia y tocá «Continuar con la declaración jurada», o terminala en Portal IVA.</p>}
+                    <strong>La declaración jurada no se presentó.</strong> {run.errorCode === "NOT_SUBMITTED" ? ERRORS.NOT_SUBMITTED : run.errorCode ? `El robot no pudo completarla (${run.errorCode}).` : "No coincide con la app: revisá los renglones marcados."} {" "}Corregí la diferencia y tocá «Continuar con la declaración jurada», o terminala en Portal IVA.</p>}
                 {(run?.status === "FAILED" || run?.status === "AUTH_REQUIRED") && <p role="alert" className="callout callout-error">{ERRORS[run.errorCode ?? ""] ?? INTERRUPTED}</p>}
                 {run && run.lines.length > 0 && (
                     <>

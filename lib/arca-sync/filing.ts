@@ -133,6 +133,23 @@ export async function startFiling(scope: Scope, clientId: string, actorProfileId
 }
 
 /**
+ * Un titular o administrador verificó en Portal IVA que ARCA no recibió lo que quedó sin confirmar: libera el clic
+ * para volver a intentar. Si se equivocara, el robot sólo trabaja sobre una original en borrador y no presenta de nuevo.
+ */
+export async function releaseSubmission(scope: Scope, actorProfileId: string) {
+    await prisma.$transaction(async (tx) => {
+        const run = await tx.arcaFilingRun.findFirst({ where: { ...scope, status: "VERIFY_IN_ARCA" }, orderBy: { createdAt: "desc" }, include: withPeriod });
+        if (!run) throw new ConflictError("No hay una presentación sin confirmar en este período.");
+        // Mientras el robot siga trabajando todavía puede confirmarla él.
+        const now = new Date();
+        if (await tx.arcaFilingRun.count({ where: { ...scope, leaseUntil: { gt: now } } })) throw new ConflictError(BUSY);
+        const { count } = await tx.arcaFilingRun.updateMany({ where: { id: run.id, status: "VERIFY_IN_ARCA", OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] }, data: { status: "FAILED", errorCode: "NOT_SUBMITTED", clickReservedAt: null, leaseUntil: null } });
+        if (!count) throw new ConflictError(BUSY);
+        await auditRun(tx, { ...run, actorProfileId, errorCode: "NOT_SUBMITTED" }, run.action, "FAILED");
+    });
+}
+
+/**
  * Baja los comprobantes de una declaración que la app ya presentó. Vuelve a abrir su propia corrida: al estar
  * SUBMITTED, el servidor nunca le reserva un clic que presente, y al terminar conserva su cotejo y su captura.
  */

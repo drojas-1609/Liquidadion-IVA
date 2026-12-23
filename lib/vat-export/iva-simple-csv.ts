@@ -137,15 +137,12 @@ export function writeIvaSimpleFiles(invoices: ExportInvoice[], globalCoefficient
             }
             if (inv.activityCode === null || !/^\d{6}$/.test(inv.activityCode)) throw new ExportFormatError("venta sin actividad");
             const act = inv.activityCode;
-            const exemptOnlyCode = EXEMPT_OPERATION_CODES.has(inv.operationCode ?? "");
-            let exemptPart = z(inv.exemptAmount).plus(z(inv.nonTaxedAmount));
+            const exemptPart = z(inv.exemptAmount).plus(z(inv.nonTaxedAmount));
             for (const l of inv.vatLines) {
-                if (l.vatRateCode === 3 && exemptOnlyCode) {
-                    // Neto al 0 % de una operación exenta / no gravada / no alcanzada: tipo 3.
-                    exemptPart = exemptPart.plus(l.netAmount);
-                    continue;
-                }
-                if (l.vatRateCode === 3) throw new ExportFormatError("venta al 0 % sin código de operación exenta, no gravada o no alcanzada");
+                // ARCA arma sus totales con la alícuota del Libro: el neto al 0 % va con su tipo de sujeto, no con lo exento
+                // (visto el 23/12/2026; con el neto en «no gravadas o exentas» no admite la presentación).
+                if (l.vatRateCode === 3 && l.netAmount.isZero()) continue;
+                if (l.vatRateCode === 3 && !EXEMPT_OPERATION_CODES.has(inv.operationCode ?? "")) throw new ExportFormatError("venta al 0 % sin código de operación exenta, no gravada o no alcanzada");
                 if (inv.saleOperationType === null) throw new ExportFormatError("venta sin tipo de operación");
                 const buyer = effectiveBuyerType(inv);
                 if (buyer === null) throw new ExportFormatError("venta sin tipo de sujeto comprador");

@@ -4,7 +4,7 @@ import { requireAuthenticatedProfile, requirePeriodAccess, withApiAuthz } from "
 import { recordAudit } from "@/lib/auth/audit";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_READ } from "@/lib/auth/roles";
-import { filedDeclaration, filingStatus, startFiling, startReceipts } from "@/lib/arca-sync/filing";
+import { filedDeclaration, filingStatus, releaseSubmission, startFiling, startReceipts } from "@/lib/arca-sync/filing";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -40,7 +40,7 @@ export const POST = withApiAuthz(async (request: Request, context: Context) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId, period } = await requirePeriodAccess(profileId, id, ROLES_CONFIG);
-    // Sin cuerpo: cargar y comparar. Con `receipts`: bajar los comprobantes de lo ya presentado. Con otro cuerpo: presentar, sólo con la confirmación completa.
+    // Sin cuerpo: cargar y comparar. Con `receipts`: bajar los comprobantes de lo ya presentado. Con `notSubmitted`: liberar una presentación que ARCA no recibió. Con otro cuerpo: presentar, sólo con la confirmación completa.
     const text = await request.text();
     let confirmed: Parameters<typeof startFiling>[3];
     if (text) {
@@ -48,6 +48,10 @@ export const POST = withApiAuthz(async (request: Request, context: Context) => {
         if (body?.receipts === true) {
             await startReceipts({ organizationId, periodId: id }, period.clientId, profileId);
             return NextResponse.json(await filingStatus({ organizationId, periodId: id }), { status: 202 });
+        }
+        if (body?.notSubmitted === true) {
+            await releaseSubmission({ organizationId, periodId: id }, profileId);
+            return NextResponse.json(await filingStatus({ organizationId, periodId: id }));
         }
         const target = body?.submit === "IVA" ? "BOOK" : body?.submit === "F2051" ? "F2051" : null;
         if (!target || body.confirmed !== true || typeof body.contentHash !== "string" || !body.contentHash)

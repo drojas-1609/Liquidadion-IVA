@@ -51,9 +51,8 @@ La aplicación **genera** los archivos, la conciliación y el resumen. **No** su
    - El separador de línea es CRLF y el archivo no termina en salto de línea.
    - **A verificar en la primera importación real.** Si ARCA rechazara la primera línea, quitar el encabezado: es un cambio de una línea en `lib/vat-export/iva-simple-csv.ts`.
 3. **CSV del F.2051.** El diseño no prevé encabezado, así que se escriben sin él. Importes con «,» decimal; fechas en formato ISO.
-4. **Tipo de operación 3 de la apertura (no gravadas o exentas, excepto exportaciones).** Lleva:
-   - el exento y el no gravado del comprobante;
-   - el neto al 0 % con código de operación E, N o A.
+4. **Tipo de operación 3 de la apertura (no gravadas o exentas, excepto exportaciones).** Lleva el exento y el no gravado del comprobante.
+   - El neto al 0 % (código de operación E, N o A) **no** va acá: va como operación gravada, con su tipo de sujeto y alícuota 3. Así lo totaliza ARCA (visto el 23/12/2026).
 
    Las exportaciones (clase E) no integran la apertura: su total va a los conceptos a cargar en ARCA. Una venta al 0 % con otro código bloquea la exportación.
 5. **Tipo de sujeto comprador.**
