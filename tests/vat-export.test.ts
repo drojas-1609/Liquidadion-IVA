@@ -72,6 +72,26 @@ function inv(p: Partial<ExportInvoice> & Pick<ExportInvoice, "category" | "vouch
 
 const SETTINGS = { creditProrationMode: "NONE", turivaIncluded: false } as const;
 
+describe("compras por $0,00", () => {
+    const zero = () => inv({ category: "PURCHASES", voucherCode: 1, purchaseCreditConcept: null });
+    const full = () => inv({ category: "PURCHASES", voucherCode: 1, vatLines: [line(5, "100", "21", "DIRECT_COMPUTABLE", "21")] });
+    it("no bloquean ni van en el archivo, y se informan", () => {
+        expect(invoiceIssues(zero(), SETTINGS).filter((i) => i.level === "EXPORT")).toEqual([]);
+        const { files, omitted } = writeLidFiles([zero(), full(), zero()], SETTINGS);
+        expect(files.map((f) => [f.name, f.records])).toEqual([[LID_FILE_NAMES.PURCHASES_GENERAL_VOUCHERS, 1], [LID_FILE_NAMES.PURCHASES_GENERAL_ALIQUOTS, 1]]);
+        expect(omitted.find((o) => o.name.startsWith("Compras por"))?.reason).toMatch(/^2 sin alícuotas/);
+    });
+    it("una exenta sin alícuotas sigue pidiendo el código de operación", () => {
+        expect(invoiceIssues(inv({ category: "PURCHASES", voucherCode: 1, exemptAmount: D(50) }), SETTINGS).map((i) => i.code)).toContain("OPERATION_CODE_MISSING");
+    });
+    it("el robot las cuenta: ARCA las conserva", async () => {
+        const { filingPlan } = await import("@/lib/arca-sync/filing-plan");
+        const name = LID_FILE_NAMES.PURCHASES_GENERAL_VOUCHERS;
+        const plan = filingPlan({ files: [{ name, data: Buffer.from("x") }], info: [{ name, records: 138 }], emptyPurchases: 2, creditProrationMode: "NONE", adjustments: [], creditArt91Applied: 0, proration: null });
+        expect(plan.purchases?.records).toBe(140);
+    });
+});
+
 function sampleInvoices(): ExportInvoice[] {
     seq = 0;
     return [

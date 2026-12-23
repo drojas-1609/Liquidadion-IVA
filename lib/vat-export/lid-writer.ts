@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { VOUCHER_LIQUIDACIONES_A, VOUCHER_TYPES } from "../arca/catalogs";
 import { purchaseHasNoVatBreakdown } from "../invoice-model";
-import { needsZeroRateRecord } from "./classification";
+import { isEmptyPurchase, needsZeroRateRecord } from "./classification";
 import { ExportFormatError, encodeAnsi, lidAmount, lidDate, lidExchangeRate, lidNumber, lidText } from "./text";
 import type { ExportFile, ExportInvoice, ExportSettings, OmittedFile } from "./types";
 
@@ -230,7 +230,7 @@ export function writeLidFiles(invoices: ExportInvoice[], settings: ExportSetting
     for (const category of ["SALES", "PURCHASES"] as const) {
         for (const turiva of [false, true]) {
             const list = invoices
-                .filter((i) => i.category === category && i.voucherCode !== null && (i.lidSection === "TURIVA") === turiva)
+                .filter((i) => i.category === category && i.voucherCode !== null && (i.lidSection === "TURIVA") === turiva && !isEmptyPurchase(i))
                 .sort(lidOrder);
             const vouchers: string[] = [];
             const aliquots: string[] = [];
@@ -257,5 +257,7 @@ export function writeLidFiles(invoices: ExportInvoice[], settings: ExportSetting
             else omitted.push({ name: aName, reason: `ningún comprobante de ${label} discrimina IVA (B o C): no hay registros de alícuotas` });
         }
     }
+    const empty = invoices.filter(isEmptyPurchase).length;
+    if (empty) omitted.push({ name: "Compras por $0,00", reason: `${empty} sin alícuotas: no van en el archivo. Tienen que figurar en el Libro Compras de ARCA (Importar desde ARCA)` });
     return { files, omitted };
 }
