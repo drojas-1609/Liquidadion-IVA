@@ -5,6 +5,7 @@ import { ROLES_READ } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { formatMoney } from "@/lib/format";
+import { FilterTable } from "@/app/(app)/_components/column-filters";
 import { counterpartyBalances } from "@/lib/accounting/counterparty-balances";
 
 export const dynamic = "force-dynamic";
@@ -39,19 +40,19 @@ export default async function CounterpartyBalancesPage({ params, searchParams }:
             {rows.length === 0 ? <p className="muted">Todavía no hay asientos con fichas. Generá el libro de compras y de ventas por ficha en Contabilidad → Libro diario.</p> : [...byAccount].map(([account, list]) => (
                 <section key={account} className="card" style={{ marginTop: "var(--spacing-md)" }}>
                     <h2 style={{ marginTop: 0 }}>{account}</h2>
-                    <table className="table">
-                        <thead><tr><th>Ficha</th><th>Documento</th><th style={{ textAlign: "right" }}>Debe</th><th style={{ textAlign: "right" }}>Haber</th><th style={{ textAlign: "right" }}>Saldo</th></tr></thead>
-                        <tbody>
-                            {list.filter((r) => !r.balance.isZero()).map((r) => (
-                                <tr key={r.counterpartyId}>
-                                    <td>{r.name}</td><td>{r.docNumber}</td>
-                                    <td style={{ textAlign: "right" }}>{formatMoney(r.debit.toString())}</td>
-                                    <td style={{ textAlign: "right" }}>{formatMoney(r.credit.toString())}</td>
-                                    <td style={{ textAlign: "right" }}><strong>{formatMoney(r.balance.abs().toString())}</strong> {r.balance.isNegative() ? "acreedor" : "deudor"}</td>
+                    <FilterTable className="table table-cards" label={account} empty="Todas las fichas tienen saldo cero."
+                        columns={[{ key: "ficha", label: "Ficha" }, { key: "documento", label: "Documento" }, { key: "debe", label: "Debe", kind: "amount", num: true }, { key: "haber", label: "Haber", kind: "amount", num: true }, { key: "saldo", label: "Saldo", kind: "amount", num: true }, { key: "sentido", label: "Sentido", kind: "options" }]}
+                        rows={list.filter((r) => !r.balance.isZero()).map((r) => ({ id: r.counterpartyId, cells: {
+                            ficha: r.name, documento: r.docNumber, debe: formatMoney(r.debit.toString()), haber: formatMoney(r.credit.toString()), saldo: formatMoney(r.balance.abs().toString()), sentido: r.balance.isNegative() ? "Acreedor" : "Deudor",
+                        }, node: (
+                                <tr>
+                                    <td data-label="Ficha">{r.name}</td><td data-label="Documento">{r.docNumber}</td>
+                                    <td className="num" data-label="Debe">{formatMoney(r.debit.toString())}</td>
+                                    <td className="num" data-label="Haber">{formatMoney(r.credit.toString())}</td>
+                                    <td className="num" data-label="Saldo"><strong>{formatMoney(r.balance.abs().toString())}</strong></td>
+                                    <td data-label="Sentido">{r.balance.isNegative() ? "Acreedor" : "Deudor"}</td>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                            ) }))} />
                     <p className="text-sm muted">{list.filter((r) => r.balance.isZero()).length} fichas con saldo cero no se muestran.</p>
                 </section>
             ))}
