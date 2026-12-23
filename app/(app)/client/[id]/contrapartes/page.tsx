@@ -11,7 +11,7 @@ import { COUNTERPARTY_SORTS, listCounterparties, type BookAccountView, type Coun
 import { PURCHASE_SOURCE_LABEL } from "@/lib/accounting/book-accounts";
 import { arcaSyncSummary } from "@/lib/counterparty-sync";
 import { ArcaSyncPanel } from "./arca-sync-panel";
-import { HeaderFilter } from "./header-filter";
+import { HeaderFilter } from "@/app/(app)/_components/header-filter";
 
 export const dynamic = "force-dynamic";
 

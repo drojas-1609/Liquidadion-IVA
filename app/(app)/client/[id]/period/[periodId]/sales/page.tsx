@@ -16,15 +16,21 @@ import { DeletableInvoiceRow, DeletableInvoiceRows } from "../_components/invoic
 import { InvoicePager } from "../_components/invoice-pager";
 import { InvoiceSearchForm } from "../_components/invoice-search-form";
 import { normalizeSearch } from "@/lib/invoice-search";
+import { HeaderFilter } from "@/app/(app)/_components/header-filter";
+import { invoiceColumns } from "@/lib/invoice-table";
+import { filterParam, isFiltered, parseTableState, tableParams } from "@/lib/table-filter";
 
 
 export const dynamic = "force-dynamic";
 
-export default async function SalesPage({ params, searchParams }: { params: Promise<{ id: string; periodId: string }>; searchParams?: Promise<{ page?: string | string[]; q?: string | string[] }> }) {
+export default async function SalesPage({ params, searchParams }: { params: Promise<{ id: string; periodId: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
     const { id, periodId } = await params;
     const sp = await searchParams;
     const requestedPage = parsePageParam(sp?.page);
     const query = normalizeSearch(sp?.q);
+    const columns = invoiceColumns("SALES");
+    const state = parseTableState(sp, columns);
+    const extra = tableParams(state);
 
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
@@ -33,12 +39,12 @@ export default async function SalesPage({ params, searchParams }: { params: Prom
         });
         // Detalle paginado (100 por página): con miles de comprobantes la lista
         // completa no entra en una respuesta.
-        const { invoices, window } = await listPeriodInvoices(prisma, { organizationId, periodId }, "SALES", requestedPage, query);
-        return { role, invoices, window, closed: isPeriodClosed(period.status) };
+        const { invoices, window, types } = await listPeriodInvoices(prisma, { organizationId, periodId }, "SALES", requestedPage, query, state);
+        return { role, invoices, window, types, closed: isPeriodClosed(period.status) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { role, invoices, window, closed } = guard.data;
-    const pager = <InvoicePager basePath={`/client/${id}/period/${periodId}/sales`} window={window} noun="ventas" query={query} />;
+    const { role, invoices, window, types, closed } = guard.data;
+    const pager = <InvoicePager basePath={`/client/${id}/period/${periodId}/sales`} window={window} noun="ventas" query={query} extra={extra} />;
     // VIEWER o período cerrado: sin columna de acciones ni alta (sólo consulta).
     const showActions = ROLES_UPDATE.includes(role) && !closed;
 
@@ -60,7 +66,7 @@ export default async function SalesPage({ params, searchParams }: { params: Prom
                 )}
             </div>
 
-            <InvoiceSearchForm basePath={`/client/${id}/period/${periodId}/sales`} query={query} noun="ventas" matches={window.total} />
+            <InvoiceSearchForm basePath={`/client/${id}/period/${periodId}/sales`} query={query} noun="ventas" matches={window.total} extra={extra} />
             {pager}
             <div className="card invoice-list" style={{ padding: 0, overflowX: "auto" }}>
                 <p className="muted text-sm" style={{ padding: "var(--spacing-sm) var(--spacing-md)" }}>
@@ -71,14 +77,12 @@ export default async function SalesPage({ params, searchParams }: { params: Prom
                 <table className="table table-cards">
                     <thead>
                         <tr>
-                            <th>Fecha</th>
-                            <th>Tipo</th>
-                            <th>Número</th>
-                            <th>Cliente</th>
-                            <th className="num">Neto</th>
-                            <th className="num">IVA</th>
-                            <th>Exento, no gravado y otros</th>
-                            <th className="num">Total</th>
+                            {columns.map((c) => (
+                                <th key={c.key} className={c.kind === "amount" ? "num" : undefined}>
+                                    <HeaderFilter label={c.label} sortKey={c.key} align={c.kind === "amount" ? "right" : "left"}
+                                        filter={c.kind === "options" ? { kind: "options", param: filterParam(c.key), options: types.map((t) => ({ value: t, label: t })) } : { kind: c.kind ?? "text", param: filterParam(c.key) }} />
+                                </th>
+                            ))}
                             {showActions && <th>Acciones</th>}
                         </tr>
                     </thead>
@@ -86,7 +90,7 @@ export default async function SalesPage({ params, searchParams }: { params: Prom
                         {invoices.length === 0 ? (
                             <tr>
                                 <td colSpan={showActions ? 9 : 8} style={{ textAlign: "center", color: "var(--secondary)" }}>
-                                    {query ? `Ninguna coincide con la búsqueda.` : "No hay ventas registradas."}
+                                    {query || isFiltered(state) ? "Ninguna coincide con la búsqueda y los filtros." : "No hay ventas registradas."}
                                 </td>
                             </tr>
                         ) : (

@@ -2,6 +2,8 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useColumnFilters } from "@/app/(app)/_components/column-filters";
+import type { FilterColumn } from "@/lib/table-filter";
 import { finishInvoicePerceptions } from "@/lib/invoice-perceptions-client";
 import {
     BUYER_TYPES,
@@ -45,6 +47,15 @@ const OPERATION_CODE_LABELS: Record<string, string> = {
     N: "N · No gravada", T: "T · Reintegro Decreto 1043/2016", X: "X · Exterior (exportación / importación)", Z: "Z · Zona franca",
 };
 
+/** Clasificación actual, como se lee en la tabla. */
+const currentClass = (r: ClassificationRow) => (r.category === "SALES"
+    ? [r.activityCode ?? "sin actividad", r.saleOperationType ? SALE_OPERATION_TYPE_LABELS[r.saleOperationType as keyof typeof SALE_OPERATION_TYPE_LABELS] : "sin tipo", r.buyerType ? BUYER_TYPE_LABELS[r.buyerType as keyof typeof BUYER_TYPE_LABELS] : r.derivedBuyerType ? `${BUYER_TYPE_LABELS[r.derivedBuyerType as keyof typeof BUYER_TYPE_LABELS]} (por su condición frente al IVA)` : "sin sujeto", r.dationInPayment ? "dación en pago" : null].filter(Boolean).join(" · ")
+    : r.purchaseCreditConcept ? PURCHASE_CREDIT_CONCEPT_LABELS[r.purchaseCreditConcept as keyof typeof PURCHASE_CREDIT_CONCEPT_LABELS] : "sin concepto") + (r.operationCode ? ` · operación ${r.operationCode}` : "");
+const COLUMNS: FilterColumn<ClassificationRow>[] = [
+    { key: "comprobante", label: "Comprobante", text: (r) => r.label }, { key: "contraparte", label: "Contraparte", text: (r) => r.counterparty }, { key: "total", label: "Total", kind: "amount", text: (r) => r.total },
+    { key: "pendiente", label: "Pendiente", kind: "options", text: (r) => r.missing.join(" · ") }, { key: "actual", label: "Clasificación actual", kind: "options", text: currentClass },
+];
+
 const KEEP = "__keep__";
 const CLEAR = "__clear__";
 const GENERIC_ERROR = "No se pudo aplicar la clasificación. Probá de nuevo.";
@@ -63,15 +74,18 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
     const [message, setMessage] = useState<{ tone: "status" | "alert"; text: string } | null>(null);
     const inFlight = useRef(false);
 
-    const visible = useMemo(() => rows.filter((r) => r.category === tab), [rows, tab]);
+    const inTab = useMemo(() => rows.filter((r) => r.category === tab), [rows, tab]);
+    // Se clasifica sólo lo seleccionado que está a la vista.
+    const f = useColumnFilters(inTab, COLUMNS);
+    const visible = f.rows;
     const selectedVisible = visible.filter((r) => selected.has(r.id));
     const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
     // Proveedores o clientes con pendientes, de mayor a menor: se clasifica por contraparte y no de a un comprobante.
     const parties = useMemo(() => {
         const m = new Map<string, { name: string; ids: string[] }>();
-        for (const r of visible) { const g = m.get(r.counterpartyKey) ?? { name: r.counterparty, ids: [] }; g.ids.push(r.id); m.set(r.counterpartyKey, g); }
+        for (const r of inTab) { const g = m.get(r.counterpartyKey) ?? { name: r.counterparty, ids: [] }; g.ids.push(r.id); m.set(r.counterpartyKey, g); }
         return [...m.entries()].sort(([, a], [, b]) => b.ids.length - a.ids.length || a.name.localeCompare(b.name, "es"));
-    }, [visible]);
+    }, [inTab]);
     const selectAll = (on: boolean) => setSelected((s) => { const n = new Set(s); for (const r of visible) { if (on) n.add(r.id); else n.delete(r.id); } return n; });
 
     function changes(): Record<string, unknown> {
@@ -227,6 +241,7 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                 <div role={message.tone} style={{ marginBottom: "var(--spacing-sm)", color: message.tone === "alert" ? "var(--error)" : "var(--success)" }}>{message.text}</div>
             )}
 
+            {f.bar("Se clasifican sólo los seleccionados que se ven.")}
             <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
                     <thead>
@@ -234,11 +249,7 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                             <th style={{ textAlign: "left" }}>
                                 {canEdit && <input type="checkbox" aria-label="Seleccionar todos los visibles" checked={visible.length > 0 && selectedVisible.length === visible.length} onChange={(e) => selectAll(e.target.checked)} />}
                             </th>
-                            <th style={{ textAlign: "left" }}>Comprobante</th>
-                            <th style={{ textAlign: "left" }}>Contraparte</th>
-                            <th style={{ textAlign: "right" }}>Total</th>
-                            <th style={{ textAlign: "left" }}>Pendiente</th>
-                            <th style={{ textAlign: "left" }}>Clasificación actual</th>
+                            {COLUMNS.map((c) => <th key={c.key} style={{ textAlign: c.kind === "amount" ? "right" : "left" }}>{f.head(c.key, c.kind === "amount" ? "right" : "left")}</th>)}
                         </tr>
                     </thead>
                     <tbody>
@@ -250,10 +261,7 @@ export function ClassificationBatch({ periodId, canEdit, rows, activities }: { p
                                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>${r.total}</td>
                                 <td style={{ color: "var(--error)" }}>{r.missing.join(" · ")}</td>
                                 <td style={{ color: "var(--secondary)" }}>
-                                    {r.category === "SALES"
-                                        ? [r.activityCode ?? "sin actividad", r.saleOperationType ? SALE_OPERATION_TYPE_LABELS[r.saleOperationType as keyof typeof SALE_OPERATION_TYPE_LABELS] : "sin tipo", r.buyerType ? BUYER_TYPE_LABELS[r.buyerType as keyof typeof BUYER_TYPE_LABELS] : r.derivedBuyerType ? `${BUYER_TYPE_LABELS[r.derivedBuyerType as keyof typeof BUYER_TYPE_LABELS]} (por su condición frente al IVA)` : "sin sujeto", r.dationInPayment ? "dación en pago" : null].filter(Boolean).join(" · ")
-                                        : r.purchaseCreditConcept ? PURCHASE_CREDIT_CONCEPT_LABELS[r.purchaseCreditConcept as keyof typeof PURCHASE_CREDIT_CONCEPT_LABELS] : "sin concepto"}
-                                    {r.operationCode ? ` · operación ${r.operationCode}` : ""}
+                                    {currentClass(r)}
                                 </td>
                             </tr>
                         ))}

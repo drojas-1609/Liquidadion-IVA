@@ -8,6 +8,7 @@ import { possibleDuplicates } from "@/lib/invoice-perceptions";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 import { voucherDisplayLabel } from "@/lib/invoice-model";
 import Link from "next/link";
+import { FilterTable } from "@/app/(app)/_components/column-filters";
 import { TaxRecordsImport } from "./_components/tax-records-import";
 import { InvoicePerceptionsSync } from "./_components/invoice-perceptions-sync";
 import { IibbDeductionsImport } from "./_components/iibb-deductions-import";
@@ -146,33 +147,23 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
             <section className="card" aria-labelledby="registros" style={{ padding: 0, marginBottom: "var(--spacing-md)" }}>
                 <h2 id="registros" className="list-title">Registros del período ({taxes.length})</h2>
                 <p className="muted text-sm" style={{ padding: "0 var(--spacing-md) var(--spacing-md)" }}>«Excluir» deja el registro fuera del cálculo sin borrarlo; podés volver a computarlo cuando quieras. Las tachadas no se suman.</p>
-                <table className="table table-cards">
-                    <thead>
-                        <tr>
-                            <th>Fecha</th>
-                            <th>Tipo</th>
-                            <th>Descripción</th>
-                            <th className="num">Monto</th>
-                            {showActions && <th>Acciones</th>}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {taxes.length === 0 ? (
-                            <tr>
-                                <td colSpan={showActions ? 5 : 4} style={{ textAlign: "center", color: "var(--secondary)" }}>
-                                    No hay registros.
-                                </td>
-                            </tr>
-                        ) : (
-                            taxes.map((tax) => {
+                <FilterTable className="table table-cards" empty="No hay registros."
+                    columns={[{ key: "fecha", label: "Fecha", kind: "date" }, { key: "tipo", label: "Tipo", kind: "options" }, { key: "descripcion", label: "Descripción" }, { key: "estado", label: "Estado", kind: "options" },
+                        { key: "monto", label: "Monto", kind: "amount", num: true }, ...(showActions ? [{ key: "acciones", label: "Acciones", plain: true }] : [])]}
+                    rows={taxes.map((tax) => {
                                 const date = formatUtcDate(tax.date);
                                 const typeInfo = describeTaxRecordType(tax.type);
                                 const typeText = typeInfo.known ? typeInfo.label : `Tipo no reconocido (${typeInfo.value})`;
                                 const updatedAt = tax.updatedAt.toISOString();
                                 const excluded = tax.review === "REJECTED";
                                 const carriedTo = guard.data.carried.get(tax.id);
-                                return (
-                                    <tr key={tax.id} className={excluded || tax.review === "PENDING" ? "is-out" : undefined}>
+                                const jurisdiction = tax.jurisdictionCode ? `Jurisdicción ${tax.jurisdictionCode}` : "";
+                                return { id: tax.id, cells: {
+                                    fecha: date, tipo: typeText, monto: formatMoney(tax.amount.toFixed(2)),
+                                    descripcion: [tax.description, tax.agentCuit, tax.voucherNumber, tax.certificateNumber, jurisdiction, observations.get(tax.id)].filter(Boolean).join(" "),
+                                    estado: excluded ? "Excluida" : tax.review === "PENDING" ? "Pendiente" : "Se computa",
+                                }, node: (
+                                    <tr className={excluded || tax.review === "PENDING" ? "is-out" : undefined}>
                                         <td data-label="Fecha" className="nowrap">{date}</td>
                                         <td data-label="Tipo">
                                             <TaxTypeCell type={tax.type} />
@@ -182,13 +173,13 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
                                             {observations.get(tax.id) && <p className="text-sm" style={{color:"var(--warning)"}}>Observación · {observations.get(tax.id)}</p>}
                                             {tax.fromInvoice && <> <span className="badge badge-info">Del comprobante</span></>}
                                             {!tax.fromInvoice && tax.invoiceId && <> <span className="badge badge-success">Vinculada a la compra</span></>}
-                                            {tax.jurisdictionCode && <> <span className="badge badge-plain">Jurisdicción {tax.jurisdictionCode}</span></>}
-                                            {tax.review === "PENDING" && <> <span className="badge badge-warning">Pendiente: no se computa</span></>}
-                                            {excluded && <> <span className="badge badge-error">Excluida: no se computa</span>{tax.evidence && <p className="muted text-sm">Motivo: {carryText(tax.evidence)}</p>}</>}
+                                            {jurisdiction && <> <span className="badge badge-plain">{jurisdiction}</span></>}
+                                            {excluded && <>{tax.evidence && <p className="muted text-sm">Motivo: {carryText(tax.evidence)}</p>}</>}
                                             {carriedTo
                                                 ? <p className="text-sm">Se computa en <Link href={`/client/${id}/period/${carriedTo.id}/taxes`}>{monthLabel(carriedTo)}</Link>.</p>
                                                 : canCarry && excluded && tax.type === "PERCEPCION IIBB" && !tax.importSource?.startsWith("MOV#") && <CarryPerception record={tax.id} version={updatedAt} periods={guard.data.later} />}
                                         </td>
+                                        <td data-label="Estado">{excluded ? <span className="badge badge-error">Excluida: no se computa</span> : tax.review === "PENDING" ? <span className="badge badge-warning">Pendiente: no se computa</span> : "Se computa"}</td>
                                         <td className="num" data-label="Monto">${formatMoney(tax.amount.toFixed(2))}</td>
                                         {showActions && (
                                             <td data-label="Acciones">
@@ -206,11 +197,8 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
                                             </td>
                                         )}
                                     </tr>
-                                );
-                            })
-                        )}
-                    </tbody>
-                </table>
+                                ) };
+                            })} />
             </section>
             <details className="card" open={taxes.some(t=>t.importSource?.startsWith("MOV#")) || guard.data.matches.size>0 || taxes.some(t=>t.review==="PENDING")}><summary>Control documental · {taxes.filter(t=>t.importSource?.startsWith("MOV#")&&t.review==="REPORTED").length} computadas con extracto pendientes de cruce · {taxes.filter(t=>t.review==="PENDING").length} pendientes · {guard.data.matches.size} coincidencias con extractos o tarjetas</summary>
                 <p>Pendientes y excluidas quedan fuera del cálculo. Los registros históricos conservan el tratamiento anterior hasta su revisión. Si cambia el importe, revisá el respaldo nuevamente.</p>
@@ -233,13 +221,12 @@ export default async function TaxesPage({ params }: { params: Promise<{ id: stri
                 <p>Sin cruce confirmado puede haber una deducción ya registrada. Revisá el respaldo y la jurisdicción antes de volver a cargarla. Los otros tributos requieren desglose. Este control no modifica la liquidación.</p>
                 {[pending,review.filter(r=>!r.issues.length)].map((group,k)=>group.length>0 && <details key={k} open={k===0}>
                     <summary>{k?"Vinculadas con igual importe":"Pendientes de control"} ({group.length})</summary>
-                    <div style={{overflowX:"auto"}}><table><thead><tr>
-                        {["Fecha","Jur.","Concepto","Agente","Comprobante o certificado","Origen","IIBB compra","Registrado","Control"].map(h=><th key={h}>{h}</th>)}
-                    </tr></thead><tbody>{group.map((r,i)=><tr key={i}>
+                    <div style={{overflowX:"auto"}}><FilterTable columns={[{key:"fecha",label:"Fecha",kind:"date"},{key:"jur",label:"Jur.",kind:"options"},{key:"concepto",label:"Concepto",kind:"options"},{key:"agente",label:"Agente"},{key:"ref",label:"Comprobante o certificado"},{key:"origen",label:"Origen",kind:"options"},{key:"compra",label:"IIBB compra",kind:"amount"},{key:"registrado",label:"Registrado",kind:"amount"},{key:"control",label:"Control"}]}
+                        rows={group.map((r,i)=>({id:String(i),cells:{fecha:r.date?formatUtcDate(r.date):"—",jur:r.code??"—",concepto:r.type,agente:r.agent??"—",ref:r.ref||r.note||"—",origen:r.source,compra:r.physical?money(r.physical):"—",registrado:r.amount?money(r.amount):"—",control:r.issues.join(" · ")||"Coincide"},node:<tr>
                         <td>{r.date?formatUtcDate(r.date):"—"}</td><td>{r.code??"—"}</td><td>{r.type}</td><td>{r.agent??"—"}</td>
                         <td>{r.ref||r.note||"—"}</td><td>{r.source}</td><td>{r.physical?money(r.physical):"—"}</td>
                         <td>{r.amount?money(r.amount):"—"}</td><td>{r.issues.join(" · ")||"Coincide"}</td>
-                    </tr>)}</tbody></table></div>
+                    </tr>}))}/></div>
                 </details>)}
             </section>}
 

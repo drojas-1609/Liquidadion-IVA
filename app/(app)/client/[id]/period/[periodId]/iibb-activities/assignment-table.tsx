@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 type Row = { recognition?:{detail:string;suggestion:string|null;conflict:boolean}|null; id: string; date: string; voucher: string; name: string; amount: string; code: string | null; source: string; manual: boolean; byItem?: boolean };
 
-export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }: {
-    periodId: string; rows: Row[]; activities: { code: string; label: string }[]; canEdit: boolean;
+export function ActivityAssignmentTable({ periodId, heads, rows, activities, canEdit }: {
+    heads: Record<string, ReactNode>; periodId: string; rows: Row[]; activities: { code: string; label: string }[]; canEdit: boolean;
 }) {
     const router = useRouter();
     const inFlight = useRef(false);
@@ -55,7 +55,7 @@ export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }:
                 <thead>
                     <tr>
                         {canEdit && <th><input type="checkbox" aria-label="Seleccionar todos" checked={all} onChange={() => setSel(all ? new Set() : new Set(pickable.map((r) => r.id)))} /></th>}
-                        <th>Fecha</th><th>Comprobante</th><th>Cliente</th><th style={{ textAlign: "right" }}>Base IIBB</th><th>Actividad</th>
+                        <th>{heads.fecha}</th><th>{heads.comprobante}</th><th>{heads.cliente}</th><th className="num">{heads.base}</th><th>{heads.actividad}</th>
                     </tr>
                 </thead>
                 <tbody>

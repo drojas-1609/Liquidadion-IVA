@@ -29,6 +29,8 @@ import { formatMoney } from "@/lib/format";
 import { localIibbJurisdiction } from "@/lib/liquidation-totals";
 import { resolveActivity, type IibbActivityConfig } from "@/lib/iibb/activity-base";
 import { ActivityAssignmentTable } from "./assignment-table";
+import { HeaderFilter } from "@/app/(app)/_components/header-filter";
+import { columnOptions, filterParam, filterRows, isFiltered, parseTableState, tableParams, type FilterColumn } from "@/lib/table-filter";
 import { CostAdjustments } from "./cost-adjustments";
 import { CostSplits, type SplitInvoiceView } from "./cost-splits";
 import { iibbProviderCosts } from "@/lib/liquidation-totals";
@@ -43,11 +45,13 @@ const SOURCE = { MANUAL: "corrección manual", POS: "punto de venta", PRINCIPAL:
 // manual por comprobante (la de punto de venta y la principal son automáticas).
 export default async function IibbActivitiesPeriodPage({ params, searchParams }: {
     params: Promise<{ id: string; periodId: string }>;
-    searchParams?: Promise<{ page?: string | string[]; vista?: string; liquidar?: string; pv?: string | string[] }>;
+    searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
     const { id, periodId } = await params;
     const sp = await searchParams;
     const pageNum = Math.max(1, Number.parseInt(one(sp?.page) ?? "1", 10) || 1);
+    const state = parseTableState(sp, ["fecha", "comprobante", "cliente", "base", "actividad", "jurisdiccion", "regimen", "articulo"].map((key) => ({ key })));
+    const filtered = isFiltered(state);
     const pvRaw = one(sp?.pv);
     const pv = pvRaw && /^\d{1,5}$/.test(pvRaw) ? Number(pvRaw) : null;
 
@@ -75,8 +79,8 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                 where,
                 select: { id: true, workNote:true, totalVatAmount:true, vatAmount:true, counterpartyDocType: true, counterpartyDocNumber: true, entityCuit: true, voucherDate: true, date: true, type: true, voucherCode: true, pointOfSale: true, number: true, counterpartyName: true, entityName: true, grossIncomeTaxBaseAmount: true, netAmount: true, iibbActivityCode: true, items: { select: { iibbActivityCode: true }, orderBy: { position: "asc" } } },
                 orderBy: [{ pointOfSale: "asc" }, { number: "asc" }, { id: "asc" }],
-                skip: (pageNum - 1) * PAGE,
-                take: PAGE,
+                // Con filtros de columna se necesitan todas para filtrar antes de paginar.
+                ...(filtered ? {} : { skip: (pageNum - 1) * PAGE, take: PAGE }),
             }),
         ]);
         const [{ byProvider, invoices: costInvoices, pendingCount }, adjustments] = await Promise.all([
@@ -210,7 +214,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         totals.set(key, { count: group.count + 1, amount: group.amount.plus(signed) });
     }
     const suggest=learnConcepts(guard.data.history,client.activities.map(a=>a.code));
-    const rows = invoices.map((inv) => {
+    const allRows = invoices.map((inv) => {
         const r = resolveActivity({ pointOfSale: inv.pointOfSale, manualCode: inv.iibbActivityCode }, cfg);
         const d = inv.voucherDate ?? inv.date;
         return {
@@ -226,8 +230,28 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             byItem: inv.items.length > 0,
         };
     });
-    const pages = Math.max(1, Math.ceil(total / PAGE));
-    const href = (p: number, pvv: number | null = pv, showCm = cm) => `${base}?${new URLSearchParams({ ...(showCm ? { vista: "cm" } : {}), ...(p > 1 ? { page: String(p) } : {}), ...(pvv != null ? { pv: String(pvv) } : {}) }).toString()}`;
+    type SaleRow = (typeof allRows)[number];
+    const columns: FilterColumn<SaleRow>[] = [
+        { key: "fecha", label: "Fecha", kind: "date", text: (r) => r.date },
+        { key: "comprobante", label: "Comprobante", text: (r) => r.voucher },
+        { key: "cliente", label: "Cliente", text: (r) => r.name },
+        { key: "base", label: "Base IIBB", kind: "amount", text: (r) => (cm ? formatMoney(r.signed.toFixed(2)) : r.amount) },
+        { key: "actividad", label: "Actividad", kind: "options", text: (r) => r.code ?? "Pendiente" },
+        ...(cm ? [
+            { key: "jurisdiccion", label: "Jurisdicción", kind: "options", text: (r) => (r.resolved.jurisdiction ? jurisdictionLabel(r.resolved.jurisdiction) : "Sin jurisdicción") },
+            { key: "regimen", label: "Régimen", kind: "options", text: (r) => regime(r.resolved.article) },
+            { key: "articulo", label: "Artículo", kind: "options", text: (r) => String(r.resolved.article ?? "—") },
+        ] satisfies FilterColumn<SaleRow>[] : []),
+    ];
+    const found = filterRows(allRows, columns, state);
+    const shownTotal = filtered ? found.length : total;
+    const pages = Math.max(1, Math.ceil(shownTotal / PAGE));
+    const rows = filtered ? found.slice((Math.min(pageNum, pages) - 1) * PAGE, Math.min(pageNum, pages) * PAGE) : allRows;
+    const heads = Object.fromEntries(columns.map((c) => [c.key, <HeaderFilter key={c.key} label={c.label} sortKey={c.key} align={c.kind === "amount" ? "right" : "left"}
+        filter={c.kind === "options"
+            ? { kind: "options", param: filterParam(c.key), options: [...new Map([...columnOptions(allRows, c), ...(state.values[c.key] ? [{ value: state.values[c.key], label: state.values[c.key] }] : [])].map((o) => [o.value, o])).values()] }
+            : { kind: c.kind ?? "text", param: filterParam(c.key) }} />]));
+    const href = (p: number, pvv: number | null = pv, showCm = cm) => `${base}?${new URLSearchParams({ ...(showCm ? { vista: "cm" } : {}), ...(p > 1 ? { page: String(p) } : {}), ...(pvv != null ? { pv: String(pvv) } : {}), ...tableParams(state) }).toString()}`;
 
     if(cm && sp?.liquidar==="1"){
         const periodUrl=`/client/${id}/period/${periodId}`;
@@ -405,11 +429,11 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             )}
             <section className="card" aria-labelledby="inv-title" style={{ overflowX: "auto" }}>
                 <h2 id="inv-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>
-                    Comprobantes{pv != null ? ` del punto de venta ${pv}` : ""} ({total})
+                    Comprobantes{pv != null ? ` del punto de venta ${pv}` : ""} ({filtered ? `${shownTotal} de ${total}` : total})
                     {pv != null && <> · <Link href={href(1, null)} style={{ fontSize: "0.875rem", fontWeight: "normal" }}>ver todos</Link></>}
                 </h2>
                 {cm ? <table className="table">
-                    <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Base IIBB</th><th>Actividad</th><th>Jurisdicción</th><th>Régimen</th><th>Artículo</th></tr></thead>
+                    <thead><tr>{columns.map((c) => <th key={c.key}>{heads[c.key]}</th>)}</tr></thead>
                     <tbody>{rows.map(row => <tr key={row.id}>
                         <td>{row.date}</td><td>{row.voucher}</td><td>{row.name}</td><td>{formatMoney(row.signed.toFixed(2))}</td>
                         <td>{row.code ?? "Pendiente"}</td>
@@ -417,7 +441,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
                             <div className="muted">{row.resolved.source}</div>{editor("inv:" + row.id)}</td>
                         <td>{regime(row.resolved.article)}</td><td>{row.resolved.article ?? "—"}</td>
                     </tr>)}</tbody>
-                </table> : <ActivityAssignmentTable periodId={periodId} rows={rows} activities={client.activities.map((a) => ({ code: a.code, label: `${a.nomenclator} ${a.code} · ${a.description}` }))} canEdit={canEdit && client.activities.length > 0} />}
+                </table> : <ActivityAssignmentTable key={JSON.stringify(state)} heads={heads} periodId={periodId} rows={rows} activities={client.activities.map((a) => ({ code: a.code, label: `${a.nomenclator} ${a.code} · ${a.description}` }))} canEdit={canEdit && client.activities.length > 0} />}
                 {pages > 1 && (
                     <nav aria-label="Páginas" style={{ display: "flex", gap: "0.75rem", marginTop: "var(--spacing-sm)" }}>
                         {pageNum > 1 && <Link href={href(pageNum - 1)}>← Anterior</Link>}

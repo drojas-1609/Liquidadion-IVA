@@ -2,10 +2,10 @@ import Link from "next/link";
 import type { PageWindow } from "@/lib/pagination";
 
 /** Navegación del detalle paginado (enlaces del servidor, sin estado del cliente). */
-export function InvoicePager({ basePath, window, noun, query = "" }: { basePath: string; window: PageWindow; noun: string; query?: string }) {
-    // La búsqueda se conserva al cambiar de página.
+export function InvoicePager({ basePath, window, noun, query = "", extra = {} }: { basePath: string; window: PageWindow; noun: string; query?: string; extra?: Record<string, string> }) {
+    // La búsqueda y los filtros de columna se conservan al cambiar de página.
     const href = (page: number) => {
-        const params = new URLSearchParams();
+        const params = new URLSearchParams(extra);
         if (query) params.set("q", query);
         if (page > 1) params.set("page", String(page));
         const qs = params.toString();

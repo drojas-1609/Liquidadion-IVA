@@ -13,6 +13,8 @@ import { finishInvoicePerceptions } from "@/lib/invoice-perceptions-client";
  */
 
 type Status = "OK" | "DUPLICATE" | "REVIEW" | "ERROR";
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
+
 interface Row {
     jurisdictionCode:string; line: number; status: Status; messages: string[]; type: string; date: string | null;
     agentCuit: string | null; agentName: string | null; voucher: string | null; certificateNumber: string | null;
@@ -79,11 +81,17 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
     const pending = preview?.rows.filter((r) => r.status !== "OK") ?? [];
     const importable = done ? [] : (preview?.rows.filter((r) => r.status === "OK") ?? []);
     const table = (rows: Row[], label: string) => (
-        <div className="table-wrap" style={{ marginBottom: "var(--spacing-md)" }}>
+        <ColumnFilters rows={rows} columns={[
+            { key: "linea", label: "Línea", text: (r) => String(r.line) }, { key: "jur", label: "Jur.", kind: "options", text: (r) => r.jurisdictionCode }, { key: "estado", label: "Estado", kind: "options", text: (r) => STATUS_LABEL[r.status] },
+            { key: "tipo", label: "Tipo", kind: "options", text: (r) => TYPE_LABEL[r.type] ?? r.type }, { key: "fecha", label: "Fecha", kind: "date", text: (r) => r.date ?? "—" }, { key: "agente", label: "Agente", text: (r) => [r.agentName, r.agentCuit].filter(Boolean).join(" ") || "—" },
+            { key: "comprobante", label: "Comprobante / constancia", text: (r) => r.voucher ?? r.certificateNumber ?? (r.cbuLast4 ? `CBU …${r.cbuLast4}` : "—") }, { key: "base", label: "Base", kind: "amount", text: (r) => r.baseAmount ?? "—" },
+            { key: "importe", label: "Importe", kind: "amount", text: (r) => r.amount ?? "—" }, { key: "detalle", label: "Detalle", text: (r) => r.messages.join(" · ") },
+        ]}>{(f) => <div className="table-wrap" style={{ marginBottom: "var(--spacing-md)" }}>
+            {f.bar("El filtro no cambia lo que se importa.")}
             <table className="table" aria-label={label}>
-                <thead><tr><th>Línea</th><th>Jur.</th><th>Estado</th><th>Tipo</th><th>Fecha</th><th>Agente</th><th>Comprobante / constancia</th><th className="num">Base</th><th className="num">Importe</th><th>Detalle</th></tr></thead>
+                <thead><tr><th>{f.head("linea")}</th><th>{f.head("jur")}</th><th>{f.head("estado")}</th><th>{f.head("tipo")}</th><th>{f.head("fecha")}</th><th>{f.head("agente")}</th><th>{f.head("comprobante")}</th><th className="num">{f.head("base", "right")}</th><th className="num">{f.head("importe", "right")}</th><th>{f.head("detalle")}</th></tr></thead>
                 <tbody>
-                    {rows.map((r) => (
+                    {f.rows.map((r) => (
                         <tr key={r.line}>
                             <td>{r.line}</td><td>{r.jurisdictionCode}</td><td>{STATUS_LABEL[r.status]}</td><td>{TYPE_LABEL[r.type] ?? r.type}</td><td>{r.date ?? "—"}</td>
                             <td>{r.agentName ?? r.agentCuit ?? "—"}</td>
@@ -95,7 +103,7 @@ export function IibbDeductionsImport({ periodId }: { periodId: string }) {
                     ))}
                 </tbody>
             </table>
-        </div>
+        </div>}</ColumnFilters>
     );
 
     return (

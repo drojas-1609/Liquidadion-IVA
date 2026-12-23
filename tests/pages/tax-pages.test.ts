@@ -50,6 +50,7 @@ import {
 } from "../api/_harness";
 import { PeriodClosedNotice } from "@/app/(app)/client/[id]/period/[periodId]/_components/period-closed-notice";
 import { AccessNotice } from "@/app/_components/access-notice";
+import { FilterTable } from "@/app/(app)/_components/column-filters";
 import TaxesPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/page";
 import NewTaxPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/new/page";
 import EditTaxPage from "@/app/(app)/client/[id]/period/[periodId]/taxes/[taxId]/edit/page";
@@ -93,6 +94,8 @@ function findAll(node: any, type: unknown, out: any[] = []): any[] {
   else if (node && typeof node === "object" && "props" in node) {
     if (node.type === type) out.push(node);
     findAll(node.props.children, type, out);
+    // FilterTable recibe las filas ya dibujadas.
+    if (node.type === FilterTable) findAll(node.props.rows.map((r: any) => r.node), type, out);
   }
   return out;
 }
@@ -216,11 +219,11 @@ describe("listado de retenciones/percepciones", () => {
     expect(markup).toContain("Excluir");
   });
 
-  it("lista vacía: fila de aviso que abarca todas las columnas (5 con acciones, 4 sin)", async () => {
+  it("lista vacía: fila de aviso que abarca todas las columnas (6 con acciones, 5 sin)", async () => {
     world.taxRecords = [];
-    expect(html(await call())).toContain('<td colSpan="5"');
+    expect(html(await call())).toContain('<td colSpan="6"');
     as(SUB_VIEWER_A);
-    expect(html(await call())).toContain('<td colSpan="4"');
+    expect(html(await call())).toContain('<td colSpan="5"');
   });
 });
 
@@ -504,7 +507,7 @@ describe("retenciones/percepciones — período cerrado", () => {
     const el = await list();
     expect(hrefs(el)).not.toContain("/client/c_a/period/p_a/taxes/new");
     expect(findAll(el, TaxRowActions)).toHaveLength(0);
-    expect(allNodesOf(el).filter((n) => n.type === "tr").length).toBeGreaterThan(1);
+    expect(findAll(el, FilterTable)[0].props.rows.length).toBeGreaterThan(1);
   });
 
   it("alta en período cerrado -> aviso, sin formulario", async () => {

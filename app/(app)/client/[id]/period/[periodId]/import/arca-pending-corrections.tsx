@@ -1,5 +1,6 @@
 "use client";
 
+import { ColumnFilters } from "@/app/(app)/_components/column-filters";
 import { useEffect, useMemo, useState } from "react";
 import { formatMoney } from "@/lib/format";
 import { OPERATION_CODES } from "@/lib/arca/catalogs";
@@ -216,15 +217,19 @@ export function ArcaPendingCorrections({ url, source, legend, busy, onRevised, o
                 </div>
             </fieldset>
             {groups.map(([reason, rows]) => {
-                const page = pages[reason] ?? 0;
                 return (
                     <details key={reason}>
                         <summary>{reason} <span className="badge badge-plain">{rows.length} filas</span></summary>
+                        <ColumnFilters rows={rows} columns={[
+                            { key: "linea", label: "Línea", text: (r) => String(r.line) }, { key: "comprobante", label: "Comprobante", text: voucher }, { key: "fecha", label: "Fecha", kind: "date", text: (r) => r.date ?? "—" },
+                            { key: "contraparte", label: "Contraparte", text: (r) => [r.name, r.docNumber].filter(Boolean).join(" ") || "—" }, { key: "total", label: "Total ARCA", kind: "amount", text: (r) => (r.informedTotal ? formatMoney(r.informedTotal) : "—") }, { key: "motivos", label: "Motivos", text: (r) => r.messages.join(" · ") },
+                        ]}>{(f) => { const page = Math.min(pages[reason] ?? 0, Math.max(0, Math.ceil(f.rows.length / PAGE) - 1)); return <>
+                        {f.bar()}
                         <div className="table-wrap">
                         <table className="data-table">
-                            <thead><tr><th>Línea</th><th>Comprobante</th><th>Fecha</th><th>Contraparte</th><th className="num">Total ARCA</th><th>Motivos</th><th /></tr></thead>
+                            <thead><tr><th>{f.head("linea")}</th><th>{f.head("comprobante")}</th><th>{f.head("fecha")}</th><th>{f.head("contraparte")}</th><th className="num">{f.head("total", "right")}</th><th>{f.head("motivos")}</th><th /></tr></thead>
                             <tbody>
-                                {rows.slice(page * PAGE, (page + 1) * PAGE).map((row) => (
+                                {f.rows.slice(page * PAGE, (page + 1) * PAGE).map((row) => (
                                     <tr key={`${reason}-${row.line}`}>
                                         <td>{row.line}</td>
                                         <td>{voucher(row)}</td>
@@ -257,13 +262,14 @@ export function ArcaPendingCorrections({ url, source, legend, busy, onRevised, o
                             </tbody>
                         </table>
                         </div>
-                        {rows.length > PAGE && (
+                        {f.rows.length > PAGE && (
                             <p className="toolbar">
                                 <button type="button" className="btn btn-secondary btn-sm" disabled={page === 0} onClick={() => setPages({ ...pages, [reason]: page - 1 })}>Anterior</button>{" "}
-                                Página {page + 1} de {Math.ceil(rows.length / PAGE)}{" "}
-                                <button type="button" className="btn btn-secondary btn-sm" disabled={(page + 1) * PAGE >= rows.length} onClick={() => setPages({ ...pages, [reason]: page + 1 })}>Siguiente</button>
+                                Página {page + 1} de {Math.ceil(f.rows.length / PAGE)}{" "}
+                                <button type="button" className="btn btn-secondary btn-sm" disabled={(page + 1) * PAGE >= f.rows.length} onClick={() => setPages({ ...pages, [reason]: page + 1 })}>Siguiente</button>
                             </p>
                         )}
+                        </>; }}</ColumnFilters>
                     </details>
                 );
             })}
