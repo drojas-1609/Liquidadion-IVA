@@ -32,6 +32,7 @@ describe("menú lateral por módulos", () => {
       { section: "Comprobantes", label: "Comprobantes de compras", href: "/client/c1/comprobantes?libro=compras" },
       { section: "Comprobantes", label: "Proveedores", href: "/client/c1/contrapartes?tipo=proveedores" },
       { section: "Comprobantes", label: "Clientes", href: "/client/c1/contrapartes?tipo=clientes" },
+      { section: "Comprobantes", label: "Emisión electrónica", href: "/client/c1/emision" },
       { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: "/client/c1/iibb" },
       { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: "/client/c1/iibb/cm-ventas" },
     ]);

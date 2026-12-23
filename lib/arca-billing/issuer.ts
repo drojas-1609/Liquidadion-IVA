@@ -1,0 +1,65 @@
+import "server-only";
+import type { PrismaClient } from "@prisma/client";
+import prisma from "../prisma";
+import { recordAudit } from "../auth/audit";
+import { ConflictError, ValidationError } from "../auth/errors";
+import { arcaQuotaRules, postgresQuotaStore } from "../arca-padron/quota-store";
+import { productionLookupEnabled } from "../arca-padron/production-switch";
+import { defaultLookupDeps } from "../arca-padron/service";
+import { certificateCuit, checkIssuer, type IssuerCheck, type IssuerStatus } from "./issuer-check";
+import type { BillingService } from "./services";
+
+export interface IssuerScope { organizationId: string; clientId: string; targetCuit: string }
+export interface IssuerView { service: BillingService; status: IssuerStatus; points: number[]; point: number | null; checkedAt: string }
+
+/** Lo comprobado con otro CUIT del cliente o con otro certificado ya no vale. */
+export async function issuerViews(scope: IssuerScope, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<IssuerView[]> {
+    if (!representative) return [];
+    const rows = await db.billingIssuer.findMany({ where: { clientId: scope.clientId, organizationId: scope.organizationId, targetCuit: scope.targetCuit, representativeCuit: representative } });
+    return rows.map((r) => ({ service: r.service as BillingService, status: r.status as IssuerStatus, points: r.points, point: r.point, checkedAt: r.checkedAt.toISOString() }));
+}
+
+const waitText = (seconds: number) => seconds < 90 ? "en un minuto" : seconds < 3600 ? `en ${Math.ceil(seconds / 60)} minutos` : `en ${Math.ceil(seconds / 3600)} horas`;
+
+export function checkMessage(result: Exclude<IssuerCheck, { kind: "RESULT" }>): string {
+    switch (result.kind) {
+        case "NOT_CONFIGURED": return "La conexión con ARCA no está habilitada acá. Sólo funciona en producción.";
+        case "CERTIFICATE": return "ARCA no autorizó al certificado del estudio para este servicio. Falta asociarlo en el Administrador de Relaciones del estudio.";
+        case "RETRY_LATER": return `ARCA todavía no permite otra consulta. Probá de nuevo ${waitText(result.seconds)}.`;
+        case "ERROR": return `No se pudo comprobar en ARCA (${result.code}). Probá de nuevo en unos minutos.`;
+    }
+}
+
+/** Freno del estudio e interruptor general: los mismos que ya usa la consulta al padrón. */
+async function guardedCheck(scope: IssuerScope, profileId: string, service: BillingService): Promise<IssuerCheck> {
+    const deps = defaultLookupDeps();
+    if (!deps.production || !(await productionLookupEnabled(scope.organizationId))) return { kind: "NOT_CONFIGURED" };
+    const quota = await postgresQuotaStore().consume(arcaQuotaRules({ profileId, organizationId: scope.organizationId, certificateKey: deps.production.certificateKey }, deps.production.quotas));
+    if (!quota.ok) return { kind: "RETRY_LATER", seconds: Math.max(1, Math.ceil(quota.retryAfterMs / 1000)) };
+    return checkIssuer({ cuit: scope.targetCuit, service }, deps);
+}
+
+export async function verifyIssuer(scope: IssuerScope, profileId: string, service: BillingService, check = guardedCheck, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<void> {
+    const result = representative ? await check(scope, profileId, service) : { kind: "NOT_CONFIGURED" as const };
+    if (result.kind !== "RESULT" || !representative) throw new ConflictError(checkMessage(result as Exclude<IssuerCheck, { kind: "RESULT" }>));
+    const { organizationId, clientId, targetCuit } = scope;
+    await db.$transaction(async (tx) => {
+        const previous = await tx.billingIssuer.findFirst({ where: { clientId, organizationId, service, targetCuit, representativeCuit: representative }, select: { point: true } });
+        const data = {
+            organizationId, targetCuit, representativeCuit: representative, status: result.status, points: result.points,
+            point: previous?.point && result.points.includes(previous.point) ? previous.point : null, checkedAt: new Date(), checkedById: profileId,
+        };
+        await tx.billingIssuer.upsert({ where: { clientId_service: { clientId, service } }, create: { clientId, service, ...data }, update: data });
+        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, status: result.status } });
+    });
+}
+
+export async function chooseIssuerPoint(scope: IssuerScope, profileId: string, service: BillingService, point: number, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<void> {
+    if (!Number.isInteger(point) || point < 1 || point > 99998) throw new ValidationError("Elegí un punto de venta.", "point");
+    const { organizationId, clientId, targetCuit } = scope;
+    await db.$transaction(async (tx) => {
+        const { count } = await tx.billingIssuer.updateMany({ where: { clientId, organizationId, service, targetCuit, representativeCuit: representative ?? "", status: "OK", points: { has: point } }, data: { point } });
+        if (!count) throw new ConflictError("Ese punto de venta ya no está disponible. Comprobá de nuevo en ARCA.");
+        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, status: "OK", point } });
+    });
+}

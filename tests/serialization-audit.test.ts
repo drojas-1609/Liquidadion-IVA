@@ -139,6 +139,7 @@ const EXPECTED = {
   // Ingreso directo a ARCA: responde una página HTML, sin datos de la base.
   "app/api/clients/[id]/arca-login/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/client-dispatch/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/billing-issuer/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-sync/route.ts": { models: [], serializer: null },
   // Confirmar o descartar la vista previa: responde el estado de las fuentes; los importes del resumen ya son texto.
