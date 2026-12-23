@@ -17,6 +17,7 @@ import { InvoicePager } from "../_components/invoice-pager";
 import { InvoiceSearchForm } from "../_components/invoice-search-form";
 import { normalizeSearch } from "@/lib/invoice-search";
 import { HeaderFilter } from "@/app/(app)/_components/header-filter";
+import { IssuedLinks } from "@/app/(app)/_components/issued-links";
 import { invoiceColumns } from "@/lib/invoice-table";
 import { filterParam, isFiltered, parseTableState, tableParams } from "@/lib/table-filter";
 
@@ -110,7 +111,7 @@ export default async function SalesPage({ params, searchParams }: { params: Prom
                                     <DeletableInvoiceRow key={invoice.id} invoiceId={invoice.id}>
                                         <td className="nowrap" data-label="Fecha">{formatIsoDate(view.voucherDate)}</td>
                                         <td data-label="Tipo">{view.voucherLabel}</td>
-                                        <td className="nowrap" data-label="Número">{number}{range}</td>
+                                        <td className="nowrap" data-label="Número">{number}{range}<IssuedLinks clientId={id} voucherId={invoice.issued?.id} /></td>
                                         <td data-label="Cliente">{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
                                         <td className="num" data-label="Neto">${formatMoney(view.signedNet.toFixed(2))}</td>
                                         <td className="num" data-label="IVA">${formatMoney(view.signedVat.toFixed(2))}</td>

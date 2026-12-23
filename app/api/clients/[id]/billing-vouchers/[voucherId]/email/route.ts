@@ -13,5 +13,5 @@ export const POST = withApiAuthz(async (request: Request, context: { params: Pro
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_BILLING, { module: "IVA" });
     const scope = { organizationId, clientId: id };
     await sendVoucherEmail(scope, profileId, voucherId, (await parseJsonBody(request) ?? {}) as Record<string, unknown>);
-    return NextResponse.json({ vouchers: await issuedViews(scope) }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ vouchers: await issuedViews(scope, voucherId) }, { headers: { "Cache-Control": "private, no-store" } });
 });

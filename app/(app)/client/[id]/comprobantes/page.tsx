@@ -14,6 +14,7 @@ import { listClientInvoices } from "@/lib/client-invoice-list";
 import { clientInvoiceQuery, monthParam, parseClientInvoiceFilters } from "@/lib/client-invoice-filters";
 import { MovePeriod } from "./move-period";
 import { HeaderFilter } from "@/app/(app)/_components/header-filter";
+import { IssuedLinks } from "@/app/(app)/_components/issued-links";
 import { clientInvoiceColumns } from "@/lib/invoice-table";
 import { filterParam, parseTableState, tableParams } from "@/lib/table-filter";
 import { openPendingByPeriod } from "@/lib/libro-iva-import/pending-list";
@@ -158,7 +159,7 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
                                     </td>
                                     <td className="nowrap" data-label="Fecha">{formatIsoDate(view.voucherDate)}</td>
                                     <td data-label="Tipo">{view.voucherLabel}</td>
-                                    <td className="nowrap" data-label="Número">{number}{range}</td>
+                                    <td className="nowrap" data-label="Número">{number}{range}<IssuedLinks clientId={id} voucherId={invoice.issued?.id} /></td>
                                     <td data-label={purchases ? "Proveedor" : "Cliente"}>{view.counterpartyName}{invoice.workNote && <div className="muted text-sm" title="Nota del papel de trabajo">Nota: {invoice.workNote}</div>}</td>
                                     <td className="num" data-label="Neto">${formatMoney(view.signedNet.toFixed(2))}</td>
                                     <td className="num" data-label="IVA">${formatMoney(view.signedVat.toFixed(2))}</td>
