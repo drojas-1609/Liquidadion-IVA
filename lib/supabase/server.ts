@@ -17,6 +17,8 @@ export async function getSupabaseServerClient() {
   const { url, anonKey } = getSupabasePublicEnv();
 
   return createServerClient(url, anonKey, {
+    // Llaves de acceso («Entrar con Face ID»): Supabase las ofrece como función experimental.
+    auth: { experimental: { passkey: true } },
     cookies: {
       getAll() {
         return cookieStore.getAll();

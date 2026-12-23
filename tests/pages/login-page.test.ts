@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 
-vi.mock("@/app/login/actions", () => ({ loginAction: async () => ({ error: null }) }));
+vi.mock("@/app/login/actions", () => ({ loginAction: async () => ({ error: null }), startPasskeyLogin: vi.fn(), finishPasskeyLogin: vi.fn() }));
 import LoginPage from "@/app/login/page";
 
 describe("página de ingreso", () => {
