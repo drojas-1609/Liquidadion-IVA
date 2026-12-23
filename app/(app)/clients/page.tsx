@@ -7,9 +7,10 @@ import {
     clientScopeWhere,
     guardPage,
 } from "@/lib/auth/authz";
-import { ROLES_CREATE, ROLES_READ, ROLES_UPDATE, ROLES_CLIENT_CREATE, roleAllows } from "@/lib/auth/roles";
+import { ROLES_ARCA_LOGIN, ROLES_CREATE, ROLES_READ, ROLES_UPDATE, ROLES_CLIENT_CREATE, roleAllows } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
+import { ArcaLogin } from "@/app/_components/arca-login";
 import { CompleteAllArca } from "./_components/complete-all-arca";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,10 @@ export default async function ClientsPage() {
             where: clientScopeWhere(access),
             orderBy: { name: "asc" },
         });
+        const stored = roleAllows(ROLES_ARCA_LOGIN, access.role)
+            ? await prisma.arcaClientCredential.findMany({ where: { organizationId, clientId: { in: clients.map((c) => c.id) } }, select: { clientId: true, targetCuit: true } })
+            : [];
+        const withArca = new Set(clients.filter((c) => stored.some((s) => s.clientId === c.id && s.targetCuit === c.cuit.replace(/\D/g, ""))).map((c) => c.id));
         const canCreate =
             roleAllows(ROLES_CLIENT_CREATE, access.role) && access.modules.includes("CLIENTS") && access.clientScope === "ALL";
         // Mismos permisos que «Completar datos desde ARCA» de cada cliente (arca-sync + canLookupArcaPadron).
@@ -31,10 +36,10 @@ export default async function ClientsPage() {
         const withRecords = canComplete
             ? new Set((await prisma.clientCounterparty.findMany({ where: { organizationId, docType: 80, clientId: { in: clients.map((c) => c.id) } }, distinct: ["clientId"], select: { clientId: true } })).map((r) => r.clientId))
             : new Set<string>();
-        return { clients, canCreate, toComplete: clients.filter((c) => withRecords.has(c.id)).map((c) => ({ id: c.id, name: c.name })) };
+        return { clients, canCreate, withArca, toComplete: clients.filter((c) => withRecords.has(c.id)).map((c) => ({ id: c.id, name: c.name })) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { clients, canCreate, toComplete } = guard.data;
+    const { clients, canCreate, withArca, toComplete } = guard.data;
 
     return (
         <div className="container">
@@ -89,9 +94,12 @@ export default async function ClientsPage() {
                                         <span className="badge">{client.condition}</span>
                                     </td>
                                     <td>
+                                        <div className="toolbar">
                                         <Link href={`/client/${client.id}/dashboard`} className="btn btn-secondary" style={{ padding: "0.25rem 0.75rem", fontSize: "0.875rem" }}>
                                             Gestionar Liquidación
                                         </Link>
+                                        {withArca.has(client.id) && <ArcaLogin clientId={client.id} clientName={client.name} />}
+                                        </div>
                                     </td>
                                 </tr>
                             ))

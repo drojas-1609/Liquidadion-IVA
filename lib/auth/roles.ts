@@ -14,6 +14,9 @@ export const ROLES_EXPORT: readonly Role[] = ROLES_READ;
  */
 export const ROLES_CLIENT_MANAGE: readonly Role[] = ["OWNER", "ADMIN", "OPERATOR"];
 
+/** Entrar a ARCA con la clave guardada del cliente (decisión del estudio, 23/12/2026): el Operador, sólo en sus clientes asignados. */
+export const ROLES_ARCA_LOGIN: readonly Role[] = ["OWNER", "ADMIN", "OPERATOR"];
+
 // ── Cierre y reapertura de períodos ────────────────────────────────────────
 export const ROLES_PERIOD_CLOSE: readonly Role[] = ["OWNER", "ADMIN", "ACCOUNTANT", "OPERATOR"];
 /** Reabrir un período cerrado: sólo OWNER y ADMIN (más sensible que cerrar). */

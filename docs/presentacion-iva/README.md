@@ -477,3 +477,14 @@ Con la declaración confirmada por ARCA, el robot sigue en la misma sesión y gu
 - **Quién envía:** Dero Gestión, en la Mac del estudio (`avisos.py`), con su Gmail y su WhatsApp. Usa `POST /api/internal/dero/envios` con la misma firma que las facturas: `next` → lo guarda → `take` → envía → `result`. Busca la ficha por CUIT. La app no guarda claves ni datos de contacto; muestra el destino que informa Dero Gestión.
 - **No duplicar:** un solo envío abierto por período e impuesto (índice único); Dero Gestión anota cada canal antes de enviarlo y, si se corta, no lo repite: lo informa. Repetir un envío pide confirmación.
 - **Límite:** repetir manda por los dos canales, aunque uno haya salido bien.
+
+## Ingreso directo a ARCA (PRE-27)
+
+El botón «ARCA» del buscador y de la lista de clientes, y «Entrar a ARCA» en la ficha, abren el portal de ARCA en otra pestaña con la clave guardada del cliente. Aparece sólo si hay clave guardada.
+
+- **Quién:** titular, administrador y operador (el operador, sólo en sus clientes asignados). Contador y sólo lectura, no (`ROLES_ARCA_LOGIN`).
+- **Cómo:** el servidor inicia la sesión (`lib/arca-sync/portal-pass.ts`) y el navegador recibe sólo los campos firmados que ARCA emite para entrar al portal. La clave no sale del servidor ni se muestra. Sólo se aceptan los hosts exactos de ARCA.
+- **Un intento:** si ARCA rechaza la clave, no se vuelve a probar hasta que se cambie en la ficha. Si pide cambiarla o una verificación adicional, se informa y se ofrece el ingreso manual; nunca se resuelve un captcha.
+- **Auditoría:** `client.arca_login` guarda quién, qué cliente, cuándo y el resultado, más una huella del sobre cifrado. Nunca la clave ni el pase.
+- **Empresas:** se entra con el CUIT de la persona administradora y la empresa se elige adentro. ARCA comparte la sesión entre pestañas: un cliente por vez.
+- **Sin confirmar:** sólo se relevó la primera pantalla pública del ingreso. La de la clave y el pase final son un supuesto hasta el primer ingreso real; si no coinciden, el registro `[arca-login]` deja la estructura de la pantalla, sin valores.

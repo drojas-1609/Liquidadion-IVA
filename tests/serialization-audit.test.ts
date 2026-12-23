@@ -136,6 +136,8 @@ const EXPECTED = {
   // Carga del Libro IVA en ARCA: estado de la corrida; el cotejo ya guarda los importes como texto. La captura es JPEG.
   "app/api/internal/arca-filing/route.ts": { models: [], serializer: null },
   "app/api/internal/dero/envios/route.ts": { models: [], serializer: null },
+  // Ingreso directo a ARCA: responde una página HTML, sin datos de la base.
+  "app/api/clients/[id]/arca-login/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/client-dispatch/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-sync/route.ts": { models: [], serializer: null },

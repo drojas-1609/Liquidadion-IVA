@@ -61,7 +61,7 @@ beforeEach(() => {
     }),
     freshRecorder(),
   );
-  H.db.current = Object.assign(db, { arcaClientCredential: { findFirst: vi.fn().mockResolvedValue(null) }, clientGrossIncomeYear: { findMany: vi.fn().mockResolvedValue([]) } });
+  H.db.current = Object.assign(db, { clientGrossIncomeYear: { findMany: vi.fn().mockResolvedValue([]) } });
   H.claims.throw = null;
   H.claims.value = claimsFor(SUB_OWNER_A);
 });

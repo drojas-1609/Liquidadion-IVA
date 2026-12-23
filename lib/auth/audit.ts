@@ -101,6 +101,8 @@ export const AUDIT_ACTIONS = [
   // Aviso al cliente con los comprobantes de lo presentado (lo envía Dero Gestión).
   "client.dispatch.create",
   "client.dispatch.cancel",
+  // Ingreso directo a ARCA con la clave guardada: quién, qué cliente y resultado. NUNCA la clave ni el pase.
+  "client.arca_login",
   // Presentación del Libro IVA: confirmación, reserva del clic y resultado (PRE-01, etapa 2).
   "vat.filing.submit",
   "iibb.f5680.export",
@@ -271,6 +273,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // Modo (DRAFT/FINAL), versión y huella del ZIP entregado. Sin importes.
   "vat.filing.configure": ["enabled"],
   "vat.filing.receipts": ["periodId", "clientId"],
+  "client.arca_login": ["status", "envelope"],
   "client.dispatch.create": ["periodId", "clientId", "tax", "sha256"],
   "client.dispatch.cancel": ["periodId", "clientId", "tax"],
   "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode", "target"],
