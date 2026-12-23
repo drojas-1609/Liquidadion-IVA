@@ -169,7 +169,7 @@ export function CounterpartyForm(props: {
     const field = (id: string, label: string, el: React.ReactNode) => (<Fragment key={id}><label htmlFor={id}>{label}</label><div>{el}</div></Fragment>);
 
     return (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: "var(--spacing-lg)" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", gap: "var(--spacing-lg)" }}>
             <section className="card" aria-labelledby="cp-datos">
                 <h2 id="cp-datos">Datos</h2>
                 <div style={GRID}>

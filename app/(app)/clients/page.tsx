@@ -60,7 +60,7 @@ export default async function ClientsPage() {
             {toComplete.length > 0 && <CompleteAllArca clients={toComplete} />}
 
             <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-                <table className="table">
+                <table className="table table-cards">
                     <thead>
                         <tr>
                             <th>Nombre</th>

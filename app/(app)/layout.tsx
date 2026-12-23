@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { cookies } from "next/headers";
 import { AppSidebar } from "./_components/app-sidebar";
+import { FilesAside } from "./_components/files-aside";
 import { NavLink } from "./_components/nav-link";
 import { ClientMenu } from "./_components/client-menu";
 import { ClientSwitcher } from "./_components/client-switcher";
@@ -40,6 +41,7 @@ export default async function AppShellLayout({
 
   return (
     <div className="app-shell">
+      <FilesAside />
       <AppSidebar
         brand={
           <div className="app-brand">
