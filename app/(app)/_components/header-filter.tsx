@@ -15,6 +15,7 @@ export function HeaderFilter({ label, sortKey, filter, align }: { label: string;
         const next = new URLSearchParams(params.toString());
         for (const [k, v] of Object.entries(changes)) { if (v) next.set(k, v); else next.delete(k); }
         next.delete("page");
+        next.delete("pagina");
         router.push(`${pathname}?${next.toString()}`, { scroll: false });
     };
     const sorted = params.get("orden") === sortKey ? (params.get("dir") === "desc" ? "desc" : "asc") : null;

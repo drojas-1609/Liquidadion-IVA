@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useState, type ReactNode } from "react";
-import { columnOptions, filterRows, isFiltered, NO_FILTERS, type FilterColumn, type FilterKind } from "@/lib/table-filter";
+import { formatMoney } from "@/lib/format";
+import { columnOptions, filterRows, isFiltered, NO_FILTERS, parseAmount, type FilterColumn, type FilterKind } from "@/lib/table-filter";
 import { ColumnMenu } from "./column-menu";
 
 /** Filtros por columna de una tabla que ya tiene todas sus filas en pantalla. */
@@ -31,13 +32,15 @@ export function ColumnFilters<R>({ rows, columns, children }: { rows: readonly R
 export interface FilterTableRow { id: string; cells: Record<string, string>; node: ReactNode }
 
 /** Tabla armada en el servidor (filas ya dibujadas) con filtros por columna en pantalla. */
-export function FilterTable({ columns, rows, empty, className = "table", label }: {
+export function FilterTable({ columns, rows, empty, className = "table", label, total }: {
     columns: { key: string; label: string; kind?: FilterKind; num?: boolean; plain?: boolean }[]; rows: FilterTableRow[]; empty?: string; className?: string; label?: string;
+    /** Columna de importe que se suma cuando hay filtros. */
+    total?: string;
 }) {
     const f = useColumnFilters(rows, columns.filter((c) => !c.plain).map((c) => ({ key: c.key, label: c.label, kind: c.kind, text: (r: FilterTableRow) => r.cells[c.key] ?? "" })));
     return (
         <>
-            {f.bar()}
+            {f.bar(total && `${columns.find((c) => c.key === total)!.label}: $ ${formatMoney(String(f.rows.reduce((n, r) => n + Math.round((parseAmount(r.cells[total] ?? "") ?? 0) * 100), 0) / 100))}.`)}
             <table className={className} aria-label={label}>
                 <thead><tr>{columns.map((c) => c.plain ? <th key={c.key}>{c.label}</th> : <th key={c.key} className={c.num ? "num" : undefined}>{f.head(c.key, c.num ? "right" : "left")}</th>)}</tr></thead>
                 <tbody>
