@@ -449,8 +449,9 @@ async function bookReceipt(page: Page, task: ArcaPortalTask): Promise<FilingRece
 }
 
 /** Después de presentar: guarda lo que ARCA entrega. Que falle no cambia nada de lo presentado. */
-async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<SubmissionHooks["receipt"]>, timeout: number, listed = false) {
-    page.setDefaultTimeout(Math.min(timeout, 45_000));
+async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<SubmissionHooks["receipt"]>, reopen: () => Promise<Page>, timeout: number, listed = false) {
+    const limit = Math.min(timeout, 45_000);
+    page.setDefaultTimeout(limit);
     const month = String(task.month).padStart(2, "0");
     const steps: Array<() => Promise<FilingReceipt>> = [
         async () => {
@@ -466,7 +467,12 @@ async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<
             } else await goTo(page, "receipt-form", /^\s*descargar formulario\s*$/i, "report.comprobante");
             return printed(page, task, "FORM", `${task.year}${month}`);
         },
-        () => bookReceipt(page, task),
+        async () => {
+            // El formulario sale de Portal IVA y volver por la dirección no muestra la lista: se abre otra vez el servicio.
+            const fresh = await traceStep("receipt-portal-reopen", reopen);
+            fresh.setDefaultTimeout(limit);
+            return bookReceipt(fresh, task);
+        },
     ];
     let timer: ReturnType<typeof setTimeout> | undefined, over = false;
     const work = async () => {
@@ -480,13 +486,19 @@ async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<
 }
 
 /** Carga, coteja y presenta la declaración. Una sola diferencia, aunque sea de un centavo, la deja en borrador. */
-async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: FilingDeclaration, hooks: SubmissionHooks, lines: FilingLine[], timeout: number) {
+async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: FilingDeclaration, hooks: SubmissionHooks, lines: FilingLine[], reopen: () => Promise<Page>, timeout: number) {
     await atStage("DECLARATION", () => loadDeclaration(page, task, declaration, lines));
     if (lines.some((line) => !line.ok)) return evidence(page, lines);
     await atStage("DECLARE", () => submitDeclaration(page, task, declaration, hooks, lines));
     const result = await evidence(page, lines);
-    if (hooks.receipt) await atStage("RECEIPTS", () => saveReceipts(page, task, hooks.receipt!, timeout));
+    if (hooks.receipt) await atStage("RECEIPTS", () => saveReceipts(page, task, hooks.receipt!, reopen, timeout));
     return result;
+}
+
+async function enterPortal(context: BrowserContext, portal: Page, task: ArcaPortalTask, loginCuit: string) {
+    const page = await openService(context, portal, "Portal IVA");
+    await selectRepresentedClient(page, task, loginCuit);
+    return page;
 }
 
 async function openPortal(context: BrowserContext, portal: Page, task: ArcaPortalTask, loginCuit: string, ledgerTimeout: number) {
@@ -511,17 +523,18 @@ export async function downloadReceipts(task: ArcaPortalTask, options: ArcaDownlo
     const timeout = options.prepareContext ? 4000 : 90_000;
     await runInArca(task, options, 45_000, async (context, portal, loginCuit) => {
         const page = await openPortal(context, portal, task, loginCuit, timeout);
-        await atStage("RECEIPTS", () => saveReceipts(page, task, save, timeout, true));
+        await atStage("RECEIPTS", () => saveReceipts(page, task, save, () => enterPortal(context, portal, task, loginCuit), timeout, true));
     });
 }
 
 async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask, loginCuit: string, ledgerTimeout: number, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {
     let page = await openPortal(context, portal, task, loginCuit, ledgerTimeout);
+    const reopen = () => enterPortal(context, portal, task, loginCuit);
     if (task.resume) {
         if (!task.declaration || !hooks) fail("ARCA_PAGE", "declaration-resume-task");
         const declaration = task.declaration, resumed: FilingLine[] = [];
         page = await atStage("LEDGER", () => openDeclaration(page, task, ledgerTimeout));
-        return fileDeclaration(page, task, declaration, hooks, resumed, ledgerTimeout);
+        return fileDeclaration(page, task, declaration, hooks, resumed, reopen, ledgerTimeout);
     }
     // Nunca descarta el borrador de otro período para hacer lugar a la carga.
     await atStage("LEDGER", () => openLedger(page, { ...task, keepDrafts: "ALL", originalOnly: true }));
@@ -581,7 +594,7 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
     if (!task.declaration || !hooks || lines.some((line) => !line.ok)) return preview;
     const declaration = task.declaration;
     await atStage("SUBMIT", () => submitBook(page, hooks, lines));
-    return fileDeclaration(page, task, declaration, hooks, lines, ledgerTimeout);
+    return fileDeclaration(page, task, declaration, hooks, lines, reopen, ledgerTimeout);
 }
 
 export function loadFiling(task: ArcaFilingTask, options: ArcaDownloadOptions = {}, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {

@@ -278,6 +278,8 @@ export function fakeArca(options: FakeArcaOptions) {
                     document.getElementById("nueva").onclick = () => { location.hash = "#/nueva.declaracion.jurada"; };
                 }
             }
+            // ARCA real (22/12/2026): si el documento se vuelve a cargar, no llega a «Declaraciones juradas presentadas».
+            if (location.hash === "#/anteriores") location.replace("#/init");
             window.onhashchange = render; render();
         </script>`);
     };
