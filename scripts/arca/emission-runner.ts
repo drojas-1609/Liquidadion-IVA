@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { authorize, RejectedError, reserve, UncertainError, type Authorization, type EmitDeps } from "../../lib/arca-billing/emit";
+import { DOC_TYPE_CUIT } from "../../lib/arca/catalogs";
 import { argentinaDay, buildVoucher, VoucherError, type Voucher, type VoucherInput } from "../../lib/arca-billing/voucher";
 import { renderVoucherPdf } from "../../lib/arca-billing/voucher-pdf";
 import { readArcaConfig } from "../../lib/arca-padron/config";
@@ -30,6 +31,8 @@ async function main() {
     const ri = kind === "1";
     const point = Number((await ask("Punto de venta de prueba [1]: ")).trim() || "1");
     const buyer = (await ask(`CUIT del cliente de prueba [${MANUAL_EXAMPLE_CUIT}, ejemplo del manual]: `)).trim() || MANUAL_EXAMPLE_CUIT;
+    const cbu = (await ask("CBU de prueba para la factura MiPyME (Enter = no probarla): ")).trim();
+    const big = cbu ? (await ask(`CUIT de la empresa grande para la factura MiPyME [${buyer}]: `)).trim() || buyer : buyer;
     if ((await ask("Escribí EMITIR-PRUEBA para seguir: ")) !== "EMITIR-PRUEBA") throw new Error("Cancelado.");
 
     // ARCA entrega un permiso por servicio cada 12 horas: se guarda en la misma carpeta privada para poder repetir el ensayo.
@@ -52,15 +55,19 @@ async function main() {
     const base: VoucherInput = {
         issuer: { cuit, condition: ri ? "Responsable Inscripto" : "Monotributo" },
         receiver: { condition: 1, docType: 80, doc: buyer, name: "Cliente de prueba", address: "Domicilio de prueba 123" },
-        kind: "FACTURA", point, date: today, service: { from: `${today.slice(0, 7)}-01`, to: today }, due: today, currency: "PES", payment: "Transferencia",
+        kind: "FACTURA", point, date: today, concept: 2, service: { from: `${today.slice(0, 7)}-01`, to: today }, due: today, currency: "PES", payment: "Transferencia",
         lines: [{ description: "Servicio de prueba", quantity: "1", price: "1000", vat }],
     };
     const consumer = { condition: 5, docType: 99, doc: "", name: "Consumidor final", address: "" };
     // 212 = Estados Unidos en la tabla de países de ARCA.
     const abroad: Partial<VoucherInput> = { receiver: { condition: 9, docType: 0, doc: "", name: "Test Client LLC", address: "1 Main St", country: 212, taxId: "98-7654321" }, currency: "DOL", lines: [{ description: "Servicio de prueba", quantity: "1", price: "100" }] };
+    const inTwoMonths = new Date(Date.parse(today) + 60 * 86_400_000).toISOString().slice(0, 10);
+    const products: Partial<VoucherInput> = { concept: 1, service: undefined, due: undefined, lines: [{ description: "Producto de prueba", quantity: "2", price: "500", vat }] };
+    const fce: Partial<VoucherInput> = { ...products, due: inTwoMonths, fce: { cbu, transfer: "SCA" }, receiver: { ...base.receiver, docType: DOC_TYPE_CUIT, doc: big }, lines: [{ description: "Producto de prueba", quantity: "1", price: "6000000", vat }] };
     const cases: [string, Partial<VoucherInput>, boolean][] = [
-        ["pesos", {}, true], ["dolares", { currency: "DOL" }, false], ["dolares-misma-moneda", { currency: "DOL", paidInCurrency: true }, true], ["euros", { currency: "060" }, false],
+        ["pesos", {}, true], ["productos", products, true], ["productos-y-servicios", { ...products, concept: 3, service: base.service, due: base.due }, false], ["dolares", { currency: "DOL" }, false], ["dolares-misma-moneda", { currency: "DOL", paidInCurrency: true }, true], ["euros", { currency: "060" }, false],
         ["consumidor-final", { receiver: consumer }, true], ["exportacion-dolares", abroad, true], ["exportacion-euros", { ...abroad, currency: "060" }, false],
+        ...(cbu ? [["mipyme", fce, true] as [string, Partial<VoucherInput>, boolean]] : []),
     ];
 
     const summary: Record<string, string>[] = [];
@@ -74,7 +81,7 @@ async function main() {
         } catch (e) {
             const known = e instanceof RejectedError || e instanceof UncertainError || e instanceof VoucherError || e instanceof LookupFailure;
             // El CUIT del emisor no sale en el resumen: se puede compartir.
-            summary.push({ caso: name, resultado: (known ? `${e.name}: ${e.message}` : "Error no previsto").replaceAll(cuit!, "[CUIT]").replaceAll(buyer, "[CUIT cliente]") });
+            summary.push({ caso: name, resultado: (known ? `${e.name}: ${e.message}` : "Error no previsto").replaceAll(cuit!, "[CUIT]").replaceAll(buyer, "[CUIT cliente]").replaceAll(big, "[CUIT cliente]").replaceAll(cbu || cuit!, "[CBU]") });
             return null;
         }
     }
@@ -82,8 +89,10 @@ async function main() {
         const first = await run(name, over);
         if (!first || !withNotes) continue;
         const associated = { code: first.v.code, point, number: first.auth.number, date: first.v.date };
-        await run(`${name}-nota-debito`, { ...over, kind: "DEBITO", associated });
-        await run(`${name}-nota-credito`, { ...over, kind: "CREDITO", associated });
+        // Una nota de ajuste MiPyME no puede llegar al saldo de la factura.
+        const note = over.fce ? { ...over, fce: { annuls: false }, due: undefined, lines: base.lines } : over;
+        await run(`${name}-nota-debito`, { ...note, kind: "DEBITO", associated });
+        await run(`${name}-nota-credito`, { ...note, kind: "CREDITO", associated });
     }
     console.table(summary);
     console.log(`PDF en ${out}`);

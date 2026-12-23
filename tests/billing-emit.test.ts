@@ -4,6 +4,7 @@ import { extractText } from "unpdf";
 import { describe, expect, it } from "vitest";
 import { authorize, RejectedError, reserve, UncertainError, type EmitDeps } from "../lib/arca-billing/emit";
 import { qrMatrix, qrUrl } from "../lib/arca-billing/qr";
+import { amountInWords } from "../lib/arca-billing/words";
 import { buildVoucher, checkIdentified, type VoucherInput } from "../lib/arca-billing/voucher";
 import { renderVoucherPdf } from "../lib/arca-billing/voucher-pdf";
 
@@ -11,7 +12,7 @@ const TODAY = "2026-12-23", NOW = Date.parse("2026-12-23T15:00:00Z");
 const base: VoucherInput = {
     issuer: { cuit: "20-12345678-6", condition: "Responsable Inscripto" },
     receiver: { condition: 1, docType: 80, doc: "30-99999999-5", name: "Cliente Ficticio SA", address: "Calle Falsa 123" },
-    kind: "FACTURA", point: 5, date: TODAY, service: { from: "2026-12-01", to: "2026-12-31" }, due: "2027-01-05", currency: "PES", payment: "Cuenta corriente",
+    kind: "FACTURA", point: 5, date: TODAY, concept: 2, service: { from: "2026-12-01", to: "2026-12-31" }, due: "2027-01-05", currency: "PES", payment: "Cuenta corriente",
     lines: [{ description: "Honorarios de diciembre", quantity: "1", price: "1000", vat: "21" }],
 };
 const build = (over: Partial<VoucherInput> = {}) => buildVoucher({ ...base, ...over }, TODAY);
@@ -154,6 +155,58 @@ describe("pedido de CAE", () => {
     });
 });
 
+describe("notas en moneda extranjera, productos y MiPyME", () => {
+    const goods = { concept: 1, service: undefined, due: undefined } as const;
+    const fce = { ...goods, due: "2027-02-10", fce: { cbu: "0".repeat(22), transfer: "SCA" } } as const;
+    it("la nota usa la cotización de la factura y no informa cómo se cancela", async () => {
+        const v = build({ currency: "DOL", paidInCurrency: true, kind: "CREDITO", associated: { code: 1, point: 5, number: 3, date: "2026-12-20" } });
+        const a = arca({ FECompConsultar: stored({ CbteFch: "20261220", MonId: "DOL", MonCotiz: "1390.25" }), FECompUltimoAutorizado: last(0, 3), FECAESolicitar: granted(1, 3) });
+        await authorize(a.deps, v, await reserve(a.deps, v));
+        expect(a.body("FECAESolicitar")).toContain("<MonCotiz>1390.25</MonCotiz><CondicionIVAReceptorId>");
+        expect(a.sent.map((s) => s.method)).not.toContain("FEParamGetCotizacion");
+    });
+    it("productos: sin período ni vencimiento, y se recupera tras un corte", async () => {
+        const v = build(goods), a = arca({ FECAESolicitar: cut, FECompConsultar: stored({ FchServDesde: "", FchServHasta: "" }) });
+        expect(await authorize(a.deps, v, reservation)).toMatchObject({ recovered: true });
+        expect(a.body("FECAESolicitar")).toContain("<Concepto>1</Concepto>");
+        expect(a.body("FECAESolicitar")).not.toMatch(/FchServ|FchVtoPago|Opcionales/);
+    });
+    it("factura MiPyME: código 201, vencimiento, CBU y transmisión", async () => {
+        const v = build(fce), a = arca({ FECAESolicitar: granted(5, 201) });
+        expect(v.code).toBe(201);
+        expect(build({ ...fce, issuer: mono, lines: noVat }).code).toBe(211);
+        await authorize(a.deps, v, reservation);
+        expect(a.body("FECAESolicitar")).toContain(`<FchVtoPago>20270210</FchVtoPago>`);
+        expect(a.body("FECAESolicitar")).toContain(`<Opcionales><Opcional><Id>2101</Id><Valor>${"0".repeat(22)}</Valor></Opcional><Opcional><Id>27</Id><Valor>SCA</Valor></Opcional></Opcionales></FECAEDetRequest>`);
+    });
+    it("notas MiPyME: contra qué van y qué informan", async () => {
+        const note = (kind: "DEBITO" | "CREDITO", annuls: boolean, code: number) => build({ kind, fce: { annuls }, associated: { code, point: 5, number: 3, date: TODAY } });
+        for (const [annuls, flag, due] of [[false, "N", false], [true, "S", true]] as const) {
+            const a = arca({ FECAESolicitar: granted(5, 203) });
+            await authorize(a.deps, note("CREDITO", annuls, 201), reservation);
+            expect(a.body("FECAESolicitar")).toContain(`<Id>22</Id><Valor>${flag}</Valor>`);
+            expect(a.body("FECAESolicitar").includes("FchVtoPago")).toBe(due);
+        }
+        expect(note("DEBITO", true, 203).code).toBe(202);
+        for (const bad of [() => note("DEBITO", true, 201), () => note("CREDITO", false, 202), () => note("CREDITO", false, 1)]) expect(bad).toThrow("asociado");
+    });
+    it.each<[string, Partial<VoucherInput>, string]>([
+        ["productos con período", { concept: 1 }, "no lleva período"],
+        ["servicios sin período", { service: undefined }, "Falta el período"],
+        ["productos a más de 5 días", { ...goods, date: "2026-12-17" }, "5 días"],
+        ["exportar productos", { ...goods, receiver: abroad, lines: noVat }, "exportación de productos"],
+        ["MiPyME sin vencimiento", { ...fce, due: undefined }, "vencimiento"],
+        ["MiPyME con CBU corto", { ...fce, fce: { cbu: "123", transfer: "SCA" } }, "22 números"],
+        ["MiPyME a consumidor final", { ...fce, receiver: consumer }, "con CUIT"],
+        ["MiPyME a más de un día", { ...fce, date: "2026-12-25" }, "1 día"],
+        ["nota MiPyME sin decir si anula", { ...fce, kind: "CREDITO", associated: { code: 201, point: 5, number: 3, date: TODAY } }, "anula"],
+    ])("rechaza %s", (_, over, message) => expect(() => build(over)).toThrow(message));
+    it("importe en letras", () => {
+        const cases = { "1210.50": "mil doscientos diez con 50/100", "0.99": "cero con 99/100", "100.00": "cien con 00/100", "21000.00": "veintiún mil con 00/100", "1000000.00": "un millón con 00/100", "31101121.05": "treinta y un millones ciento un mil ciento veintiuno con 05/100", "2000000001001.00": "dos billones mil uno con 00/100" };
+        for (const [n, words] of Object.entries(cases)) expect(amountInWords(n)).toBe(words);
+    });
+});
+
 describe("factura E", () => {
     const authorized = (id: number, again = "N") => `<FEXResultAuth><Id>${id}</Id><Cuit>20123456786</Cuit><Cae>${CAE}</Cae><Cbte_Tipo>19</Cbte_Tipo><Punto_vta>5</Punto_vta><Cbte_nro>8</Cbte_nro><Fch_venc_Cae>20270102</Fch_venc_Cae><Resultado>A</Resultado><Reproceso>${again}</Reproceso></FEXResultAuth><FEXErr><ErrCode>0</ErrCode><ErrMsg>OK</ErrMsg></FEXErr>`;
     const replies = { FEXGetPARAM_Ctz: "<FEXResultGet><Mon_ctz>1450.5</Mon_ctz><Mon_fecha>20261222</Mon_fecha></FEXResultGet>", FEXGetLast_CMP: "<FEXResult_LastCMP><Cbte_nro>7</Cbte_nro></FEXResult_LastCMP>", FEXGetLast_ID: "<FEXResultGet><Id>41</Id></FEXResultGet>" };
@@ -197,6 +250,15 @@ describe("PDF y QR", () => {
         const b = await textOf(await renderVoucherPdf(build({ receiver: consumer }), auth, print));
         expect(b).toContain("IVA Contenido: $ 173,55");
         expect(b).not.toMatch(/27\.618|Neto gravado/);
+    });
+    it("factura MiPyME: datos y leyendas de la Ley 27.440", async () => {
+        const v = build({ concept: 1, service: undefined, due: "2027-02-10", fce: { cbu: "1".repeat(22), transfer: "ADC", deliveryNotes: "R 0001-00000007" } });
+        const t = (await textOf(await renderVoucherPdf(v, auth, print))).replace(/\s+/g, " ");
+        for (const s of ["FACTURA DE CRÉDITO", "MiPyMEs (FCE)", "1".repeat(22), "Agente de depósito colectivo", "R 0001-00000007", "10/02/2027", "Son pesos: mil doscientos diez con 00/100", "veintiún (21) días corridos", "título ejecutivo", "plena conformidad"]) expect(t).toContain(s);
+        expect(t).not.toContain("Período del servicio");
+    });
+    it("la factura C a consumidor final no lleva IVA contenido", async () => {
+        expect(await textOf(await renderVoucherPdf(build({ issuer: mono, receiver: consumer, lines: noVat }), auth, print))).not.toContain("IVA Contenido");
     });
     it("reparte en hojas un detalle largo", async () => {
         const v = build({ lines: Array.from({ length: 50 }, (_, i) => ({ ...base.lines[0], description: `Renglón ${i + 1} ${"palabra ".repeat(20)}` })) });

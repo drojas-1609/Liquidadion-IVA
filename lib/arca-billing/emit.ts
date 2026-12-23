@@ -122,8 +122,8 @@ export async function reserve(deps: EmitDeps, v: Voucher): Promise<Reservation> 
     const original = a ? await consult(deps, ws, cuit, a.code, a.point, a.number) : null;
     if (a && (!original || original.receiver !== receiverKey(v) || original.currency !== v.currency || original.date !== ymd(a.date) || (ws === "WSFEX" && Number(original.country) !== v.receiver.country)))
         throw new VoucherError("El comprobante asociado no coincide con el que tiene ARCA (número, fecha, cliente o moneda).");
-    // Exportación de servicios: la nota repite la cotización de la factura (2053).
-    const rate = original && ws === "WSFEX" ? original.rate : await officialRate(deps, ws, cuit, v.currency, v.date);
+    // La nota repite la cotización de la factura: en exportación lo exige ARCA (2053); en las demás es criterio del estudio, porque la nota la anula.
+    const rate = original && v.currency !== "PES" ? original.rate : await officialRate(deps, ws, cuit, v.currency, v.date);
     checkIdentified(v, rate);
     if (ws === "WSFE") {
         const last = await query(deps, ws, "FECompUltimoAutorizado", cuit, tag("PtoVta", v.point) + tag("CbteTipo", v.code));
@@ -136,15 +136,19 @@ export async function reserve(deps: EmitDeps, v: Voucher): Promise<Reservation> 
 }
 
 function domesticRequest(v: Voucher, r: Reservation): string {
-    const t = v.totals, a = v.associated;
+    const t = v.totals, a = v.associated, fce = v.fce;
+    // Una nota MiPyME sólo informa vencimiento si es de anulación (10175).
+    const due = fce ? !("annuls" in fce) || (fce.annuls && v.concept !== 1) : v.concept !== 1;
+    const extra = !fce ? [] : "annuls" in fce ? [["22", fce.annuls ? "S" : "N"]] : [["2101", fce.cbu], ["27", fce.transfer]];
     return `<FeCAEReq><FeCabReq>${tag("CantReg", 1)}${tag("PtoVta", v.point)}${tag("CbteTipo", v.code)}</FeCabReq><FeDetReq><FECAEDetRequest>`
-        + tag("Concepto", 2) + tag("DocTipo", v.receiver.docType) + tag("DocNro", v.receiver.doc) + tag("CbteDesde", r.number) + tag("CbteHasta", r.number) + tag("CbteFch", ymd(v.date))
+        + tag("Concepto", v.concept) + tag("DocTipo", v.receiver.docType) + tag("DocNro", v.receiver.doc) + tag("CbteDesde", r.number) + tag("CbteHasta", r.number) + tag("CbteFch", ymd(v.date))
         + tag("ImpTotal", t.total.toFixed(2)) + tag("ImpTotConc", t.untaxed.toFixed(2)) + tag("ImpNeto", t.net.toFixed(2)) + tag("ImpOpEx", t.exempt.toFixed(2)) + tag("ImpTrib", "0.00") + tag("ImpIVA", t.vat.toFixed(2))
-        + tag("FchServDesde", ymd(v.service.from)) + tag("FchServHasta", ymd(v.service.to)) + tag("FchVtoPago", ymd(v.due))
-        + tag("MonId", v.currency) + tag("MonCotiz", r.rate) + (v.currency === "PES" ? "" : tag("CanMisMonExt", v.paidInCurrency ? "S" : "N"))
+        + (v.service ? tag("FchServDesde", ymd(v.service.from)) + tag("FchServHasta", ymd(v.service.to)) : "") + (due && v.due ? tag("FchVtoPago", ymd(v.due)) : "")
+        + tag("MonId", v.currency) + tag("MonCotiz", r.rate) + (v.currency === "PES" || a ? "" : tag("CanMisMonExt", v.paidInCurrency ? "S" : "N"))
         + tag("CondicionIVAReceptorId", v.receiver.condition)
         + (a ? `<CbtesAsoc><CbteAsoc>${tag("Tipo", a.code)}${tag("PtoVta", a.point)}${tag("Nro", a.number)}${tag("Cuit", v.issuer.cuit)}${tag("CbteFch", ymd(a.date))}</CbteAsoc></CbtesAsoc>` : "")
         + (v.vat.length ? `<Iva>${v.vat.map((i) => `<AlicIva>${tag("Id", i.id)}${tag("BaseImp", i.base.toFixed(2))}${tag("Importe", i.amount.toFixed(2))}</AlicIva>`).join("")}</Iva>` : "")
+        + (extra.length ? `<Opcionales>${extra.map(([id, value]) => `<Opcional>${tag("Id", id)}${tag("Valor", value)}</Opcional>`).join("")}</Opcionales>` : "")
         + `</FECAEDetRequest></FeDetReq></FeCAEReq>`;
 }
 
@@ -158,7 +162,7 @@ function exportRequest(v: Voucher, r: Reservation): string {
         + tag("Forma_pago", v.payment) + tag("Idioma_cbte", 1)
         // 7 = unidades.
         + `<Items>${v.lines.map((l) => `<Item>${tag("Pro_ds", l.description)}${tag("Pro_qty", l.quantity.toFixed())}${tag("Pro_umed", 7)}${tag("Pro_precio_uni", l.price.toFixed())}${tag("Pro_bonificacion", 0)}${tag("Pro_total_item", l.amount.toFixed(2))}</Item>`).join("")}</Items>`
-        + (invoice ? tag("Fecha_pago", ymd(v.due)) : "") + `</Cmp>`;
+        + (invoice ? tag("Fecha_pago", ymd(v.due!)) : "") + `</Cmp>`;
 }
 
 async function request(deps: EmitDeps, v: Voucher, r: Reservation): Promise<Authorization> {
@@ -185,7 +189,7 @@ async function request(deps: EmitDeps, v: Voucher, r: Reservation): Promise<Auth
 function sameVoucher(v: Voucher, r: Reservation, i: Issued): boolean {
     if (v.ws === "WSFEX") return i.id === String(r.id);
     return D(i.total).equals(v.totals.total) && D(i.net ?? "0").equals(v.totals.net) && i.currency === v.currency && i.date === ymd(v.date)
-        && i.receiver === receiverKey(v) && i.serviceFrom === ymd(v.service.from) && i.serviceTo === ymd(v.service.to);
+        && i.receiver === receiverKey(v) && (!v.service || (i.serviceFrom === ymd(v.service.from) && i.serviceTo === ymd(v.service.to)));
 }
 
 /** Seguro de repetir con la misma reserva. */

@@ -5,15 +5,20 @@ import { D } from "../decimal";
 import { money } from "../exports/pdf-table";
 import type { Authorization } from "./emit";
 import { qrMatrix, qrUrl } from "./qr";
-import { DOC_TYPE_SIN_IDENTIFICAR, type Currency, type Voucher } from "./voucher";
+import { amountInWords } from "./words";
+import { DOC_TYPE_SIN_IDENTIFICAR, FCE_DAYS, type Currency, type Voucher } from "./voucher";
 
 /** Datos del emisor que ARCA no recibe con el pedido de CAE, pero van en el comprobante (RG 1415/2003, Anexo II). */
 export interface IssuerPrint { name: string; address: string; grossIncome: string; activityStart: string }
 
 const KIND = { FACTURA: "FACTURA", DEBITO: "NOTA DE DÉBITO", CREDITO: "NOTA DE CRÉDITO" } as const;
+const KIND_FCE = { FACTURA: "FACTURA DE CRÉDITO", DEBITO: "NOTA DE DÉBITO", CREDITO: "NOTA DE CRÉDITO" } as const;
 const SYMBOL: Record<Currency, string> = { PES: "$", DOL: "USD", "060": "EUR" };
 /** RG 1415/2003, art. 15, según la RG 5003/2021. */
 const LEGEND_MONOTRIBUTO = "El crédito fiscal discriminado en el presente comprobante, sólo podrá ser computado a efectos del Régimen de Sostenimiento e Inclusión Fiscal para Pequeños Contribuyentes de la Ley Nº 27.618";
+/** Ley 27.440, art. 5 inc. i). */
+const LEGEND_FCE = `Esta factura se considerará aceptada si, al vencimiento del plazo de ${FCE_DAYS.text} días corridos desde su recepción en el domicilio fiscal electrónico del comprador o locatario, no se hubiera registrado su rechazo total o su aceptación. Si, al vencimiento del citado plazo, no se hubiera registrado la cancelación, se considerará que constituye título ejecutivo, en los términos del artículo 523 del Código Procesal Civil y Comercial de la Nación y concordantes. Su aceptación, expresa o tácita, implicará la plena conformidad para la transferencia de la información contenida en el documento desde el Registro de Facturas de Crédito Electrónicas MiPyMEs a terceros, en caso de que el vendedor o locador optase por su cesión, transmisión o negociación.`;
+const TRANSFER = { SCA: "Transferencia al sistema de circulación abierta", ADC: "Agente de depósito colectivo" } as const;
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
 const cuitText = (s: string) => s.replace(/^(\d{2})(\d{8})(\d)$/, "$1-$2-$3");
 const number = (point: number, n: number) => `${String(point).padStart(5, "0")}-${String(n).padStart(8, "0")}`;
@@ -66,7 +71,8 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
         ly = block(issuer.address, L, ly, 215);
         ly = block(`Condición frente al IVA: ${v.issuer.condition}`, L, ly, 215);
         const x = W / 2 + 40;
-        put(KIND[v.kind], x, 792, 14, bold);
+        put(v.fce ? KIND_FCE[v.kind] : KIND[v.kind], x, v.fce ? 806 : 792, 14, bold);
+        if (v.fce) put("ELECTRÓNICA MiPyMEs (FCE)", x, 791, 12, bold);
         put(`N.º ${number(v.point, auth.number)}`, x, 775, 11, bold);
         put(`Fecha: ${dmy(v.date)}`, x, 758);
         put(`CUIT: ${cuitText(v.issuer.cuit)}`, x, 745);
@@ -86,9 +92,16 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     const r = v.receiver;
     const id = v.letter === "E" ? `Identificación fiscal: ${r.taxId}` : r.docType === DOC_TYPE_SIN_IDENTIFICAR ? "" : `${r.docType === 80 ? "CUIT" : "DNI"}: ${r.docType === 80 ? cuitText(r.doc) : r.doc}`;
     for (const s of [`Cliente: ${r.name}`, id, r.address && `Domicilio: ${r.address}`, `Condición frente al IVA: ${VAT_CONDITIONS.find((c) => c.code === r.condition)?.label ?? r.condition}`, `Condición de venta: ${v.payment}`]) if (s) y = block(s, L, y, R - L);
-    y = block(`Período del servicio: ${dmy(v.service.from)} al ${dmy(v.service.to)} · Vencimiento del pago: ${dmy(v.due)}`, L, y, R - L);
+    const dates = [v.service && `Período del servicio: ${dmy(v.service.from)} al ${dmy(v.service.to)}`, v.due && `Vencimiento del pago: ${dmy(v.due)}`].filter(Boolean).join(" · ");
+    if (dates) y = block(dates, L, y, R - L);
+    const credit = v.fce && !("annuls" in v.fce) ? v.fce : null;
+    if (credit) {
+        y = block(`CBU del emisor: ${credit.cbu} · Transmisión: ${TRANSFER[credit.transfer]}`, L, y, R - L);
+        if (credit.deliveryNotes) y = block(`Remitos: ${credit.deliveryNotes}`, L, y, R - L);
+    }
+    if (v.fce && "annuls" in v.fce) y = block(v.fce.annuls ? "Anula un comprobante rechazado por el cliente" : "Ajuste: no anula la factura", L, y, R - L);
     if (v.associated) y = block(`Comprobante asociado: ${String(v.associated.code).padStart(3, "0")} ${number(v.associated.point, v.associated.number)} del ${dmy(v.associated.date)}`, L, y, R - L);
-    if (v.currency !== "PES") y = block(`Moneda: ${v.currency === "DOL" ? "dólares estadounidenses" : "euros"} · Tipo de cambio: $ ${plain(D(auth.rate))}${v.paidInCurrency ? " · Se cancela en la misma moneda" : ""}`, L, y, R - L);
+    if (v.currency !== "PES") y = block(`Moneda: ${v.currency === "DOL" ? "dólares estadounidenses" : "euros"} · Tipo de cambio: $ ${plain(D(auth.rate))}${v.paidInCurrency && v.kind === "FACTURA" ? " · Se cancela en la misma moneda" : ""}`, L, y, R - L);
     rule(y + 4); y -= 12;
     tableHead();
     for (const l of v.lines) {
@@ -102,7 +115,7 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     }
 
     // El cierre va entero en una hoja: totales, leyendas, CAE y QR.
-    room(270);
+    room(credit ? 370 : 270);
     rule(y + 6); y -= 8;
     const total = (label: string, value: string, font = regular, size = 9) => { right(label, 460, y, size, font); right(value, R, y, size, font); y -= size + 5; };
     if (discriminates) {
@@ -113,6 +126,7 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     }
     total(`TOTAL ${symbol}`, money(v.totals.total), bold, 12);
     y -= 4;
+    if (credit) { y = block(`Son ${v.currency === "PES" ? "pesos" : v.currency === "DOL" ? "dólares estadounidenses" : "euros"}: ${amountInWords(v.totals.total.toFixed(2))}`, L, y, R - L) - 4; y = block(LEGEND_FCE, L, y, R - L, 7) - 4; }
     if (v.letter === "A" && r.condition !== 1) y = block(LEGEND_MONOTRIBUTO, L, y, R - L, 8) - 4;
     if (v.letter === "B" && r.condition === 5) {
         // RG 5614/2024, que reglamenta la Ley 27.743.
