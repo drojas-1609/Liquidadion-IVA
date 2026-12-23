@@ -1,4 +1,4 @@
-import { X509Certificate } from "node:crypto";
+import { randomBytes, X509Certificate } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -24,8 +24,10 @@ async function main() {
 
     console.log("Ambiente de PRUEBA de ARCA: los comprobantes no tienen validez fiscal. No usa bases de datos.");
     const password = await hidden("Contraseña LOCAL de la clave privada (no se muestra): ");
-    const config = readArcaConfig({ ARCA_PADRON_ENABLED: "true", ARCA_PADRON_ENV: "homologacion", ARCA_PADRON_CUIT_REPRESENTADA: cuit, ARCA_WSAA_CERT_PEM: certPem, ARCA_WSAA_KEY_PEM: keyPem, ARCA_WSAA_KEY_PASSWORD: password });
-    if (!config.configured || config.environment !== "homologacion") throw new Error("Revisá el certificado, la clave o la contraseña.");
+    const config = readArcaConfig({ ARCA_PADRON_ENABLED: "true", ARCA_PADRON_ENV: "homologacion", ARCA_PADRON_CUIT_REPRESENTADA: cuit, ARCA_WSAA_CERT_PEM: certPem, ARCA_WSAA_KEY_PEM: keyPem, ARCA_WSAA_KEY_PASSWORD: password,
+        // La configuración la exige para la caché en base de datos, que acá no se usa.
+        ARCA_WSAA_CACHE_KEY: randomBytes(32).toString("base64") });
+    if (!config.configured || config.environment !== "homologacion") throw new Error(!config.configured && config.reason === "SIGNER_UNAVAILABLE" ? "La contraseña no abre la clave privada, o la clave no es la del certificado." : "La configuración del ensayo está incompleta: es un error del programa.");
     const kind = (await ask("Emisor: 1 Responsable Inscripto, 2 Monotributo [1]: ")).trim() || "1";
     if (kind !== "1" && kind !== "2") throw new Error("Elegí 1 o 2.");
     const ri = kind === "1";
