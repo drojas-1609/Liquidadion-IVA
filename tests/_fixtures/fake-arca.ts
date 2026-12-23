@@ -443,7 +443,7 @@ export function fakeArca(options: FakeArcaOptions) {
                 else if (at === "retencion") { old = null; app.innerHTML = side + head("Retenciones") + "<p>No tenés retenciones registradas</p>" + back; }
                 else if (at === "impositivas" && busy > 0) { busy--; app.innerHTML = side + head("Percepciones impositivas") + "<p>Este proceso puede demorar unos minutos. Ingresá nuevamente más tarde.</p>" + back + "<p>Total neto de percepciones $ 0,00</p>" + back; }
                 else if (at === "impositivas") {
-                    app.innerHTML = side + head("Percepciones impositivas") + '<button id="csv">Importar CSV</button><p>Total neto de percepciones <b id="t">$ 0,00</b></p>' + back
+                    app.innerHTML = side + head("Percepciones impositivas") + '<button id="csv">Importar CSV</button>' + ((old ?? perceptions) === "0,00" ? "<p>No tenés percepciones cargadas</p><p>Podés importar las percepciones desde un archivo csv o cargarlas manualmente.</p>" : '<p>Total neto de percepciones <b id="t">$ 0,00</b></p>') + back
                         + '<div role="dialog" id="dlg" hidden><h2>Importación de archivo</h2>${d.attach === "late" ? '<label id="adj"><span>Adjuntar</span></label>' : '<input type="file" id="f" style="display:none"><span id="adj">Adjuntar</span>'}<p id="n"></p><p>Al importar se eliminarán la totalidad de las percepciones.</p><a>Cancelar</a><a id="imp">Importar</a></div>';
                     setTimeout(() => { const t = document.getElementById("t"); if (t) t.textContent = "$ " + (old ?? perceptions); }, 200);
                     const $ = (i) => document.getElementById(i);
