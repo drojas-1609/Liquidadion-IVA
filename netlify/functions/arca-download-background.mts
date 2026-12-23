@@ -29,6 +29,7 @@ export default async function arcaDownload(request: Request) {
                 submitted: async (target) => {
                     for (let i = 0; i < 3; i++) if ((await command("submitted", { target }, 10000).catch(() => null))?.ok) return;
                 },
+                receipt: async (receipt) => { if (!(await command("receipt", { ...receipt }, 20000)).ok) throw new Error("RECEIPT_REJECTED"); },
             });
             await command("finish", { ...result });
         } catch (error) {

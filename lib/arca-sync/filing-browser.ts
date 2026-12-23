@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import {
     atStage, dashedCuit, fail, markMutated, observe, openLedger, openPeriod, openService, runInArca, selectRepresentedClient, traceStep, verifySession,
@@ -31,7 +32,11 @@ export interface FilingDeclaration {
 }
 export type FilingTarget = "BOOK" | "F2051";
 /** Registro en el servidor del único clic que presenta cada parte; el servidor vuelve a verificar el cotejo. */
-export interface SubmissionHooks { reserve: (target: FilingTarget, lines: FilingLine[]) => Promise<boolean>; submitted: (target: FilingTarget) => Promise<void> }
+export interface SubmissionHooks { reserve: (target: FilingTarget, lines: FilingLine[]) => Promise<boolean>; submitted: (target: FilingTarget) => Promise<void>;
+    /** Guarda un PDF que ARCA entrega después de presentar. */
+    receipt?: (receipt: FilingReceipt) => Promise<void> }
+export type ReceiptKind = FilingTarget | "FORM";
+export interface FilingReceipt { kind: ReceiptKind; content: string; transaction: string | null }
 export interface ArcaFilingTask extends ArcaPortalTask {
     sales: FilingBook | null;
     /** Pestaña «Ventas por TurIVA». */
@@ -398,11 +403,73 @@ const evidence = async (page: Page, lines: FilingLine[]): Promise<ArcaFilingResu
     lines, screenshot: (await page.screenshot({ fullPage: true, type: "jpeg", quality: 60 })).toString("base64"),
 });
 
+const TRANSACTION = /nro\. de transacci[oó]n\s*:?\s*(\d{4,20})/i;
+const RECEIPTS_MS = 180_000;
+
+/** PDF de una pantalla de ARCA, sólo si es del contribuyente y del período presentados. */
+async function printed(page: Page, task: ArcaFilingTask, kind: ReceiptKind, period: string): Promise<FilingReceipt> {
+    const text = await settled(page, TRANSACTION);
+    if (!text.includes(task.cuit) && !text.includes(dashedCuit(task.cuit))) fail("REPRESENTATION_REQUIRED", "receipt-taxpayer");
+    if (!text.includes(period)) fail("ARCA_PERIOD", "receipt-period");
+    return { kind, content: (await page.pdf({ format: "A4", printBackground: true })).toString("base64"), transaction: TRANSACTION.exec(text)![1] };
+}
+
+/** Acuse del Libro IVA: Declaraciones juradas presentadas → Libro IVA → la original del período → «Acuse». */
+async function bookReceipt(page: Page, task: ArcaFilingTask): Promise<FilingReceipt> {
+    const period = `${String(task.month).padStart(2, "0")}/${task.year}`;
+    await traceStep("receipt-book-open", () => page.goto("https://siapweb.cloud.afip.gob.ar/iva/#/anteriores", { waitUntil: "domcontentloaded" }));
+    await traceStep("receipt-book-consult", () => labelled(page, /^\s*consultar\s*$/i).click());
+    await traceStep("receipt-book-list", () => page.waitForURL((url) => url.hash.startsWith("#/livas.anteriores")));
+    const row = page.locator('tr,[role="row"]').filter({ hasText: period }).filter({ hasText: /original/i }).filter({ visible: true }).first();
+    await traceStep("receipt-book-row", () => row.waitFor());
+    const list = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    if (!list.includes(task.cuit) && !list.includes(dashedCuit(task.cuit))) fail("REPRESENTATION_REQUIRED", "receipt-book-taxpayer");
+    // Íconos de la fila: archivo y ojo (consultar). «Rectificar» lo anula el bloqueo.
+    await traceStep("receipt-book-view", () => row.locator('a,button,[role="button"]').filter({ hasNotText: /rectificar/i }).nth(1).click({ noWaitAfter: true }));
+    await traceStep("receipt-book-preview", () => page.waitForURL(at("verVistaPrevia.do"), { waitUntil: "domcontentloaded" }));
+    await verifySession(page);
+    if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "receipt-book-period");
+    const [download] = await traceStep("receipt-book-download", () => Promise.all([page.waitForEvent("download"), control(page, /^\s*acuse\s*$/i).click()]));
+    // acuse_presentacion_libro_iva_<cuit>_<n>_<transacción>.pdf
+    const name = /_(\d{11})_\d+_(\d{4,20})\.pdf$/i.exec(download.suggestedFilename());
+    if (name?.[1] !== task.cuit) fail("REPRESENTATION_REQUIRED", "receipt-book-name");
+    return { kind: "BOOK", content: (await readFile(await download.path())).toString("base64"), transaction: name[2] };
+}
+
+/** Después de presentar: guarda lo que ARCA entrega. Que falle no cambia nada de lo presentado. */
+async function saveReceipts(page: Page, task: ArcaFilingTask, save: NonNullable<SubmissionHooks["receipt"]>, timeout: number) {
+    page.setDefaultTimeout(Math.min(timeout, 45_000));
+    const month = String(task.month).padStart(2, "0");
+    const steps: Array<() => Promise<FilingReceipt>> = [
+        async () => {
+            const [ticket] = await traceStep("receipt-declaration-open", () => Promise.all([page.waitForEvent("popup"), labelled(page, /^\s*descargar acuse\s*$/i).click()]));
+            try { return await printed(ticket, task, "F2051", `${task.year}-${month}`); } finally { await ticket.close(); }
+        },
+        async () => {
+            await goTo(page, "receipt-form", /^\s*descargar formulario\s*$/i, "report.comprobante");
+            return printed(page, task, "FORM", `${task.year}${month}`);
+        },
+        () => bookReceipt(page, task),
+    ];
+    let timer: ReturnType<typeof setTimeout> | undefined, over = false;
+    const work = async () => {
+        for (const step of steps) {
+            if (over) return;
+            try { await save(await step()); } catch (error) { console.warn(`[arca-filing] receipt skipped error=${error instanceof Error ? error.name : "unknown"}`); }
+        }
+    };
+    await Promise.race([work(), new Promise<void>((resolve) => { timer = setTimeout(() => { over = true; resolve(); }, RECEIPTS_MS); })]);
+    clearTimeout(timer);
+}
+
 /** Carga, coteja y presenta la declaración. Una sola diferencia, aunque sea de un centavo, la deja en borrador. */
-async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: FilingDeclaration, hooks: SubmissionHooks, lines: FilingLine[]) {
+async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: FilingDeclaration, hooks: SubmissionHooks, lines: FilingLine[], timeout: number) {
     await atStage("DECLARATION", () => loadDeclaration(page, task, declaration, lines));
-    if (lines.every((line) => line.ok)) await atStage("DECLARE", () => submitDeclaration(page, task, declaration, hooks, lines));
-    return evidence(page, lines);
+    if (lines.some((line) => !line.ok)) return evidence(page, lines);
+    await atStage("DECLARE", () => submitDeclaration(page, task, declaration, hooks, lines));
+    const result = await evidence(page, lines);
+    if (hooks.receipt) await atStage("RECEIPTS", () => saveReceipts(page, task, hooks.receipt!, timeout));
+    return result;
 }
 
 async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask, loginCuit: string, ledgerTimeout: number, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {
@@ -414,7 +481,7 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
         const text = `${target?.textContent ?? ""} ${(target as HTMLInputElement | null)?.value ?? ""}`;
         const once = window as { arcaPresentar?: boolean };
         if (once.arcaPresentar && (location.hostname.startsWith("liva") ? /finalizar registraci/i : /^\s*presentar\s*$/i).test(text)) { once.arcaPresentar = false; return; }
-        if (/finalizar registraci|\bpresentar\b|generar vep/i.test(text) || (location.hostname.startsWith("siapweb.cloud") && /^\s*eliminar\s*$/i.test(text))) { event.preventDefault(); event.stopImmediatePropagation(); }
+        if (/finalizar registraci|\bpresentar\b|generar vep/i.test(text) || (location.hostname.startsWith("siapweb.cloud") && /^\s*(eliminar|rectificar)\s*$/i.test(text))) { event.preventDefault(); event.stopImmediatePropagation(); }
     }, true));
     let page = await atStage("SERVICE", () => openService(context, portal, "Portal IVA"));
     await atStage("REPRESENTATION", () => selectRepresentedClient(page, task, loginCuit));
@@ -423,7 +490,7 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
         if (!task.declaration || !hooks) fail("ARCA_PAGE", "declaration-resume-task");
         const declaration = task.declaration, resumed: FilingLine[] = [];
         page = await atStage("LEDGER", () => openDeclaration(page, task, ledgerTimeout));
-        return fileDeclaration(page, task, declaration, hooks, resumed);
+        return fileDeclaration(page, task, declaration, hooks, resumed, ledgerTimeout);
     }
     // Nunca descarta el borrador de otro período para hacer lugar a la carga.
     await atStage("LEDGER", () => openLedger(page, { ...task, keepDrafts: "ALL", originalOnly: true }));
@@ -483,7 +550,7 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
     if (!task.declaration || !hooks || lines.some((line) => !line.ok)) return preview;
     const declaration = task.declaration;
     await atStage("SUBMIT", () => submitBook(page, hooks, lines));
-    return fileDeclaration(page, task, declaration, hooks, lines);
+    return fileDeclaration(page, task, declaration, hooks, lines, ledgerTimeout);
 }
 
 export function loadFiling(task: ArcaFilingTask, options: ArcaDownloadOptions = {}, hooks?: SubmissionHooks): Promise<ArcaFilingResult> {

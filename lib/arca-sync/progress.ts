@@ -5,6 +5,7 @@ const labels = {
     UPLOAD: "Cargando los libros de ventas y compras", ADJUST: "Cargando las contribuciones a la Seguridad Social",
     OPENING: "Cargando la apertura de otros conceptos", PREVIEW: "Leyendo la vista previa de ARCA",
     SUBMIT: "Presentando el Libro IVA", DECLARATION: "Cargando y comparando la declaración jurada", DECLARE: "Presentando la declaración jurada",
+    RECEIPTS: "Presentada. Descargando los acuses",
 };
 export type Stage = keyof typeof labels;
 export function progressOf(value: unknown) {

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const H = vi.hoisted(() => ({ sub: null as string | null, db: { current: null as unknown } }));
 vi.mock("@/lib/auth/claims", () => ({
@@ -238,7 +238,24 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             for (const wrong of [lines(), declared("94.05")]) expect((await reserve("F2051", wrong)).status).toBe(409);
             expect((await Promise.all([reserve("F2051", declared()), reserve("F2051", declared())])).map((r) => r.status).sort()).toEqual([200, 409]);
             expect((await read()).body.run).toMatchObject({ status: "SUBMITTED", declaration: "VERIFY_IN_ARCA" });
+            const pdf = (text: string) => Buffer.from(`%PDF-1.4 ${text}`).toString("base64");
+            const receipt = (kind: string, content = pdf(kind)) => worker({ action: "receipt", kind, content, transaction: "900000001" });
+            const query = async (search: string, as = OWNER) => { H.sub = as; return GET(new Request(`http://localhost/x?${search}`), ctx(period)); };
+            // Sin la declaración confirmada no se guarda su acuse.
+            expect((await receipt("FORM")).status).toBe(409);
             expect((await submitted("F2051")).status).toBe(200);
+            for (const wrong of [await receipt("OTRO"), await receipt("FORM", Buffer.from("no es un PDF").toString("base64"))]) expect(wrong.status).toBe(400);
+            for (const kind of ["BOOK", "F2051", "FORM", "FORM"]) expect((await receipt(kind)).status).toBe(200);
+            expect((await read()).body.run.receipts.map((r: { kind: string }) => r.kind)).toEqual(["BOOK", "F2051", "FORM"]);
+            const downloaded = await query("receipt=FORM");
+            expect(downloaded.headers.get("Content-Disposition")).toContain("formulario-2051-202703.pdf");
+            const bytes = Buffer.from(await downloaded.arrayBuffer());
+            expect(bytes.toString()).toBe("%PDF-1.4 FORM");
+            expect((await query("receipt=OTRO")).status).toBe(404);
+            for (const search of ["receipt=FORM", "declared=1"]) expect((await query(search, FOREIGN)).status).toBe(404);
+            expect(await (await query("declared=1")).json()).toEqual({ declared: {
+                sha256: createHash("sha256").update(bytes).digest("hex"), values: { "IVA a pagar": "0.00", "IVA libre": "0.00", "IVA técnico a favor": "94.04" },
+            } });
             expect((await worker({ action: "finish", lines: declared(), screenshot: JPEG })).status).toBe(200);
             expect((await read()).body.run).toMatchObject({ action: "BOOK", status: "SUBMITTED", active: false, errorCode: null, declaration: "SUBMITTED", lines: declared() });
             expect((await start(OWNER)).status).toBe(409);

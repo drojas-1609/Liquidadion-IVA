@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
 import { recordAudit } from "../auth/audit";
@@ -6,7 +7,7 @@ import { ConflictError, NotFoundError } from "../auth/errors";
 import { computeLiquidation } from "../liquidation-calc";
 import { loadReadiness, packageFor } from "../vat-export/service";
 import { readZip } from "../vat-export/zip";
-import type { ArcaFilingTask, FilingTarget } from "./filing-browser";
+import type { ArcaFilingTask, FilingTarget, ReceiptKind } from "./filing-browser";
 import { declarationPlan, filingPlan, filingUnsupported, comparisonMatches, type FilingLine } from "./filing-plan";
 import { storedInitialData, usesPortalIva } from "./initial-data";
 import { connectorConfig, hasClientCredential } from "./service";
@@ -59,13 +60,14 @@ export async function filingStatus(scope: Scope) {
     if (!last) return { run: null };
     const run = current(last);
     const found = run.action === "BOOK" ? await prisma.arcaFilingRun.findFirst({ where: { ...scope, action: "F2051" }, orderBy, select: RUN }) : null;
-    if (!found) return { run: { ...run, lines: run.lines as unknown as FilingLine[], declaration: null, screenshotId: run.id } };
+    const receipts = await prisma.arcaFilingReceipt.findMany({ where: scope, orderBy: { kind: "asc" }, select: { kind: true, transaction: true } });
+    if (!found) return { run: { ...run, lines: run.lines as unknown as FilingLine[], declaration: null, screenshotId: run.id, receipts } };
     const f = current(found);
     // Presentada de corrido, la captura final queda en la fila del Libro.
     const own = await prisma.arcaFilingRun.count({ where: { id: f.id, screenshot: { not: null } } });
     return { run: {
         ...run, active: run.active || f.active, declaration: f.status, contentHash: f.contentHash, createdAt: f.createdAt, errorCode: f.errorCode,
-        progress: f.active ? f.progress : run.progress, lines: ((f.lines as unknown[]).length ? f.lines : run.lines) as unknown as FilingLine[], screenshotId: own ? f.id : run.id,
+        progress: f.active ? f.progress : run.progress, lines: ((f.lines as unknown[]).length ? f.lines : run.lines) as unknown as FilingLine[], screenshotId: own ? f.id : run.id, receipts,
     } };
 }
 
@@ -211,6 +213,31 @@ export async function confirmSubmission(id: string, lease: Date, target: FilingT
         if (updated.count) await auditRun(tx, run, run.action, "SUBMITTED", target);
         return !!updated.count || !!await tx.arcaFilingRun.count({ where: { ...row, status: "SUBMITTED" } });
     });
+}
+
+export const RECEIPT_KINDS: readonly string[] = ["BOOK", "F2051", "FORM"] satisfies ReceiptKind[];
+
+/** Guarda un PDF de ARCA mientras la corrida sigue abierta y sólo si esa parte figura presentada. */
+export async function saveReceipt(id: string, lease: Date, receipt: { kind: ReceiptKind; content: Uint8Array; transaction: string | null }) {
+    const run = await prisma.arcaFilingRun.findFirst({ where: { id, status: { in: RESERVED }, leaseUntil: { equals: lease, gt: new Date() } }, select: { organizationId: true, periodId: true } });
+    if (!run || !await prisma.arcaFilingRun.count({ where: { ...run, action: receipt.kind === "BOOK" ? "BOOK" : "F2051", status: "SUBMITTED" } })) return false;
+    const { kind, transaction } = receipt, content = Buffer.from(receipt.content);
+    const data = { content, transaction, sha256: createHash("sha256").update(content).digest("hex") };
+    await prisma.arcaFilingReceipt.upsert({ where: { periodId_organizationId_kind: { ...run, kind } }, create: { ...run, kind, ...data }, update: data });
+    return true;
+}
+
+/** Formulario presentado por el robot: huella del PDF y los saldos que mostró ARCA, para el control del cierre. */
+export async function filedDeclaration(scope: Scope) {
+    const form = await prisma.arcaFilingReceipt.findUnique({ where: { periodId_organizationId_kind: { ...scope, kind: "FORM" } }, select: { sha256: true } });
+    const run = form && await prisma.arcaFilingRun.findFirst({ where: { ...scope, action: "F2051", status: "SUBMITTED" }, select: { lines: true } });
+    if (!run) return null;
+    const lines = run.lines as unknown as FilingLine[];
+    const arca = (label: string) => lines.find((line) => line.label === label)?.arca;
+    const values = {
+        "IVA a pagar": arca("Saldo de impuesto a favor de ARCA"), "IVA libre": arca("Libre disponibilidad a favor"), "IVA técnico a favor": arca("Saldo técnico a favor del contribuyente"),
+    };
+    return Object.values(values).every(Boolean) ? { sha256: form.sha256, values: values as Record<string, string> } : null;
 }
 
 /** Cierra la corrida. Con el clic reservado nunca cambia el estado: sólo guarda el cotejo o el error de la declaración. */
