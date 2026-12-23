@@ -11,20 +11,15 @@ async function send(url: string, method: string, body?: unknown) {
     return { ok: res.ok, json };
 }
 
-/** Generar asientos del período y registrar pagos de impuestos (VEP). */
-export function JournalActions({ clientId, periods, payAccounts }: {
-    clientId: string;
+/** Generar asientos del período. */
+export function JournalActions({ periods }: {
     periods: { id: string; label: string }[];
-    payAccounts: { id: string; label: string; role: string | null }[];
 }) {
     const router = useRouter();
     const inFlight = useRef(false);
     const [busy, setBusy] = useState(false);
     const [periodId, setPeriodId] = useState(periods[0]?.id ?? "");
     const [genMsg, setGenMsg] = useState<Msg>(null);
-    const [payMsg, setPayMsg] = useState<Msg>(null);
-    const defaultPay = payAccounts.find((a) => a.role === "WALLET") ?? payAccounts.find((a) => a.role === "BANK") ?? payAccounts[0];
-    const [pay, setPay] = useState({ tax: "IIBB", date: new Date().toISOString().slice(0, 10), capital: "", interest: "", idcb: "", paymentAccountId: defaultPay?.id ?? "", reference: "" });
 
     async function run(fn: () => Promise<void>) {
         if (inFlight.current) return;
@@ -40,17 +35,6 @@ export function JournalActions({ clientId, periods, payAccounts }: {
             else { setGenMsg({ tone: "status", text: `Asiento N.º ${json.number} ${json.replaced ? "regenerado" : "registrado"}.${Array.isArray(json.warnings) && json.warnings.length > 0 ? ` Avisos: ${json.warnings.join(" ")}` : ""}` }); router.refresh(); }
         } catch { setGenMsg({ tone: "alert", text: "No se pudo generar el asiento." }); }
     });
-
-    const savePayment = (e: React.FormEvent) => { e.preventDefault(); void run(async () => {
-        setPayMsg(null);
-        try {
-            const { ok, json } = await send(`/api/clients/${encodeURIComponent(clientId)}/journal/tax-payment`, "POST", pay);
-            if (!ok) setPayMsg({ tone: "alert", text: json?.error?.message ?? "No se pudo registrar el pago." });
-            else { setPayMsg({ tone: "status", text: `Pago registrado: asiento N.º ${json.number} (débitos y créditos computable ${json.idcbPercent} %).` }); setPay((p) => ({ ...p, capital: "", interest: "", idcb: "", reference: "" })); router.refresh(); }
-        } catch { setPayMsg({ tone: "alert", text: "No se pudo registrar el pago." }); }
-    }); };
-
-    const set = (k: keyof typeof pay) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setPay({ ...pay, [k]: e.target.value });
 
     return (
         <div className="stack-lg">
@@ -73,29 +57,6 @@ export function JournalActions({ clientId, periods, payAccounts }: {
                 {periodId&&<SalesProposal key={periodId} periodId={periodId}/>}
                 {genMsg && <p role={genMsg.tone}>{genMsg.text}</p>}
             </section>
-            <form className="card" onSubmit={savePayment} aria-labelledby="pay-title">
-                <h2 id="pay-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Registrar pago de impuesto (VEP)</h2>
-                <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: "var(--spacing-sm)", maxWidth: "36rem" }}>
-                    <label>Impuesto
-                        <select className="input" value={pay.tax} onChange={set("tax")}>
-                            <option value="IIBB">Ingresos Brutos</option>
-                            <option value="VAT">IVA</option>
-                        </select>
-                    </label>
-                    <label>Fecha de pago<input className="input" type="date" value={pay.date} onChange={set("date")} required /></label>
-                    <label>Impuesto pagado (capital)<input className="input" inputMode="decimal" value={pay.capital} onChange={set("capital")} placeholder="0,00" required /></label>
-                    <label>Intereses resarcitorios<input className="input" inputMode="decimal" value={pay.interest} onChange={set("interest")} placeholder="0,00" /></label>
-                    <label>Impuesto a los débitos y créditos del pago<input className="input" inputMode="decimal" value={pay.idcb} onChange={set("idcb")} placeholder="0,00" /></label>
-                    <label>Pagado desde
-                        <select className="input" value={pay.paymentAccountId} onChange={set("paymentAccountId")} required>
-                            {payAccounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-                        </select>
-                    </label>
-                    <label>Referencia (n.º de VEP)<input className="input" value={pay.reference} onChange={set("reference")} maxLength={60} /></label>
-                    <button type="submit" className="btn btn-primary" style={{ justifySelf: "start" }}>{busy ? "Guardando…" : "Registrar pago"}</button>
-                </fieldset>
-                {payMsg && <p role={payMsg.tone}>{payMsg.text}</p>}
-            </form>
         </div>
     );
 }

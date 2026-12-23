@@ -34,7 +34,7 @@ describe("menú lateral por módulos", () => {
   it("sin períodos ofrece crearlo y no enlaza pantallas de un período", () => {
     const taxes = menu({ periodId: null }).find((g) => g.key === "impuestos")!.items;
     expect(taxes[0]).toEqual({ label: "Crear el primer período", href: "/client/c1/period/new" });
-    expect(taxes.slice(1).map((i) => i.href)).toEqual(["/client/c1/iibb", "/client/c1/iibb/cm-ventas"]);
+    expect(taxes.slice(1).map((i) => i.href)).toEqual(["/client/c1/iibb", "/client/c1/iibb/cm-ventas", "/client/c1/pago-impuestos"]);
   });
 
   it("Impuestos separa los datos del mes, IVA e Ingresos Brutos", () => {

@@ -53,7 +53,7 @@ describe("TES-02 · clasificación del cruce", () => {
 
 // ——— Ledger y confirmación con base simulada ———
 function fixture(sales = true) {
-    const doc = {counterpartyDocNumber: CUIT, counterpartyDocType: 80, counterpartyName: "SINTETICO", pointOfSale: 9, numberTo: null, voucherCode: 1, credits: [], payments: []};
+    const doc = {counterpartyDocNumber: CUIT, counterpartyDocType: 80, counterpartyName: "SINTETICO", pointOfSale: 9, numberTo: null, voucherCode: 1};
     const invoices = [
         {...doc, id: "i1", number: 1, voucherDate: new Date("2026-10-05"), totalAmount: D(120000)},
         {...doc, id: "i2", number: 2, voucherDate: new Date("2026-10-05"), totalAmount: D(120000)},
@@ -67,7 +67,7 @@ function fixture(sales = true) {
     const audit = vi.fn();
     const findMany = {invoice: vi.fn(async () => invoices), bankMovement: vi.fn(async () => moves)};
     const tx = {invoice: {findMany: findMany.invoice}, bankMovement: {findMany: findMany.bankMovement},
-        invoicePayment: {createMany: created, findUnique: async () => null}, period: {findFirst: async () => null}, auditLog: {create: audit}};
+        invoicePayment: {findMany: async () => [], createMany: created, findUnique: async () => null}, period: {findFirst: async () => null}, auditLog: {create: audit}};
     const db = {$transaction: (f: (t: typeof tx) => unknown) => f(tx)} as unknown as PrismaClient;
     return {db, tx, created, audit, findMany};
 }
@@ -80,6 +80,9 @@ describe("TES-02 · vista previa y confirmación", () => {
             await ledger(tx as never, scope, sales);
             const invWhere = (findMany.invoice.mock.calls[0] as unknown as [{where: Record<string, unknown>}])[0].where;
             expect(invWhere).toMatchObject({organizationId: "org", period: {clientId: "cli", organizationId: "org"}, category: sales ? "SALES" : "PURCHASES", currencyCode: "PES"});
+            // Con miles de facturas, los pagos anidados hacen fallar la consulta: van aparte.
+            const {select} = (findMany.invoice.mock.calls[0] as unknown as [{select: Record<string, unknown>}])[0];
+            expect(Object.values(select).every(v => v === true)).toBe(true);
             const movWhere = (findMany.bankMovement.mock.calls[0] as unknown as [{where: Record<string, unknown>}])[0].where;
             expect(movWhere).toMatchObject({organizationId: "org", clientId: "cli", receipt: null, status: "CONFIRMED", target: "COUNTERPARTY", amount: sales ? {gt: 0} : {lt: 0},
                 financialAccount: {kind: {in: ["BANK", "WALLET"]}, OR: [{currency: "ARS"}, {currency: null}]}});

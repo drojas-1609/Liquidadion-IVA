@@ -5,20 +5,35 @@ import {institutions,types,wallet} from "@/lib/bank-statements/financial-link";
 
 type LinkRow={id:string;version:string;format:string;label:string;accountRef:string;bankKey:string|null;currency:string|null;accountType:string|null;chartAccountCode:string;hasStatements:boolean};
 const blank:LinkRow={id:"",version:"",format:"",label:"",accountRef:"",bankKey:null,currency:null,accountType:null,chartAccountCode:"",hasStatements:false};
-export function FinancialLinks({clientId,links,options,canEdit}:{
-    clientId:string;links:LinkRow[];options:{code:string;name:string}[];canEdit:boolean
+export function FinancialLinks({clientId,links,options,canEdit,missing}:{
+    clientId:string;links:LinkRow[];options:{code:string;name:string}[];canEdit:boolean;
+    /** Cuenta del modelo que este plan todavía no tiene. */
+    missing:{code:string;name:string}|null
 }){
     const router=useRouter();
     const [current,set]=useState<LinkRow|null>(null);
     const [busy,setBusy]=useState(false);
     const [message,notify]=useState("");
     const edit=(l:LinkRow|null)=>{set(l);notify("");};
+    const suggest=(type:string)=>options.find(a=>(type==="CA"?/cajas? de ahorro/i:/cuentas? corriente/i).test(a.name))?.code??"";
+    const pickType=(type:string)=>set({...current!,accountType:type,...(current!.id?{}:{chartAccountCode:suggest(type)})});
+    async function addMissing(){
+        setBusy(true);notify("");
+        try{
+            const res=await fetch("/api/clients/"+clientId+"/accounts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:missing!.code,name:missing!.name})});
+            const json=await res.json().catch(()=>null);
+            if(!res.ok){notify(json?.error?.message??"No se pudo agregar la cuenta.");return;}
+            notify("Cuenta "+missing!.code+" · "+missing!.name+" agregada.");router.refresh();
+        }catch{notify("No se pudo confirmar. Actualizá el plan antes de volver a intentar.");}
+        finally{setBusy(false);}
+    }
     const isWallet=wallet(current?.format??"");
     const hasShort=current?.hasStatements&&current.accountRef.length<22;
     const short=hasShort||(!current?.hasStatements&&["HIPOTECARIO","GALICIA","PATAGONIA"].includes(current?.format??""));
     return <section className="card stack">
         <h2>Bancos y billeteras virtuales</h2>
-        <p>Vinculá cada cuenta con una cuenta imputable de Caja y Bancos. Para conciliar por separado, creá una subcuenta por banco, tipo y moneda en el plan.</p>
+        <p>Vinculá cada cuenta con una cuenta imputable de Caja y Bancos. Para conciliar por separado, creá en el plan una subcuenta por banco y moneda dentro de cuenta corriente o caja de ahorros («Agregar subcuenta»).</p>
+        {canEdit&&missing&&<div className="callout callout-info"><p>Este plan todavía no tiene la cuenta {missing.code} · {missing.name}.</p><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void addMissing()}>Agregar {missing.name}</button></div>}
         {!!links.length&&<div style={{overflowX:"auto"}}><table className="table">
             <thead><tr><th>Entidad y nombre</th><th>Tipo</th><th>Moneda</th><th>CBU / CVU</th><th>Cuenta del plan</th><th/></tr></thead>
             <tbody>{links.map(l=><tr key={l.id}>
@@ -52,7 +67,7 @@ export function FinancialLinks({clientId,links,options,canEdit}:{
                     {Object.entries(institutions).map(([code,name])=><option key={code} value={code}>{name}</option>)}
                 </select></label>
                 <label>Nombre del banco o billetera y alias de cuenta<input name="label" defaultValue={current.label} maxLength={80} required/></label>
-                {!isWallet&&<label>Tipo<select required name="accountType" defaultValue={current.accountType??""}>
+                {!isWallet&&<label>Tipo<select required name="accountType" value={current.accountType??""} onChange={e=>pickType(e.target.value)}>
                     <option value="">Elegí el tipo</option><option value="CA">Caja de ahorro</option><option value="CC">Cuenta corriente</option>
                 </select></label>}
                 <label>Moneda<select required name="currency" defaultValue={current.currency??(current.hasStatements?"ARS":"")}>
@@ -63,7 +78,7 @@ export function FinancialLinks({clientId,links,options,canEdit}:{
                     defaultValue={current.bankKey??(current.accountRef.length===22?current.accountRef:"")}/></label>
                 {short&&<label>{current.format==="HIPOTECARIO"?"Últimos cuatro dígitos del número de caja de ahorro":"Número de cuenta del extracto si no informa CBU"}
                     <input name="extractRef" inputMode="numeric" readOnly={current.hasStatements} defaultValue={current.accountRef.length<22?current.accountRef:""}/></label>}
-                <label>Cuenta del plan<select required name="chartAccountCode" defaultValue={current.chartAccountCode}>
+                <label>Cuenta del plan<select required name="chartAccountCode" value={current.chartAccountCode} onChange={e=>set({...current,chartAccountCode:e.target.value})}>
                     <option value="">Elegí una cuenta imputable</option>
                     {options.map(a=><option key={a.code} value={a.code}>{a.code} · {a.name}</option>)}
                 </select></label>

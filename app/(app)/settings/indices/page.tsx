@@ -31,7 +31,7 @@ export default async function IndicesSettingsPage(props: { searchParams: Promise
     const { indices, lastImport, pendingMonth, nextPublication, discrepancies } = overview;
     const shown = todos === "1" ? indices : indices.slice(0, 36);
     return (
-        <div className="container" style={{ maxWidth: "1000px" }}>
+        <div className="container">
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <Link href="/settings" style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
                     &larr; Volver a Configuración

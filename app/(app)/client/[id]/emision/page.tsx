@@ -34,7 +34,7 @@ export default async function BillingIssuerPage({ params }: { params: Promise<{ 
     const enabled = issuers.some((i) => i.service === "WSFE" && i.enabled);
     const condition = clientConditionCode(client.condition);
     return (
-        <div className="container" style={{ maxWidth: "860px" }}>
+        <div className="container">
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <Link href={`/client/${id}/dashboard`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Volver al cliente</Link>
                 <h1>Emitir comprobantes</h1>

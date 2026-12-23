@@ -6,7 +6,7 @@ import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { NotFoundError } from "@/lib/auth/errors";
 import { AccessNotice } from "@/app/_components/access-notice";
-import { CHART_MODEL_LABEL, suggestedChartModel, type ChartModel } from "@/lib/accounting/chart-models";
+import { CHART_MODEL_LABEL, SAVINGS_ACCOUNT, suggestedChartModel, type ChartModel } from "@/lib/accounting/chart-models";
 import { idcbComputablePercent, type MipymeCategory } from "@/lib/accounting/profile";
 import { AccountingProfileForm } from "./accounting-profile-form";
 import { ChartEditor } from "./chart-editor";
@@ -70,7 +70,8 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                 suggested={suggested}
                 initial={{ mipymeCategory: client.mipymeCategory ?? "", mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: until ?? "" }}
             />
-            {!!accounts.length&&<FinancialLinks clientId={id} links={guard.data.links} canEdit={canEdit}
+            {!!accounts.length&&<FinancialLinks clientId={id}
+                missing={accounts.some(a=>a.code==="1.01")&&!accounts.some(a=>a.code===SAVINGS_ACCOUNT.code||/cajas? de ahorro/i.test(a.name))?SAVINGS_ACCOUNT:null} links={guard.data.links} canEdit={canEdit}
                 options={accounts.filter(a=>a.active&&a.imputable&&a.code.startsWith("1.01.")).map(a=>({code:a.code,name:a.name}))}/>}
             {canEdit && <ChartImport clientId={id} hasAccounts={client.chartAccounts.length > 0} />}
             {client.chartAccounts.length > 0 && <ChartEditor clientId={id} canEdit={canEdit} accounts={accounts} />}

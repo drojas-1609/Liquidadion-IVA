@@ -75,7 +75,7 @@ function Due({ row, today, sends, canSend, canEdit, showClient }: { row: DueRow;
             </div>
             {row.last && <p className={row.last.ok ? "muted" : "callout callout-error"}>{row.last.kind === "VEP" ? "VEP" : "Recordatorio"} {inFlight ? "en camino" : row.last.ok ? "enviado" : "sin entregar: revisá la ficha en Dero Gestión"} · {new Date(row.last.date).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}{row.reminded ? " · Recordatorio automático ya usado" : ""}</p>}
             {!draft && !mode && <div className="toolbar">
-                {(row.uploads.length > 0 || canEdit) && <Link className={`btn ${row.uploads.length ? "btn-primary" : "btn-secondary"}`} href={`/client/${row.clientId}/journal`}>{row.uploads.length ? "Revisar comprobante" : "Registrar pago"}</Link>}
+                {(row.uploads.length > 0 || canEdit) && <Link className={`btn ${row.uploads.length ? "btn-primary" : "btn-secondary"}`} href={`/client/${row.clientId}/pago-impuestos`}>{row.uploads.length ? "Revisar comprobante" : "Registrar pago"}</Link>}
                 {canEdit && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setMode("vep")}>{row.hasVep ? "Reemplazar VEP" : "Cargar VEP"}</button>}
                 {canSend && sends && row.hasVep && <button type="button" className="btn btn-secondary" disabled={busy || inFlight} onClick={() => void run(() => prepare("VEP"))}>Enviar VEP al cliente</button>}
                 {canSend && sends && <button type="button" className="btn btn-secondary" disabled={busy || inFlight} onClick={() => void run(() => prepare("REMINDER"))}>Recordar al cliente</button>}

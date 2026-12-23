@@ -139,7 +139,7 @@ export function AttributesEditor(props: { clientId: string; accounts: AccountRow
                             );
                             return (
                                 <tr key={a.id} style={a.active ? undefined : { opacity: 0.6 }}>
-                                    <td style={{ whiteSpace: "nowrap" }}>{a.code} {a.name}</td>
+                                    <td style={{ minWidth: "11rem" }}>{a.code} {a.name}</td>
                                     {SELECTS.slice(0, 2).map(sel)}
                                     <td>
                                         <select aria-label={`Monetaria de ${a.code}`} disabled={!props.canEdit || busy} value={v.monetary === null ? "" : v.monetary ? "1" : "0"} onChange={(e) => set(a.id, "monetary", e.target.value === "" ? null : e.target.value === "1")}>

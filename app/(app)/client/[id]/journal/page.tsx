@@ -1,6 +1,3 @@
-import {obligations} from "@/lib/accounting/receipts";
-import {ReceiptPanel} from "../receipt-panel";
-import { pendingDues } from "@/lib/tax-due";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
@@ -28,7 +25,6 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
             select: {
                 id: true, name: true,
                 periods: { select: { id: true, month: true, year: true }, orderBy: [{ year: "desc" }, { month: "desc" }] },
-                chartAccounts: { where: { imputable: true, active: true, code: { startsWith: "1.01." } }, select: { id: true, code: true, name: true, role: true }, orderBy: { code: "asc" } },
                 journalEntries: {
                     select: {
                         id: true, number: true, date: true, kind: true, description: true, sourceKey: true, ledger: true,
@@ -44,9 +40,7 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
             prisma.chartAccount.findMany({ where: { organizationId, clientId: id, imputable: true, active: true }, select: { id: true, code: true, name: true }, orderBy: { code: "asc" } }),
             prisma.clientCounterparty.findMany({ where: { organizationId, clientId: id }, select: { id: true, name: true, docNumber: true }, orderBy: { name: "asc" }, take: 5000 }),
         ]);
-        const debts = await obligations(prisma, { organizationId, clientId: id }, ["VAT_POSITION", "IIBB_POSITION"]);
-        const uploads = (await pendingDues(organizationId, { id })).flatMap((d) => d.uploads.map((u) => ({ ...u, periodId: d.periodId, tax: d.tax })));
-        return { debts, uploads, client, fiscalYears, allAccounts, counterparties, canEdit: roleAllows(ROLES_UPDATE, role) };
+        return { client, fiscalYears, allAccounts, counterparties, canEdit: roleAllows(ROLES_UPDATE, role) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, fiscalYears, allAccounts, counterparties, canEdit } = guard.data;
@@ -55,7 +49,6 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
     const lockedYears = fiscalYears.filter((f) => (LOCKED_FY_STATUSES as readonly string[]).includes(f.status));
     const lockedBy = (d: Date) => lockedYears.find((f) => f.startDate <= d && f.endDate >= d) ?? null;
     const periods = client.periods.map((p) => ({ id: p.id, label: `${String(p.month).padStart(2, "0")}/${p.year}` }));
-    const payAccounts = client.chartAccounts.map((a) => ({ id: a.id, label: `${a.code} · ${a.name}`, role: a.role }));
 
     return (
         <div className="container stack-lg">
@@ -63,10 +56,10 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                 <div>
                     <p className="eyebrow"><Link href={`/client/${id}/dashboard`}>← Volver al cliente</Link></p>
                     <h1>Libro diario · {client.name}</h1>
-                    <p className="subtitle">Asientos de la liquidación de IVA, la DDJJ de Ingresos Brutos, los pagos de impuestos y los asientos manuales. Usan las cuentas con «uso automático» del <Link href={`/client/${id}/accounts`}>plan de cuentas</Link>.</p>
+                    <p className="subtitle">Asientos de la liquidación de IVA, la DDJJ de Ingresos Brutos, los pagos de impuestos y los asientos manuales. Usan las cuentas con «uso automático» del <Link href={`/client/${id}/accounts`}>plan de cuentas</Link>. Los pagos de IVA e Ingresos Brutos se registran en <Link href={`/client/${id}/pago-impuestos`}>Impuestos → Pago de IVA e IIBB</Link>.</p>
                 </div>
             </header>
-            {canEdit && <JournalActions clientId={id} periods={periods} payAccounts={payAccounts} />}
+            {canEdit && <JournalActions periods={periods} />}
             {canEdit && (
                 <section className="card" aria-labelledby="manual-title">
                     <h2 id="manual-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Asiento manual</h2>
@@ -74,7 +67,6 @@ export default async function JournalPage({ params }: { params: Promise<{ id: st
                     <ManualEntryEditor clientId={id} accounts={accountOptions} fichas={fichaOptions} />
                 </section>
             )}
-            <ReceiptPanel clientId={id} debts={guard.data.debts} periods={periods} accounts={payAccounts} canEdit={canEdit} uploads={guard.data.uploads} />
             <section className="card" aria-labelledby="export-title">
                 <h2 id="export-title" style={{ fontSize: "1.1rem", marginTop: 0 }}>Exportar libro diario</h2>
                 <p className="text-sm muted">Para volcar en los libros societarios: orden cronológico, libro histórico, con transporte por hoja en el PDF. La versión resumida agrupa Proveedores y Deudores por ventas en su cuenta principal (sin detalle por ficha) y usa menos hojas.</p>
