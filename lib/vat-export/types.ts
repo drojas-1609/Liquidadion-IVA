@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import type { ExportItem } from "../invoice-items";
 
 /**
  * Datos de entrada de los exportadores (lógica pura, sin base). Los importes
@@ -55,6 +56,8 @@ export interface ExportInvoice {
     purchaseCreditConcept: "GOODS" | "LEASES" | "SERVICES" | "CAPITAL_GOODS" | string | null;
     dationInPayment: boolean;
     vatLines: ExportVatLine[];
+    /** Sólo si la venta tiene renglones clasificados por actividad. */
+    items?: ExportItem[];
 }
 
 export interface ExportTaxRecord {

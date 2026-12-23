@@ -75,4 +75,5 @@ export const KNOWN_LATE_MIGRATIONS: readonly string[] = [
     "20261223014153_client_dispatch",
     "20261223043317_billing_issuer",
     "20261223050638_tax_due",
+    "20261223134843_billing_real",
 ];

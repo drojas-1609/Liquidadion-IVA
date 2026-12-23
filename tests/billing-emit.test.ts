@@ -6,6 +6,7 @@ import { authorize, RejectedError, reserve, UncertainError, type EmitDeps } from
 import { qrMatrix, qrUrl } from "../lib/arca-billing/qr";
 import { amountInWords } from "../lib/arca-billing/words";
 import { buildVoucher, checkIdentified, type VoucherInput } from "../lib/arca-billing/voucher";
+import { plainNumber } from "../lib/arca-billing/product-types";
 import { renderVoucherPdf } from "../lib/arca-billing/voucher-pdf";
 
 const TODAY = "2026-12-23", NOW = Date.parse("2026-12-23T15:00:00Z");
@@ -23,6 +24,7 @@ const noVat = [{ description: "Consultoría", quantity: "2", price: "150.5" }];
 const exportInvoice = { receiver: abroad, currency: "DOL", lines: noVat } as const;
 
 describe("armado", () => {
+    it.each([["1.234,56", "1234.56"], ["1.000", "1000"], ["1.234.567", "1234567"], ["1234.56", "1234.56"], ["0,5", "0.5"], ["1.5", "1.5"], ["1,2,3", "1.2,3"]])("lee %s como %s", (typed, value) => expect(plainNumber(typed)).toBe(value));
     it("elige la letra y el código según emisor, cliente y tipo", () => {
         expect(build()).toMatchObject({ letter: "A", code: 1, ws: "WSFE" });
         expect(build({ receiver: { ...base.receiver, condition: 6 } })).toMatchObject({ letter: "A" });
@@ -70,7 +72,7 @@ type Reply = string | Error;
 function arca(replies: Record<string, Reply | Reply[]>) {
     const sent: { method: string; url: string; body: string }[] = [];
     const deps: EmitDeps = {
-        timeoutMs: 1000, nowMs: () => NOW, ticket: async (service) => ({ token: `t-${service}`, sign: "s", expiresAt: NOW + 3_600_000 }),
+        environment: "homologacion", timeoutMs: 1000, nowMs: () => NOW, ticket: async (service) => ({ token: `t-${service}`, sign: "s", expiresAt: NOW + 3_600_000 }),
         fetchImpl: (async (url: string, init: RequestInit) => {
             const action = String(new Headers(init.headers).get("SOAPAction")), method = action.split("/").pop()!, ns = action.slice(0, -method.length);
             sent.push({ method, url, body: String(init.body) });
@@ -249,24 +251,24 @@ describe("PDF y QR", () => {
         expect(() => qrMatrix("a".repeat(413))).toThrow("no entra");
     });
     it("muestra lo que corresponde a cada letra", async () => {
-        const a = await textOf(await renderVoucherPdf(build({ currency: "DOL", receiver: { ...base.receiver, condition: 6 } }), auth, print));
+        const a = await textOf(await renderVoucherPdf(build({ currency: "DOL", receiver: { ...base.receiver, condition: 6 } }), auth, print, "homologacion"));
         for (const s of ["FACTURA", "00005-00000005", "30-99999999-5", "IVA 21 %", "1.210,00", "Tipo de cambio: $ 1450,5", CAE, "02/01/2027", "27.618", "SIN VALIDEZ FISCAL"]) expect(a).toContain(s);
-        const b = await textOf(await renderVoucherPdf(build({ receiver: consumer }), auth, print));
+        const b = await textOf(await renderVoucherPdf(build({ receiver: consumer }), auth, print, "homologacion"));
         expect(b).toContain("IVA Contenido: $ 173,55");
         expect(b).not.toMatch(/27\.618|Neto gravado/);
     });
     it("factura MiPyME: datos y leyendas de la Ley 27.440", async () => {
         const v = build({ concept: 1, service: undefined, due: "2027-02-10", fce: { cbu: "1".repeat(22), transfer: "ADC", deliveryNotes: "R 0001-00000007" } });
-        const t = (await textOf(await renderVoucherPdf(v, auth, print))).replace(/\s+/g, " ");
+        const t = (await textOf(await renderVoucherPdf(v, auth, print, "homologacion"))).replace(/\s+/g, " ");
         for (const s of ["FACTURA DE CRÉDITO", "MiPyMEs (FCE)", "1".repeat(22), "Agente de depósito colectivo", "R 0001-00000007", "10/02/2027", "Son pesos: mil doscientos diez con 00/100", "veintiún (21) días corridos", "título ejecutivo", "plena conformidad"]) expect(t).toContain(s);
         expect(t).not.toContain("Período del servicio");
     });
     it("la factura C a consumidor final no lleva IVA contenido", async () => {
-        expect(await textOf(await renderVoucherPdf(build({ issuer: mono, receiver: consumer, lines: noVat }), auth, print))).not.toContain("IVA Contenido");
+        expect(await textOf(await renderVoucherPdf(build({ issuer: mono, receiver: consumer, lines: noVat }), auth, print, "homologacion"))).not.toContain("IVA Contenido");
     });
     it("reparte en hojas un detalle largo", async () => {
         const v = build({ lines: Array.from({ length: 50 }, (_, i) => ({ ...base.lines[0], description: `Renglón ${i + 1} ${"palabra ".repeat(20)}` })) });
-        const pdf = await renderVoucherPdf(v, auth, print);
+        const pdf = await renderVoucherPdf(v, auth, print, "homologacion");
         expect((await PDFDocument.load(pdf)).getPageCount()).toBeGreaterThan(2);
         expect(await textOf(pdf)).toContain("Renglón 50");
     });

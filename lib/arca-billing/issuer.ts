@@ -1,5 +1,5 @@
 import "server-only";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import prisma from "../prisma";
 import { recordAudit } from "../auth/audit";
 import { ConflictError, ValidationError } from "../auth/errors";
@@ -8,15 +8,17 @@ import { productionLookupEnabled } from "../arca-padron/production-switch";
 import { defaultLookupDeps } from "../arca-padron/service";
 import { certificateCuit, checkIssuer, type IssuerCheck, type IssuerStatus } from "./issuer-check";
 import type { BillingService } from "./services";
+import type { IssuerPrint } from "./voucher-pdf";
+import { isDate } from "./voucher";
 
 export interface IssuerScope { organizationId: string; clientId: string; targetCuit: string }
-export interface IssuerView { service: BillingService; status: IssuerStatus; points: number[]; point: number | null; checkedAt: string }
+export interface IssuerView { service: BillingService; status: IssuerStatus; points: number[]; point: number | null; checkedAt: string; enabled: boolean; print: IssuerPrint | null }
 
 /** Lo comprobado con otro CUIT del cliente o con otro certificado ya no vale. */
 export async function issuerViews(scope: IssuerScope, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<IssuerView[]> {
     if (!representative) return [];
     const rows = await db.billingIssuer.findMany({ where: { clientId: scope.clientId, organizationId: scope.organizationId, targetCuit: scope.targetCuit, representativeCuit: representative } });
-    return rows.map((r) => ({ service: r.service as BillingService, status: r.status as IssuerStatus, points: r.points, point: r.point, checkedAt: r.checkedAt.toISOString() }));
+    return rows.map((r) => ({ service: r.service as BillingService, status: r.status as IssuerStatus, points: r.points, point: r.point, checkedAt: r.checkedAt.toISOString(), enabled: r.enabled, print: r.print as unknown as IssuerPrint | null }));
 }
 
 const waitText = (seconds: number) => seconds < 90 ? "en un minuto" : seconds < 3600 ? `en ${Math.ceil(seconds / 60)} minutos` : `en ${Math.ceil(seconds / 3600)} horas`;
@@ -44,10 +46,12 @@ export async function verifyIssuer(scope: IssuerScope, profileId: string, servic
     if (result.kind !== "RESULT" || !representative) throw new ConflictError(checkMessage(result as Exclude<IssuerCheck, { kind: "RESULT" }>));
     const { organizationId, clientId, targetCuit } = scope;
     await db.$transaction(async (tx) => {
-        const previous = await tx.billingIssuer.findFirst({ where: { clientId, organizationId, service, targetCuit, representativeCuit: representative }, select: { point: true } });
+        const previous = await tx.billingIssuer.findFirst({ where: { clientId, organizationId, service, targetCuit, representativeCuit: representative }, select: { point: true, enabled: true } });
+        const point = previous?.point && result.points.includes(previous.point) ? previous.point : null;
         const data = {
             organizationId, targetCuit, representativeCuit: representative, status: result.status, points: result.points,
-            point: previous?.point && result.points.includes(previous.point) ? previous.point : null, checkedAt: new Date(), checkedById: profileId,
+            // Sin delegación o sin ese punto de venta no se puede seguir emitiendo.
+            point, enabled: point !== null && previous?.enabled === true, checkedAt: new Date(), checkedById: profileId,
         };
         await tx.billingIssuer.upsert({ where: { clientId_service: { clientId, service } }, create: { clientId, service, ...data }, update: data });
         await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, status: result.status } });
@@ -62,4 +66,30 @@ export async function chooseIssuerPoint(scope: IssuerScope, profileId: string, s
         if (!count) throw new ConflictError("Ese punto de venta ya no está disponible. Comprobá de nuevo en ARCA.");
         await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, status: "OK", point } });
     });
+}
+
+/** Activa o apaga la emisión real. Sólo un cliente por vez (también lo impide la base) y sólo facturas del país. */
+export async function setIssuerEnabled(scope: IssuerScope, profileId: string, enabled: boolean, print: unknown, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<void> {
+    const { organizationId, clientId, targetCuit } = scope, service = "WSFE";
+    let data: Prisma.BillingIssuerUpdateManyMutationInput = { enabled };
+    if (enabled) {
+        const p = (print && typeof print === "object" ? print : {}) as Record<string, unknown>;
+        const text = (key: keyof IssuerPrint, max: number, message: string) => { const v = typeof p[key] === "string" ? (p[key] as string).trim() : ""; if (!v || v.length > max) throw new ValidationError(message, key); return v; };
+        const value: IssuerPrint = {
+            name: text("name", 200, "Falta la razón social."), address: text("address", 300, "Falta el domicilio comercial."),
+            grossIncome: text("grossIncome", 40, "Falta el número de Ingresos Brutos (o «Exento»)."), activityStart: text("activityStart", 10, "Falta la fecha de inicio de actividades."),
+        };
+        if (!/^(19|20)\d\d-\d\d-\d\d$/.test(value.activityStart) || !isDate(value.activityStart.replace(/^19/, "20"))) throw new ValidationError("Revisá la fecha de inicio de actividades.", "activityStart");
+        data = { enabled, print: value as unknown as Prisma.InputJsonValue };
+    }
+    try {
+        await db.$transaction(async (tx) => {
+            const { count } = await tx.billingIssuer.updateMany({ where: { clientId, organizationId, service, targetCuit, ...(enabled ? { representativeCuit: representative ?? "", status: "OK", point: { not: null } } : {}) }, data });
+            if (!count) throw new ConflictError("Primero comprobá la delegación en ARCA y elegí el punto de venta.");
+            await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, enabled } });
+        });
+    } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new ConflictError("Ya hay otro cliente con la emisión activada. En esta etapa se habilita uno solo.");
+        throw e;
+    }
 }

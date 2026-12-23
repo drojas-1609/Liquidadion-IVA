@@ -51,6 +51,10 @@ const INVOICE_SELECT = {
         select: { vatRateCode: true, netAmount: true, vatAmount: true, creditAllocation: true, computableVatAmount: true },
         orderBy: [{ vatRateCode: "asc" as const }, { creditAllocation: "asc" as const }],
     },
+    items: {
+        select: { vatRateCode: true, netAmount: true, vatAmount: true, exemptAmount: true, nonTaxedAmount: true, activityCode: true },
+        orderBy: { position: "asc" as const },
+    },
 } satisfies Prisma.InvoiceSelect;
 
 export async function loadPeriodExportData(db: Db, scope: { organizationId: string; periodId: string }): Promise<PeriodExportData | null> {
@@ -111,6 +115,8 @@ export async function loadPeriodExportData(db: Db, scope: { organizationId: stri
         activityCode: r.activityCode, saleOperationType: r.saleOperationType, buyerType: r.buyerType, purchaseCreditConcept: r.purchaseCreditConcept,
         dationInPayment: r.dationInPayment,
         vatLines: r.vatLines,
+        // Sin renglones no se agrega la propiedad: la huella v0 serializa la fila entera.
+        ...(r.items?.length ? { items: r.items } : {}),
     }));
     // jurisdictionCode sólo entra al cálculo de IIBB: no forma parte del paquete ni de la huella (v0 serializa la fila entera).
     const taxRecords: ExportTaxRecord[] = p.taxRecords.map((row) => {
@@ -162,6 +168,8 @@ const INVOICE_HASH_FIELDS = [
     "voucherTotalAmount", "turivaRefundAmount", "lidSection", "operationCode", "activityCode", "saleOperationType", "buyerType",
     "purchaseCreditConcept", "dationInPayment",
 ] as const;
+/** Sólo entran a la huella si el comprobante tiene renglones: las versiones cerradas antes de que existieran no cambian. */
+const ITEM_HASH_FIELDS = ["vatRateCode", "netAmount", "vatAmount", "exemptAmount", "nonTaxedAmount", "activityCode"] as const;
 const LINE_HASH_FIELDS = ["vatRateCode", "netAmount", "vatAmount", "creditAllocation", "computableVatAmount"] as const;
 const TAX_HASH_FIELDS = [
     "id", "date", "type", "amount", "nature", "taxCode", "regimeCode", "agentCuit", "intermediaryCuit", "voucherTypeCode", "voucherNumber",
@@ -194,7 +202,7 @@ export function contentHash(d: Pick<PeriodExportData, "invoices" | "taxRecords" 
         const lines = [...i.vatLines]
             .map((l) => pick(l, LINE_HASH_FIELDS))
             .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
-        put(["invoice", pick(i, INVOICE_HASH_FIELDS), lines]);
+        put(["invoice", pick(i, INVOICE_HASH_FIELDS), lines, ...(i.items?.length ? [i.items.map((x) => pick(x, ITEM_HASH_FIELDS))] : [])]);
     }
     for (const t of [...d.taxRecords].sort((a, b) => a.id.localeCompare(b.id))) put(["tax", pick(t, TAX_HASH_FIELDS)]);
     return h.digest("hex");

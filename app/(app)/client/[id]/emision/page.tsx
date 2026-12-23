@@ -6,30 +6,41 @@ import { guardPage, requireAuthenticatedProfile, requireClientAccess } from "@/l
 import { VAT_CONDITION_RI } from "@/lib/arca/catalogs";
 import { clientConditionCode } from "@/lib/client-condition";
 import { ROLES_BILLING, ROLES_READ, roleAllows } from "@/lib/auth/roles";
+import { billingActivities, productViews } from "@/lib/arca-billing/products";
+import { issuedViews } from "@/lib/arca-billing/issue";
+import { today } from "@/lib/client-dispatch";
 import { IssuerSetup } from "./issuer-setup";
+import { Products } from "./products";
+import { Vouchers } from "./vouchers";
 
 export const dynamic = "force-dynamic";
 
-// Emisión electrónica: alta del cliente como emisor. Todavía no emite comprobantes.
+// Emisión electrónica: alta del cliente como emisor, sus productos y servicios, y los comprobantes emitidos.
 export default async function BillingIssuerPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
-        const issuers = await issuerViews({ organizationId, clientId: id, targetCuit: client.cuit.replace(/\D/g, "") });
-        return { client, issuers, canEdit: roleAllows(ROLES_BILLING, role) };
+        const scope = { organizationId, clientId: id };
+        const [issuers, products, activities, vouchers] = await Promise.all([
+            issuerViews({ ...scope, targetCuit: client.cuit.replace(/\D/g, "") }), productViews(scope), billingActivities(scope), issuedViews(scope),
+        ]);
+        return { client, issuers, products, activities, vouchers, canEdit: roleAllows(ROLES_BILLING, role), isOwner: role === "OWNER", today: today() };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { client, issuers, canEdit } = guard.data;
+    const { client, issuers, products, activities, vouchers, canEdit, isOwner, today: date } = guard.data;
+    const enabled = issuers.some((i) => i.service === "WSFE" && i.enabled);
     const condition = clientConditionCode(client.condition);
     return (
         <div className="container" style={{ maxWidth: "860px" }}>
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <Link href={`/client/${id}/dashboard`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Volver al cliente</Link>
                 <h1>Emisión electrónica</h1>
-                <p className="muted">{client.name} · CUIT {client.cuit} · {client.condition}. Acá se habilita al cliente en ARCA. Todavía no se emiten comprobantes.</p>
+                <p className="muted">{client.name} · CUIT {client.cuit} · {client.condition}. {enabled ? "La emisión está activada: lo que emitas acá es válido ante ARCA." : "La emisión está apagada."}</p>
             </div>
-            <IssuerSetup clientId={id} representative={certificateCuit()} initial={issuers} canEdit={canEdit}
+            <Vouchers clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} />
+            <Products clientId={id} initial={products} activities={activities} canEdit={canEdit} />
+            <IssuerSetup clientId={id} isOwner={isOwner} client={{ name: client.name, address: client.address ?? "" }} representative={certificateCuit()} initial={issuers} canEdit={canEdit}
                 letters={condition === VAT_CONDITION_RI ? "A y B" : condition === null ? "A, B o C" : "C"} />
         </div>
     );

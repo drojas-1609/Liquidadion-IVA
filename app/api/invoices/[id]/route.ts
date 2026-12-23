@@ -1,3 +1,4 @@
+import { assertNotIssued } from "@/lib/arca-billing/issued-guard";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -137,6 +138,7 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
         const lockedRow = await lockedRowWithLines(tx, id, organizationId);
         if (!lockedRow) throw new NotFoundError();
         const { locked, row } = lockedRow;
+        await assertNotIssued(tx, id);
 
         if (locked.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()) throw new ConflictError(STALE_MESSAGE);
 
@@ -272,6 +274,7 @@ export const DELETE = withApiAuthz(async (request: Request, ctx: Ctx) => {
         // mismo 409 stale (sin ids ni organización), antes de leer líneas.
         if (locked.periodId !== periodId || locked.clientId !== clientId) throw new ConflictError(STALE_MESSAGE);
 
+        await assertNotIssued(tx, id);
         const lockedLines = await tx.invoiceVatLine.findMany({
             where: { invoiceId: id, organizationId },
             select: { vatRateCode: true },

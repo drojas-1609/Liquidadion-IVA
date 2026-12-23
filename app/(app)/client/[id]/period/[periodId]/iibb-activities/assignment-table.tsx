@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-type Row = { recognition?:{detail:string;suggestion:string|null;conflict:boolean}|null; id: string; date: string; voucher: string; name: string; amount: string; code: string | null; source: string; manual: boolean };
+type Row = { recognition?:{detail:string;suggestion:string|null;conflict:boolean}|null; id: string; date: string; voucher: string; name: string; amount: string; code: string | null; source: string; manual: boolean; byItem?: boolean };
 
 export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }: {
     periodId: string; rows: Row[]; activities: { code: string; label: string }[]; canEdit: boolean;
@@ -15,7 +15,8 @@ export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }:
     const [code, setCode] = useState(activities[0]?.code ?? "");
     const [msg, setMsg] = useState<{ tone: "status" | "alert"; text: string } | null>(null);
     const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-    const all = rows.length > 0 && rows.every((r) => sel.has(r.id));
+    const pickable = rows.filter((r) => !r.byItem);
+    const all = pickable.length > 0 && pickable.every((r) => sel.has(r.id));
 
     async function apply(value: string | null, ids=sel) {
         if (inFlight.current || ids.size === 0) return;
@@ -53,14 +54,14 @@ export function ActivityAssignmentTable({ periodId, rows, activities, canEdit }:
             <table className="table" style={{ width: "100%" }}>
                 <thead>
                     <tr>
-                        {canEdit && <th><input type="checkbox" aria-label="Seleccionar todos" checked={all} onChange={() => setSel(all ? new Set() : new Set(rows.map((r) => r.id)))} /></th>}
+                        {canEdit && <th><input type="checkbox" aria-label="Seleccionar todos" checked={all} onChange={() => setSel(all ? new Set() : new Set(pickable.map((r) => r.id)))} /></th>}
                         <th>Fecha</th><th>Comprobante</th><th>Cliente</th><th style={{ textAlign: "right" }}>Base IIBB</th><th>Actividad</th>
                     </tr>
                 </thead>
                 <tbody>
                     {rows.map((r) => (
                         <tr key={r.id}>
-                            {canEdit && <td><input type="checkbox" aria-label={`Seleccionar ${r.voucher}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>}
+                            {canEdit && <td><input type="checkbox" aria-label={`Seleccionar ${r.voucher}`} disabled={r.byItem} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>}
                             <td>{r.date}</td>
                             <td>{r.voucher}</td>
                             <td>{r.name}{r.recognition&&<div>

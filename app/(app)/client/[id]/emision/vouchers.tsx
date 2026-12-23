@@ -1,0 +1,183 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import type { IssuedView } from "@/lib/arca-billing/issue";
+import type { VoucherPreview } from "@/lib/arca-billing/preview-types";
+import type { ProductView } from "@/lib/arca-billing/product-types";
+import type { VoucherKind } from "@/lib/arca-billing/voucher";
+import { requestCuitLookup } from "@/lib/arca-lookup-client";
+import { recordDataFromArca } from "@/lib/counterparty-input";
+import { formatMoney } from "@/lib/format";
+import { plainNumber } from "@/lib/arca-billing/product-types";
+import { ActivitySelect, type Activities } from "./products";
+
+const KIND: Record<VoucherKind, string> = { FACTURA: "Factura", DEBITO: "Nota de débito", CREDITO: "Nota de crédito" };
+const STATUS = { AUTHORIZED: "Autorizado", REJECTED: "Rechazado por ARCA", RESERVED: "Sin respuesta de ARCA" } as const;
+/** Condiciones de quien compra en el país, según ARCA. */
+const CONDITIONS = [[1, "Responsable inscripto"], [6, "Monotributo"], [4, "Exento"], [5, "Consumidor final"], [13, "Monotributista social"], [16, "Monotributo promovido"], [7, "No categorizado"], [10, "Liberado Ley 19.640"], [15, "No alcanzado"]] as const;
+const SYMBOL = { PES: "$", DOL: "USD", "060": "EUR" } as const;
+const dmy = (iso: string) => iso.split("-").reverse().join("/");
+interface Line { key: number; productId: string; description: string; quantity: string; price: string }
+const emptyLine = (key: number): Line => ({ key, productId: "", description: "", quantity: "1", price: "" });
+
+
+export function Vouchers({ clientId, enabled, canEdit, products, activities, initial, today }: { clientId: string; enabled: boolean; canEdit: boolean; products: ProductView[]; activities: Activities; initial: IssuedView[]; today: string }) {
+    const router = useRouter();
+    const [vouchers, setVouchers] = useState(initial);
+    const [form, setForm] = useState<{ id: string; kind: VoucherKind; original?: IssuedView } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [message, setMessage] = useState<{ tone: "status" | "alert"; text: string } | null>(null);
+    const [reviewing, setReviewing] = useState<string | null>(null);
+
+    async function call(url: string, method: "POST" | "PATCH", body: unknown) {
+        setBusy(true); setMessage(null);
+        try {
+            const response = await fetch(`/api/clients/${clientId}/billing-vouchers${url}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+            const data = await response.json().catch(() => null);
+            if (response.ok) return data;
+            // Sin una respuesta propia no se sabe si se emitió: la lista lo aclara.
+            setMessage({ tone: "alert", text: data?.error?.message ?? "No llegó la respuesta. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." });
+        } catch { setMessage({ tone: "alert", text: "Se cortó la conexión. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." }); }
+        finally { setBusy(false); }
+        return null;
+    }
+    function settled(data: { voucherId: string; vouchers: IssuedView[] }) {
+        setVouchers(data.vouchers);
+        const v = data.vouchers.find((x) => x.id === data.voucherId);
+        if (v?.status === "AUTHORIZED") setMessage(v.registered ? { tone: "status", text: `${KIND[v.kind]} ${v.letter} ${v.label} autorizada por ARCA y registrada en ventas.` } : { tone: "alert", text: `ARCA autorizó ${v.label}, pero falta registrarla en ventas. Tocá «Registrar en ventas».` });
+        else if (v?.status === "REJECTED") setMessage({ tone: "alert", text: `ARCA la rechazó: ${v.messages.map((m) => m.text).join(" · ") || "sin detalle"}. No se emitió.` });
+        else setMessage({ tone: "alert", text: "ARCA no confirmó la respuesta. No la emitas de nuevo: esperá unos minutos y tocá «Consultar en ARCA»." });
+        router.refresh();
+    }
+    const retry = async (id: string) => { const data = await call("", "POST", { action: "retry", id }); if (data) settled(data); };
+    const usable = products.filter((p) => p.active);
+    const start = (kind: VoucherKind, original?: IssuedView) => { setMessage(null); setForm({ id: crypto.randomUUID(), kind, original }); };
+
+    return (
+        <section className="card stack" style={{ marginBottom: "var(--spacing-lg)" }}>
+            <h2 style={{ fontSize: "1.25rem" }}>Comprobantes emitidos</h2>
+            {message && <p role={message.tone} className={message.tone === "alert" ? "text-error" : undefined}>{message.text}</p>}
+            {canEdit && enabled && !form && (usable.length ? <div><button type="button" className="btn btn-primary" onClick={() => start("FACTURA")}>Nueva factura</button></div> : <p>Para facturar, primero agregá los productos o servicios del cliente.</p>)}
+            {form && <VoucherForm key={form.id} {...form} products={usable} activities={activities} today={today} busy={busy} call={call} onClose={() => setForm(null)} onDone={(data) => { setForm(null); settled(data); }} />}
+            {vouchers.length === 0 ? <p className="muted">Todavía no hay comprobantes emitidos desde la app.</p> : <div style={{ overflowX: "auto" }}><table className="table" style={{ width: "100%" }}>
+                <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th style={{ textAlign: "right" }}>Total</th><th>Estado</th><th aria-label="Acciones" /></tr></thead>
+                <tbody>{vouchers.map((v) => <tr key={v.id}>
+                    <td>{dmy(v.date)}</td><td>{KIND[v.kind]} {v.letter} {v.label}</td><td>{v.receiver}</td><td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
+                    <td>{STATUS[v.status]}{v.status === "AUTHORIZED" && !v.registered && " · falta en ventas"}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</td>
+                    <td><div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
+                        {v.status === "AUTHORIZED" && <a className="btn btn-secondary" href={`/api/clients/${clientId}/billing-vouchers/${v.id}`}>PDF</a>}
+                        {canEdit && v.status === "RESERVED" && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void retry(v.id)}>Consultar en ARCA</button>}
+                        {canEdit && v.status === "AUTHORIZED" && !v.registered && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void retry(v.id)}>Registrar en ventas</button>}
+                        {canEdit && enabled && !form && v.status === "AUTHORIZED" && <><button type="button" className="btn btn-secondary" onClick={() => start("CREDITO", v)}>Nota de crédito</button><button type="button" className="btn btn-secondary" onClick={() => start("DEBITO", v)}>Nota de débito</button></>}
+                        {canEdit && v.items.length > 0 && <button type="button" className="btn btn-secondary" aria-expanded={reviewing === v.id} onClick={() => setReviewing(reviewing === v.id ? null : v.id)}>Actividades</button>}
+                    </div>
+                    {reviewing === v.id && v.items.map((item) => {
+                        const change = async (next: Partial<typeof item>) => { const data = await call(`/${v.id}`, "PATCH", { ...item, ...next }); if (data) { setVouchers(data.vouchers); setMessage({ tone: "status", text: "Actividad cambiada. El comprobante no se modificó." }); router.refresh(); } };
+                        return <fieldset key={item.position} className="stack" style={{ marginTop: "var(--spacing-sm)" }}><legend>{item.description}</legend>
+                            {activities.arca.length > 0 && <ActivitySelect label="Actividad para IVA" options={activities.arca} value={item.activityCode ?? ""} disabled={busy} onChange={(activityCode) => void change({ activityCode })} />}
+                            {activities.iibb.length > 0 && <ActivitySelect label="Actividad para Ingresos Brutos" options={activities.iibb} value={item.iibbActivityCode ?? ""} disabled={busy} onChange={(iibbActivityCode) => void change({ iibbActivityCode })} />}
+                        </fieldset>;
+                    })}</td>
+                </tr>)}</tbody>
+            </table></div>}
+        </section>
+    );
+}
+
+function VoucherForm({ id, kind, original, products, activities, today, busy, call, onClose, onDone }: {
+    id: string; kind: VoucherKind; original?: IssuedView; products: ProductView[]; activities: Activities; today: string; busy: boolean;
+    call: (url: string, method: "POST", body: unknown) => Promise<{ preview: VoucherPreview; voucherId: string; vouchers: IssuedView[] } | null>; onClose: () => void; onDone: (data: { voucherId: string; vouchers: IssuedView[] }) => void;
+}) {
+    const [doc, setDoc] = useState({ type: "80", number: "" });
+    const [receiver, setReceiver] = useState({ name: "", address: "", condition: "" });
+    const [lookup, setLookup] = useState("");
+    const [head, setHead] = useState({ date: today, from: today, to: today, due: today, payment: "Contado", currency: original?.currency ?? "PES", paidInCurrency: false });
+    // La nota arranca con los renglones del original; si el producto ya no coincide, se elige.
+    const [lines, setLines] = useState<Line[]>(original ? original.lines.map((l, key) => ({ key, description: l.description, quantity: l.quantity.replace(".", ","), price: l.price.replace(".", ","), productId: products.find((p) => p.name === l.description)?.id ?? "" })) : [emptyLine(0)]);
+    const [review, setReview] = useState<{ input: unknown; preview: VoucherPreview } | null>(null);
+    const chosen = lines.map((l) => products.find((p) => p.id === l.productId));
+    const hasService = chosen.some((p) => p?.kind === "SERVICE");
+    const netPrice = original ? original.letter === "A" : [1, 6, 13, 16].includes(Number(receiver.condition));
+    const edit = (key: number, change: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...change } : l)));
+
+    async function find() {
+        setLookup("Consultando ARCA…");
+        const found = await requestCuitLookup(doc.number);
+        if (found.status !== "FOUND") return setLookup(found.status === "NOT_FOUND" ? "ARCA no informa ese CUIT." : found.message);
+        const data = recordDataFromArca(found.person);
+        setReceiver({ name: data.name ?? "", address: [data.address, data.locality].filter(Boolean).join(", "), condition: data.vatConditionCode?.toString() ?? "" });
+        setLookup(data.vatConditionCode === null ? "Completá la condición de IVA: ARCA no la informa con claridad." : "Datos traídos de ARCA.");
+    }
+    async function check(e: FormEvent) {
+        e.preventDefault();
+        const final = doc.type !== "80";
+        const input = {
+            id, kind, date: head.date, ...(hasService ? { service: { from: head.from, to: head.to }, due: head.due } : {}), payment: head.payment, currency: head.currency, paidInCurrency: head.paidInCurrency,
+            receiver: { condition: final ? 5 : Number(receiver.condition), docType: Number(doc.type), doc: doc.number, name: receiver.name || (doc.type === "99" ? "Consumidor final" : ""), address: receiver.address },
+            lines: lines.map((l) => ({ productId: l.productId, description: l.description, quantity: plainNumber(l.quantity), price: plainNumber(l.price) })), associatedId: original?.id,
+        };
+        const data = await call("", "POST", { action: "preview", input });
+        if (data) setReview({ input, preview: data.preview });
+    }
+
+    if (review) {
+        const { preview: p } = review, symbol = SYMBOL[p.currency], money = (s: string) => `${symbol} ${formatMoney(s)}`;
+        const name = (list: Activities["arca"], code: string | null) => (code ? `${code} · ${list.find((a) => a.code === code)?.description ?? ""}` : "—");
+        return (
+            <div className="stack" role="group" aria-label="Revisión antes de emitir">
+                <h3>{KIND[p.kind]} {p.letter} · punto de venta {String(p.point).padStart(5, "0")}</h3>
+                <p><strong>{p.receiver.name}</strong> · {p.receiver.docType === 80 ? `CUIT ${p.receiver.doc}` : p.receiver.docType === 96 ? `DNI ${p.receiver.doc}` : "sin identificar"} · {CONDITIONS.find(([c]) => c === p.receiver.condition)?.[1]}{p.receiver.address && ` · ${p.receiver.address}`}</p>
+                <p>Fecha {dmy(p.date)} · {p.payment}{p.service && ` · período ${dmy(p.service.from)} al ${dmy(p.service.to)}`}{p.due && ` · vence ${dmy(p.due)}`}{original && ` · corrige ${original.label}`}</p>
+                <div style={{ overflowX: "auto" }}><table className="table" style={{ width: "100%" }}>
+                    <thead><tr><th>Descripción</th><th style={{ textAlign: "right" }}>Cantidad</th><th style={{ textAlign: "right" }}>Importe</th><th>IVA</th><th>Actividad IVA</th><th>Actividad IIBB</th></tr></thead>
+                    <tbody>{p.lines.map((l, i) => <tr key={i}><td>{l.description}</td><td style={{ textAlign: "right" }}>{l.quantity}</td><td style={{ textAlign: "right" }}>{money(l.amount)}</td><td>{l.vat === "EXENTO" ? "Exento" : l.vat === "NO_GRAVADO" ? "No gravado" : l.vat ? `${l.vat.replace(".", ",")} %` : "—"}</td><td>{name(activities.arca, l.activityCode)}</td><td>{name(activities.iibb, l.iibbActivityCode)}</td></tr>)}</tbody>
+                </table></div>
+                <p>{p.vat.length > 0 && <>Neto {money(p.totals.net)} · {p.vat.map((v) => `IVA ${v.rate.replace(".", ",")} % ${money(v.amount)}`).join(" · ")}<br /></>}<strong>Total {money(p.totals.total)}</strong></p>
+                {p.currency !== "PES" && <p className="muted">La cotización la da ARCA al emitir. En ventas se registra en pesos.</p>}
+                <p>Al emitir, ARCA la registra a nombre del cliente. No se puede borrar: se corrige con una nota.</p>
+                <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap" }}>
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => { const data = await call("", "POST", { action: "issue", input: review.input, confirm: p.confirm }); if (data) onDone(data); }}>{busy ? "Emitiendo…" : `Emitir por ${money(p.totals.total)}`}</button>
+                    <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setReview(null)}>Corregir</button>
+                </div>
+            </div>
+        );
+    }
+
+    const field = (label: string, key: "date" | "from" | "to" | "due") => <label className="field"><span>{label}</span><input className="input" type="date" required value={head[key]} onChange={(e) => setHead({ ...head, [key]: e.target.value })} /></label>;
+    const row = { display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "end" } as const;
+    return (
+        <form className="stack" onSubmit={check}>
+            <h3>{KIND[kind]}{original && ` · corrige ${KIND[original.kind].toLowerCase()} ${original.letter} ${original.label}`}</h3>
+            {original ? <p className="muted">Va a nombre de {original.receiver}, en la misma moneda. Dejá sólo lo que corresponda ajustar.</p> : <>
+                <div style={row}>
+                    <label className="field"><span>Documento del cliente</span><select className="input" value={doc.type} onChange={(e) => { setDoc({ type: e.target.value, number: "" }); setReceiver({ name: "", address: "", condition: "" }); setLookup(""); }}><option value="80">CUIT</option><option value="96">DNI (consumidor final)</option><option value="99">Consumidor final sin identificar</option></select></label>
+                    {doc.type !== "99" && <label className="field"><span>Número</span><input className="input" inputMode="numeric" required maxLength={13} value={doc.number} onChange={(e) => setDoc({ ...doc, number: e.target.value })} /></label>}
+                    {doc.type === "80" && <button type="button" className="btn btn-secondary" disabled={!doc.number.trim()} onClick={() => void find()}>Buscar en ARCA</button>}
+                </div>
+                <p role="status" className="muted">{lookup}</p>
+                {doc.type !== "99" && <div style={row}>
+                    <label className="field"><span>Nombre</span><input className="input" required maxLength={200} value={receiver.name} onChange={(e) => setReceiver({ ...receiver, name: e.target.value })} /></label>
+                    <label className="field"><span>Domicilio</span><input className="input" maxLength={300} value={receiver.address} onChange={(e) => setReceiver({ ...receiver, address: e.target.value })} /></label>
+                    {doc.type === "80" && <label className="field"><span>Condición de IVA</span><select className="input" required value={receiver.condition} onChange={(e) => setReceiver({ ...receiver, condition: e.target.value })}><option value="" disabled>Elegir</option>{CONDITIONS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>}
+                </div>}
+            </>}
+            {lines.map((l, i) => <fieldset key={l.key} style={row}><legend>Renglón {i + 1}</legend>
+                <label className="field"><span>Producto o servicio</span><select className="input" required value={l.productId} onChange={(e) => edit(l.key, { productId: e.target.value, description: products.find((p) => p.id === e.target.value)?.name ?? "" })}><option value="" disabled>Elegir</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+                <label className="field"><span>Descripción</span><input className="input" required maxLength={1000} value={l.description} onChange={(e) => edit(l.key, { description: e.target.value })} /></label>
+                <label className="field"><span>Cantidad</span><input className="input" inputMode="decimal" required value={l.quantity} onChange={(e) => edit(l.key, { quantity: e.target.value })} /></label>
+                <label className="field"><span>Precio {activities.discriminatesVat ? (netPrice ? "sin IVA" : "final, con IVA") : "final"}</span><input className="input" inputMode="decimal" required value={l.price} onChange={(e) => edit(l.key, { price: e.target.value })} /></label>
+                {lines.length > 1 && <button type="button" className="btn btn-secondary" aria-label={`Quitar el renglón ${i + 1}`} onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>Quitar</button>}
+            </fieldset>)}
+            <div><button type="button" className="btn btn-secondary" onClick={() => setLines([...lines, emptyLine(Math.max(...lines.map((l) => l.key)) + 1)])}>Agregar renglón</button></div>
+            <div style={row}>
+                {field("Fecha", "date")}
+                {hasService && <>{field("Servicio desde", "from")}{field("Servicio hasta", "to")}{field("Vencimiento del pago", "due")}</>}
+                <label className="field"><span>Condición de venta</span><input className="input" required maxLength={50} value={head.payment} onChange={(e) => setHead({ ...head, payment: e.target.value })} /></label>
+                {!original && <label className="field"><span>Moneda</span><select className="input" value={head.currency} onChange={(e) => setHead({ ...head, currency: e.target.value as typeof head.currency, paidInCurrency: false })}><option value="PES">Pesos</option><option value="DOL">Dólares</option><option value="060">Euros</option></select></label>}
+            </div>
+            {!original && head.currency !== "PES" && <label><input type="checkbox" checked={head.paidInCurrency} onChange={(e) => setHead({ ...head, paidInCurrency: e.target.checked })} /> El cliente paga en esa misma moneda</label>}
+            <div style={{ display: "flex", gap: "var(--spacing-sm)" }}><button className="btn btn-primary" disabled={busy}>Revisar</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancelar</button></div>
+        </form>
+    );
+}

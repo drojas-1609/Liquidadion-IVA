@@ -105,6 +105,21 @@ function csvFile(name: string, header: readonly string[], rows: string[][]): Exp
     return { name, bytes: encodeAnsi(crlfJoin(lines)), records: rows.length };
 }
 
+/** Una venta con renglones clasificados cuenta como una operación por renglón, cada una en su actividad. */
+function byActivity(inv: ExportInvoice): ExportInvoice[] {
+    if (!inv.items?.length || inv.voucherCode === null || isExportVoucher(inv.voucherCode)) return [inv];
+    const parts = inv.items.map((i): ExportInvoice => ({
+        ...inv, items: undefined, activityCode: i.activityCode ?? inv.activityCode, exemptAmount: i.exemptAmount, nonTaxedAmount: i.nonTaxedAmount,
+        vatLines: i.vatRateCode === null ? [] : [{ vatRateCode: i.vatRateCode, netAmount: i.netAmount, vatAmount: i.vatAmount, creditAllocation: "NOT_APPLICABLE", computableVatAmount: null }],
+    }));
+    const totals = (list: ExportInvoice[]) => list.reduce(([net, vat, plain], x) => [
+        x.vatLines.reduce((s, l) => s.plus(l.netAmount), net), x.vatLines.reduce((s, l) => s.plus(l.vatAmount), vat), plain.plus(z(x.exemptAmount)).plus(z(x.nonTaxedAmount)),
+    ], [ZERO, ZERO, ZERO]);
+    const whole = totals([inv]);
+    if (totals(parts).some((t, i) => !t.equals(whole[i]))) throw new ExportFormatError("los renglones no suman el total del comprobante");
+    return parts;
+}
+
 /**
  * Genera los CSV. Exige comprobantes ya clasificados: ante un dato faltante
  * lanza ExportFormatError (los controles de classification.ts lo informan antes).
@@ -112,7 +127,7 @@ function csvFile(name: string, header: readonly string[], rows: string[][]): Exp
 export function writeIvaSimpleFiles(invoices: ExportInvoice[], globalCoefficient: Prisma.Decimal | null = null): IvaSimpleResult {
     const debit = new Acc(), debitExempt = new Acc(), restDebit = new Acc(), restDebitExempt = new Acc(), credit = new Acc(), restCredit = new Acc();
     let exportsTotal = ZERO;
-    for (const inv of invoices) {
+    for (const inv of invoices.flatMap(byActivity)) {
         if (inv.voucherCode === null) throw new ExportFormatError("comprobante sin modelo contable");
         const nc = voucherSign(inv.voucherCode) === -1;
         if (inv.category === "SALES") {

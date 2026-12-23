@@ -1,5 +1,6 @@
 import "server-only";
 import { LookupFailure, postSoap } from "../arca-padron/http";
+import type { ArcaEnvironment } from "../arca-padron/padron";
 import type { WsaaTicket } from "../arca-padron/wsaa";
 import { child, childText, childrenNamed, escapeXml, parseXml, soapBody, SOAP_NAMESPACE, XmlParseError, type XmlElement } from "../arca-padron/xml";
 import { D } from "../decimal";
@@ -7,18 +8,19 @@ import type { BillingService } from "./services";
 import { argentinaDay, checkIdentified, VoucherError, type Currency, type Voucher } from "./voucher";
 
 /**
- * Pide el CAE en el ambiente de PRUEBA de ARCA. La dirección es fija: este módulo no puede emitir comprobantes reales.
+ * Pide el CAE a ARCA. El ambiente lo decide quien llama y es obligatorio: el ensayo pasa homologación y la app, el de su
+ * certificado (lib/arca-billing/issue, que además exige que el titular haya activado al cliente).
  *
  * Contra duplicados, primero se reserva el número y después se pide el CAE. Si la respuesta se pierde, se consulta ese
  * mismo número; si no se puede confirmar, el error lleva la reserva y el reintento tiene que usarla, nunca una nueva.
  */
-const HOST = "https://wswhomo.afip.gov.ar";
+const HOSTS: Readonly<Record<ArcaEnvironment, string>> = { homologacion: "https://wswhomo.afip.gov.ar", produccion: "https://servicios1.afip.gov.ar" };
 const WS = {
     WSFE: { path: "wsfev1", ns: "http://ar.gov.afip.dif.FEV1/" },
     WSFEX: { path: "wsfexv1", ns: "http://ar.gov.afip.dif.fexv1/" },
 } as const;
 
-export interface EmitDeps { fetchImpl: typeof fetch; timeoutMs: number; nowMs: () => number; ticket: (service: "wsfe" | "wsfex") => Promise<WsaaTicket> }
+export interface EmitDeps { environment: ArcaEnvironment; fetchImpl: typeof fetch; timeoutMs: number; nowMs: () => number; ticket: (service: "wsfe" | "wsfex") => Promise<WsaaTicket> }
 /** `id`: identificador del pedido en WSFEX; repetirlo devuelve la misma autorización. */
 export interface Reservation { number: number; id: number; rate: string }
 export interface Authorization { number: number; cae: string; caeDue: string; rate: string; recovered: boolean }
@@ -43,7 +45,7 @@ async function call(deps: EmitDeps, ws: BillingService, method: string, cuit: st
     const { path, ns } = WS[ws];
     const ticket = await deps.ticket(ws === "WSFE" ? "wsfe" : "wsfex");
     const auth = `<Auth>${tag("Token", ticket.token)}${tag("Sign", ticket.sign)}${tag("Cuit", cuit)}${authArgs}</Auth>`;
-    const xml = await postSoap(deps, `${HOST}/${path}/service.asmx`, `<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="${SOAP_NAMESPACE}"><Body><${method} xmlns="${ns}">${auth}${args}</${method}></Body></Envelope>`, ns + method);
+    const xml = await postSoap(deps, `${HOSTS[deps.environment]}/${path}/service.asmx`, `<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="${SOAP_NAMESPACE}"><Body><${method} xmlns="${ns}">${auth}${args}</${method}></Body></Envelope>`, ns + method);
     const response = child(soapBody(parseXml(xml)), `${method}Response`);
     const result = child(response, `${method}Result`);
     if (!result || response?.namespaceUri !== ns) throw new LookupFailure("INVALID_RESPONSE");

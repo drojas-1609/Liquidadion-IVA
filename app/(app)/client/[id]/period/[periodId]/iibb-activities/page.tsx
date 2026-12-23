@@ -17,6 +17,7 @@ import { resolveCm, emptyRule, regime } from "@/lib/iibb/cm-rule";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 import { docKey } from "@/lib/cm-sales-jurisdiction";
 import { voucherSign } from "@/lib/invoice-model";
+import { ITEM_IIBB_SELECT, iibbItemSlices } from "@/lib/invoice-items";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
@@ -72,7 +73,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             prisma.invoice.groupBy({ by: ["pointOfSale", "iibbActivityCode"], where: { organizationId, periodId, category: "SALES" }, _count: { _all: true } }),
             prisma.invoice.findMany({
                 where,
-                select: { id: true, workNote:true, totalVatAmount:true, vatAmount:true, counterpartyDocType: true, counterpartyDocNumber: true, entityCuit: true, voucherDate: true, date: true, type: true, voucherCode: true, pointOfSale: true, number: true, counterpartyName: true, entityName: true, grossIncomeTaxBaseAmount: true, netAmount: true, iibbActivityCode: true },
+                select: { id: true, workNote:true, totalVatAmount:true, vatAmount:true, counterpartyDocType: true, counterpartyDocNumber: true, entityCuit: true, voucherDate: true, date: true, type: true, voucherCode: true, pointOfSale: true, number: true, counterpartyName: true, entityName: true, grossIncomeTaxBaseAmount: true, netAmount: true, iibbActivityCode: true, items: { select: { iibbActivityCode: true }, orderBy: { position: "asc" } } },
                 orderBy: [{ pointOfSale: "asc" }, { number: "asc" }, { id: "asc" }],
                 skip: (pageNum - 1) * PAGE,
                 take: PAGE,
@@ -106,7 +107,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         const sales = cm ? await prisma.invoice.findMany({
             where: { organizationId, periodId, category: "SALES" },
             select: { id: true, totalVatAmount:true, vatAmount:true, iibbActivityCode: true, pointOfSale: true, counterpartyDocType: true, counterpartyDocNumber: true,
-                entityCuit: true, voucherCode: true, grossIncomeTaxBaseAmount: true, netAmount: true },
+                entityCuit: true, voucherCode: true, grossIncomeTaxBaseAmount: true, netAmount: true, items: { select: ITEM_IIBB_SELECT } },
         }) : [];
         const deductions = cm ? await prisma.taxRecord.findMany({
             where: { organizationId, periodId, OR: [{ type: { contains: "IIBB" } }, { type: { in: ["SIRCREB","SIRTAC"] } }] },
@@ -164,7 +165,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
         m.set(k, (m.get(k) ?? 0) + g._count._all);
         summary.set(g.pointOfSale, m);
     }
-    function classify(inv: (typeof sales)[number]) {
+    function classify(inv: Omit<(typeof sales)[number], "items">) {
         const legacy = inv.voucherCode == null;
         const doc = legacy ? inv.entityCuit?.replace(/\D/g, "") : inv.counterpartyDocNumber?.trim();
         const type = legacy ? 80 : inv.counterpartyDocType;
@@ -185,20 +186,24 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
     let excluded = 0;
     for (const sale of guard.data.sales) {
         const { resolved, signed } = classify(sale);
-        const activity = resolveActivity({ pointOfSale: sale.pointOfSale, manualCode: sale.iibbActivityCode }, cfg).code;
+        // Con renglones clasificados, cada uno va a su actividad; la jurisdicción es la del comprobante.
+        const slices = sale.items.length && sale.voucherCode != null ? iibbItemSlices({ ...sale, voucherCode: sale.voucherCode }) : [{
+            pointOfSale: sale.pointOfSale, manualCode: sale.iibbActivityCode, base: signed,
+            vat: sale.voucherCode != null && sale.totalVatAmount != null ? sale.totalVatAmount.times(voucherSign(sale.voucherCode)) : sale.vatAmount,
+        }];
+        const parts = slices.map(s => ({ base: s.base, vat: s.vat, activity: resolveActivity(s, cfg).code }));
         if(resolved.article===10 && !resolved.jurisdiction){
             missingService++;
             pending++;
-        } else if (activity && resolved.article) {
+        } else if (parts.every(p => p.activity) && resolved.article) for (const { activity: code, base, vat } of parts) {
+            const activity = code as string;
             const place = resolved.article === 10 ? resolved.jurisdiction ?? "" : "";
             const groupKey = JSON.stringify([activity,resolved.article,place]);
-            const cents = BigInt(signed.times(100).toFixed(0)) + BigInt(consolidated.get(groupKey)?.amount ?? "0");
-            const vat = sale.voucherCode != null && sale.totalVatAmount != null
-                ? sale.totalVatAmount.times(voucherSign(sale.voucherCode)) : sale.vatAmount;
+            const cents = BigInt(base.times(100).toFixed(0)) + BigInt(consolidated.get(groupKey)?.amount ?? "0");
             vatByGroup.set(groupKey,(vatByGroup.get(groupKey)??BigInt(0))+BigInt(vat.times(100).toFixed(0)));
             consolidated.set(groupKey,{activity, article:resolved.article, place, amount:cents.toString()});
         } else pending++;
-        if (activity && resolved.article === 2) eligible.set(activity, (eligible.get(activity) ?? new Prisma.Decimal(0)).plus(signed));
+        if (parts.every(p => p.activity) && resolved.article === 2) for (const { activity, base } of parts) eligible.set(activity as string, (eligible.get(activity as string) ?? new Prisma.Decimal(0)).plus(base));
         else excluded++;
         const key = resolved.jurisdiction ? jurisdictionLabel(resolved.jurisdiction) : "Sin jurisdicción";
         const group = totals.get(key) ?? { count: 0, amount: new Prisma.Decimal(0) };
@@ -215,9 +220,10 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             voucher: `${inv.type ?? inv.voucherCode ?? ""} ${String(inv.pointOfSale).padStart(5, "0")}-${String(inv.number).padStart(8, "0")}`,
             name: inv.counterpartyName ?? inv.entityName ?? "",
             amount: formatMoney((inv.grossIncomeTaxBaseAmount ?? inv.netAmount).toFixed(2)),
-            code: r.code,
-            source: SOURCE[r.source],
+            code: inv.items.length ? [...new Set(inv.items.map((i) => i.iibbActivityCode ?? r.code ?? "—"))].join(" · ") : r.code,
+            source: inv.items.length ? "por renglón de la factura" : SOURCE[r.source],
             manual: r.source === "MANUAL",
+            byItem: inv.items.length > 0,
         };
     });
     const pages = Math.max(1, Math.ceil(total / PAGE));

@@ -105,6 +105,9 @@ export const AUDIT_ACTIONS = [
   "tax.due.update",
   // Alta de un cliente como emisor de comprobantes: comprobación en ARCA y punto de venta elegido.
   "client.billing_issuer",
+  "client.billing_product",
+  // Comprobante emitido: pedido, autorizado o rechazado. Sin CUIT, nombres ni importes.
+  "billing.voucher",
   // Ingreso directo a ARCA con la clave guardada: quién, qué cliente y resultado. NUNCA la clave ni el pase.
   "client.arca_login",
   // Presentación del Libro IVA: confirmación, reserva del clic y resultado (PRE-01, etapa 2).
@@ -280,7 +283,9 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "client.arca_login": ["status", "envelope"],
   "tax.due.update": ["periodId", "clientId", "tax", "change"],
   "client.dispatch.create": ["periodId", "clientId", "tax", "kind", "sha256"],
-  "client.billing_issuer": ["service", "status", "point"],
+  "client.billing_issuer": ["service", "status", "point", "enabled"],
+  "client.billing_product": ["change"],
+  "billing.voucher": ["service", "voucherCode", "pointOfSale", "number", "status"],
   "client.dispatch.cancel": ["periodId", "clientId", "tax"],
   "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode", "target"],
   "vat.filing.load": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode"],

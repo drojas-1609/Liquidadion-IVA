@@ -142,6 +142,10 @@ const EXPECTED = {
   "app/api/periods/[id]/tax-due/route.ts": { models: [], serializer: null },
   "app/api/comprobante/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/billing-issuer/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/billing-products/route.ts": { models: [], serializer: null },
+  // Los importes de la revisión y de la lista ya son texto; la descarga es un PDF.
+  "app/api/clients/[id]/billing-vouchers/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/billing-vouchers/[voucherId]/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-sync/route.ts": { models: [], serializer: null },
   // Confirmar o descartar la vista previa: responde el estado de las fuentes; los importes del resumen ya son texto.
