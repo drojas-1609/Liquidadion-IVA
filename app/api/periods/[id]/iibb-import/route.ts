@@ -19,6 +19,7 @@ import {
 import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_CREATE, ROLES_UPDATE } from "@/lib/auth/roles";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
+import { assertNotCarried, carriedFrom, carryEvidence } from "@/lib/perception-carry";
 import { backupAfterImport } from "@/lib/drive/backup-service";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -166,6 +167,8 @@ export const PATCH = withApiAuthz(async(request:Request,ctx:Ctx)=>{
         if(!row)throw new NotFoundError();
         if(row.updatedAt.toISOString()!==b.version)throw new ConflictError("El registro cambió. Actualizá la pantalla.");
         if(!["PERCEPCION IIBB","RETENCION IIBB","SIRCREB","SIRTAC","PERCEPCION IVA","RETENCION IVA"].includes(row.type))throw new ValidationError("Concepto no admitido.");
+        if(row.review==="REJECTED"&&review!=="REJECTED")await assertNotCarried(tx,organizationId,[record]);
+        const origin=carriedFrom(row.evidence);
         const jurisdiction=typeof b.jurisdictionCode==="string"?b.jurisdictionCode.trim():"";
         if(jurisdiction){
             // La del comprobante no dice la jurisdicción: la elige quien revisa, entre las del cliente.
@@ -183,7 +186,7 @@ export const PATCH = withApiAuthz(async(request:Request,ctx:Ctx)=>{
             fields[key]=value;
         }
         if(Object.keys(fields).length)await tx.taxRecord.update({where,data:{...fields,updatedById:profileId}});
-        await tx.taxRecord.update({where,data:{review,evidence,reviewedAt:new Date(),reviewer:profileId,updatedById:profileId}});
+        await tx.taxRecord.update({where,data:{review,evidence:origin?carryEvidence(origin,evidence):evidence,reviewedAt:new Date(),reviewer:profileId,updatedById:profileId}});
         await recordAudit(tx,{organizationId,actorProfileId:profileId,action:"tax.review",targetType:"TaxRecord",targetId:record,metadata:{periodId:id,kind:review}});
     }, { maxWait: 5000, timeout: 10000 });
     return NextResponse.json({ok:true});
