@@ -171,16 +171,19 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         const waiting = await issue(invoice());
         expect(waiting).toMatchObject({ status: "RESERVED", number: 2, cae: null, invoiceId: null });
         await expect(issue(invoice())).rejects.toThrow("esperando respuesta");
+        expect((await issuedViews(scope, null, db)).map((v) => v.id)).toEqual([waiting.id]);
         arca.state.cut = null;
         expect(await settle(waiting, OWNER, arca.deps, db)).toMatchObject({ status: "AUTHORIZED", number: 2, invoiceId: expect.any(String) });
         expect(await db.invoice.count({ where: scope })).toBe(2);
+        // Resueltos: se ven en Ventas, no en la lista de pendientes.
+        expect(await issuedViews(scope, null, db)).toEqual([]);
     });
 
     it("rechazada: guarda el motivo, no registra venta y libera el número", async () => {
         arca.state.reject = true;
         const row = await issue(invoice());
         expect(row).toMatchObject({ status: "REJECTED", invoiceId: null });
-        expect((await issuedViews(scope, db))[0].messages).toEqual([{ code: "10999", text: "Motivo de prueba" }]);
+        expect((await issuedViews(scope, row.id, db))[0].messages).toEqual([{ code: "10999", text: "Motivo de prueba" }]);
         arca.state.reject = false;
         expect(await issue(invoice())).toMatchObject({ status: "AUTHORIZED", number: 1 });
         expect(await db.invoice.count({ where: scope })).toBe(1);
@@ -247,7 +250,7 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         await expect(assertNotIssued(db, row.invoiceId!)).rejects.toThrow("no se puede modificar");
         await expect(db.invoice.delete({ where: { id: row.invoiceId! } })).rejects.toThrow();
         await reclassifyItem(scope, OWNER, row.id, 1, { activityCode: "791200", iibbActivityCode: "791201" }, db);
-        expect((await issuedViews(scope, db))[0].items[1]).toMatchObject({ activityCode: "791200", iibbActivityCode: "791201" });
+        expect((await issuedViews(scope, row.id, db))[0].items[1]).toMatchObject({ activityCode: "791200", iibbActivityCode: "791201" });
         await expect(reclassifyItem(scope, OWNER, row.id, 1, { activityCode: "999999", iibbActivityCode: "791201" }, db)).rejects.toThrow("actividad");
     });
 
@@ -333,10 +336,10 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
             // Un corte no se informa como enviado ni como fallado.
             google.send = "cut";
             expect((await mail()).body.error.message).toContain("no confirmó");
-            expect((await issuedViews(scope, db))[0].email!.status).toBe("SENDING");
+            expect((await issuedViews(scope, row.id, db))[0].email!.status).toBe("SENDING");
             google.send = 429;
             expect((await mail()).body.error.message).toContain("límite");
-            expect((await issuedViews(scope, db))[0].email!.status).toBe("FAILED");
+            expect((await issuedViews(scope, row.id, db))[0].email!.status).toBe("FAILED");
             // El cliente quitó el permiso en Google: queda sin vincular.
             google.refresh = 400;
             expect((await mail()).body.error.message).toContain("enlace nuevo");

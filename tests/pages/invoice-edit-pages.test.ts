@@ -440,7 +440,7 @@ describe.each(LISTS)("lista de %s — acciones por rol", (_name, Page, direction
       orderBy: [{ date: "desc" }, { id: "desc" }],
       skip: 0,
       take: 100,
-      include: { vatLines: { select: { vatRateCode: true, ...(direction === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
+      include: { issued: { select: { id: true } }, vatLines: { select: { vatRateCode: true, ...(direction === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
     });
     expect(db.invoice.count).toHaveBeenCalledWith({ where: { periodId: "p_a", organizationId: ORG_A, category: direction } });
   });

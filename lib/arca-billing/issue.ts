@@ -335,8 +335,9 @@ export interface IssuedView {
     /** Para armar una nota. */
     lines: { description: string; quantity: string; price: string }[];
 }
-export async function issuedViews(scope: ClientScope, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<IssuedView[]> {
-    const rows = await db.issuedVoucher.findMany({ where: scope, orderBy: [{ createdAt: "desc" }], take: 100, include: { emails: { orderBy: { createdAt: "desc" }, take: 1 }, invoice: { select: { items: { select: { position: true, description: true, activityCode: true, iibbActivityCode: true }, orderBy: { position: "asc" } } } } } });
+/** Los que falta resolver (sin respuesta de ARCA o sin registrar en ventas) y, si se pide, uno puntual. Los demás se ven en Ventas. */
+export async function issuedViews(scope: ClientScope, id: string | null = null, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<IssuedView[]> {
+    const rows = await db.issuedVoucher.findMany({ where: { ...scope, OR: [{ status: "RESERVED" }, { status: "AUTHORIZED", invoiceId: null }, ...(id ? [{ id }] : [])] }, orderBy: [{ createdAt: "desc" }], take: 100, include: { emails: { orderBy: { createdAt: "desc" }, take: 1 }, invoice: { select: { items: { select: { position: true, description: true, activityCode: true, iibbActivityCode: true }, orderBy: { position: "asc" } } } } } });
     return rows.map((r) => {
         const { input } = r.data as unknown as Stored, v = buildVoucher(input, day(r.date));
         return {

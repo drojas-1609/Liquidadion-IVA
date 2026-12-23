@@ -27,5 +27,5 @@ export const PATCH = withApiAuthz(async (request: Request, context: Context) => 
     if (!Number.isInteger(b.position) || !/^[0-9a-f-]{36}$/.test(voucherId)) throw new ValidationError("Renglón inválido.", "position");
     const code = (v: unknown) => (typeof v === "string" && v !== "" ? v : null), scope = { organizationId, clientId: id };
     await reclassifyItem(scope, profileId, voucherId, b.position as number, { activityCode: code(b.activityCode), iibbActivityCode: code(b.iibbActivityCode) });
-    return NextResponse.json({ vouchers: await issuedViews(scope) }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ vouchers: await issuedViews(scope, voucherId) }, { headers: { "Cache-Control": "private, no-store" } });
 });

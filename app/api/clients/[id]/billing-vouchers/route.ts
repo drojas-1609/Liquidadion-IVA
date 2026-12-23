@@ -41,5 +41,5 @@ export const POST = withApiAuthz(async (request: Request, context: { params: Pro
         if (!row) throw new NotFoundError();
         voucherId = (await settle(row, profileId, row.status === "RESERVED" ? await issueDeps(organizationId, profileId) : null)).id;
     } else throw new ValidationError("Acción inválida.", "action");
-    return NextResponse.json({ voucherId, vouchers: await issuedViews(scope) }, { headers });
+    return NextResponse.json({ voucherId, vouchers: await issuedViews(scope, voucherId) }, { headers });
 });

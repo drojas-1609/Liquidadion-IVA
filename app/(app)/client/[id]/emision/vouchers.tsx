@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { IssuedView } from "@/lib/arca-billing/issue";
 import type { OriginalView, VoucherPreview } from "@/lib/arca-billing/preview-types";
@@ -11,7 +12,6 @@ import { recordDataFromArca } from "@/lib/counterparty-input";
 import { formatMoney } from "@/lib/format";
 import { plainNumber, SALE_CONDITIONS } from "@/lib/arca-billing/product-types";
 import { ActivitySelect, type Activities } from "./products";
-import { ColumnFilters } from "@/app/(app)/_components/column-filters";
 
 const KIND: Record<VoucherKind, string> = { FACTURA: "Factura", DEBITO: "Nota de débito", CREDITO: "Nota de crédito" };
 const STATUS = { AUTHORIZED: "Autorizado", REJECTED: "Rechazado por ARCA", RESERVED: "Sin respuesta de ARCA" } as const;
@@ -42,8 +42,8 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
             const data = await response.json().catch(() => null);
             if (response.ok) return data;
             // Sin una respuesta propia no se sabe si se emitió: la lista lo aclara.
-            setMessage({ tone: "alert", text: data?.error?.message ?? cut ?? "No llegó la respuesta. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." });
-        } catch { setMessage({ tone: "alert", text: cut ?? "Se cortó la conexión. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo." }); }
+            setMessage({ tone: "alert", text: data?.error?.message ?? cut ?? "No llegó la respuesta. Recargá la página y fijate acá y en Ventas: si el comprobante figura, no lo emitas de nuevo." });
+        } catch { setMessage({ tone: "alert", text: cut ?? "Se cortó la conexión. Recargá la página y fijate acá y en Ventas: si el comprobante figura, no lo emitas de nuevo." }); }
         finally { setBusy(false); }
         return null;
     }
@@ -61,19 +61,17 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
 
     return (
         <section className="card stack" style={{ marginBottom: "var(--spacing-lg)" }}>
-            <h2 style={{ fontSize: "1.25rem" }}>Comprobantes emitidos</h2>
+            <h2 style={{ fontSize: "1.25rem" }}>Comprobantes</h2>
+            <p className="muted">Los emitidos están en <Link href={`/client/${clientId}/comprobantes?libro=ventas`}>Ventas</Link>, con su PDF, sus notas y su envío. Acá quedan sólo los que falta resolver.</p>
             {message && <p role={message.tone} className={message.tone === "alert" ? "text-error" : undefined}>{message.text}</p>}
             {canEdit && enabled && !form && (usable.length ? <div><button type="button" className="btn btn-primary" onClick={() => start("FACTURA")}>Nuevo comprobante</button></div> : <p>Para facturar, primero agregá los productos o servicios del cliente.</p>)}
             {form && <VoucherForm key={form.id} {...form} products={usable} activities={activities} today={today} busy={busy} call={call} onClose={() => setForm(null)} onDone={(data) => { setForm(null); settled(data); }} />}
-            {vouchers.length === 0 ? <p className="muted">Todavía no hay comprobantes emitidos desde la app.</p> : <ColumnFilters rows={vouchers} columns={[
-                { key: "fecha", label: "Fecha", kind: "date", text: (v) => dmy(v.date) }, { key: "comprobante", label: "Comprobante", text: (v) => `${KIND[v.kind]} ${v.letter} ${v.label}` },
-                { key: "cliente", label: "Cliente", text: (v) => v.receiver }, { key: "total", label: "Total", kind: "amount", text: (v) => formatMoney(v.total) }, { key: "estado", label: "Estado", kind: "options", text: (v) => STATUS[v.status] },
-            ]}>{(f) => <div style={{ overflowX: "auto" }}>{f.bar()}<table className="table" style={{ width: "100%" }}>
-                <thead><tr><th>{f.head("fecha")}</th><th>{f.head("comprobante")}</th><th>{f.head("cliente")}</th><th className="num">{f.head("total", "right")}</th><th>{f.head("estado")}</th><th aria-label="Acciones" /></tr></thead>
-                <tbody>{f.rows.map((v) => <tr key={v.id}>
-                    <td>{dmy(v.date)}</td><td>{KIND[v.kind]} {v.letter} {v.label}</td><td>{v.receiver}</td><td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
-                    <td>{v.email && <small className="muted" style={{ display: "block" }}>{MAILED[v.email.status]} {v.email.to}</small>}{STATUS[v.status]}{v.status === "AUTHORIZED" && !v.registered && " · falta en ventas"}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</td>
-                    <td><div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
+            {vouchers.length > 0 && <div style={{ overflowX: "auto" }}><table className="table table-cards" style={{ width: "100%" }}>
+                <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th className="num">Total</th><th>Estado</th><th>Acciones</th></tr></thead>
+                <tbody>{vouchers.map((v) => <tr key={v.id}>
+                    <td data-label="Fecha">{dmy(v.date)}</td><td data-label="Comprobante">{KIND[v.kind]} {v.letter} {v.label}</td><td data-label="Cliente">{v.receiver}</td><td className="num" data-label="Total">{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
+                    <td data-label="Estado">{v.email && <small className="muted" style={{ display: "block" }}>{MAILED[v.email.status]} {v.email.to}</small>}{STATUS[v.status]}{v.status === "AUTHORIZED" && !v.registered && " · falta en ventas"}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</td>
+                    <td data-label="Acciones"><div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
                         {v.status === "AUTHORIZED" && <a className="btn btn-secondary" href={`/api/clients/${clientId}/billing-vouchers/${v.id}`}>PDF</a>}
                         {canEdit && mailbox && v.status === "AUTHORIZED" && <button type="button" className="btn btn-secondary" aria-expanded={mailing?.voucher === v.id} onClick={() => setMailing(mailing?.voucher === v.id ? null : { voucher: v.id, id: crypto.randomUUID() })}>Enviar por mail</button>}
                         {canEdit && v.status === "RESERVED" && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void retry(v.id)}>Consultar en ARCA</button>}
@@ -101,7 +99,7 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
                         </fieldset>;
                     })}</td>
                 </tr>)}</tbody>
-            </table></div>}</ColumnFilters>}
+            </table></div>}
         </section>
     );
 }

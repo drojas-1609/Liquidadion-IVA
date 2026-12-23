@@ -62,7 +62,7 @@ export async function listClientInvoices(
     const pageIds = shown.slice(window.skip, window.skip + window.pageSize).map((r) => r.inv.id);
     const invoices = await db.invoice.findMany({
         where: { ...where, id: { in: pageIds } },
-        include: { period: { select: { id: true, month: true, year: true, status: true } } },
+        include: { issued: { select: { id: true } }, period: { select: { id: true, month: true, year: true, status: true } } },
     });
     invoices.sort((a, b) => pageIds.indexOf(a.id) - pageIds.indexOf(b.id));
     return { invoices, window, totals, periods, codes };

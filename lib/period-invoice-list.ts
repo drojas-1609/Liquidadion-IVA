@@ -37,7 +37,7 @@ export async function listPeriodInvoices(
         orderBy,
         ...(pageIds ? {} : { skip: window.skip, take: window.pageSize }),
         // Los códigos determinan las acciones. Compras muestra además el desglose.
-        include: { vatLines: { select: { vatRateCode: true, ...(category === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
+        include: { issued: { select: { id: true } }, vatLines: { select: { vatRateCode: true, ...(category === "PURCHASES" ? { netAmount: true, vatAmount: true } : {}) } } },
     });
     if (pageIds) invoices.sort((a, b) => pageIds.indexOf(a.id) - pageIds.indexOf(b.id));
     // Tipos presentes en el período, para elegir en la columna.

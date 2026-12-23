@@ -17,15 +17,17 @@ import { Vouchers } from "./vouchers";
 
 export const dynamic = "force-dynamic";
 
-// Emisión electrónica: alta del cliente como emisor, sus productos y servicios, y los comprobantes emitidos.
-export default async function BillingIssuerPage({ params }: { params: Promise<{ id: string }> }) {
+// Emisión electrónica: alta del cliente como emisor, sus productos y servicios, y los comprobantes por resolver.
+export default async function BillingIssuerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ comprobante?: string | string[] }> }) {
     const { id } = await params;
+    // Desde Ventas se abre un comprobante puntual para su nota, su envío o sus actividades.
+    const wanted = (await searchParams)?.comprobante, voucherId = typeof wanted === "string" && /^[0-9a-f-]{36}$/.test(wanted) ? wanted : null;
     const guard = await guardPage(async () => {
         const { profileId } = await requireAuthenticatedProfile();
         const { organizationId, role, client } = await requireClientAccess(profileId, id, ROLES_READ, { module: "IVA" });
         const scope = { organizationId, clientId: id };
         const [issuers, products, activities, vouchers, mailbox] = await Promise.all([
-            issuerViews({ ...scope, targetCuit: client.cuit.replace(/\D/g, "") }), productViews(scope), billingActivities(scope), issuedViews(scope), mailboxView(scope),
+            issuerViews({ ...scope, targetCuit: client.cuit.replace(/\D/g, "") }), productViews(scope), billingActivities(scope), issuedViews(scope, voucherId), mailboxView(scope),
         ]);
         return { client, issuers, products, activities, vouchers, mailbox, canManage: roleAllows(ROLES_CONFIG, role), canEdit: roleAllows(ROLES_BILLING, role), isOwner: role === "OWNER", today: today() };
     });
@@ -40,7 +42,7 @@ export default async function BillingIssuerPage({ params }: { params: Promise<{ 
                 <h1>Emitir comprobantes</h1>
                 <p className="muted">{client.name} · CUIT {client.cuit} · {client.condition}. {enabled ? "La emisión está activada: lo que emitas acá es válido ante ARCA." : "La emisión está apagada."}</p>
             </div>
-            <Vouchers clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} mailbox={mailbox.email} />
+            <Vouchers key={voucherId} clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} mailbox={mailbox.email} />
             <Products clientId={id} initial={products} activities={activities} canEdit={canEdit} />
             <Mailbox clientId={id} initial={mailbox} canManage={canManage} />
             <IssuerSetup clientId={id} isOwner={isOwner} client={{ name: client.name, address: client.address ?? "" }} representative={certificateCuit()} initial={issuers} canEdit={canEdit}
