@@ -270,6 +270,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
             expect((await present(OWNER, { receipts: true })).status).toBe(409);
             const receiptsTask = (await worker({ action: "task" })).body;
             expect(receiptsTask).toMatchObject({ receipts: true, cuit: CUIT, year: 2027, month: 3 });
+            expect(receiptsTask.saved.sort()).toEqual(["BOOK", "F2051", "FORM"]);
             expect(receiptsTask).not.toHaveProperty("sales");
             for (const target of ["BOOK", "F2051"]) expect((await reserve(target, declared())).status).toBe(409);
             expect((await receipt("F2051")).status).toBe(200);

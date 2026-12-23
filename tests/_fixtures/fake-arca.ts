@@ -223,6 +223,7 @@ export function fakeArca(options: FakeArcaOptions) {
     let otherDraft = options.portal?.otherDraft ?? null;
     let draftOpened = options.portal?.draftExists ?? false;
     let requested = "";
+    let formSeen = false;
     const imported = new Set<string>();
     const filing = options.portal?.filing;
     const uploaded = { ventas: 0, compras: 0, turiva: 0 };
@@ -280,7 +281,9 @@ export function fakeArca(options: FakeArcaOptions) {
             }
             // ARCA real (22/12/2026): si el documento se vuelve a cargar, no llega a «Declaraciones juradas presentadas».
             if (location.hash === "#/anteriores") location.replace("#/init");
-            window.onhashchange = render; render();
+            ${formSeen ? `// Al volver del formulario, «Iniciando authenticación» termina en el inicio aunque ya se haya pedido otra pantalla.
+            document.body.style.display = "none";
+            setTimeout(() => { document.body.style.display = ""; history.replaceState(null, "", "#/init"); window.onhashchange = render; render(); }, 700);` : "window.onhashchange = render; render();"}
         </script>`);
     };
     const livaChrome = (body: string) => html(`<header>REPRESENTANDO A: [${dashed(portalPerson)}]</header>${body}`);
@@ -559,6 +562,7 @@ export function fakeArca(options: FakeArcaOptions) {
             }
         }
         if (url.hostname === "siapweb-f2051.afip.gob.ar") {
+            formSeen = true;
             requested = url.searchParams.get("p") ?? requested;
             if (url.pathname.endsWith("/registro")) log.declaration.push(url.searchParams.get("d")!);
             else if (url.pathname.endsWith("/presentar")) log.presented.push(requested);

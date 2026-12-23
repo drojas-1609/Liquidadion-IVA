@@ -177,6 +177,18 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect([log.filed, log.presented, log.uploads]).toEqual([[], [], []]);
         });
 
+        it("con la clave del propio contribuyente espera a que Portal IVA termine de iniciar", async () => {
+            const fake = fakeArca({ loginCuit: COMPANY, loginName: "SOCIEDAD DE PRUEBA S. A. S.", represented: [], portal: { draftExists: true } }), saved: string[] = [];
+            const envelope = sealCredential({ cuit: COMPANY, password: "clave-de-prueba" }, { clientId: "client", organizationId: "org", targetCuit: COMPANY }, Buffer.from(KEY, "hex"));
+            const own = task({ storedCredential: { targetCuit: COMPANY, envelope } });
+            await downloadReceipts(own, { executablePath, prepareContext: async (context) => { await fake.install(context); } }, async (r) => { saved.push(r.kind); });
+            expect(saved).toEqual(["F2051", "FORM", "BOOK", "BOOKFORM", "BOOKVIEW"]);
+            // Con los de la declaración ya guardados va directo al Libro.
+            const again: string[] = [];
+            await downloadReceipts(own, { executablePath, prepareContext: async (context) => { await fake.install(context); } }, async (r) => { again.push(r.kind); }, ["F2051", "FORM"]);
+            expect(again).toEqual(["BOOK", "BOOKFORM", "BOOKVIEW"]);
+        });
+
         it("si la fila no tiene los cuatro íconos conocidos no adivina: omite los de la declaración", async () => {
             const { saved, log } = await listed({ declaration: { noVep: true } });
             expect(saved).toEqual([["BOOK", "900000003"], ["BOOKFORM", "900000003"], ["BOOKVIEW", "900000003"]]);

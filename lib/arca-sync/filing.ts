@@ -174,7 +174,9 @@ async function receiptsTask(id: string, lease: Date) {
         where: { ...activeRun(id, lease), action: "F2051", status: "SUBMITTED" },
         include: { period: { select: { year: true, month: true, client: { select: { cuit: true, condition: true } } } } },
     });
-    return run && { ...await access(run), receipts: true as const };
+    if (!run) return null;
+    const saved = await prisma.arcaFilingReceipt.findMany({ where: { organizationId: run.organizationId, periodId: run.periodId }, select: { kind: true } });
+    return { ...await access(run), receipts: true as const, saved: saved.map((r) => r.kind as ReceiptKind) };
 }
 export type ReceiptsTask = NonNullable<Awaited<ReturnType<typeof receiptsTask>>>;
 
