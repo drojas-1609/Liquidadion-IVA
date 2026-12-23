@@ -185,8 +185,9 @@ async function loadAdjustments(page: Page, task: ArcaFilingTask) {
     await proceed(page, "filing-adjust-back", /^\s*volver\s*$/i, "menuAjustes.jsp");
 }
 
-async function loadOpening(page: Page, file: FilingFile | null) {
-    if (!file) return;
+/** False si ARCA rechaza el archivo: el motivo queda como renglón del cotejo, nunca en los registros. */
+async function loadOpening(page: Page, file: FilingFile | null, lines: FilingLine[]): Promise<boolean> {
+    if (!file) return true;
     await traceStep("filing-csv-open", () => control(page, /^\s*importar csv/i).click());
     const dialog = dialogOf(page, /^importar csv$/i);
     await traceStep("filing-csv-dialog", () => dialog.waitFor());
@@ -194,8 +195,17 @@ async function loadOpening(page: Page, file: FilingFile | null) {
     await traceStep("filing-csv-start", () => dialog.getByRole("button", { name: "Importar", exact: true }).click());
     const outcome = page.getByText(/datos importados correctamente/i).or(page.getByText(/\b(?:error|inv[aá]lid[oa]|rechazad[oa])\b/i)).filter({ visible: true }).first();
     await traceStep("filing-csv-result", () => outcome.waitFor());
-    if (!/datos importados correctamente/i.test(await outcome.innerText())) fail("ARCA_FILING_REJECTED", "filing-csv-rejected");
+    const shown = await outcome.innerText();
+    if (!/datos importados correctamente/i.test(shown)) {
+        console.warn("[arca-filing] csv rejected");
+        // El motivo está en el cuerpo del aviso «Archivo inválido».
+        const notice = page.locator('.modal,[role="dialog"]').filter({ hasText: shown }).filter({ visible: true }).last();
+        const reason = (await notice.count() ? await notice.innerText() : shown).replace(/×|\baceptar\b/gi, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+        lines.push({ label: file.name, app: "Enviado", arca: reason, ok: false });
+        return false;
+    }
     await save(page, "filing-csv-save");
+    return true;
 }
 
 /**
@@ -207,7 +217,7 @@ async function openingDifference(page: Page): Promise<{ app: string; arca: strin
         const [, own = "", books = ""] = /totales ingresados([\s\S]*?)totales de comprobantes([\s\S]*)/i.exec(await page.locator("body").innerText()) ?? [];
         const [a, b] = [own, books].map((text) => text.match(/-?\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)/g) ?? []);
         const rows = a.length === b.length ? a.flatMap((value, i) => (value === b[i] ? [] : [[value, b[i]]])) : [];
-        return rows.length ? { app: rows.map(([x]) => x).join(" · "), arca: rows.map(([, x]) => x).join(" · ") } : null;
+        return rows.length ? { app: rows.map(([x]) => x).join(" · ").slice(0, 300), arca: rows.map(([, x]) => x).join(" · ").slice(0, 300) } : null;
     };
     if (!await read()) return null;
     // Los cuadros pueden haber quedado como antes de guardar.
@@ -632,20 +642,22 @@ async function load(context: BrowserContext, portal: Page, task: ArcaFilingTask,
     // Con comprobantes de más o de menos la apertura no puede coincidir: no se sigue.
     if (!complete) return result();
     if (task.annexI || task.art91) await atStage("ADJUST", () => loadAdjustments(page, task));
-    await atStage("OPENING", async () => {
+    const opened = await atStage("OPENING", async () => {
         await proceed(page, "filing-opening-menu", /^\s*apertura de otros\s+conceptos\s*$/i, "menuInfoAdicional.jsp");
         await proceed(page, "filing-opening-credit", /^\s*editar\s*$/i, "verInfoAdicionalCreditoFiscal.do");
-        await loadOpening(page, task.opening.credit);
+        if (!await loadOpening(page, task.opening.credit, lines)) return false;
         await proceed(page, "filing-opening-credit-restitution", /^\s*continuar a op\. rest\. cr[eé]d/i, "verInfoAdicionalRestCreditoFiscal.do");
-        await loadOpening(page, task.opening.creditRestitution);
+        if (!await loadOpening(page, task.opening.creditRestitution, lines)) return false;
         await proceed(page, "filing-opening-debit", /^\s*continuar a op\..*d[eé]b/i, "verInfoAdicionalDebitoFiscal.do");
-        await loadOpening(page, task.opening.debit);
+        if (!await loadOpening(page, task.opening.debit, lines)) return false;
         const difference = await openingDifference(page);
         if (difference) lines.push({ label: "Apertura del Débito Fiscal (ingresado / comprobantes)", ...difference, ok: false });
         await proceed(page, "filing-opening-debit-restitution", /^\s*continuar a op\. rest\. d[eé]b/i, "verInfoAdicionalRestDebitoFiscal.do");
-        await loadOpening(page, task.opening.debitRestitution);
+        if (!await loadOpening(page, task.opening.debitRestitution, lines)) return false;
         await proceed(page, "filing-opening-preview", /^\s*continuar a vista previa\s*$/i, "verVistaPrevia.do");
+        return true;
     });
+    if (!opened) return result();
     const preview = await atStage("PREVIEW", async () => {
         await verifyDraft(page, task);
         for (const [label, app] of [["Total del Débito Fiscal", task.expected.debit], ["Total del Crédito Fiscal", task.expected.credit]]) {

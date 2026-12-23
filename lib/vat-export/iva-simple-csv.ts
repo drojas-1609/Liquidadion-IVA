@@ -180,16 +180,18 @@ export function writeIvaSimpleFiles(invoices: ExportInvoice[], globalCoefficient
     }
 
     const a = (d: Prisma.Decimal) => csvAmount(d, MAX_INT);
+    // Al 0 %, ARCA rechaza el IVA «0,00» y exige «0» (débito: mensaje del 23/12/2026; en los otros tres, por analogía).
+    const vatOf = (key: string, d: Prisma.Decimal) => (key.endsWith(";3") && d.isZero() ? "0" : a(d));
     const debitRows = [
-        ...debit.entries().map(([k, [net, vat, odp]]) => [...k.split(";"), a(net), a(vat), odp.isZero() ? "" : a(odp), ""]),
+        ...debit.entries().map(([k, [net, vat, odp]]) => [...k.split(";"), a(net), vatOf(k, vat), odp.isZero() ? "" : a(odp), ""]),
         ...debitExempt.entries().map(([act, [ex]]) => [act, "3", "", "", "", "", "", a(ex)]),
     ];
     const restDebitRows = [
-        ...restDebit.entries().map(([k, [net, vat]]) => [...k.split(";"), a(net), a(vat), ""]),
+        ...restDebit.entries().map(([k, [net, vat]]) => [...k.split(";"), a(net), vatOf(k, vat), ""]),
         ...restDebitExempt.entries().map(([act, [ex]]) => [act, "2", "", "", "", "", a(ex)]),
     ];
-    const creditRows = creditEntries.map(([k, [net, vat, comp]]) => [...k.split(";"), a(net), a(vat), a(comp)]);
-    const restCreditRows = restCredit.entries().map(([k, [net, vat]]) => [...k.split(";"), a(net), a(vat)]);
+    const creditRows = creditEntries.map(([k, [net, vat, comp]]) => [...k.split(";"), a(net), vatOf(k, vat), vatOf(k, comp)]);
+    const restCreditRows = restCredit.entries().map(([k, [net, vat]]) => [...k.split(";"), a(net), vatOf(k, vat)]);
 
     const sumCol = (acc: Acc, i: number) => acc.entries().reduce((s, [, v]) => s.plus(v[i]), ZERO);
     const totals: IvaSimpleTotals = {
