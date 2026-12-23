@@ -303,7 +303,8 @@ const SECTIONS = [
 async function sectionTotal(page: Page, index: number) {
     const until = Date.now() + 180_000;
     for (;;) {
-        const text = await settled(page, "declaration-section-total", /no ten[eé]s (?:retenciones|percepciones)[^.]* registradas|total neto de (?:retenciones|percepciones)|puede demorar unos minutos/i);
+        // Vacía, ARCA dice «No tenés retenciones registradas» pero «No tenés percepciones cargadas» (visto el 23/12/2026).
+        const text = await settled(page, "declaration-section-total", /no ten[eé]s (?:retenciones|percepciones)|total neto de (?:retenciones|percepciones)|puede demorar unos minutos/i);
         if (!/puede demorar unos minutos/i.test(text)) {
             const found = new RegExp(`total neto de (?:retenciones|percepciones)${AMOUNT}`, "i").exec(text);
             if (!found && !/no ten[eé]s/i.test(text)) fail("ARCA_PAGE", "declaration-section-total");
