@@ -71,6 +71,13 @@ export default function SettingsPage() {
         </Link>
       </div>
 
+      <details className="card" style={{ marginBottom: "var(--spacing-lg)" }}>
+        <summary>Instalar en el teléfono</summary>
+        <p><strong>iPhone:</strong> abrí esta página en Safari, tocá Compartir y elegí «Agregar a inicio».</p>
+        <p><strong>Android:</strong> abrí esta página en Chrome, tocá el menú ⋮ y elegí «Instalar app» o «Agregar a la pantalla principal».</p>
+        <p className="muted">Cada persona entra con su usuario. Necesita conexión a internet.</p>
+      </details>
+
       <form onSubmit={handleSave} className="card" style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-md)" }}>
         {saved && (
           <div style={{ padding: "var(--spacing-sm)", backgroundColor: "rgba(34, 197, 94, 0.1)", color: "var(--success)", borderRadius: "var(--radius-sm)" }}>

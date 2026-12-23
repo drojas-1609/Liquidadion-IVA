@@ -1,10 +1,14 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Dero Company Gestión",
   description: "Professional Tax Liquidation App",
+  // iPhone: a pantalla completa desde el ícono de inicio.
+  appleWebApp: { capable: true, title: "Dero Company", statusBarStyle: "black" },
 };
+
+export const viewport: Viewport = { themeColor: "#0b1220" };
 
 /**
  * Layout raíz: solo el documento. NO incluye la barra lateral ni lee la

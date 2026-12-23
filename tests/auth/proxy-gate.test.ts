@@ -148,13 +148,13 @@ describe("isPublicPath vs rutas protegidas", () => {
       expect(isPublicPath(p), p).toBe(true);
       expect(isPublicPath(p + "/algo"), p + "/algo").toBe(true);
     }
-    for (const p of ["/favicon.ico", "/robots.txt", "/_next/static/chunk.js", "/logo.svg", "/app.css"]) {
+    for (const p of ["/favicon.ico", "/robots.txt", "/manifest.webmanifest", "/_next/static/chunk.js", "/logo.svg", "/app.css"]) {
       expect(isPublicPath(p), p).toBe(true);
     }
   });
 
   it("NO son públicas las rutas de negocio ni la API", () => {
-    for (const p of ["/", "/clients", "/client/abc", "/client/abc/period/1", "/api/clients", "/api/periods", "/settings"]) {
+    for (const p of ["/", "/clients", "/client/abc", "/client/abc/period/1", "/api/clients", "/api/periods", "/settings", "/client/abc/manifest.webmanifest"]) {
       expect(isPublicPath(p), p).toBe(false);
     }
   });
@@ -183,6 +183,7 @@ describe("PROXY_MATCHER y PUBLIC_PREFIXES coinciden con isPublicPath", () => {
       "/auth/confirm-recovery",
       "/_next/static/x.js",
       "/favicon.ico",
+      "/manifest.webmanifest",
       "/logo.svg",
     ]) {
       expect(matcherRe.test(p), p).toBe(false);
@@ -190,7 +191,7 @@ describe("PROXY_MATCHER y PUBLIC_PREFIXES coinciden con isPublicPath", () => {
   });
 
   it("el matcher SÍ alcanza las rutas protegidas", () => {
-    for (const p of ["/", "/clients", "/client/abc/period/1", "/api/clients", "/settings"]) {
+    for (const p of ["/", "/clients", "/client/abc/period/1", "/api/clients", "/settings", "/client/abc/manifest.webmanifest"]) {
       expect(matcherRe.test(p), p).toBe(true);
     }
   });
