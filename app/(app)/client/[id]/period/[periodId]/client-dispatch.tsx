@@ -48,7 +48,7 @@ export function ClientDispatch({ periodId, tax }: { periodId: string; tax: "IVA"
             {draft && <div role="group" aria-label="Confirmar el envío" className="stack">
                 <p><strong>{draft.subject}</strong></p>
                 <p className="callout" style={{ whiteSpace: "pre-wrap" }}>{draft.message}</p>
-                <p className="muted">Adjunto en un solo PDF: {draft.attached.join(", ")}.{draft.missing.length > 0 && ` No está descargado y no se adjunta: ${draft.missing.join(", ")}.`}</p>
+                <p className="muted">Se adjunta: {draft.attached.join(", ")}.{draft.missing.length > 0 && ` No está descargado y no se adjunta: ${draft.missing.join(", ")}.`}</p>
                 {last?.results.some((r) => r.ok) && <p role="note" className="callout callout-warning">Ya hubo un envío de este período: el cliente puede recibirlo dos veces.</p>}
                 <div className="toolbar">
                     <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void call("POST", `&digest=${draft.digest}${last ? "&again=1" : ""}`, sent)}>Sí, enviar</button>
