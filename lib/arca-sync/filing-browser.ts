@@ -94,6 +94,15 @@ async function bookTotal(page: Page) {
 /** ARCA procesa el archivo a su ritmo: con miles de comprobantes tarda más de dos minutos (visto el 23/12/2026). */
 const PROCESS_MS = 8 * 60_000;
 
+/** Sólo vuelve a pedir la pantalla: si ARCA no responde, se repite sin riesgo (visto el 23/12/2026). */
+async function reloadPage(page: Page, stage: "UPLOAD" | "OPENING", step: string) {
+    const cdp = await page.context().newCDPSession(page);
+    // Chrome no pide de nuevo mientras el pedido anterior sigue colgado: primero se cancela.
+    await traceStep(step, () => observe(page, stage, (timeout) => page.reload({ waitUntil: "domcontentloaded", timeout }), 240_000, () => cdp.send("Page.stopLoading")));
+    await cdp.detach();
+    await verifySession(page);
+}
+
 async function loadBook(page: Page, book: FilingBook) {
     await traceStep("filing-open-import", () => page.getByRole("button", { name: "Importar", exact: true }).first().click());
     await traceStep("filing-import-files", () => page.getByRole("link", { name: /importar archivos/i }).click());
@@ -126,8 +135,7 @@ async function loadBook(page: Page, book: FilingBook) {
             await history.getByRole("button", { name: /^actualizar$/i }).click();
         }
     }, PROCESS_MS));
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await verifySession(page);
+    await reloadPage(page, "UPLOAD", "filing-import-reload");
 }
 
 /** Pestaña «CF Computable Global» del Libro Compras (relevada el 21/12/2026). */
@@ -203,9 +211,8 @@ async function openingDifference(page: Page): Promise<{ app: string; arca: strin
     };
     if (!await read()) return null;
     // Los cuadros pueden haber quedado como antes de guardar.
-    await traceStep("filing-opening-reload", () => page.reload({ waitUntil: "domcontentloaded" }));
+    await reloadPage(page, "OPENING", "filing-opening-reload");
     await traceStep("filing-opening-reload-ready", () => control(page, /^\s*importar csv/i).waitFor());
-    await verifySession(page);
     return read();
 }
 
