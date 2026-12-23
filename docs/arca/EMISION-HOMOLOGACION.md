@@ -39,7 +39,13 @@ Pide la contraseña local de la clave (no se muestra), la condición del emisor,
 
 ## Resultado contra ARCA (23/12/2026)
 
-Emisor responsable inscripto: 15 de 15 casos nacionales autorizados (A y B, productos, servicios, pesos, dólares y euros, con notas). La primera corrida de factura E no reconoció la respuesta por el nombre de un campo (`Cbte_tipo`); corregido, falta repetirla.
+Todos los casos salieron autorizados, cada uno con sus notas de débito y de crédito cuando corresponde:
+
+- Emisor responsable inscripto: 15 casos de clase A y B.
+- Emisor monotributista: 15 casos de clase C.
+- Exportación de servicios: 4 casos de clase E, en dólares y euros.
+
+Sin probar contra ARCA: la factura MiPyME (necesita un CBU y una empresa grande registrados en homologación), la recuperación ante un corte real y las notas con una cotización distinta de la del día.
 
 ## Pendiente de confirmar en el ensayo
 
