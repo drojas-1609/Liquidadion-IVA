@@ -4,6 +4,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Dero Company Gestión",
   description: "Professional Tax Liquidation App",
+  // Search Console: demuestra que la dirección es del titular. Es pública; sacarla anula la verificación de Google.
+  verification: { google: "FAANvCrGtLNM8RLNIE2zICACKDFYYtoWGmKU_GVmtxU" },
   // iPhone: a pantalla completa desde el ícono de inicio.
   appleWebApp: { capable: true, title: "Dero Company", statusBarStyle: "black" },
 };
