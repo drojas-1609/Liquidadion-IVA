@@ -1,7 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { ExportFormatError, crlfJoin, csvAmount, encodeAnsi } from "./text";
-import type { ExportFile, ExportTaxRecord, OmittedFile } from "./types";
+import type { ExportFile, ExportInvoice, ExportTaxRecord, OmittedFile } from "./types";
 
 /**
  * Archivos de importación de retenciones, percepciones y percepciones
@@ -82,6 +82,16 @@ export function f2051VoucherNumber(typeCode: number | null, raw: string | null):
     return pv.length >= 1 && pv.length <= 5 ? `${pv.padStart(5, "0")}-${digits[2]}` : raw;
 }
 
+/**
+ * Hay agentes que informan 6 posiciones de punto de venta y 10 de número: suelto no se puede partir con certeza y ARCA
+ * descarta la fila sin aviso (23/12/2026). Con la factura vinculada se usan sus datos, sólo si son esos mismos dígitos.
+ */
+function voucherNumber(r: ExportTaxRecord, invoices: Map<string, Pick<ExportInvoice, "pointOfSale" | "number">>): string | null {
+    const inv = r.invoiceId === null ? undefined : invoices.get(r.invoiceId);
+    const own = inv && r.voucherTypeCode !== null && PV_NUMBER_TYPES.has(r.voucherTypeCode) && new RegExp(`^0*${inv.pointOfSale}0*${inv.number}$`).test(r.voucherNumber ?? "");
+    return f2051VoucherNumber(r.voucherTypeCode, own ? `${inv.pointOfSale}-${inv.number}` : r.voucherNumber);
+}
+
 function date(iso: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new ExportFormatError("fecha inválida");
     return iso;
@@ -94,7 +104,8 @@ export interface F2051Result {
 }
 
 /** Sólo los registros de IVA (los de IIBB no van en la presentación de IVA). */
-export function writeF2051Files(records: ExportTaxRecord[]): F2051Result {
+export function writeF2051Files(records: ExportTaxRecord[], invoices: Pick<ExportInvoice, "id" | "pointOfSale" | "number">[] = []): F2051Result {
+    const byId = new Map(invoices.map((i) => [i.id, i]));
     const iva = [...records].filter((r) => r.type.includes("IVA")).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
     const ret: string[] = [], per: string[] = [], cus: string[] = [];
     let tr = new Prisma.Decimal(0), tp = new Prisma.Decimal(0), tc = new Prisma.Decimal(0);
@@ -102,11 +113,11 @@ export function writeF2051Files(records: ExportTaxRecord[]): F2051Result {
         if (r.nature === "RETENTION") {
             if (r.taxCode !== 767 && r.taxCode !== 216) throw new ExportFormatError("impuesto de la retención: 767 o 216");
             ret.push([String(r.taxCode), int(r.regimeCode, "régimen"), cuit(r.agentCuit, "CUIT del agente"), cuit(r.intermediaryCuit, "CUIT intermediario", true),
-                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(f2051VoucherNumber(r.voucherTypeCode, r.voucherNumber), "número de comprobante"), text(r.certificateNumber, "certificado"), positive(r.amount)].join(";"));
+                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(voucherNumber(r, byId), "número de comprobante"), text(r.certificateNumber, "certificado"), positive(r.amount)].join(";"));
             tr = tr.plus(r.amount);
         } else if (r.nature === "PERCEPTION") {
             per.push([int(r.regimeCode, "régimen"), cuit(r.agentCuit, "CUIT del agente"), cuit(r.intermediaryCuit, "CUIT intermediario", true),
-                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(f2051VoucherNumber(r.voucherTypeCode, r.voucherNumber), "número de comprobante"),
+                date(r.date), int(r.voucherTypeCode, "tipo de comprobante"), text(voucherNumber(r, byId), "número de comprobante"),
                 // Percepción de una nota de crédito (tipo 3): negativa, como la informa ARCA en su CSV.
                 r.voucherTypeCode === 3 && r.amount.isNegative() ? signed(r.amount) : positive(r.amount)].join(";"));
             tp = tp.plus(r.amount);

@@ -440,6 +440,14 @@ describe("F.2051: retenciones, percepciones y percepciones aduaneras", () => {
         );
         expect(totals.perceptions.toFixed(2)).toBe("150.00");
     });
+    it("número de factura con otro largo de punto de venta: usa la factura vinculada, sólo si son los mismos dígitos", () => {
+        const odd = { ...records[1], voucherNumber: "0045670000000089", invoiceId: "f1" };
+        const number = (record: ExportTaxRecord, invoices?: { id: string; pointOfSale: number; number: number }[]) =>
+            Buffer.from(byName(writeF2051Files([record], invoices).files, F2051_FILE_NAMES.PERCEPTIONS)).toString("latin1").split(";")[5];
+        expect(number(odd, [{ id: "f1", pointOfSale: 4567, number: 89 }])).toBe("04567-00000089");
+        expect(number(odd, [{ id: "f1", pointOfSale: 4568, number: 89 }])).toBe("0045670000000089");
+        expect(number({ ...odd, invoiceId: null }, [{ id: "f1", pointOfSale: 4567, number: 89 }])).toBe("0045670000000089");
+    });
     it("número de factura sin guion: va como 99999-99999999 (ARCA descarta la fila si no)", async () => {
         const { f2051VoucherNumber } = await import("@/lib/vat-export/f2051-csv");
         expect(f2051VoucherNumber(1, "529800090475")).toBe("05298-00090475");
