@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseConfigError } from "@/lib/supabase/env";
 import { sanitizeNext } from "@/lib/auth/origin";
+import { PASSKEY_UNAVAILABLE, passkeyMessage } from "@/lib/auth/passkey";
 
 export interface LoginState {
   error: string | null;
@@ -46,4 +47,26 @@ export async function loginAction(
   }
 
   redirect(next);
+}
+
+/** Paso 1 de «Entrar con Face ID»: pide el desafío. No necesita correo ni revela si hay una cuenta. */
+export async function startPasskeyLogin() {
+  try {
+    const { data, error } = await (await getSupabaseServerClient()).auth.passkey.startAuthentication();
+    if (error || !data) return { error: passkeyMessage(error) };
+    return { error: null, challengeId: data.challenge_id, options: data.options };
+  } catch {
+    return { error: PASSKEY_UNAVAILABLE };
+  }
+}
+
+/** Paso 2: Supabase verifica la firma del teléfono y recién ahí se crea la sesión. */
+export async function finishPasskeyLogin(challengeId: string, credential: PublicKeyCredentialJSON, next: string) {
+  try {
+    const { data, error } = await (await getSupabaseServerClient()).auth.passkey.verifyAuthentication({ challengeId, credential });
+    if (error || !data?.session) return { error: passkeyMessage(error) };
+    return { error: null, next: sanitizeNext(typeof next === "string" ? next : null) };
+  } catch {
+    return { error: PASSKEY_UNAVAILABLE };
+  }
 }

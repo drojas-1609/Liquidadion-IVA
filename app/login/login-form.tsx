@@ -1,15 +1,34 @@
 "use client";
 
 import Image from "next/image";
-import { useActionState } from "react";
+import { useActionState, useState, useSyncExternalStore } from "react";
 
 import styles from "./login.module.css";
-import { loginAction, type LoginState } from "./actions";
+import { finishPasskeyLogin, loginAction, startPasskeyLogin, type LoginState } from "./actions";
+import { deviceMessage, passkeySupported } from "@/lib/auth/passkey";
 
 const INITIAL: LoginState = { error: null };
+const noSubscribe = () => () => {};
 
 export function LoginForm({ next }: { next: string }) {
   const [state, formAction, pending] = useActionState(loginAction, INITIAL);
+  const canFaceId = useSyncExternalStore(noSubscribe, passkeySupported, () => false);
+  const [faceId, setFaceId] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+
+  async function enterWithFaceId() {
+    setFaceId({ busy: true, error: null });
+    try {
+      const start = await startPasskeyLogin();
+      if (!start.options) return setFaceId({ busy: false, error: start.error });
+      const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(start.options as PublicKeyCredentialRequestOptionsJSON);
+      const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential;
+      const end = await finishPasskeyLogin(start.challengeId, credential.toJSON() as PublicKeyCredentialJSON, next);
+      if (!end.next) return setFaceId({ busy: false, error: end.error });
+      window.location.assign(end.next);
+    } catch (error) {
+      setFaceId({ busy: false, error: deviceMessage(error) });
+    }
+  }
 
   return (
     <form action={formAction} className="card" style={{ width: "100%", maxWidth: "360px" }}>
@@ -65,6 +84,13 @@ export function LoginForm({ next }: { next: string }) {
       <button type="submit" className="btn btn-primary" disabled={pending} style={{ width: "100%" }}>
         {pending ? "Ingresando…" : "Ingresar"}
       </button>
+
+      {canFaceId && (
+        <button type="button" className="btn btn-secondary" disabled={pending || faceId.busy} onClick={enterWithFaceId} style={{ width: "100%", marginTop: "var(--spacing-sm)" }}>
+          {faceId.busy ? "Confirmando…" : "Entrar con Face ID o huella"}
+        </button>
+      )}
+      {faceId.error && <p role="alert" className="text-error" style={{ fontSize: "0.85rem", marginTop: "var(--spacing-sm)" }}>{faceId.error}</p>}
 
       <p style={{ marginTop: "var(--spacing-md)", fontSize: "0.8rem" }}>
         <a href="/reset-password">¿Olvidaste tu contraseña?</a>

@@ -71,6 +71,18 @@ export default function SettingsPage() {
         </Link>
       </div>
 
+      <div className="card" style={{ marginBottom: "var(--spacing-lg)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--spacing-md)", flexWrap: "wrap" }}>
+        <div>
+          <h2 style={{ fontSize: "1.125rem", fontWeight: 600 }}>Entrar con Face ID o huella</h2>
+          <p style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>
+            Entrá sin escribir la contraseña. Cada persona lo activa con su usuario.
+          </p>
+        </div>
+        <Link href="/settings/face-id" className="btn btn-secondary">
+          Configurar Face ID
+        </Link>
+      </div>
+
       <details className="card" style={{ marginBottom: "var(--spacing-lg)" }}>
         <summary>Instalar en el teléfono</summary>
         <p><strong>iPhone:</strong> abrí esta página en Safari, tocá Compartir y elegí «Agregar a inicio».</p>
