@@ -468,6 +468,7 @@ model Period {
   arcaFilingRuns       ArcaFilingRun[]
   arcaFilingReceipts ArcaFilingReceipt[]
   clientDispatches   ClientDispatch[]
+  taxDues                 TaxDue[]
   /// Datos iniciales de IVA Simple elegidos para este período (si falta, los del cliente).
   arcaSetting          ArcaPeriodSetting?
 
@@ -1766,6 +1767,8 @@ model ClientDispatch {
   clientId       String
   /// IVA | IIBB.
   tax            String   @db.VarChar(4)
+  /// FILING: declaración presentada | VEP: para pagar | REMINDER: recordatorio de pago.
+  kind           String   @default("FILING") @db.VarChar(8)
   subject        String   @db.VarChar(200)
   message        String   @db.VarChar(2000)
   fileName       String   @db.VarChar(120)
@@ -1783,6 +1786,47 @@ model ClientDispatch {
 
   @@index([periodId, clientId, organizationId])
   @@index([organizationId, status, createdAt])
+}
+
+/// Seguimiento del pago de una declaración con saldo a pagar. El saldo sale del asiento del período.
+model TaxDue {
+  id             String    @id @default(cuid())
+  organizationId String
+  periodId       String
+  clientId       String
+  /// IVA | IIBB.
+  tax            String    @db.VarChar(4)
+  dueDate        DateTime? @db.Date
+  /// VEP o boleta que cargó el estudio.
+  vep            Bytes?
+  vepSha256      String?   @db.Char(64)
+  /// Recordatorio automático antes del vencimiento: sale una sola vez.
+  remindedAt     DateTime?
+  /// El estudio la marcó como pagada sin vincular un comprobante.
+  settledAt      DateTime?
+  createdById    String    @db.Uuid
+  createdAt      DateTime  @default(now())
+
+  period  Period             @relation(fields: [periodId, clientId, organizationId], references: [id, clientId, organizationId], onUpdate: Cascade, onDelete: Cascade)
+  uploads TaxReceiptUpload[]
+
+  @@unique([periodId, tax])
+  @@index([periodId, clientId, organizationId])
+  @@index([organizationId, dueDate])
+}
+
+/// Comprobante de pago que subió el cliente desde el enlace del aviso. Espera que el estudio lo registre o lo descarte.
+model TaxReceiptUpload {
+  id          String    @id @default(cuid())
+  dueId       String
+  content     Bytes
+  sha256      String    @db.Char(64)
+  createdAt   DateTime  @default(now())
+  discardedAt DateTime?
+
+  due TaxDue @relation(fields: [dueId], references: [id], onDelete: Cascade)
+
+  @@unique([dueId, sha256])
 }
 
 model ArcaClientCredential {

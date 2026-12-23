@@ -7,9 +7,12 @@ import {formatMoney} from "@/lib/format";
 type Option={id:string;label:string};
 type Candidate={id:string;description:string;financialAccount:Option};
 type Payment=Debt["payments"][number];
+/** Comprobante que subió el cliente desde el enlace del aviso. */
+type Upload={id:string;periodId:string;tax:"IVA"|"IIBB";date:string};
+const taxOf=(kind:string)=>kind==="VAT_POSITION"?"IVA":kind==="IIBB_POSITION"?"IIBB":"";
 
-export function ReceiptPanel({clientId,debts,periods,accounts,canEdit}:{
-    clientId:string;debts:Debt[];periods:Option[];accounts:Option[];canEdit:boolean
+export function ReceiptPanel({clientId,debts,periods,accounts,canEdit,uploads=[]}:{
+    clientId:string;debts:Debt[];periods:Option[];accounts:Option[];canEdit:boolean;uploads?:Upload[]
 }){
     const router=useRouter();
     const [busy,setBusy]=useState(false);
@@ -43,8 +46,8 @@ export function ReceiptPanel({clientId,debts,periods,accounts,canEdit}:{
         if(!r.ok||!json)throw Error(json?.error?.message??"Revisá el historial antes de reintentar.");
         return json;
     }
-    async function preview(file:File){
-        open(selected);
+    async function preview(file:Blob,id=selected){
+        open(id);
         if(file.size>3000000)throw Error("El PDF supera los 3 MB.");
         const content=await new Promise<string>((resolve,reject)=>{
             const reader=new FileReader();
@@ -54,6 +57,17 @@ export function ReceiptPanel({clientId,debts,periods,accounts,canEdit}:{
         });
         const data=await send("previewReceipt",content);
         setPdf(content);setDate(data.date);setAmount(data.amount);setReference(data.reference);
+    }
+    const uploadUrl=(u:Upload)=>"/api/periods/"+u.periodId+"/tax-due?tax="+u.tax+"&upload="+u.id;
+    async function takeUpload(debt:string,u:Upload){
+        const r=await fetch(uploadUrl(u),{cache:"no-store"});
+        if(!r.ok)throw Error("No se pudo abrir el comprobante del cliente.");
+        await preview(await r.blob(),debt);
+    }
+    async function discard(u:Upload){
+        const r=await fetch("/api/periods/"+u.periodId+"/tax-due?tax="+u.tax,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"discard",upload:u.id})});
+        if(!r.ok)throw Error("No se pudo descartar el comprobante.");
+        router.refresh();
     }
     async function submit(){
         if(!candidates){
@@ -75,6 +89,14 @@ export function ReceiptPanel({clientId,debts,periods,accounts,canEdit}:{
                 {p.date.split("-").reverse().join("/")} · {p.reference} · $ {formatMoney(p.amount)} · Asiento {p.entry.number} · {" "}
                 {p.backup.driveLink?<a href={p.backup.driveLink} target="_blank" rel="noreferrer">Ver PDF en Drive</a>:"Respaldo "+(p.backup.status==="FAILED"?"con error":"pendiente")}
                 {p.movementId?" · Conciliado":canEdit&&<button disabled={busy} className="btn btn-secondary" onClick={()=>open(d.id,p)}>Vincular débito</button>}
+            </div>)}
+            {d.pending!=="0.00"&&uploads.filter(u=>u.periodId===d.periodId&&u.tax===taxOf(d.kind)).map(u=><div key={u.id} className="callout callout-info">
+                <p>El cliente subió un comprobante el {new Date(u.date).toLocaleDateString("es-AR",{timeZone:"America/Argentina/Buenos_Aires"})}. Revisalo antes de registrarlo.</p>
+                <div className="toolbar">
+                    <a className="btn btn-secondary" href={uploadUrl(u)}>Descargar</a>
+                    {canEdit&&<><button className="btn btn-primary" disabled={busy} onClick={()=>void run(()=>takeUpload(d.id,u))}>Registrar con este comprobante</button>
+                    <button className="btn btn-secondary" disabled={busy} onClick={()=>void run(()=>discard(u))}>Descartar</button></>}
+                </div>
             </div>)}
             {canEdit&&d.pending!=="0.00"&&<button className="btn btn-secondary" disabled={busy} onClick={()=>open(d.id)}>Registrar pago con PDF</button>}
             {selected===d.id&&<form onSubmit={e=>{e.preventDefault();void run(submit);}}>

@@ -95,7 +95,8 @@ function parseOrigin(value: string | undefined | null): URL | null {
   return u;
 }
 
-function fallbackProdOrigin(): string {
+/** Origen público de producción, para enlaces que salen por correo. */
+export function fallbackProdOrigin(): string {
   const explicit = parseOrigin(process.env.AUTH_PRODUCTION_ORIGIN);
   if (explicit && explicit.protocol === "https:") return explicit.origin;
   return `https://${SITE}`;

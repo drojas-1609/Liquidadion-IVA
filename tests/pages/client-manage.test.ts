@@ -4,6 +4,8 @@ const H = vi.hoisted(() => ({
   claims: { throw: null as unknown, value: null as unknown },
   db: { current: null as unknown },
 }));
+// Pagos pendientes: tests/integration/tax-due-pg.test.ts.
+vi.mock("@/lib/tax-due", () => ({ pendingDues: async () => [] }));
 vi.mock("@/lib/auth/claims", () => ({
   getAuthClaims: async () => {
     if (H.claims.throw) throw H.claims.throw;
