@@ -17,6 +17,7 @@ import {
 import { recordAudit } from "@/lib/auth/audit";
 import { ROLES_DELETE, ROLES_UPDATE } from "@/lib/auth/roles";
 import { assertPerceptionLink, sameTaxDetail, TAX_DETAIL_SELECT } from "@/lib/tax-record-link";
+import { assertNotCarried, carriedFrom } from "@/lib/perception-carry";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -116,8 +117,10 @@ export const PATCH = withApiAuthz(async (request: Request, ctx: Ctx) => {
             throw new ValidationError(`la fecha debe pertenecer al período ${formatPeriodLabel(period)}`, "date");
         }
 
-        const currentDetail = await tx.taxRecord.findFirst({ where: { id, organizationId }, select: { ...TAX_DETAIL_SELECT, fromInvoice: true, review: true } });
+        const currentDetail = await tx.taxRecord.findFirst({ where: { id, organizationId }, select: { ...TAX_DETAIL_SELECT, fromInvoice: true, review: true, evidence: true } });
         if (!currentDetail) throw new NotFoundError();
+        if (carriedFrom(currentDetail.evidence)) throw new ConflictError("Esta percepción viene de otro período: para corregirla, eliminala y volvé a pasarla.");
+        if (currentDetail.review === "REJECTED") await assertNotCarried(tx, organizationId, [id]);
         // Tomada del comprobante: el importe y el vínculo salen del comprobante (se corrigen ahí).
         if (currentDetail.fromInvoice === true && (!locked.amount.equals(input.amount) || currentDetail.invoiceId !== input.invoiceId)) {
             throw new ValidationError("esta percepción se toma del comprobante: corregí el importe en el comprobante de compra", "amount");
@@ -212,10 +215,11 @@ export const DELETE = withApiAuthz(async (request: Request, ctx: Ctx) => {
             throw new ConflictError(STALE_MESSAGE);
         }
 
-        const origin = await tx.taxRecord.findFirst({ where: { id, organizationId }, select: { fromInvoice: true } });
+        const origin = await tx.taxRecord.findFirst({ where: { id, organizationId }, select: { fromInvoice: true, review: true } });
         if (origin?.fromInvoice === true) {
             throw new ConflictError("Esta percepción se toma del comprobante de compra: para quitarla, corregí o eliminá la percepción en el comprobante.");
         }
+        if (origin?.review === "REJECTED") await assertNotCarried(tx, organizationId, [id]);
         const removed = await tx.taxRecord.deleteMany({ where: { id, organizationId } });
         if (removed.count !== 1) {
             throw new Error(`baja de retención/percepción: se esperaba borrar 1 fila y se borraron ${removed.count}`);

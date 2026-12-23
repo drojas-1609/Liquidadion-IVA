@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { voucherType } from "./invoice-model";
+import { assertNotCarried } from "./perception-carry";
 
 /**
  * Percepciones cargadas en los comprobantes de compra frente a la sección de
@@ -542,6 +543,9 @@ export async function reconcileInvoicePerceptions(
     const of = <K extends PerceptionAction["kind"]>(kind: K) => actions.filter((a): a is Extract<PerceptionAction, { kind: K }> => a.kind === kind);
     // Primero las bajas y desvinculaciones (una sentencia cada una): liberan el índice único (comprobante, tipo).
     const deletes = of("delete"), unlinks = of("unlink");
+    // Una excluida que ya se computa en otro período no puede cambiar ni reemplazarse.
+    const touched = new Set(actions.flatMap((a) => ("recordId" in a ? [a.recordId] : [])));
+    await assertNotCarried(tx, org, records.filter((r) => r.type === IIBB_PERCEPTION_TYPE && r.review === "REJECTED" && touched.has(r.id)).map((r) => r.id));
     if (deletes.length > 0) {
         if (!canWrite()) return { changes: splitsNow.length + applied, pending: true };
         spend();
@@ -657,6 +661,7 @@ export async function markAssignedPerception(
     const local = await tx.taxRecord.findFirst({ where });
     if (!local || (!local.fromInvoice && local.jurisdictionCode !== code)) return "MISSING";
     if (!local.fromInvoice) return "OK";
+    if (local.review === "REJECTED") await assertNotCarried(tx, scope.organizationId, [local.id]);
     const updated = await tx.taxRecord.updateMany({
         where: { ...where, id: local.id, organizationId: scope.organizationId, fromInvoice: true, importSource: null, updatedAt: local.updatedAt },
         data: { jurisdictionCode: code, updatedById: scope.profileId, description: MANUAL_IIBB, review: "PENDING", evidence: null, reviewer: null, reviewedAt: null },
@@ -675,6 +680,10 @@ export async function releaseInvoicePerceptions(
     scope: { organizationId: string; invoiceId: string; profileId: string | null },
     opts: { type?: string; unlinkReported: boolean },
 ): Promise<void> {
+    if (!opts.type || opts.type === IIBB_PERCEPTION_TYPE) {
+        const excluded = await tx.taxRecord.findMany({ where: { organizationId: scope.organizationId, invoiceId: scope.invoiceId, type: IIBB_PERCEPTION_TYPE, review: "REJECTED" }, select: { id: true } });
+        await assertNotCarried(tx, scope.organizationId, excluded.map((r) => r.id));
+    }
     await tx.taxRecord.deleteMany({ where: { organizationId: scope.organizationId, invoiceId: scope.invoiceId, fromInvoice: true, ...(opts.type ? { type: opts.type } : {}) } });
     if (opts.unlinkReported) {
         const where = { organizationId: scope.organizationId, invoiceId: scope.invoiceId };
