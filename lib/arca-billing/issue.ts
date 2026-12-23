@@ -12,10 +12,13 @@ import { postgresTicketStore, TicketStoreFailure, TicketUnavailable } from "../a
 import { XmlParseError } from "../arca-padron/xml";
 import { newPeriod, destination } from "../dero-period";
 import { assertNoSalesRangeOverlapUnderLock } from "../invoice-range";
+import { ZERO } from "../decimal";
 import { lockPeriodForWrite } from "../period-lock";
-import { authorize, RejectedError, reserve, UncertainError, type ArcaMessage, type Authorization, type EmitDeps } from "./emit";
+import { authorize, consultOther, RejectedError, reserve, UncertainError, type ArcaMessage, type Authorization, type EmitDeps, type OriginalCheck } from "./emit";
 import { certificateCuit } from "./issuer-check";
 import { billingActivities, checkClassification, type ClientScope } from "./products";
+import type { OriginalView } from "./preview-types";
+import { SALE_CONDITIONS } from "./product-types";
 import { salesRecord, type LineClass } from "./register";
 import type { IssuerPrint } from "./voucher-pdf";
 import { argentinaDay, buildVoucher, VoucherError, type Currency, type LineVat, type Voucher, type VoucherInput, type VoucherKind } from "./voucher";
@@ -41,7 +44,10 @@ export interface IssueInput {
     lines: { productId: string; description: string; quantity: string; price: string }[];
     /** Nota: comprobante emitido desde la app que corrige. */
     associatedId?: string;
+    /** Nota: comprobante emitido con otro sistema. */
+    associated?: OriginalRef & { date: string };
 }
+export interface OriginalRef { code: number; point: number; number: number }
 export interface IssueDeps { representative: string; emit: EmitDeps }
 interface Stored { input: VoucherInput; classes: LineClass[]; print: IssuerPrint; environment: EmitDeps["environment"] }
 type Row = Prisma.IssuedVoucherGetPayload<object>;
@@ -52,19 +58,28 @@ const utc = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
 const LETTER_CONCEPT = { PRODUCT: 1, SERVICE: 2 } as const;
 
+/** Facturas y notas A, B y C. */
+const ORIGINAL_CODES = [1, 2, 3, 6, 7, 8, 11, 12, 13];
+export function parseOriginalRef(value: unknown): OriginalRef {
+    const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>, [code, point, number] = [v.code, v.point, v.number].map(Number);
+    if (!ORIGINAL_CODES.includes(code) || !Number.isInteger(point) || point < 1 || point > 99998 || !Number.isInteger(number) || number < 1 || number > 99_999_999) throw new ValidationError("Revisá el tipo, el punto de venta y el número del comprobante que corrige la nota.", "associated");
+    return { code, point, number };
+}
+
 /** Forma del pedido. Los importes, las fechas y las reglas de ARCA las controla `buildVoucher`. */
 export function parseIssueInput(body: unknown): IssueInput {
     const o = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}), b = o(body), r = o(b.receiver), s = o(b.service);
     const str = (v: unknown, max = 300) => (typeof v === "string" && v.length <= max ? v : "");
     if (typeof b.id !== "string" || !UUID.test(b.id)) throw new ValidationError("Recargá la página y probá de nuevo.", "id");
     if (b.kind !== "FACTURA" && b.kind !== "DEBITO" && b.kind !== "CREDITO") throw new ValidationError("Elegí el tipo de comprobante.", "kind");
+    if (!(SALE_CONDITIONS as readonly unknown[]).includes(b.payment)) throw new ValidationError("Elegí la condición de venta.", "payment");
     if (!Array.isArray(b.lines)) throw new ValidationError("Cargá al menos un renglón.", "lines");
     return {
         id: b.id, kind: b.kind, date: str(b.date), ...(b.service ? { service: { from: str(s.from), to: str(s.to) } } : {}), ...(b.due ? { due: str(b.due) } : {}),
         receiver: { condition: Number(r.condition), docType: Number(r.docType), doc: str(r.doc, 20), name: str(r.name), address: str(r.address) },
         currency: str(b.currency) as Currency, paidInCurrency: b.paidInCurrency === true, payment: str(b.payment),
         lines: b.lines.map(o).map((l) => ({ productId: str(l.productId, 40), description: str(l.description, 1000), quantity: str(l.quantity, 30), price: str(l.price, 30) })),
-        ...(b.associatedId ? { associatedId: str(b.associatedId, 40) } : {}),
+        ...(b.associatedId ? { associatedId: str(b.associatedId, 40) } : b.associated ? { associated: { ...parseOriginalRef(b.associated), date: str(o(b.associated).date) } } : {}),
     };
 }
 
@@ -94,6 +109,36 @@ async function issuerRow(scope: ClientScope, representative: string, db: PrismaC
     return { cuit, condition: client.condition, point: issuer.point, print: issuer.print as unknown as IssuerPrint };
 }
 
+/** El comprobante que corrige una nota: emitido desde la app o, si no, el que figura en las ventas. */
+async function localOriginal(scope: ClientScope, issuerCuit: string, { code, point, number }: OriginalRef, db: PrismaClient) {
+    const row = await db.issuedVoucher.findFirst({ where: { ...scope, issuerCuit, service: "WSFE", status: "AUTHORIZED", code, point, number } });
+    const sale = row ? null : await db.invoice.findFirst({
+        where: { ...scope, category: "SALES", voucherCode: code, pointOfSale: point, number, voucherDate: { not: null }, voucherTotalAmount: { not: null } },
+        select: { voucherDate: true, voucherTotalAmount: true, counterpartyDocType: true, counterpartyDocNumber: true, counterpartyName: true, counterpartyVatConditionCode: true },
+    });
+    return { row, sale: sale && { date: day(sale.voucherDate!), total: sale.voucherTotalAmount!, docType: sale.counterpartyDocType ?? 0, doc: (sale.counterpartyDocNumber ?? "").replace(/\D/g, "") || "0", name: sale.counterpartyName ?? "", condition: sale.counterpartyVatConditionCode } };
+}
+
+/** Busca el comprobante que corrige la nota en la app y en ARCA. */
+export async function findOriginal(scope: ClientScope, ref: OriginalRef, deps: IssueDeps, db: PrismaClient = prisma): Promise<OriginalView> {
+    const { cuit } = await issuerRow(scope, deps.representative, db), { row, sale } = await localOriginal(scope, cuit, ref, db);
+    if (row) {
+        const { input } = row.data as unknown as Stored, { docType, doc, name, condition } = input.receiver;
+        return { associatedId: row.id, date: day(row.date), currency: input.currency, total: totalOf(row.data as unknown as Stored, row).toFixed(2), receiver: { docType, doc, name, condition }, inArca: true };
+    }
+    let found;
+    try { found = await consultOther(deps.emit, "WSFE", cuit, ref.code, ref.point, ref.number); }
+    catch (e) { if (arcaTrouble(e)) throw new ConflictError("No se pudo consultar a ARCA. Probá de nuevo en unos minutos."); throw e; }
+    if (!found) {
+        if (!sale) throw new ConflictError("No encontramos ese comprobante en ARCA ni en las ventas del cliente. Revisá el número o importá las ventas de ese mes y buscalo de nuevo.");
+        return { associatedId: null, date: sale.date, currency: "PES", total: sale.total.toFixed(2), receiver: { docType: sale.docType, doc: sale.doc, name: sale.name, condition: sale.condition }, inArca: false };
+    }
+    const [docType, doc] = found.receiver.split("|"), date = found.date.replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3");
+    if (sale && (sale.date !== date || sale.docType !== Number(docType) || sale.doc !== doc)) throw new ConflictError("Ese comprobante figura en las ventas con otra fecha u otro cliente que en ARCA. Corregí la venta antes de hacer la nota.");
+    if (found.currency !== "PES" && found.currency !== "DOL" && found.currency !== "060") throw new ConflictError("Ese comprobante está en una moneda que la app no emite.");
+    return { associatedId: null, date, currency: found.currency, total: Number(found.total).toFixed(2), receiver: { docType: Number(docType), doc, name: sale?.name ?? "", condition: sale?.condition ?? null }, inArca: true };
+}
+
 /** Arma el comprobante con los datos de la base y controla todo lo que se puede saber sin preguntarle a ARCA. */
 export async function prepareIssue(scope: ClientScope, input: IssueInput, representative: string, nowMs: number, db: PrismaClient = prisma) {
     const issuer = await issuerRow(scope, representative, db);
@@ -106,44 +151,50 @@ export async function prepareIssue(scope: ClientScope, input: IssueInput, repres
     for (const product of new Set(rows.map((r) => r.product))) await checkClassification(scope, { vat: product.vat as never, activityCode: product.activityCode, iibbActivityCode: product.iibbActivityCode }, db);
     const concept = rows.reduce<number>((c, r) => c | LETTER_CONCEPT[r.product.kind as "PRODUCT" | "SERVICE"], 0) as 1 | 2 | 3;
 
-    let original: { row: Row; stored: Stored } | null = null;
+    let original: { row: Row; stored: Stored } | null = null, sale: Awaited<ReturnType<typeof localOriginal>>["sale"] = null;
     if (input.kind !== "FACTURA") {
-        const row = input.associatedId ? await db.issuedVoucher.findFirst({ where: { ...scope, id: input.associatedId, status: "AUTHORIZED", service: "WSFE", issuerCuit: issuer.cuit } }) : null;
-        if (!row) throw new ValidationError("Elegí el comprobante que corrige la nota.", "associatedId");
-        original = { row, stored: row.data as unknown as Stored };
+        const external = !input.associatedId && input.associated ? await localOriginal(scope, issuer.cuit, input.associated, db) : null;
+        const row = external ? external.row : input.associatedId ? await db.issuedVoucher.findFirst({ where: { ...scope, id: input.associatedId, status: "AUTHORIZED", service: "WSFE", issuerCuit: issuer.cuit } }) : null;
+        if (row) original = { row, stored: row.data as unknown as Stored };
+        else if (external) sale = external.sale;
+        else throw new ValidationError("Elegí el comprobante que corrige la nota.", "associatedId");
     }
     const today = argentinaDay(nowMs);
+    // Con otro sistema, lo que dicen las ventas manda sobre lo que mandó la pantalla; si no está cargada, lo controla ARCA al emitir.
+    const associated = original ? { code: original.row.code, point: original.row.point, number: original.row.number, date: day(original.row.date) } : input.kind !== "FACTURA" && input.associated ? { ...input.associated, date: sale?.date ?? input.associated.date } : null;
     const data: VoucherInput = {
         issuer: { cuit: issuer.cuit, condition: issuer.condition }, kind: input.kind, point: issuer.point, date: input.date, concept,
         ...(concept !== 1 ? { service: input.service, due: input.due } : {}),
         // La nota va al mismo cliente y en la misma moneda que el comprobante que corrige.
-        receiver: original?.stored.input.receiver ?? input.receiver, currency: original?.stored.input.currency ?? input.currency,
-        ...(!original && input.currency !== "PES" ? { paidInCurrency: input.paidInCurrency } : {}), payment: input.payment,
+        receiver: original?.stored.input.receiver ?? (sale ? { ...input.receiver, docType: sale.docType, doc: sale.doc } : input.receiver), currency: original?.stored.input.currency ?? input.currency,
+        ...(input.kind === "FACTURA" && input.currency !== "PES" ? { paidInCurrency: input.paidInCurrency } : {}), payment: input.payment,
         lines: rows.map(({ product, line }) => ({ description: line.description.trim() || product.name, quantity: line.quantity, price: line.price, ...(product.vat ? { vat: product.vat as LineVat } : {}) })),
-        ...(original ? { associated: { code: original.row.code, point: original.row.point, number: original.row.number, date: day(original.row.date) } } : {}),
+        ...(associated ? { associated } : {}),
     };
     let voucher: Voucher;
     try { voucher = buildVoucher(data, today); } catch (e) { if (e instanceof VoucherError) throw new ValidationError(e.message); throw e; }
     if (voucher.ws !== "WSFE") throw new ValidationError("Las facturas de exportación todavía no se emiten desde la app.", "receiver");
     const classes: LineClass[] = rows.map(({ product: p }) => ({ kind: p.kind as LineClass["kind"], activityCode: p.activityCode, iibbActivityCode: p.iibbActivityCode }));
 
-    if (original && input.kind === "CREDITO") {
+    let credited = ZERO;
+    if (associated && input.kind === "CREDITO") {
         // Lo ya acreditado cuenta: entre todas, las notas de crédito no pueden superar lo facturado y debitado.
-        const notes = await db.issuedVoucher.findMany({ where: { ...scope, status: { not: "REJECTED" }, data: { path: ["input", "associated", "number"], equals: original.row.number }, point: original.row.point }, select: { code: true, data: true } });
-        let left = totalOf(original.stored, original.row);
+        const notes = await db.issuedVoucher.findMany({ where: { ...scope, status: { not: "REJECTED" }, data: { path: ["input", "associated", "number"], equals: associated.number } }, select: { data: true } });
         for (const n of notes) {
-            const stored = n.data as unknown as Stored;
-            if (stored.input.associated?.code !== original.row.code) continue;
-            const t = buildVoucher(stored.input, stored.input.date).totals.total;
-            left = stored.input.kind === "CREDITO" ? left.minus(t) : left.plus(t);
+            const { input: note } = n.data as unknown as Stored;
+            if (note.associated?.code !== associated.code || note.associated.point !== associated.point) continue;
+            const t = buildVoucher(note, note.date).totals.total;
+            credited = note.kind === "CREDITO" ? credited.plus(t) : credited.minus(t);
         }
-        if (voucher.totals.total.greaterThan(left)) throw new ValidationError(`La nota de crédito supera lo que queda del comprobante (${left.toFixed(2)}).`, "lines");
+        // Las ventas están en pesos: en otra moneda lo controla ARCA al emitir.
+        const total = original ? totalOf(original.stored, original.row) : data.currency === "PES" ? sale?.total : undefined;
+        if (total && voucher.totals.total.plus(credited).greaterThan(total)) throw new ValidationError(`La nota de crédito supera lo que queda del comprobante (${total.minus(credited).toFixed(2)}).`, "lines");
     }
     // ARCA no acepta una fecha anterior a la del último del mismo tipo y punto de venta (10016).
     const later = await db.issuedVoucher.findFirst({ where: { ...scope, issuerCuit: issuer.cuit, service: "WSFE", code: voucher.code, point: voucher.point, status: "AUTHORIZED", date: { gt: utc(voucher.date) } }, orderBy: { date: "desc" }, select: { date: true } });
     if (later) throw new ValidationError(`Ya emitiste uno de este tipo con fecha ${day(later.date).split("-").reverse().join("/")}. ARCA no permite volver a una fecha anterior.`, "date");
     await openPeriod(scope, voucher.date, db);
-    return { voucher, stored: { input: data, classes, print: issuer.print } };
+    return { voucher, stored: { input: data, classes, print: issuer.print }, check: { inBooks: sale !== null, credited } satisfies OriginalCheck };
 }
 const totalOf = (s: Stored, row: Row) => buildVoucher(s.input, day(row.date)).totals.total;
 
@@ -172,13 +223,13 @@ export async function issueVoucher(scope: ClientScope, profileId: string, input:
         if (repeated.clientId !== scope.clientId || repeated.organizationId !== scope.organizationId) throw new NotFoundError();
         return repeated;
     }
-    const { voucher, stored } = await prepareIssue(scope, input, deps.representative, deps.emit.nowMs(), db);
+    const { voucher, stored, check } = await prepareIssue(scope, input, deps.representative, deps.emit.nowMs(), db);
     if (confirmation(voucher) !== confirm) throw new ConflictError("El comprobante cambió desde que lo revisaste. Revisalo de nuevo.");
     const waiting = () => new ConflictError("Hay un comprobante de este tipo esperando respuesta de ARCA. Resolvelo antes de emitir otro.");
     if (await db.issuedVoucher.count({ where: { ...scope, code: voucher.code, point: voucher.point, status: "RESERVED" } })) throw waiting();
 
     let reservation;
-    try { reservation = await reserve(deps.emit, voucher); }
+    try { reservation = await reserve(deps.emit, voucher, check); }
     catch (e) {
         if (e instanceof VoucherError) throw new ValidationError(e.message);
         if (e instanceof RejectedError) throw new ConflictError(`ARCA respondió: ${e.message}`);

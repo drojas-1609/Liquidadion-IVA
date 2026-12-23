@@ -3,13 +3,13 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { IssuedView } from "@/lib/arca-billing/issue";
-import type { VoucherPreview } from "@/lib/arca-billing/preview-types";
+import type { OriginalView, VoucherPreview } from "@/lib/arca-billing/preview-types";
 import type { ProductView } from "@/lib/arca-billing/product-types";
 import type { VoucherKind } from "@/lib/arca-billing/voucher";
 import { requestCuitLookup } from "@/lib/arca-lookup-client";
 import { recordDataFromArca } from "@/lib/counterparty-input";
 import { formatMoney } from "@/lib/format";
-import { plainNumber } from "@/lib/arca-billing/product-types";
+import { plainNumber, SALE_CONDITIONS } from "@/lib/arca-billing/product-types";
 import { ActivitySelect, type Activities } from "./products";
 
 const KIND: Record<VoucherKind, string> = { FACTURA: "Factura", DEBITO: "Nota de débito", CREDITO: "Nota de crédito" };
@@ -17,6 +17,8 @@ const STATUS = { AUTHORIZED: "Autorizado", REJECTED: "Rechazado por ARCA", RESER
 /** Condiciones de quien compra en el país, según ARCA. */
 const CONDITIONS = [[1, "Responsable inscripto"], [6, "Monotributo"], [4, "Exento"], [5, "Consumidor final"], [13, "Monotributista social"], [16, "Monotributo promovido"], [7, "No categorizado"], [10, "Liberado Ley 19.640"], [15, "No alcanzado"]] as const;
 const SYMBOL = { PES: "$", DOL: "USD", "060": "EUR" } as const;
+/** Lo que puede corregir una nota, por código de ARCA. */
+const ORIGINALS = [[1, "Factura A"], [2, "Nota de débito A"], [3, "Nota de crédito A"], [6, "Factura B"], [7, "Nota de débito B"], [8, "Nota de crédito B"], [11, "Factura C"], [12, "Nota de débito C"], [13, "Nota de crédito C"]] as const;
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
 interface Line { key: number; productId: string; description: string; quantity: string; price: string }
 const emptyLine = (key: number): Line => ({ key, productId: "", description: "", quantity: "1", price: "" });
@@ -58,7 +60,7 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
         <section className="card stack" style={{ marginBottom: "var(--spacing-lg)" }}>
             <h2 style={{ fontSize: "1.25rem" }}>Comprobantes emitidos</h2>
             {message && <p role={message.tone} className={message.tone === "alert" ? "text-error" : undefined}>{message.text}</p>}
-            {canEdit && enabled && !form && (usable.length ? <div><button type="button" className="btn btn-primary" onClick={() => start("FACTURA")}>Nueva factura</button></div> : <p>Para facturar, primero agregá los productos o servicios del cliente.</p>)}
+            {canEdit && enabled && !form && (usable.length ? <div><button type="button" className="btn btn-primary" onClick={() => start("FACTURA")}>Nuevo comprobante</button></div> : <p>Para facturar, primero agregá los productos o servicios del cliente.</p>)}
             {form && <VoucherForm key={form.id} {...form} products={usable} activities={activities} today={today} busy={busy} call={call} onClose={() => setForm(null)} onDone={(data) => { setForm(null); settled(data); }} />}
             {vouchers.length === 0 ? <p className="muted">Todavía no hay comprobantes emitidos desde la app.</p> : <div style={{ overflowX: "auto" }}><table className="table" style={{ width: "100%" }}>
                 <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th style={{ textAlign: "right" }}>Total</th><th>Estado</th><th aria-label="Acciones" /></tr></thead>
@@ -85,27 +87,45 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
     );
 }
 
-function VoucherForm({ id, kind, original, products, activities, today, busy, call, onClose, onDone }: {
+function VoucherForm({ id, kind: initialKind, original, products, activities, today, busy, call, onClose, onDone }: {
     id: string; kind: VoucherKind; original?: IssuedView; products: ProductView[]; activities: Activities; today: string; busy: boolean;
-    call: (url: string, method: "POST", body: unknown) => Promise<{ preview: VoucherPreview; voucherId: string; vouchers: IssuedView[] } | null>; onClose: () => void; onDone: (data: { voucherId: string; vouchers: IssuedView[] }) => void;
+    call: (url: string, method: "POST", body: unknown) => Promise<{ preview: VoucherPreview; original: OriginalView; voucherId: string; vouchers: IssuedView[] } | null>; onClose: () => void; onDone: (data: { voucherId: string; vouchers: IssuedView[] }) => void;
 }) {
+    const [kind, setKind] = useState(initialKind);
+    // Nota sobre un comprobante de otro sistema: se busca por número.
+    const [ref, setRef] = useState({ code: activities.discriminatesVat ? 1 : 11, point: "", number: "" });
+    const [found, setFound] = useState<OriginalView | null>(null);
     const [doc, setDoc] = useState({ type: "80", number: "" });
     const [receiver, setReceiver] = useState({ name: "", address: "", condition: "" });
     const [lookup, setLookup] = useState("");
-    const [head, setHead] = useState({ date: today, from: today, to: today, due: today, payment: "Contado", currency: original?.currency ?? "PES", paidInCurrency: false });
+    const [head, setHead] = useState({ date: today, from: today, to: today, due: today, payment: SALE_CONDITIONS[0] as string, currency: original?.currency ?? "PES", paidInCurrency: false });
     // La nota arranca con los renglones del original; si el producto ya no coincide, se elige.
     const [lines, setLines] = useState<Line[]>(original ? original.lines.map((l, key) => ({ key, description: l.description, quantity: l.quantity.replace(".", ","), price: l.price.replace(".", ","), productId: products.find((p) => p.name === l.description)?.id ?? "" })) : [emptyLine(0)]);
     const [review, setReview] = useState<{ input: unknown; preview: VoucherPreview } | null>(null);
     const chosen = lines.map((l) => products.find((p) => p.id === l.productId));
     const hasService = chosen.some((p) => p?.kind === "SERVICE");
-    const netPrice = original ? original.letter === "A" : [1, 6, 13, 16].includes(Number(receiver.condition));
+    const external = kind !== "FACTURA" && !original;
+    const corrects = original ? `${KIND[original.kind].toLowerCase()} ${original.letter} ${original.label}` : external && found ? `${ORIGINALS.find(([c]) => c === ref.code)![1].toLowerCase()} ${ref.point.padStart(5, "0")}-${ref.number.padStart(8, "0")}` : null;
+    const netPrice = original ? original.letter === "A" : external ? ref.code <= 3 : [1, 6, 13, 16].includes(Number(receiver.condition));
     const edit = (key: number, change: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...change } : l)));
 
-    async function find() {
+    const clearReceiver = () => { setDoc({ type: "80", number: "" }); setReceiver({ name: "", address: "", condition: "" }); setLookup(""); };
+    const forget = () => { setFound(null); clearReceiver(); setHead((h) => ({ ...h, currency: "PES", paidInCurrency: false })); };
+    async function findOriginal() {
+        const data = await call("", "POST", { action: "original", original: ref });
+        if (!data) return;
+        const { original: o } = data;
+        setFound(o);
+        setHead((h) => ({ ...h, currency: o.currency, paidInCurrency: false }));
+        setDoc({ type: String(o.receiver.docType), number: o.receiver.docType === 99 ? "" : o.receiver.doc });
+        setReceiver({ name: o.receiver.name, address: "", condition: o.receiver.condition?.toString() ?? "" });
+        if (!o.associatedId && o.receiver.docType === 80) await find(o.receiver.doc);
+    }
+    async function find(cuit = doc.number) {
         setLookup("Consultando ARCA…");
-        const found = await requestCuitLookup(doc.number);
-        if (found.status !== "FOUND") return setLookup(found.status === "NOT_FOUND" ? "ARCA no informa ese CUIT." : found.message);
-        const data = recordDataFromArca(found.person);
+        const answer = await requestCuitLookup(cuit);
+        if (answer.status !== "FOUND") return setLookup(answer.status === "NOT_FOUND" ? "ARCA no informa ese CUIT." : answer.message);
+        const data = recordDataFromArca(answer.person);
         setReceiver({ name: data.name ?? "", address: [data.address, data.locality].filter(Boolean).join(", "), condition: data.vatConditionCode?.toString() ?? "" });
         setLookup(data.vatConditionCode === null ? "Completá la condición de IVA: ARCA no la informa con claridad." : "Datos traídos de ARCA.");
     }
@@ -115,7 +135,8 @@ function VoucherForm({ id, kind, original, products, activities, today, busy, ca
         const input = {
             id, kind, date: head.date, ...(hasService ? { service: { from: head.from, to: head.to }, due: head.due } : {}), payment: head.payment, currency: head.currency, paidInCurrency: head.paidInCurrency,
             receiver: { condition: final ? 5 : Number(receiver.condition), docType: Number(doc.type), doc: doc.number, name: receiver.name || (doc.type === "99" ? "Consumidor final" : ""), address: receiver.address },
-            lines: lines.map((l) => ({ productId: l.productId, description: l.description, quantity: plainNumber(l.quantity), price: plainNumber(l.price) })), associatedId: original?.id,
+            lines: lines.map((l) => ({ productId: l.productId, description: l.description, quantity: plainNumber(l.quantity), price: plainNumber(l.price) })), associatedId: original?.id ?? (external ? found?.associatedId : undefined) ?? undefined,
+            ...(external && found ? { associated: { ...ref, date: found.date } } : {}),
         };
         const data = await call("", "POST", { action: "preview", input });
         if (data) setReview({ input, preview: data.preview });
@@ -128,7 +149,7 @@ function VoucherForm({ id, kind, original, products, activities, today, busy, ca
             <div className="stack" role="group" aria-label="Revisión antes de emitir">
                 <h3>{KIND[p.kind]} {p.letter} · punto de venta {String(p.point).padStart(5, "0")}</h3>
                 <p><strong>{p.receiver.name}</strong> · {p.receiver.docType === 80 ? `CUIT ${p.receiver.doc}` : p.receiver.docType === 96 ? `DNI ${p.receiver.doc}` : "sin identificar"} · {CONDITIONS.find(([c]) => c === p.receiver.condition)?.[1]}{p.receiver.address && ` · ${p.receiver.address}`}</p>
-                <p>Fecha {dmy(p.date)} · {p.payment}{p.service && ` · período ${dmy(p.service.from)} al ${dmy(p.service.to)}`}{p.due && ` · vence ${dmy(p.due)}`}{original && ` · corrige ${original.label}`}</p>
+                <p>Fecha {dmy(p.date)} · {p.payment}{p.service && ` · período ${dmy(p.service.from)} al ${dmy(p.service.to)}`}{p.due && ` · vence ${dmy(p.due)}`}{corrects && ` · corrige ${corrects}`}</p>
                 <div style={{ overflowX: "auto" }}><table className="table" style={{ width: "100%" }}>
                     <thead><tr><th>Descripción</th><th style={{ textAlign: "right" }}>Cantidad</th><th style={{ textAlign: "right" }}>Importe</th><th>IVA</th><th>Actividad IVA</th><th>Actividad IIBB</th></tr></thead>
                     <tbody>{p.lines.map((l, i) => <tr key={i}><td>{l.description}</td><td style={{ textAlign: "right" }}>{l.quantity}</td><td style={{ textAlign: "right" }}>{money(l.amount)}</td><td>{l.vat === "EXENTO" ? "Exento" : l.vat === "NO_GRAVADO" ? "No gravado" : l.vat ? `${l.vat.replace(".", ",")} %` : "—"}</td><td>{name(activities.arca, l.activityCode)}</td><td>{name(activities.iibb, l.iibbActivityCode)}</td></tr>)}</tbody>
@@ -148,11 +169,22 @@ function VoucherForm({ id, kind, original, products, activities, today, busy, ca
     const row = { display: "flex", gap: "var(--spacing-md)", flexWrap: "wrap", alignItems: "end" } as const;
     return (
         <form className="stack" onSubmit={check}>
-            <h3>{KIND[kind]}{original && ` · corrige ${KIND[original.kind].toLowerCase()} ${original.letter} ${original.label}`}</h3>
-            {original ? <p className="muted">Va a nombre de {original.receiver}, en la misma moneda. Dejá sólo lo que corresponda ajustar.</p> : <>
+            <h3>{KIND[kind]}{corrects && ` · corrige ${corrects}`}</h3>
+            {!original && <div style={row}>
+                <label className="field"><span>Tipo de comprobante</span><select className="input" value={kind} onChange={(e) => { setKind(e.target.value as VoucherKind); forget(); }}>{Object.entries(KIND).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                {external && <>
+                    <label className="field"><span>Comprobante que corrige</span><select className="input" value={ref.code} onChange={(e) => { setRef({ ...ref, code: Number(e.target.value) }); forget(); }}>{ORIGINALS.filter(([code]) => (code < 11) === activities.discriminatesVat).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+                    <label className="field"><span>Punto de venta</span><input className="input" inputMode="numeric" pattern="[0-9]{1,5}" required maxLength={5} value={ref.point} onChange={(e) => { setRef({ ...ref, point: e.target.value.trim() }); forget(); }} /></label>
+                    <label className="field"><span>Número del comprobante</span><input className="input" inputMode="numeric" pattern="[0-9]{1,8}" required maxLength={8} value={ref.number} onChange={(e) => { setRef({ ...ref, number: e.target.value.trim() }); forget(); }} /></label>
+                    <button type="button" className="btn btn-secondary" disabled={busy || !ref.point || !ref.number} onClick={() => void findOriginal()}>{busy ? "Buscando…" : "Buscar comprobante"}</button>
+                </>}
+            </div>}
+            {external && <p role="status" className="muted">{found ? `Encontrado: ${dmy(found.date)} · ${found.receiver.name || "cliente sin nombre"} · total ${SYMBOL[found.currency]} ${formatMoney(found.total)}. La nota va a ese mismo cliente.` : "Sirve para comprobantes emitidos en ARCA o con otro sistema. Buscalo para completar el cliente y la fecha."}</p>}
+            {external && found && !found.inArca && <label><input type="checkbox" required /> ARCA no lo muestra por esta vía: se tomó de las ventas cargadas. Confirmo que el original está en pesos.</label>}
+            {original ? <p className="muted">Va a nombre de {original.receiver}, en la misma moneda. Dejá sólo lo que corresponda ajustar.</p> : (!external || (found && !found.associatedId)) && <>
                 <div style={row}>
-                    <label className="field"><span>Documento del cliente</span><select className="input" value={doc.type} onChange={(e) => { setDoc({ type: e.target.value, number: "" }); setReceiver({ name: "", address: "", condition: "" }); setLookup(""); }}><option value="80">CUIT</option><option value="96">DNI (consumidor final)</option><option value="99">Consumidor final sin identificar</option></select></label>
-                    {doc.type !== "99" && <label className="field"><span>Número</span><input className="input" inputMode="numeric" required maxLength={13} value={doc.number} onChange={(e) => setDoc({ ...doc, number: e.target.value })} /></label>}
+                    <label className="field"><span>Documento del cliente</span><select className="input" disabled={external} value={doc.type} onChange={(e) => { setDoc({ type: e.target.value, number: "" }); setReceiver({ name: "", address: "", condition: "" }); setLookup(""); }}><option value="80">CUIT</option><option value="96">DNI (consumidor final)</option><option value="99">Consumidor final sin identificar</option></select></label>
+                    {doc.type !== "99" && <label className="field"><span>Número</span><input className="input" inputMode="numeric" required readOnly={external} maxLength={13} value={doc.number} onChange={(e) => setDoc({ ...doc, number: e.target.value })} /></label>}
                     {doc.type === "80" && <button type="button" className="btn btn-secondary" disabled={!doc.number.trim()} onClick={() => void find()}>Buscar en ARCA</button>}
                 </div>
                 <p role="status" className="muted">{lookup}</p>
@@ -173,11 +205,11 @@ function VoucherForm({ id, kind, original, products, activities, today, busy, ca
             <div style={row}>
                 {field("Fecha", "date")}
                 {hasService && <>{field("Servicio desde", "from")}{field("Servicio hasta", "to")}{field("Vencimiento del pago", "due")}</>}
-                <label className="field"><span>Condición de venta</span><input className="input" required maxLength={50} value={head.payment} onChange={(e) => setHead({ ...head, payment: e.target.value })} /></label>
-                {!original && <label className="field"><span>Moneda</span><select className="input" value={head.currency} onChange={(e) => setHead({ ...head, currency: e.target.value as typeof head.currency, paidInCurrency: false })}><option value="PES">Pesos</option><option value="DOL">Dólares</option><option value="060">Euros</option></select></label>}
+                <label className="field"><span>Condición de venta</span><select className="input" value={head.payment} onChange={(e) => setHead({ ...head, payment: e.target.value })}>{SALE_CONDITIONS.map((c) => <option key={c}>{c}</option>)}</select></label>
+                {!original && !external && <label className="field"><span>Moneda</span><select className="input" value={head.currency} onChange={(e) => setHead({ ...head, currency: e.target.value as typeof head.currency, paidInCurrency: false })}><option value="PES">Pesos</option><option value="DOL">Dólares</option><option value="060">Euros</option></select></label>}
             </div>
-            {!original && head.currency !== "PES" && <label><input type="checkbox" checked={head.paidInCurrency} onChange={(e) => setHead({ ...head, paidInCurrency: e.target.checked })} /> El cliente paga en esa misma moneda</label>}
-            <div style={{ display: "flex", gap: "var(--spacing-sm)" }}><button className="btn btn-primary" disabled={busy}>Revisar</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancelar</button></div>
+            {!original && !external && head.currency !== "PES" && <label><input type="checkbox" checked={head.paidInCurrency} onChange={(e) => setHead({ ...head, paidInCurrency: e.target.checked })} /> El cliente paga en esa misma moneda</label>}
+            <div style={{ display: "flex", gap: "var(--spacing-sm)" }}><button className="btn btn-primary" disabled={busy || (external && !found)}>Revisar</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancelar</button></div>
         </form>
     );
 }

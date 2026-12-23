@@ -3,19 +3,19 @@ import { parseJsonBody, requireAuthenticatedProfile, requireClientAccess, withAp
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { ROLES_BILLING } from "@/lib/auth/roles";
 import { certificateCuit } from "@/lib/arca-billing/issuer-check";
-import { confirmation, issueDeps, issuedViews, issueVoucher, parseIssueInput, prepareIssue, settle } from "@/lib/arca-billing/issue";
+import { confirmation, findOriginal, issueDeps, issuedViews, issueVoucher, parseIssueInput, parseOriginalRef, prepareIssue, settle } from "@/lib/arca-billing/issue";
 import type { VoucherPreview } from "@/lib/arca-billing/preview-types";
 import prisma from "@/lib/prisma";
 
 export const maxDuration = 26;
 
-// POST { action }: «preview» arma el comprobante sin consultar a ARCA; «issue» lo emite; «retry» consulta uno que quedó en espera
+// POST { action }: «original» busca el comprobante que corrige una nota; «preview» arma el comprobante sin consultar a ARCA; «issue» lo emite; «retry» consulta uno que quedó en espera
 // o registra la venta de uno ya autorizado.
 export const POST = withApiAuthz(async (request: Request, context: { params: Promise<{ id: string }> }) => {
     const { id } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_BILLING, { module: "IVA" });
-    const body = (await parseJsonBody(request) ?? {}) as { action?: unknown; input?: unknown; confirm?: unknown; id?: unknown };
+    const body = (await parseJsonBody(request) ?? {}) as { action?: unknown; input?: unknown; original?: unknown; confirm?: unknown; id?: unknown };
     const scope = { organizationId, clientId: id }, headers = { "Cache-Control": "private, no-store" };
     if (body.action === "preview") {
         const representative = certificateCuit();
@@ -30,6 +30,7 @@ export const POST = withApiAuthz(async (request: Request, context: { params: Pro
         };
         return NextResponse.json({ preview }, { headers });
     }
+    if (body.action === "original") return NextResponse.json({ original: await findOriginal(scope, parseOriginalRef(body.original), await issueDeps(organizationId, profileId)) }, { headers });
     let voucherId: string;
     if (body.action === "issue") {
         if (typeof body.confirm !== "string") throw new ValidationError("Revisá el comprobante antes de emitirlo.", "confirm");

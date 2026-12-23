@@ -5,6 +5,9 @@ export const PRODUCT_VAT_LABEL: Record<ProductVat, string> = { "21": "21 %", "10
 export interface ProductView { id: string; name: string; kind: "PRODUCT" | "SERVICE"; vat: ProductVat | null; activityCode: string | null; iibbActivityCode: string | null; active: boolean }
 export type ProductInput = Omit<ProductView, "id"> & { id?: string };
 
+/** Las de «Comprobantes en línea» de ARCA. Sólo van impresas: el servicio de emisión no las recibe. */
+export const SALE_CONDITIONS = ["Contado", "Tarjeta de Débito", "Tarjeta de Crédito", "Cuenta Corriente", "Cheque", "Transferencia Bancaria", "Otra", "Otros medios de pago electrónico"] as const;
+
 /** Número escrito a mano: «1.234,56», «1.000» (mil) y «1234.56». */
 export function plainNumber(text: string): string {
     const t = text.trim();

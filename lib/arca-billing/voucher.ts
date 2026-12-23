@@ -108,7 +108,7 @@ export function buildVoucher(input: VoucherInput, today: string): Voucher {
         // Exportación de servicios (2041, 2042 y 2045): la nota de débito va contra la factura; la de crédito, contra factura o débito.
         // MiPyME (10156, 10157, 10183): el ajuste va contra la factura; la anulación, crédito contra factura o débito, y débito contra crédito.
         const allowed = fce ? ("annuls" in fce && fce.annuls ? (kind === "DEBITO" ? [base + 2] : [base, base + 1]) : [base]) : letter === "E" ? (kind === "DEBITO" ? [19] : [19, 20]) : [base, base + 1, base + 2];
-        if (!allowed.includes(associated.code) || !isDate(associated.date) || associated.date > date || ![associated.point, associated.number].every((n) => Number.isInteger(n) && n > 0)) fail("Revisá el comprobante asociado.");
+        if (!allowed.includes(associated.code) || !isDate(associated.date) || associated.date > date || ![associated.point, associated.number].every((n) => Number.isInteger(n) && n > 0)) fail("Revisá el comprobante asociado: su letra, su fecha y la condición de IVA del cliente.");
     }
 
     let doc = receiver.doc.replace(/[\s.-]/g, "");
