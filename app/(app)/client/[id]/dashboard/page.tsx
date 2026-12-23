@@ -2,12 +2,13 @@ import {revalidatePath} from "next/cache";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requireClientAccess, guardPage } from "@/lib/auth/authz";
-import { ROLES_READ, ROLES_CREATE, ROLES_CLIENT_MANAGE, ROLES_DELETE, roleAllows } from "@/lib/auth/roles";
+import { ROLES_ARCA_LOGIN, ROLES_READ, ROLES_CREATE, ROLES_CLIENT_MANAGE, ROLES_DELETE, roleAllows } from "@/lib/auth/roles";
 import { formatPeriodLabel } from "@/lib/period";
 import { periodStatusLabel } from "@/lib/period-status";
 import { NotFoundError } from "@/lib/auth/errors";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { AccessNotice } from "@/app/_components/access-notice";
+import { ArcaLogin } from "@/app/_components/arca-login";
 import { formatMoney } from "@/lib/format";
 import { annexIZone } from "@/lib/payroll/annex-i";
 import { MIPYME_LABEL } from "@/lib/accounting/profile";
@@ -92,7 +93,8 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
             where:{...scope,invoiceId:null},orderBy:{createdAt:"asc"},
             select:{id:true,date:true,label:true,amount:true,targetId:true}
         }):[];
-        return { reviews, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
+        const canLogin = roleAllows(ROLES_ARCA_LOGIN, role) && await prisma.arcaClientCredential.count({ where: { ...scope, targetCuit: full.cuit.replace(/\D/g, "") } }) > 0;
+        return { reviews, canLogin, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, role, hasIva, hasClients, position, backups, activity, employer, chart, drive } = guard.data;
@@ -149,6 +151,7 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
                         CUIT {client.cuit} · {client.condition}
                     </p>
                 </div>
+                {guard.data.canLogin && <ArcaLogin clientId={client.id} clientName={client.name} label="Entrar a ARCA" />}
                 <ClientActions clientId={client.id} clientName={client.name} canEdit={canEdit} canDelete={canDelete} />
                 <ul className="dash-chips" aria-label="Estado de la configuración">
                     <li className={chart.ok && chart.data ? "is-ok" : "is-warn"}>

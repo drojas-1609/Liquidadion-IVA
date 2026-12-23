@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { SidebarClient } from "@/lib/navigation/sidebar-data";
 import { parseRoute } from "@/lib/navigation/menu";
+import { ArcaLogin } from "@/app/_components/arca-login";
 import { rememberClient } from "./remember-client";
 
 /** Quita tildes y pasa a minúsculas (y saca guiones del CUIT) para buscar. */
@@ -101,6 +102,7 @@ export function ClientSwitcher({ clients, rememberedId }: { clients: SidebarClie
                                     <strong>{c.name}</strong>
                                     <small>{c.cuit}</small>
                                 </button>
+                                {c.arca && <ArcaLogin clientId={c.id} clientName={c.name} />}
                             </li>
                         ))}
                     </ul>

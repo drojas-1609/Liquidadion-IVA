@@ -272,6 +272,7 @@ export interface DbMock {
   chartAccount: { count: Fn; createMany: Fn; findMany: Fn };
   clientAccountRule: { findMany: Fn };
   clientIibbProvider: { findFirst: Fn };
+  arcaClientCredential: { findFirst: Fn; findMany: Fn; count: Fn };
   clientCounterparty: { findFirst: Fn };
   $transaction: Fn;
   /** Simula lockPeriodForWrite (lock_timeout + FOR UPDATE de Period) y los FOR UPDATE de Invoice y TaxRecord; no hay locks reales. */
@@ -319,6 +320,8 @@ export function freshDbMock(): DbMock {
     clientAccountRule: { findMany: vi.fn(async () => []) },
     clientIibbProvider: { findFirst: vi.fn(async () => null) },
     clientCounterparty: { findFirst: vi.fn(async () => null) },
+    // Sin claves de ARCA guardadas en el harness: el botón de ingreso no se ofrece.
+    arcaClientCredential: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
     chartAccount: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
