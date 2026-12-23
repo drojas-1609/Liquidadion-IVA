@@ -537,10 +537,10 @@ export function fakeArca(options: FakeArcaOptions) {
             const opening = openings.findIndex(([path]) => path === name);
             if (opening >= 0) return page(openingPage(opening));
             const filed = url.searchParams.get("consulta");
-            if (name === "verVistaPrevia.do" && filed) return page(livaChrome(`<h1>Vista Previa | ${filed.slice(4)}/${filed.slice(0, 4)}</h1><p>Presentación enviada</p><a href="acuse.do">Acuse</a><a href="#">Presentación</a>`));
-            if (name === "acuse.do") return route.fulfill({
+            if (name === "verVistaPrevia.do" && filed) return page(livaChrome(`<h1>Vista Previa | ${filed.slice(4)}/${filed.slice(0, 4)}</h1><p>Presentación enviada</p><a href="acuse.do">Acuse</a><a href="formulario.do">Presentación</a>`));
+            if (name === "acuse.do" || name === "formulario.do") return route.fulfill({
                 status: 200, contentType: "application/pdf", body: "%PDF-1.4 acuse sintético",
-                headers: { "Content-Disposition": `attachment; filename="acuse_presentacion_libro_iva_${portalPerson}_1_900000003.pdf"` },
+                headers: { "Content-Disposition": `attachment; filename="${name === "acuse.do" ? "acuse_presentacion_libro_iva" : "formulario_2083_300"}_${portalPerson}_1_900000003.pdf"` },
             });
             if (name === "verVistaPrevia.do") return page(previewPage());
             if (name === "importar.do") {

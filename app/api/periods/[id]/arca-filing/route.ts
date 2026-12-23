@@ -22,7 +22,7 @@ export const GET = withApiAuthz(async (request: Request, context: Context) => {
             where: { periodId_organizationId_kind: { periodId: id, organizationId, kind } }, select: { content: true, period: { select: { year: true, month: true } } },
         });
         if (!receipt) throw new NotFoundError();
-        const name = { BOOK: "acuse-libro-iva", F2051: "acuse-declaracion-iva", FORM: "formulario-2051" }[kind];
+        const name = { BOOK: "acuse-libro-iva", BOOKFORM: "formulario-2083", BOOKVIEW: "vista-previa-libro-iva", F2051: "acuse-declaracion-iva", FORM: "formulario-2051" }[kind];
         return new NextResponse(new Uint8Array(receipt.content), { headers: {
             "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}-${receipt.period.year}${String(receipt.period.month).padStart(2, "0")}.pdf"`,
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",

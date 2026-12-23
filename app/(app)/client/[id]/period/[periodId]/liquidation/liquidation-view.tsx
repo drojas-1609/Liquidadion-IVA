@@ -5,7 +5,8 @@ import prisma from "@/lib/prisma";
 import { requireAuthenticatedProfile, requirePeriodAccess, guardPage } from "@/lib/auth/authz";
 import { Lots } from "../taxes/decision";
 import { FilingReview } from "../filing-review";
-import { ROLES_PERIOD_CLOSE, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
+import { ClientDispatch } from "../client-dispatch";
+import { ROLES_CONFIG, ROLES_PERIOD_CLOSE, ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { VAT_CREDIT_ADJUSTMENT_LABELS, VAT_CREDIT_ADJUSTMENT_REGIMES } from "@/lib/vat-position-input";
 import { closedBalances, vatCarry, vatUnloaded } from "@/lib/closed-balances";
 import { VatPositionForm } from "./vat-position-form";
@@ -91,9 +92,15 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             <Link href={`/client/${id}/period/${periodId}`}>Ir a Período para revisar el cierre</Link>
         </section>
     ) : null;
+    const dispatch = view === "IIBB" && roleAllows(ROLES_CONFIG, period.role) ? (
+        <section className="card stack">
+            <h2>Aviso al cliente de Ingresos Brutos</h2>
+            <ClientDispatch periodId={periodId} tax="IIBB"/>
+        </section>
+    ) : null;
     if (view === "IIBB" && period.client.iibbRegistration === "CONVENIO_MULTILATERAL") {
         const { default: Sales } = await import("../iibb-activities/page");
-        return <>{await Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) })}<Lots period={periodId} dest="SIFERE"/>{filing}</>;
+        return <>{await Sales({ params: Promise.resolve({id,periodId}), searchParams:Promise.resolve({vista:"cm",liquidar:"1"}) })}<Lots period={periodId} dest="SIFERE"/>{filing}{dispatch}</>;
     }
     // Falla cerrada: con líneas sujetas a prorrateo global y sin coeficiente no
     // se muestra una liquidación parcial.
@@ -467,6 +474,7 @@ export async function LiquidationScreen({ params, view }: { params: Promise<{ id
             </p>
             </>)}
             {filing}
+            {dispatch}
         </div>
     );
 }

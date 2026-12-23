@@ -98,6 +98,9 @@ export const AUDIT_ACTIONS = [
   "vat.filing.load",
   "vat.filing.configure",
   "vat.filing.receipts",
+  // Aviso al cliente con los comprobantes de lo presentado (lo envía Dero Gestión).
+  "client.dispatch.create",
+  "client.dispatch.cancel",
   // Presentación del Libro IVA: confirmación, reserva del clic y resultado (PRE-01, etapa 2).
   "vat.filing.submit",
   "iibb.f5680.export",
@@ -268,6 +271,8 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   // Modo (DRAFT/FINAL), versión y huella del ZIP entregado. Sin importes.
   "vat.filing.configure": ["enabled"],
   "vat.filing.receipts": ["periodId", "clientId"],
+  "client.dispatch.create": ["periodId", "clientId", "tax", "sha256"],
+  "client.dispatch.cancel": ["periodId", "clientId", "tax"],
   "vat.filing.submit": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode", "target"],
   "vat.filing.load": ["periodId", "clientId", "month", "year", "contentHash", "status", "errorCode"],
   "vat.package.export": ["periodId", "clientId", "month", "year", "mode", "version", "packageSha256"],
