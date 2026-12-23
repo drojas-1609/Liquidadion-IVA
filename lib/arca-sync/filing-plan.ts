@@ -14,6 +14,8 @@ export type FilingPlan = Pick<ArcaFilingTask, "sales" | "salesTurIva" | "purchas
 interface PlanInput {
     files: { name: string; data: Uint8Array }[];
     info: { name: string; records: number }[];
+    /** Compras por $0,00: no van en el archivo, pero ARCA las cuenta (lib/vat-export/classification.ts). */
+    emptyPurchases: number;
     creditProrationMode: string;
     adjustments: { regime: string; contributionsAmount: Prisma.Decimal; computableAmount: Prisma.Decimal }[];
     /** Art. 91: importe aplicado (hasta el débito), que es el que suma ARCA. */
@@ -36,9 +38,9 @@ export function filingPlan(input: PlanInput): FilingPlan {
         const found = input.files.find((f) => f.name === name);
         return found ? { name, content: Buffer.from(found.data).toString("base64") } : null;
     };
-    const book = (cbteName: string, aliquotsName: string): FilingBook | null => {
+    const book = (cbteName: string, aliquotsName: string, kept = 0): FilingBook | null => {
         const cbte = file(cbteName);
-        return cbte && { cbte, aliquots: file(aliquotsName), records: input.info.find((f) => f.name === cbteName)?.records ?? 0 };
+        return cbte && { cbte, aliquots: file(aliquotsName), records: (input.info.find((f) => f.name === cbteName)?.records ?? 0) + kept };
     };
     // Suma una columna de un CSV de la apertura (encabezado, «;» y coma decimal).
     const sum = (name: string, column: number) => {
@@ -62,7 +64,7 @@ export function filingPlan(input: PlanInput): FilingPlan {
         sales: book(LID_FILE_NAMES.SALES_GENERAL_VOUCHERS, LID_FILE_NAMES.SALES_GENERAL_ALIQUOTS),
         salesTurIva: book(LID_FILE_NAMES.SALES_TURIVA_VOUCHERS, LID_FILE_NAMES.SALES_TURIVA_ALIQUOTS),
         proration: input.proration,
-        purchases: book(LID_FILE_NAMES.PURCHASES_GENERAL_VOUCHERS, LID_FILE_NAMES.PURCHASES_GENERAL_ALIQUOTS),
+        purchases: book(LID_FILE_NAMES.PURCHASES_GENERAL_VOUCHERS, LID_FILE_NAMES.PURCHASES_GENERAL_ALIQUOTS, input.emptyPurchases),
         annexI, art91: adjustment("LEY_27467_ART_91"),
         opening: { credit: file(N.CREDIT), creditRestitution: file(N.CREDIT_RESTITUTION), debit: file(N.DEBIT), debitRestitution: file(N.DEBIT_RESTITUTION) },
         // ARCA suma cada restitución al total contrario; la app la resta del propio. El saldo es el mismo.

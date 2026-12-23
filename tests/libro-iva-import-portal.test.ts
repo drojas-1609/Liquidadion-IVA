@@ -76,6 +76,15 @@ describe("descarga de Portal IVA: lectura", () => {
         expect(p.rows[1].model!.vatLines.map((l) => l.vatRateCode).sort()).toEqual([4, 5]);
         expect(m(p.reconciliation.importable.CONSOLIDATED.computableCredit)).toBe("315.00");
     });
+    it("compra A por $0,00 sin alícuotas: entra en cero; con importe, o en ventas, sigue sin admitirse", () => {
+        const p = preview("PURCHASES", portalCsv("PURCHASES", [
+            purchase({ number: 20, total: "0", computableCredit: "0", rates: undefined }), purchase({ number: 21, total: "100.00", computableCredit: "0", rates: undefined }),
+        ]));
+        expect(p.rows.map((r) => r.status)).toEqual(["OK", "ERROR"]);
+        expect(p.rows[0].notes.join(" ")).toMatch(/por \$0,00/);
+        expect([m(p.rows[0].model!.voucherTotalAmount), m(p.rows[0].model!.totalVatAmount), p.rows[0].model!.vatLines]).toEqual(["0.00", "0.00", []]);
+        expect(preview("SALES", portalCsv("SALES", [sale({ total: "0", rates: undefined })])).rows[0].status).toBe("ERROR");
+    });
     it("«Total IVA» de la descarga distinto de la suma por alícuota: se usa la suma y se informa", () => {
         const p = preview("SALES", portalCsv("SALES", [sale({ totalVat: "210.03" })]));
         expect(p.rows[0].status).toBe("OK");

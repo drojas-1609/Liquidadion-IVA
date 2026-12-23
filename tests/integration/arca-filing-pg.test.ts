@@ -164,7 +164,7 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         const aliquot = `${"0".repeat(47)}000000000012100\r\n`;
         const plan = filingPlan({
             files: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt", data: Buffer.from("x\r\n") }, { name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_ALICUOTAS.txt", data: Buffer.from(aliquot + aliquot) }],
-            info: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt", records: 1 }], creditProrationMode: "NONE", adjustments: [], creditArt91Applied: 0, proration: null,
+            info: [{ name: "LIBRO_IVA_DIGITAL_VENTAS_TURIVA_CBTE.txt", records: 1 }], emptyPurchases: 0, creditProrationMode: "NONE", adjustments: [], creditArt91Applied: 0, proration: null,
         });
         expect(plan.salesTurIva?.records).toBe(1);
         expect(plan.expected.credit).toBe("242.00");

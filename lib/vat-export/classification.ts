@@ -117,9 +117,18 @@ export const EXEMPT_OPERATION_CODES = new Set(["E", "N", "A"]);
 
 const z = (d: Prisma.Decimal | null) => d ?? new Prisma.Decimal(0);
 
+/**
+ * Compra A o M por $0,00 sin alícuotas, como la trae ARCA. No va en los archivos: el diseño exige una alícuota y un
+ * código de operación que el comprobante no tiene. ARCA ya la tiene en el Libro y la conserva al importar el resto.
+ */
+export function isEmptyPurchase(inv: ExportInvoice): boolean {
+    return inv.category === "PURCHASES" && inv.voucherCode !== null && !purchaseHasNoVatBreakdown("PURCHASES", inv.voucherCode)
+        && inv.lidSection !== "TURIVA" && inv.vatLines.length === 0 && inv.voucherTotalAmount?.isZero() === true;
+}
+
 /** Neto gravado al 0 % o comprobante sin líneas que el Libro IVA Digital registra con alícuota 0003. */
 export function needsZeroRateRecord(inv: ExportInvoice): boolean {
-    if (inv.voucherCode === null) return false;
+    if (inv.voucherCode === null || isEmptyPurchase(inv)) return false;
     const letter = VOUCHER_TYPES.find((t) => t.code === inv.voucherCode)?.letter;
     if (inv.category === "PURCHASES" && purchaseHasNoVatBreakdown("PURCHASES", inv.voucherCode)) return false;
     if (inv.category === "SALES" && letter === "C") return false;

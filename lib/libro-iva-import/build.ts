@@ -556,6 +556,9 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         } else if (download && (!header.exempt.isZero() || !header.nonTaxed.isZero())) {
             // Comprobante sólo exento / no gravado: la descarga no trae línea de alícuota 0 % ni código de operación.
             d.row.notes.push(`operación exenta o no gravada: ${download} no informa el código de operación`);
+        } else if (category === "PURCHASES" && download && Object.values(header).every((x) => x.isZero())) {
+            // P. ej., facturas A de bonificación total: ARCA las tiene en el Libro sin alícuotas.
+            d.row.notes.push("comprobante por $0,00: se registra sin IVA, como figura en ARCA");
         } else {
             d.raise("ERROR", "el comprobante discrimina IVA y no tiene alícuotas");
         }

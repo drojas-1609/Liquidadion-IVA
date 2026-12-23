@@ -5,6 +5,7 @@ import prisma from "../prisma";
 import { recordAudit } from "../auth/audit";
 import { ConflictError, NotFoundError } from "../auth/errors";
 import { computeLiquidation } from "../liquidation-calc";
+import { isEmptyPurchase } from "../vat-export/classification";
 import { loadReadiness, packageFor } from "../vat-export/service";
 import { readZip } from "../vat-export/zip";
 import type { ArcaFilingTask, FilingTarget, ReceiptKind } from "./filing-browser";
@@ -45,7 +46,7 @@ async function readyPackage(scope: Scope) {
         nonComputable: D(iva.globalProrationVat).minus(iva.creditProrated).toFixed(2),
         restitute: notes.negated().toFixed(2),
     } : null;
-    return { data, determination: liquidation.iva, files, info: pkg.files, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
+    return { data, determination: liquidation.iva, files, info: pkg.files, emptyPurchases: data.invoices.filter(isEmptyPurchase).length, contentHash: readiness.contentHash, creditArt91Applied: iva.creditSocialSecurityArt91, proration };
 }
 
 const RUN = { id: true, action: true, contentHash: true, status: true, progress: true, errorCode: true, lines: true, leaseUntil: true, createdAt: true } as const;
@@ -189,12 +190,12 @@ export async function filingTask(id: string, lease: Date): Promise<ArcaFilingTas
     });
     if (!run) return receiptsTask(id, lease);
     const { organizationId } = run;
-    const { data, files, info, contentHash, creditArt91Applied, proration, determination } = await readyPackage({ organizationId, periodId: run.periodId });
+    const { data, files, info, emptyPurchases, contentHash, creditArt91Applied, proration, determination } = await readyPackage({ organizationId, periodId: run.periodId });
     if (contentHash !== run.contentHash) return null;
     const { period } = run;
     return {
         ...filingPlan({
-            files, info, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration,
+            files, info, emptyPurchases, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration,
         }),
         declaration: run.action === "LOAD" ? null : declarationPlan(files, info, determination),
         resume: run.action === "F2051",
@@ -227,10 +228,10 @@ export async function reserveSubmission(id: string, lease: Date, target: FilingT
     if (!run) return false;
     // El período pudo cambiar mientras el robot cargaba: no se presenta algo distinto de lo confirmado.
     const { organizationId, periodId, clientId, actorProfileId } = run;
-    const { data, files, info, contentHash, creditArt91Applied, proration, determination } = await readyPackage({ organizationId, periodId });
+    const { data, files, info, emptyPurchases, contentHash, creditArt91Applied, proration, determination } = await readyPackage({ organizationId, periodId });
     const client = await prisma.client.findFirst({ where: { id: clientId, organizationId }, select: { arcaSubmissionEnabled: true } });
     if (contentHash !== run.contentHash || !client?.arcaSubmissionEnabled) return false;
-    const plan = filingPlan({ files, info, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration });
+    const plan = filingPlan({ files, info, emptyPurchases, creditProrationMode: data.settings.creditProrationMode, adjustments: data.adjustments, creditArt91Applied, proration });
     if (!comparisonMatches(lines, plan, { book: run.action === "BOOK", declaration: target === "F2051" ? declarationPlan(files, info, determination) : null })) return false;
     const compared = { lines: lines as unknown as Prisma.InputJsonValue };
     const reservation = { status: "VERIFY_IN_ARCA", clickReservedAt: new Date() };

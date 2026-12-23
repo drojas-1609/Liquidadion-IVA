@@ -10,6 +10,11 @@ const p = (over: Partial<PurchaseRow>): PurchaseRow => ({ sign: 1, counterparty:
 const rows = (e: ReturnType<typeof buildPurchasesBookEntry>) => e!.lines.map((l) => [l.accountId, l.counterpartyId ?? null, l.debit.toFixed(2), l.credit.toFixed(2)]);
 
 describe("buildPurchasesBookEntry", () => {
+    it("un comprobante por $0,00 no agrega renglones", () => {
+        const base = { year: 2026, month: 10, accounts: acc, describe: (x: string) => x, targetVatCredit: D("21") };
+        const one = p({ taxedNet: D("100"), totalVat: D("21"), directComputable: D("21"), total: D("121") });
+        expect(rows(buildPurchasesBookEntry({ ...base, rows: [one, p({ counterparty: cp("cp2"), expenseAccountId: "otra" })] }))).toEqual(rows(buildPurchasesBookEntry({ ...base, rows: [one] })));
+    });
     it("factura A con IVA computable y percepción; nota de crédito resta; contrapartida por ficha", () => {
         const e = buildPurchasesBookEntry({
             year: 2026, month: 10, accounts: acc, describe: (a) => a, targetVatCredit: D("189.00"),
