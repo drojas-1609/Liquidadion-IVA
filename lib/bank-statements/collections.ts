@@ -14,25 +14,34 @@ const iso=(d:Date)=>d.toISOString().slice(0,10);
 export async function ledger(db:Db,scope:{organizationId:string;clientId:string},sales:boolean){
     const {organizationId,clientId}=scope;
     const category=sales?"SALES":"PURCHASES";
-    const [docs,movements]=await Promise.all([
+    const [docs,movements,applied]=await Promise.all([
         db.invoice.findMany({where:{organizationId,period:{clientId,organizationId},category,
             voucherCode:{in:[1,6,11,51,201,206,211,3,8,13,53,203,208,213]},currencyCode:"PES",totalAmount:{not:0}},
             select:{id:true,counterpartyDocNumber:true,counterpartyDocType:true,counterpartyName:true,pointOfSale:true,number:true,numberTo:true,
-                voucherDate:true,voucherCode:true,totalAmount:true,credits:{select:{amount:true}},payments:{select:{id:true,amount:true,date:true,source:true,reference:true,
-                    credit:{select:{pointOfSale:true,number:true}},movement:{select:{description:true,financialAccount:{select:{label:true}}}},entry:{select:{number:true}}}}},
+                voucherDate:true,voucherCode:true,totalAmount:true},
             orderBy:{voucherDate:"desc"}}),
         db.bankMovement.findMany({where:{organizationId,clientId,receipt:null,status:"CONFIRMED",target:"COUNTERPARTY",
             accountCode:{not:null},amount:sales?{gt:0}:{lt:0},financialAccount:{kind:{in:["BANK","WALLET"]},OR:[{currency:"ARS"},{currency:null}]}},
             select:{invoicePayment:{select:{amount:true}},id:true,statementId:true,financialAccountId:true,amount:true,description:true,date:true,matchSource:true,counterparty:{select:{docNumber:true,docType:true,category:true,name:true}},
-                financialAccount:{select:{label:true}}},orderBy:{date:"desc"}})
+                financialAccount:{select:{label:true}}},orderBy:{date:"desc"}}),
+        // Aparte y no anidados en las facturas: con miles de facturas, PostgreSQL rechaza la consulta anidada (stack depth).
+        db.invoicePayment.findMany({where:{organizationId,clientId},orderBy:{createdAt:"asc"},
+            select:{invoiceId:true,creditId:true,id:true,amount:true,date:true,source:true,reference:true,
+                credit:{select:{pointOfSale:true,number:true}},movement:{select:{description:true,financialAccount:{select:{label:true}}}},entry:{select:{number:true}}}})
     ]);
+    const byInvoice=new Map<string,typeof applied>(),byCredit=new Map<string,typeof applied>();
+    for(const p of applied){
+        byInvoice.set(p.invoiceId,[...(byInvoice.get(p.invoiceId)??[]),p]);
+        if(p.creditId)byCredit.set(p.creditId,[...(byCredit.get(p.creditId)??[]),p]);
+    }
     const all=docs.flatMap(i=>{
         if(!i.voucherDate || (i.numberTo!=null&&i.numberTo!==i.number))return [];
         const credit=[3,8,13,53,203,208,213].includes(i.voucherCode??0);
         if(!credit&&i.totalAmount.lte(0))return [];
-        const due=i.totalAmount.abs().minus(sum((credit?i.credits:i.payments).map(p=>p.amount)));
+        const payments=byInvoice.get(i.id)??[];
+        const due=i.totalAmount.abs().minus(sum((credit?byCredit.get(i.id)??[]:payments).map(p=>p.amount)));
         const doc=i.counterpartyDocType+"|"+i.counterpartyDocNumber;
-        return [{...i,credit,date:iso(i.voucherDate),doc,due,key:doc+"|"+due.toFixed(2),
+        return [{...i,payments,credit,date:iso(i.voucherDate),doc,due,key:doc+"|"+due.toFixed(2),
             label:[i.counterpartyName,i.counterpartyDocNumber,(credit?"NC ":"FC ")+i.voucherCode,i.pointOfSale+"-"+i.number].join(" · ")}];
     });
     const invoices=all.filter(i=>!i.credit);

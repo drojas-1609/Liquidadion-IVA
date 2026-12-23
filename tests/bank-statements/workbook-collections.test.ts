@@ -45,9 +45,9 @@ it("separa recaudación bancaria de lo informado y descuenta devoluciones",async
 });
 function fixture(){
     const lines=vi.fn(),payment=vi.fn(),auto=vi.fn();
-    const tx={invoice:{findMany:async()=>[{...inv,totalAmount:D(100),voucherDate:new Date(inv.date),counterpartyDocType:80,counterpartyDocNumber:"20123456786",payments:[{amount:D(10)}]}]},
+    const tx={invoice:{findMany:async()=>[{...inv,totalAmount:D(100),voucherDate:new Date(inv.date),counterpartyDocType:80,counterpartyDocNumber:"20123456786"}]},
         bankMovement:{findMany:async()=>[{id:"m",amount:D(90),matchSource:"MANUAL",date:new Date(inv.date),description:"Pago",counterparty:{docType:80,docNumber:"20123456786"}}]},
-        invoicePayment:{create:payment,findUnique:async()=>null,createMany:auto.mockResolvedValue({count:1})},
+        invoicePayment:{findMany:async():Promise<{invoiceId:string;creditId?:string;amount:ReturnType<typeof D>}[]>=>[{invoiceId:"a",amount:D(10)}],create:payment,findUnique:async()=>null,createMany:auto.mockResolvedValue({count:1})},
         chartAccount:{findMany:async()=>["CASH","CUSTOMERS","SUPPLIERS"].map(role=>({role,id:role,imputable:true,active:true}))},
         period:{findFirst:async()=>null},fiscalYear:{findFirst:async()=>null},clientCounterparty:{findFirst:async()=>null},
         journalEntry:{findUnique:async()=>null,aggregate:async()=>({_max:{number:0}}),create:async()=>({id:"entry"})},journalLine:{createMany:lines},auditLog:{create:vi.fn()}};
@@ -96,7 +96,8 @@ it("aplica un anticipo en dos facturas y evita sobreaplicar",async()=>{
 it("descuenta compensaciones previas del saldo de la NC",async()=>{
     const {db,auto,tx,lines}=fixture();
     const [doc]=await tx.invoice.findMany();
-    tx.invoice.findMany=async()=>[doc,{...doc,id:"nc",voucherCode:3,credits:[{amount:D(75)}]}];
+    tx.invoice.findMany=async()=>[doc,{...doc,id:"nc",voucherCode:3}];
+    tx.invoicePayment.findMany=async()=>[{invoiceId:"a",amount:D(10)},{invoiceId:"otra",creditId:"nc",amount:D(75)}];
     const data={mode:"allocate",creditId:"nc",sales:true,part_a:"25"};
     await expect(applyPayment(db,scope,{...data,part_a:"26"})).rejects.toThrow();
     await applyPayment(db,scope,data);

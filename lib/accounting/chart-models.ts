@@ -54,6 +54,9 @@ export const ACCOUNT_ROLE_LABEL: Record<AccountRole, string> = {
 
 export interface ModelAccount { code: string; name: string; role?: AccountRole }
 
+/** Agregada el 23/12/2026 a pedido del estudio; los planes anteriores la suman desde «Bancos y billeteras virtuales». */
+export const SAVINGS_ACCOUNT: ModelAccount = { code: "1.01.02.02", name: "Banco caja de ahorros" };
+
 /** Rubros y cuentas comunes a los dos modelos. `COMMON_*` se arman en orden de código. */
 const ASSETS_HEAD: ModelAccount[] = [
     { code: "1", name: "ACTIVO" },
@@ -61,6 +64,7 @@ const ASSETS_HEAD: ModelAccount[] = [
     { code: "1.01.01.01", name: "Caja", role: "CASH" },
     { code: "1.01.01.02", name: "Fondo fijo" },
     { code: "1.01.02.01", name: "Banco cuenta corriente", role: "BANK" },
+    SAVINGS_ACCOUNT,
     { code: "1.01.03.01", name: "Valores a depositar" },
     { code: "1.01.04.01", name: "Cobranzas con tarjeta a acreditar", role: "CARD_COLLECTIONS" },
     { code: "1.01.05.01", name: "Billetera virtual Mercado Pago", role: "WALLET" },

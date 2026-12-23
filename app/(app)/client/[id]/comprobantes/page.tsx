@@ -165,7 +165,7 @@ export default async function ClientInvoicesPage({ params, searchParams }: { par
                                     <td data-label="Exento, no gravado y otros">{otherConceptsOf(columns).map((c) => <div key={c.label}>{c.label} ${formatMoney(c.signed.toFixed(2))}</div>)}</td>
                                     <td className="num" data-label="Total">${formatMoney(view.signedTotal.toFixed(2))}</td>
                                     <td data-label="Origen">{invoice.source === "IMPORT" ? "Importado" : invoice.source === "MANUAL" ? "Manual" : "—"}</td>
-                                    <td data-label="Acciones" style={{ minWidth: 160 }}>
+                                    <td data-label="Acciones">
                                         <Link href={invoiceEditHref(purchases ? "PURCHASES" : "SALES", id, period.id, invoice.id)}>Abrir</Link>
                                         {canMove && !closed && (
                                             <div style={{ marginTop: "var(--spacing-xs)" }}>

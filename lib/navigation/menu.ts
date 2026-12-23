@@ -75,6 +75,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                         : [{ label: "Crear el primer período", href: `${c}/period/new` }]),
                     { section: "Ingresos Brutos", label: "Alícuotas e ingresos anuales", href: `${c}/iibb` },
                     { section: "Ingresos Brutos", label: "Ventas por jurisdicción (CM)", href: `${c}/iibb/cm-ventas` },
+                    { section: "Pagos", label: "Pago de IVA e IIBB", href: `${c}/pago-impuestos` },
                 ],
             },
             {

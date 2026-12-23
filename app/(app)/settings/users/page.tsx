@@ -17,7 +17,7 @@ export default async function UsersSettingsPage() {
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
 
     return (
-        <div className="container" style={{ maxWidth: "1100px" }}>
+        <div className="container">
             <div style={{ marginBottom: "var(--spacing-lg)" }}>
                 <Link href="/settings" style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-xs)", display: "inline-block" }}>
                     &larr; Volver a Configuración

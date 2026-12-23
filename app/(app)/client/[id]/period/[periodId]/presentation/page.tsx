@@ -80,7 +80,7 @@ export default async function PresentationPage({ params }: { params: Promise<{ i
     const row: React.CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--spacing-md)", marginBottom: "var(--spacing-xs)" };
 
     return (
-        <div className="container" style={{ maxWidth: "1100px" }}>
+        <div className="container">
             <div style={{ marginBottom: "var(--spacing-xl)" }}>
                 <Link href={`/client/${id}/period/${periodId}`} style={{ color: "var(--secondary)", fontSize: "0.875rem" }}>&larr; Volver al período</Link>
                 <h1>Presentación ARCA — IVA</h1>
