@@ -74,6 +74,8 @@ export interface FakeArcaOptions {
                 stale?: boolean;
                 /** Renglones de la vista previa, si ARCA los cambia respecto de la determinación. */
                 previewRows?: Array<[string, string]>;
+                /** La declaración no abre «Retenciones y percepciones». */
+                hang?: boolean;
                 /** ARCA no responde después de «Aceptar». */
                 present?: "stuck";
                 /** CUIT que muestra el acuse, si no es el del contribuyente. */
@@ -436,7 +438,7 @@ export function fakeArca(options: FakeArcaOptions) {
             function render() {
                 const at = location.hash.slice(2);
                 if (at === "datosIniciales") app.innerHTML = head("Declaración jurada de IVA") + '<button onclick="go(\\'declaracion.container\\')">Continuar</button>';
-                else if (at === "declaracion.container") app.innerHTML = head("Declaración jurada de IVA") + [["Débito y crédito fiscal", ""], ["Retenciones y percepciones", "retencion"], ["Administración de saldos", "saldoLibrePerAnt"], ["Determinación del impuesto", "determinacionImpuesto"]]
+                else if (at === "declaracion.container") app.innerHTML = head("Declaración jurada de IVA") + [["Débito y crédito fiscal", ""], ["Retenciones y percepciones", "${d.hang ? "declaracion.container" : "retencion"}"], ["Administración de saldos", "saldoLibrePerAnt"], ["Determinación del impuesto", "determinacionImpuesto"]]
                     .map(([l, h]) => '<div class="card" onclick="go(\\'' + h + '\\')"><p>' + l + "</p></div>").join("") + '<button onclick="go(\\'vistaPrevia\\')">Continuar</button>';
                 else if (at === "retencion") { old = null; app.innerHTML = side + head("Retenciones") + "<p>No tenés retenciones registradas</p>" + back; }
                 else if (at === "impositivas" && busy > 0) { busy--; app.innerHTML = side + head("Percepciones impositivas") + "<p>Este proceso puede demorar unos minutos. Ingresá nuevamente más tarde.</p>" + back + "<p>Total neto de percepciones $ 0,00</p>" + back; }

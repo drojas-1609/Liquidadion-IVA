@@ -338,6 +338,13 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(result!.lines[0].label).toBe("Retenciones");
         });
 
+        it("si una pantalla de la declaración no responde, muestra cuál con su captura y no presenta", async () => {
+            const { result, error, log, steps } = await submit({ declaration: { ...ready, rows: rows(), hang: true } });
+            expect([error, log.presented, steps.at(-1)]).toEqual([null, [], "presentado BOOK:10"]);
+            expect(result!.lines.at(-1)).toEqual({ label: "Pantalla de la declaración en ARCA", app: "Completa", arca: "No terminó de responder (#/declaracion.container)", ok: false });
+            expect(result!.screenshot).not.toBe("");
+        });
+
         it("no presenta la declaración si la vista previa cambió o si el servidor no reserva su clic", async () => {
             const changed = await submit({ declaration: { ...ready, rows: rows(), previewRows: rows("1.023,38") } });
             expect([changed.error, changed.log.presented, changed.steps.length]).toEqual(["ARCA_FILING_CHANGED", [], 2]);
