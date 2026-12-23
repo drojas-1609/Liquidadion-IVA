@@ -105,8 +105,18 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         expect(fake.log.uploads.map((u) => u.screen)).toEqual(["ventas", "compras"]);
     });
 
-    it.each(["book", "csv"] as const)("un archivo rechazado (%s) detiene la carga", async (reject) => {
-        expect(await failure(run(arca({ reject })))).toBe("ARCA_FILING_REJECTED");
+    it("un libro rechazado detiene la carga", async () => {
+        expect(await failure(run(arca({ reject: "book" })))).toBe("ARCA_FILING_REJECTED");
+    });
+
+    it("un archivo de la apertura rechazado detiene la carga y muestra el motivo de ARCA, sin registrarlo", async () => {
+        const fake = arca({ reject: "csv" });
+        const { lines, screenshot } = await run(fake);
+        expect(lines.at(-1)).toEqual({ label: "CRED.csv", app: "Enviado", arca: "Archivo inválido Fila 2 - Campo 6: Débito fiscal facturado inválido", ok: false });
+        expect(screenshot).not.toBe("");
+        expect(fake.log.uploads.at(-1)?.files).toEqual(["CRED.csv"]);
+        expect(fake.log.filed).toEqual([]);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("Campo 6");
     });
 
     it("si ARCA no responde al recargar el libro ya importado, vuelve a pedirlo sin importar de nuevo", async () => {

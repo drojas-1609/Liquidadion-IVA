@@ -406,6 +406,7 @@ export function fakeArca(options: FakeArcaOptions) {
     let openingSeen = 0;
     const openingPage = (index: number) => livaChrome(`<button type="button" id="csv">Importar CSV...</button>
         <div role="dialog" id="dlg" hidden><h4>Importar CSV</h4><input type="file" id="f"><button type="button" id="go">Importar</button></div><p id="msg"></p>
+        <div class="modal" id="bad" hidden><h4>Archivo inválido</h4><button type="button">×</button><pre>Fila 2 - Campo 6: Débito fiscal facturado inválido</pre><button type="button">ACEPTAR</button></div>
         ${index === 2 && filing?.openingTotals ? `<table><tr><th>Totales Ingresados</th><th>Alícuota IVA</th></tr><tr><td>Consumidores Finales 10,5 %</td><td>${filing.openingTotals.stale && !openingSeen++ ? "0,00" : filing.openingTotals.own}</td></tr>
             <tr><th>Totales de Comprobantes</th></tr><tr><td>Consumidores Finales 10,5 %</td><td>${filing.openingTotals.books}</td></tr></table>` : ""}
         <button type="button" id="g">Guardar</button><a href="${openings[index + 1]?.[0] ?? "verVistaPrevia.do"}">${openings[index][1]}</a>
@@ -413,7 +414,7 @@ export function fakeArca(options: FakeArcaOptions) {
             document.getElementById("csv").onclick = () => { document.getElementById("dlg").hidden = false; };
             document.getElementById("go").onclick = () => fetch("subir.do?d=" + encodeURIComponent(JSON.stringify({ screen: "${openings[index][0]}", files: [document.getElementById("f").files[0].name] }))).then(() => {
                 document.getElementById("dlg").hidden = true;
-                document.getElementById("msg").textContent = "${filing?.reject === "csv" ? "Archivo inválido" : "Datos importados correctamente"}";
+                ${filing?.reject === "csv" ? 'document.getElementById("bad").hidden = false;' : 'document.getElementById("msg").textContent = "Datos importados correctamente";'}
             });
             document.getElementById("g").onclick = (e) => { e.target.textContent = "Guardado"; };
         </script>`);

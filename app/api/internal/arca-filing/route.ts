@@ -15,7 +15,8 @@ function parseLines(value: unknown): FilingLine[] | null {
     if (!Array.isArray(value) || value.length < 1 || value.length > 25) return null;
     const lines = value.map((raw) => {
         const { label, app, arca, ok, money } = (raw ?? {}) as Record<string, unknown>;
-        return typeof label === "string" && label.length <= 80 && [app, arca].every((v) => typeof v === "string" && /^-?\d{1,15}(\.\d{2})?$/.test(v)) && typeof ok === "boolean"
+        // Lo que coincide son importes o cantidades; lo que no, puede traer el texto de ARCA.
+        return typeof label === "string" && label.length <= 80 && [app, arca].every((v) => typeof v === "string" && (ok === false ? v.length <= 300 : /^-?\d{1,15}(\.\d{2})?$/.test(v))) && typeof ok === "boolean"
             ? { label, app: app as string, arca: arca as string, ok: ok && app === arca, ...(money === true ? { money: true } : {}) } : null;
     });
     return lines.includes(null) ? null : lines as FilingLine[];

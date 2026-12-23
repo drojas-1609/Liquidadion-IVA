@@ -145,6 +145,15 @@ describe.skipIf(!raw)("carga del Libro IVA en ARCA (PostgreSQL)", () => {
         expect([run.status, run.lines[3].ok]).toEqual(["DIFFERENCES", false]);
     });
 
+    it("guarda el motivo con que ARCA rechazó un archivo, y no admite texto en un renglón que coincide", async () => {
+        await start(OWNER);
+        const rejected = { label: "IVA_SIMPLE_DEBITO_FISCAL.csv", app: "Enviado", arca: "Archivo inválido Fila 2 - Campo 6", ok: false };
+        expect((await worker({ action: "finish", lines: [{ ...rejected, ok: true }], screenshot: JPEG })).status).toBe(400);
+        expect((await worker({ action: "finish", lines: [...lines().slice(0, 2), rejected], screenshot: JPEG })).status).toBe(200);
+        const { run } = (await read()).body;
+        expect([run.status, run.lines[2]]).toEqual(["DIFFERENCES", rejected]);
+    });
+
     it("una carga interrumpida se informa y permite volver a empezar", async () => {
         await start(OWNER);
         await db.arcaFilingRun.updateMany({ where: { status: "RUNNING" }, data: { leaseUntil: new Date(Date.now() - 1000) } });
