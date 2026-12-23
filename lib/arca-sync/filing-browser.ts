@@ -272,14 +272,18 @@ const money = (text: string) => text.replaceAll(".", "").replace(",", ".");
 const AMOUNT = "\\s*\\$?\\s*(-?\\d{1,3}(?:\\.\\d{3})*,\\d{2})";
 
 /** Texto de la pantalla cuando deja de cambiar: la aplicación muestra ceros mientras consulta. */
-async function settled(page: Page, ready: RegExp) {
-    const until = Date.now() + 60_000, busy = Date.now() + 15_000;
+async function settled(page: Page, step: string, ready: RegExp) {
+    const until = Date.now() + 180_000, busy = Date.now() + 15_000;
     for (let last = ""; ;) {
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         // «Procesando» tapa la pantalla mientras consulta; con límite, por si el texto queda en la página.
         if (ready.test(text) && text === last && (!/\bprocesando\b/i.test(text) || Date.now() > busy)) return text;
+        if (Date.now() >= until) {
+            // Sólo si apareció lo esperado, si seguía cambiando y si tapaba «Procesando»: nunca el texto.
+            console.warn(`[arca-filing] settle timeout step=${step} ready=${ready.test(text)} changing=${text !== last} processing=${/\bprocesando\b/i.test(text)}`);
+            throw Object.assign(new Error("ARCA_WAIT_LIMIT"), { name: "TimeoutError" });
+        }
         last = text;
-        if (Date.now() >= until) throw Object.assign(new Error("ARCA_WAIT_LIMIT"), { name: "TimeoutError" });
         await page.waitForTimeout(1500);
     }
 }
@@ -299,7 +303,7 @@ const SECTIONS = [
 async function sectionTotal(page: Page, index: number) {
     const until = Date.now() + 180_000;
     for (;;) {
-        const text = await settled(page, /no ten[eé]s (?:retenciones|percepciones)[^.]* registradas|total neto de (?:retenciones|percepciones)|puede demorar unos minutos/i);
+        const text = await settled(page, "declaration-section-total", /no ten[eé]s (?:retenciones|percepciones)[^.]* registradas|total neto de (?:retenciones|percepciones)|puede demorar unos minutos/i);
         if (!/puede demorar unos minutos/i.test(text)) {
             const found = new RegExp(`total neto de (?:retenciones|percepciones)${AMOUNT}`, "i").exec(text);
             if (!found && !/no ten[eé]s/i.test(text)) fail("ARCA_PAGE", "declaration-section-total");
@@ -332,7 +336,7 @@ async function openSection(page: Page, index: number) {
  */
 async function loadDeclaration(page: Page, task: ArcaFilingTask, d: FilingDeclaration, lines: FilingLine[]) {
     await traceStep("declaration-open", () => page.waitForURL(hashOf("datosIniciales")));
-    const header = await settled(page, /declaraci[oó]n jurada de iva/i);
+    const header = await settled(page, "declaration-header", /declaraci[oó]n jurada de iva/i);
     if (!header.includes(task.cuit) && !header.includes(dashedCuit(task.cuit))) fail("REPRESENTATION_REQUIRED", "declaration-taxpayer");
     if (!header.includes(`${String(task.month).padStart(2, "0")}/${task.year}`)) fail("ARCA_PERIOD", "declaration-period");
     if (!/original\s*-\s*borrador/i.test(header)) fail("ARCA_FILING_NOT_ORIGINAL", "declaration-original-draft");
@@ -366,14 +370,14 @@ async function loadDeclaration(page: Page, task: ArcaFilingTask, d: FilingDeclar
     await goTo(page, "declaration-taxes-back", /^\s*volver\s*$/i, "declaracion.container");
 
     await goTo(page, "declaration-balance", "Administración de saldos", "saldoLibrePerAnt");
-    await settled(page, /saldo a favor del per[ií]odo anterior/i);
+    await settled(page, "declaration-balance", /saldo a favor del per[ií]odo anterior/i);
     const input = page.locator("input:visible").first();
     const changed = money(await input.inputValue()) !== d.previousFreeBalance;
     if (changed) {
         await input.fill(d.previousFreeBalance.replace(".", ","));
         await input.blur();
     }
-    const balance = await settled(page, /saldo a favor del per[ií]odo anterior/i);
+    const balance = await settled(page, "declaration-balance-typed", /saldo a favor del per[ií]odo anterior/i);
     if (money(await input.inputValue()) !== d.previousFreeBalance) fail("ARCA_PAGE", "declaration-balance-value");
     // ARCA no admite más que lo informado en la declaración anterior.
     const limit = new RegExp(`supera los${AMOUNT}`, "i").exec(balance);
@@ -391,7 +395,7 @@ async function loadDeclaration(page: Page, task: ArcaFilingTask, d: FilingDeclar
 
 /** Lee la determinación (o su vista previa). ARCA sólo muestra los renglones que corresponden: el que falta vale cero. */
 async function determination(page: Page, task: ArcaFilingTask, d: FilingDeclaration): Promise<Array<[label: string, app: string, arca: string]>> {
-    let rest = await settled(page, /total del d[eé]bito fiscal del per[ií]odo\s*\$/i);
+    let rest = await settled(page, "declaration-determination", /total del d[eé]bito fiscal del per[ií]odo\s*\$/i);
     const rows = determinationRows(task.expected, d).map(([label, pattern, app]): [string, string, string] => {
         const found = new RegExp(`${pattern}${AMOUNT}`, "i").exec(rest);
         rest = rest.replace(new RegExp(`${pattern}${AMOUNT}`, "gi"), " ");
@@ -451,7 +455,7 @@ const RECEIPTS_MS = 180_000;
 
 /** PDF de una pantalla de ARCA, sólo si es del contribuyente y del período presentados. */
 async function printed(page: Page, task: ArcaPortalTask, kind: ReceiptKind, period: string): Promise<FilingReceipt> {
-    const text = await settled(page, TRANSACTION);
+    const text = await settled(page, "receipt-transaction", TRANSACTION);
     if (!text.includes(task.cuit) && !text.includes(dashedCuit(task.cuit))) fail("REPRESENTATION_REQUIRED", "receipt-taxpayer");
     if (!text.includes(period)) fail("ARCA_PERIOD", "receipt-period");
     return { kind, content: (await page.pdf({ format: "A4", printBackground: true })).toString("base64"), transaction: TRANSACTION.exec(text)![1] };
@@ -556,7 +560,19 @@ async function saveReceipts(page: Page, task: ArcaPortalTask, save: NonNullable<
 
 /** Carga, coteja y presenta la declaración. Una sola diferencia, aunque sea de un centavo, la deja en borrador. */
 async function fileDeclaration(page: Page, task: ArcaFilingTask, declaration: FilingDeclaration, hooks: SubmissionHooks, lines: FilingLine[], reopen: () => Promise<Page>, timeout: number) {
-    await atStage("DECLARATION", () => loadDeclaration(page, task, declaration, lines));
+    const stalled = await atStage("DECLARATION", async () => {
+        try {
+            await loadDeclaration(page, task, declaration, lines);
+            return null;
+        } catch (error) {
+            // Todavía no se presentó: en vez de un código, muestra en qué pantalla quedó ARCA, con la captura.
+            if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+            const at = new URL(page.url()).hash.split("?")[0].slice(0, 60) || "sin abrir la declaración";
+            lines.push({ label: "Pantalla de la declaración en ARCA", app: "Completa", arca: `No terminó de responder (${at})`, ok: false });
+            return evidence(page, lines);
+        }
+    });
+    if (stalled) return stalled;
     if (lines.some((line) => !line.ok)) return evidence(page, lines);
     await atStage("DECLARE", () => submitDeclaration(page, task, declaration, hooks, lines));
     const result = await evidence(page, lines);
