@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { cookies } from "next/headers";
+import { AppSidebar } from "./_components/app-sidebar";
 import { NavLink } from "./_components/nav-link";
 import { ClientMenu } from "./_components/client-menu";
 import { ClientSwitcher } from "./_components/client-switcher";
@@ -39,14 +40,17 @@ export default async function AppShellLayout({
 
   return (
     <div className="app-shell">
-      <aside className="app-sidebar">
-        <div className="app-brand">
-          <span className="app-brand-mark"><Image src="/branding/dero-company-isotipo.png" alt="" width={146} height={140} priority /></span>
-          <span>
-            <strong>Dero Company</strong>
-            <small>Gestión</small>
-          </span>
-        </div>
+      <AppSidebar
+        brand={
+          <div className="app-brand">
+            <span className="app-brand-mark"><Image src="/branding/dero-company-isotipo.png" alt="" width={146} height={140} priority /></span>
+            <span>
+              <strong>Dero Company</strong>
+              <small>Gestión</small>
+            </span>
+          </div>
+        }
+      >
         <nav className="app-nav" aria-label="Secciones">
           <NavLink href="/">Dashboard</NavLink>
           <NavLink href="/clients">Clientes</NavLink>
@@ -63,7 +67,7 @@ export default async function AppShellLayout({
             </form>
           </div>
         )}
-      </aside>
+      </AppSidebar>
       {/* Espacio inferior: el último control (p. ej. «Confirmar importación») puede
           desplazarse por encima de barras flotantes (en las Deploy Previews, la de
           Netlify lo tapaba y el clic no llegaba a la página: SMOKE-PREVIEW.md). */}
