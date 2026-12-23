@@ -17,7 +17,8 @@ import { connectorConfig, hasClientCredential } from "./service";
  * reintentos automáticos. Salen del período sin bloqueos, ABIERTO o cerrado: el
  * cierre exige el PDF de la DDJJ presentada, así que cargar es un paso anterior.
  */
-const LEASE_MS = 12 * 60_000;
+/** El robot corta un minuto antes; Netlify corta sus funciones de fondo a los 15. */
+const LEASE_MS = 14 * 60_000;
 const AUDIT = { LOAD: "vat.filing.load", BOOK: "vat.filing.submit", F2051: "vat.filing.submit" } as const;
 type Scope = { organizationId: string; periodId: string };
 

@@ -19,6 +19,7 @@ const ERRORS: Record<string, string> = {
     REPRESENTATION_REQUIRED: "ARCA no confirmó el CUIT del cliente. Revisá los permisos del administrador.",
     CREDENTIALS_MISSING: "Falta configurar el acceso a ARCA de este cliente.",
     ARCA_FILING_CHANGED: "El período o la habilitación del cliente cambiaron durante la carga. No se presentó nada: revisá los importes y volvé a intentar.",
+    ARCA_TIMEOUT_UPLOAD: "ARCA no terminó de cargar los libros a tiempo. No se presentó nada. Mirá el historial de importaciones del Libro IVA en Portal IVA: cuando figure «Procesada», volvé a intentar.",
     DISPATCH_FAILED: "No se pudo iniciar la carga. Volvé a intentar.",
 };
 const INTERRUPTED = "La carga se interrumpió. Revisá el borrador en Portal IVA antes de volver a cargar: puede haber quedado a medias.";

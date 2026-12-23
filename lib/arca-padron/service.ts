@@ -1,6 +1,7 @@
 import "server-only";
 import { arcaHomoRuntimeEligible, ARCA_HOMO_EXAMPLE_CUIT } from "./preview-gate";
 import {LookupFailure,postSoap} from "./http";
+import { arcaFetch } from "./billing-fetch";
 import {postgresTicketStore,TicketStoreFailure,TicketUnavailable,type SharedTicketStore} from "./ticket-store";
 import { arcaProdRuntimeEligible } from "./production-gate";
 import { readQuotaConfig, type QuotaConfig } from "./quota-store";
@@ -74,7 +75,7 @@ export function defaultLookupDeps(env:Readonly<Record<string,string|undefined>>=
     const quotas=prod?readQuotaConfig(env):null;
     const config:ArcaConfigStatus=homo||(prod&&quotas)?readArcaConfig(env):DISABLED;
     // Ninguna ruta usa una caché en memoria como sustituto del almacén compartido.
-    const base:LookupDeps={fetchImpl:fetch,config,nowMs,timeoutMs:ARCA_TIMEOUT_MS,ticketCache:{get:()=>null,set:()=>{throw new LookupFailure("AUTH");}}};
+    const base:LookupDeps={fetchImpl:arcaFetch,config,nowMs,timeoutMs:ARCA_TIMEOUT_MS,ticketCache:{get:()=>null,set:()=>{throw new LookupFailure("AUTH");}}};
     if (!config.configured) {
         diagnose(gate && !gate.ok ? gate.reason : prod && !quotas ? "QUOTA_CONFIG" : config.reason);
         return base;
