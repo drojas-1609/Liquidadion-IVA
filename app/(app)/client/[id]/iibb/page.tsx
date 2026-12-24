@@ -155,7 +155,7 @@ export default async function IibbActivitiesPage({ params }: { params: Promise<{
             <section className="card" aria-labelledby="income-title">
                 <h2 id="income-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-xs)" }}>Ingresos brutos anuales (para los tramos)</h2>
                 <p style={{ color: "var(--secondary)", fontSize: "0.875rem", marginBottom: "var(--spacing-sm)" }}>
-                    Total de ingresos del año por todas las actividades y jurisdicciones, según lo pida cada norma. Los de {thisYear - 1} definen el tramo de las alícuotas de {thisYear}. La referencia es lo que la app tiene registrado y puede estar incompleta.
+                    Total de ingresos del año por todas las actividades y jurisdicciones, según lo pida cada norma. Los de {thisYear - 1} definen el tramo de las alícuotas de {thisYear}. La referencia es lo que la app tiene registrado, sin facturas E, y puede estar incompleta.
                 </p>
                 <GrossIncomeForm
                     clientId={client.id}

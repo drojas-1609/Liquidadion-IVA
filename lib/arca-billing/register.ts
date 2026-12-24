@@ -65,7 +65,7 @@ export function salesRecord(v: Voucher, auth: Pick<Authorization, "number" | "ra
     const model: InvoiceModelData = {
         ...amounts, category: "SALES", voucherCode: v.code, pointOfSale: v.point, number: auth.number, voucherDate: new Date(`${v.date}T00:00:00.000Z`),
         counterpartyDocType: v.receiver.docType, counterpartyDocNumber: v.receiver.doc, counterpartyName: v.receiver.name, currencyCode: "PES", exchangeRate: D(1),
-        directComputableVatCreditAmount: ZERO, reportedComputableVatCreditAmount: null, grossIncomeTaxBaseAmount: iibbSalesBase(amounts), voucherTotalAmount: computeVoucherTotal(amounts),
+        directComputableVatCreditAmount: ZERO, reportedComputableVatCreditAmount: null, grossIncomeTaxBaseAmount: iibbSalesBase(amounts, v.code), voucherTotalAmount: computeVoucherTotal(amounts),
         turivaRefundAmount: ZERO, lidSection: "GENERAL",
         // Sin ninguna alícuota y discriminando IVA (A o B), el Libro IVA pide el motivo: exenta o no gravada.
         operationCode: v.letter === "E" ? "X" : v.letter === "C" || vatLines.length ? null : exempt.isZero() ? "N" : "E", vatLines,

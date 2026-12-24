@@ -337,6 +337,11 @@ export const VOUCHER_TYPES: readonly VoucherTypeEntry[] = [
     { code: 332, label: "CERTIFICACIÓN ELECTRÓNICA (GRANOS)", letter: "A", kind: "INVOICE", legacyLabel: null, source: SOURCE_PORTAL_IVA_TIPOS },
 ];
 
+/** Facturas y notas E: operaciones con el exterior. */
+export function isExportVoucher(code: number): boolean {
+    return VOUCHER_TYPES.find((t) => t.code === code)?.letter === "E";
+}
+
 /** 063 "LIQUIDACIONES A" (ver VOUCHER_TYPES): sólo compras, sin intermediario. */
 export const VOUCHER_LIQUIDACIONES_A = 63;
 

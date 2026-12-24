@@ -1,7 +1,8 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { computeProratedCredit, voucherSign } from "../invoice-model";
-import { EXEMPT_OPERATION_CODES, effectiveBuyerType, isExportVoucher } from "./classification";
+import { isExportVoucher } from "../arca/catalogs";
+import { EXEMPT_OPERATION_CODES, effectiveBuyerType } from "./classification";
 import { ExportFormatError, crlfJoin, csvAmount, encodeAnsi } from "./text";
 import type { ExportFile, ExportInvoice, OmittedFile } from "./types";
 

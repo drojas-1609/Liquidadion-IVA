@@ -186,10 +186,13 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         expect(arca.issued.get("19")![0].body).toContain("<Dst_cmp>225</Dst_cmp><Cliente>Cliente Exterior SA</Cliente><Cuit_pais_cliente>55000000018</Cuit_pais_cliente>");
         const sale = await db.invoice.findUniqueOrThrow({ where: { id: row.invoiceId! }, include: { items: { orderBy: { position: "asc" } }, vatLines: true } });
         // 250,99 dólares a 1450,5.
-        expect([sale.voucherTotalAmount, sale.taxedNetAmount, sale.totalVatAmount, sale.grossIncomeTaxBaseAmount].map((d) => d!.toFixed(2))).toEqual(["364061.00", "364061.00", "0.00", "364061.00"]);
+        expect([sale.voucherTotalAmount, sale.taxedNetAmount, sale.totalVatAmount, sale.grossIncomeTaxBaseAmount].map((d) => d!.toFixed(2))).toEqual(["364061.00", "364061.00", "0.00", "0.00"]);
         expect(sale).toMatchObject({ operationCode: "X", counterpartyDocType: 80, counterpartyDocNumber: "55000000018" });
         expect(sale.vatLines.map((l) => [l.vatRateCode, l.netAmount.toFixed(2)])).toEqual([[3, "364061.00"]]);
         expect(sale.items.map((i) => [i.iibbActivityCode, i.netAmount.toFixed(2)])).toEqual([["551010", "291550.50"], ["791201", "72510.50"]]);
+        // Exportación: entra en IVA y no suma a Ingresos Brutos.
+        const liq = (await loadPeriodLiquidationInput(db, { organizationId: ORG, periodId: sale.periodId, clientId: CLIENT } as never))!;
+        expect(liq.iibbActivities!.slices.map((s) => Math.abs(s.base.toNumber()))).toEqual([0, 0]);
         const data = (await loadPeriodExportData(db, { organizationId: ORG, periodId: sale.periodId }))!;
         expect(data.invoices.flatMap((i) => invoiceIssues(i, {} as never)).map((i) => i.level)).toEqual(["INFO"]);
         expect(writeIvaSimpleFiles(data.invoices).totals.exportsTotal.toFixed(2)).toBe("364061.00");

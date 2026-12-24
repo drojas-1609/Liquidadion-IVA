@@ -4,6 +4,7 @@ import { D, ZERO, sum, roundMoney, computeVatAmount } from "./decimal";
 import {
     VAT_RATES,
     VOUCHER_TYPES,
+    isExportVoucher,
     IMPORT_ONLY_VOUCHER_CODES,
     importOnlyVoucherMessage,
     DOC_TYPE_CUIT,
@@ -256,9 +257,11 @@ export interface VoucherAmounts {
  * gravado de IVA integran la base de IIBB salvo exención propia del impuesto
  * (criterio del estudio, verificado con la DDJJ F.5680 de Santa Cruz 10/2026:
  * base = total − IVA). La exención de IIBB por actividad se carga aparte.
+ * Las facturas y notas E no suman: criterio del estudio del 24/12/2026
+ * (docs/normativa/santa-cruz-codigo-fiscal-iibb.md).
  */
-export function iibbSalesBase(a: Pick<VoucherAmounts, "taxedNetAmount" | "netWithoutVatBreakdownAmount" | "nonTaxedAmount" | "exemptAmount">): Prisma.Decimal {
-    return sum([a.taxedNetAmount, a.netWithoutVatBreakdownAmount, a.nonTaxedAmount, a.exemptAmount]);
+export function iibbSalesBase(a: Pick<VoucherAmounts, "taxedNetAmount" | "netWithoutVatBreakdownAmount" | "nonTaxedAmount" | "exemptAmount">, voucherCode: number): Prisma.Decimal {
+    return isExportVoucher(voucherCode) ? ZERO : sum([a.taxedNetAmount, a.netWithoutVatBreakdownAmount, a.nonTaxedAmount, a.exemptAmount]);
 }
 
 /**
@@ -471,7 +474,7 @@ export function modelFromVoucher(input: VoucherModelInput): ManualModelResult {
             exchangeRate: D(1),
             directComputableVatCreditAmount: directComputableOf(vatLines),
             reportedComputableVatCreditAmount: null,
-            grossIncomeTaxBaseAmount: input.category === "SALES" ? iibbSalesBase(amounts) : null,
+            grossIncomeTaxBaseAmount: input.category === "SALES" ? iibbSalesBase(amounts, vt.code) : null,
             voucherTotalAmount: computeVoucherTotal(amounts),
             turivaRefundAmount: ZERO,
             lidSection: input.lidSection,
