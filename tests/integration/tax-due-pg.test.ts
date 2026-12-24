@@ -10,6 +10,7 @@ vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => (H.sub ? { sub:
 vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
 import { GET as PUBLIC_GET, POST as PUBLIC_POST } from "@/app/api/comprobante/route";
 import { POST as DERO } from "@/app/api/internal/dero/envios/route";
+import { POST as PAY } from "@/app/api/clients/[id]/journal/tax-payment/route";
 import { POST as DISPATCH } from "@/app/api/periods/[id]/client-dispatch/route";
 import { GET as FILE, POST as ACTION, PUT as VEP } from "@/app/api/periods/[id]/tax-due/route";
 import { chartModelAccounts } from "@/lib/accounting/chart-models";
@@ -177,6 +178,50 @@ describe.skipIf(!local)("pagos pendientes en PostgreSQL", () => {
         expect((await (await PUBLIC_GET(new Request("http://localhost/x", { headers: { "x-comprobante": `${due.id}.${mac}` } }))).json()).open).toBe(false);
         expect(await upload(`${due.id}.${mac}`, await pdf("tarde"))).toBe(409);
         expect((await act(OWNER, { action: "notice", kind: "REMINDER" })).status).toBe(409);
+    });
+
+    it("con intereses, sin comprobante, con foto o ya contabilizado: siempre descuenta la deuda y nunca repite el asiento", async () => {
+        const scope = { organizationId: ORG, clientId: CLIENT }, actor = { ...scope, profileId: OWNER };
+        const reset = async () => { await db.paymentReceipt.deleteMany({ where: scope }); await db.journalEntry.deleteMany({ where: { ...scope, kind: "TAX_PAYMENT" } }); };
+        const { id: obligationId } = await db.journalEntry.findFirstOrThrow({ where: { ...scope, kind: "VAT_POSITION" } });
+        const { id: accountId } = await db.chartAccount.findFirstOrThrow({ where: { ...scope, role: "WALLET" } });
+        const base = { obligationId, date: "2026-12-22", amount: "420,00", reference: "VEP0100", accountId, confirmed: true };
+        const act = (operation: string, extra: object = {}) => receiptAction(actor, { operation, ...base, ...extra });
+        const post = async (body: object) => { H.sub = OWNER; const res = await PAY(new Request("http://localhost/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id: CLIENT }) }); return { status: res.status, body: await res.json() }; };
+        await reset();
+
+        // Sin comprobante, con intereses e impuesto a los débitos.
+        await expect(act("registerReceipt", { confirmed: false })).rejects.toThrow(/Confirmá/);
+        await expect(act("registerReceipt", { amount: "421" })).rejects.toThrow(/supera el saldo/);
+        await expect(act("registerReceipt", { interest: "-1" })).rejects.toThrow(/Importe inválido/);
+        await act("registerReceipt", { interest: "10,00", idcb: "2,58" });
+        expect(await rows()).toEqual([]);
+        const entry = await db.journalEntry.findFirstOrThrow({ where: { ...scope, kind: "TAX_PAYMENT" }, include: { lines: { include: { account: true } }, receipt: true } });
+        expect(entry.receipt).toMatchObject({ backupId: null });
+        expect(entry.receipt!.amount.toFixed(2)).toBe("420.00");
+        expect(entry.lines.find((l) => l.accountId === accountId)!.credit.toFixed(2)).toBe("432.58");
+        expect(entry.lines.find((l) => l.account.role === "TAX_INTEREST")!.debit.toFixed(2)).toBe("10.00");
+        await expect(act("registerReceipt", { reference: "VEP0101" })).rejects.toThrow(/supera el saldo/);
+
+        // El formulario suelto no deja pagar un saldo que está en la lista.
+        await reset();
+        const loose = { tax: "VAT", date: "2026-12-22", capital: "420", interest: "", idcb: "", paymentAccountId: accountId, reference: "" };
+        expect(await post(loose)).toMatchObject({ status: 422, body: { error: { message: expect.stringMatching(/Registrar pago/) } } });
+
+        // Asiento cargado antes sin vincular: se detecta, exige elegir y no genera otro.
+        expect((await post({ ...loose, capital: "419" })).status).toBe(200);
+        const { id: postedId, number } = await db.journalEntry.findFirstOrThrow({ where: { ...scope, kind: "TAX_PAYMENT" } });
+        expect(await act("findMovement", { amount: "419" })).toMatchObject({ posted: [{ id: postedId, number, date: "2026-12-22" }] });
+        await expect(act("registerReceipt", { amount: "419" })).rejects.toThrow(/Ya hay un asiento/);
+        const photo = (await sharp({ create: { width: 50, height: 40, channels: 3, background: "#eee" } }).jpeg().toBuffer()).toString("base64");
+        expect(await act("previewReceipt", { pdf: photo, text: "Fecha de pago: 22/12/2026 Importe total $ 419,00 VEP 55667788" })).toMatchObject({ image: true, date: "2026-12-22", amount: "419.00", reference: "55667788" });
+        await expect(act("previewReceipt", { pdf: photo, text: "Pago rechazado" })).rejects.toThrow(/no fue realizado/);
+        await expect(act("previewReceipt", { pdf: Buffer.from("<html>").toString("base64") })).rejects.toThrow(/PDF o una foto/);
+        expect(await act("registerReceipt", { amount: "419", pdf: photo, postedId })).toEqual({ number, linked: true });
+        expect(await db.journalEntry.count({ where: { ...scope, kind: "TAX_PAYMENT" } })).toBe(1);
+        expect((await rows())[0].pending).toBe("1.00");
+        await expect(act("registerReceipt", { amount: "1", reference: "VEP0102", pdf: photo })).rejects.toThrow(/ya fue registrado/);
+        await reset();
     });
 
     it("marcarla como pagada la saca de la lista y del recordatorio; reabrir y cerrar la vuelve a mostrar", async () => {

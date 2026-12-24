@@ -78,4 +78,5 @@ export const KNOWN_LATE_MIGRATIONS: readonly string[] = [
     "20261223134843_billing_real",
     "20261223163824_client_mailbox",
     "20261224163057_billing_portal",
+    "20261224170456_payment_without_receipt",
 ];

@@ -6,8 +6,9 @@ import { ROLES_UPDATE } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { buildTaxPaymentEntry, buildTaxPaymentInput } from "@/lib/accounting/journal";
-import { idcbComputablePercent, type MipymeCategory } from "@/lib/accounting/profile";
-import { JournalAccountError, saveJournalEntry } from "@/lib/accounting/journal-service";
+import { obligations, receiptAction } from "@/lib/accounting/receipts";
+import { D } from "@/lib/decimal";
+import { clientIdcbPercent, JournalAccountError, saveJournalEntry } from "@/lib/accounting/journal-service";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -22,7 +23,6 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (access.organizationId !== organizationId) throw new NotFoundError();
     const body=await parseJsonBody(request);
     if(body && typeof body==="object" && "operation" in body){
-        const {receiptAction}=await import("@/lib/accounting/receipts");
         return NextResponse.json(await receiptAction({organizationId,clientId:id,profileId},body));
     }
     const parsed = buildTaxPaymentInput(body);
@@ -30,14 +30,12 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
     const input = parsed.value;
 
     const saved = await prisma.$transaction(async (tx) => {
-        const client = await tx.client.findFirst({ where: { id, organizationId }, select: { mipymeCategory: true, mipymeManufacturing: true, mipymeValidUntil: true } });
-        if (!client) throw new NotFoundError();
-        const idcb = idcbComputablePercent({
-            mipymeCategory: client.mipymeCategory as MipymeCategory | null,
-            mipymeManufacturing: client.mipymeManufacturing,
-            mipymeValidUntil: client.mipymeValidUntil ? client.mipymeValidUntil.toISOString().slice(0, 10) : null,
-        }, input.date);
-        const draft = buildTaxPaymentEntry({ ...input, idcbPercent: idcb.percent });
+        // Si el importe es el saldo de una deuda con asiento, el pago tiene que descontarla.
+        const debts = await obligations(tx, { organizationId, clientId: id }, [input.tax === "VAT" ? "VAT_POSITION" : "IIBB_POSITION"]);
+        const debt = debts.find((d) => D(d.pending).gt(0) && D(d.pending).eq(input.capital));
+        if (debt) throw new ValidationError(`Ese importe es el saldo del asiento N.º ${debt.number} (${debt.description}). Registralo con el botón «Registrar pago» de esa deuda.`, "capital");
+        const idcbPercent = await clientIdcbPercent(tx, { organizationId, clientId: id }, input.date);
+        const draft = buildTaxPaymentEntry({ ...input, idcbPercent });
         let r;
         try {
             r = await saveJournalEntry(tx, { organizationId, clientId: id, profileId }, draft, { periodId: null, sourceKey: null });
@@ -45,8 +43,8 @@ export const POST = withApiAuthz(async (request: Request, ctx: Ctx) => {
             if (e instanceof JournalAccountError) throw new ValidationError(e.message, e.field);
             throw e;
         }
-        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "journal.tax_payment", targetType: "Client", targetId: id, metadata: { tax: input.tax, number: r.number, idcbPercent: idcb.percent } });
-        return { ...r, idcbPercent: idcb.percent };
+        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "journal.tax_payment", targetType: "Client", targetId: id, metadata: { tax: input.tax, number: r.number, idcbPercent } });
+        return { ...r, idcbPercent };
     });
     return NextResponse.json(saved);
 });

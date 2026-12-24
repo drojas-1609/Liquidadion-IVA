@@ -4,7 +4,8 @@ import { ValidationError } from "@/lib/auth/errors";
 import { ROLES_CONFIG, ROLES_READ, ROLES_UPDATE } from "@/lib/auth/roles";
 import type { DispatchTax } from "@/lib/client-dispatch";
 import { withReceiptPreview } from "@/lib/receipt-link";
-import { discardUpload, draftNotice, MAX_RECEIPT, readUpload, saveVep, sendNotice, settleDue } from "@/lib/tax-due";
+import { discardUpload, draftNotice, readUpload, saveVep, sendNotice, settleDue } from "@/lib/tax-due";
+import { MAX_RECEIPT } from "@/lib/accounting/payment-pdf";
 
 type Context = { params: Promise<{ id: string }> };
 const noStore = { "Cache-Control": "private, no-store" };

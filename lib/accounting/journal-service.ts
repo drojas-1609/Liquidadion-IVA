@@ -6,6 +6,7 @@ import { recordAudit } from "../auth/audit";
 import { computeLiquidation } from "../liquidation-calc";
 import { loadPeriodLiquidationInput } from "../liquidation-totals";
 import { ACCOUNT_ROLE_LABEL, type AccountRole } from "./chart-models";
+import { idcbComputablePercent, type MipymeCategory } from "./profile";
 import { EECC_ENTRY_KINDS, JOURNAL_KIND_LABEL, buildIibbEntry, buildVatEntry, type DraftEntry, type JournalKind } from "./journal";
 
 type Tx = Prisma.TransactionClient;
@@ -96,6 +97,17 @@ export async function saveJournalEntry(tx: Tx, scope: JournalScope, draft: Draft
     });
     await tx.journalLine.createMany({ data: lines.map((l) => ({ ...l, entryId: created.id })) });
     return { id: created.id, number, replaced: false };
+}
+
+/** Porcentaje computable del impuesto a los débitos y créditos según el certificado MiPyME a la fecha del pago. */
+export async function clientIdcbPercent(tx: Tx, scope: { organizationId: string; clientId: string }, date: string) {
+    const client = await tx.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { mipymeCategory: true, mipymeManufacturing: true, mipymeValidUntil: true } });
+    if (!client) throw new NotFoundError();
+    return idcbComputablePercent({
+        mipymeCategory: client.mipymeCategory as MipymeCategory | null,
+        mipymeManufacturing: client.mipymeManufacturing,
+        mipymeValidUntil: client.mipymeValidUntil ? client.mipymeValidUntil.toISOString().slice(0, 10) : null,
+    }, date).percent;
 }
 
 /** Asiento automático del período (IVA o IIBB) a partir de la liquidación vigente. */

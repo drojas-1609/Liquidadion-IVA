@@ -53,3 +53,4 @@ next-env.d.ts
 *.secret
 
 /public/.well-known/arca-preview-destination.json
+/public/ocr/

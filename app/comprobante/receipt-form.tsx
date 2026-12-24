@@ -1,22 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
+import { shrink } from "@/app/_components/receipt-image";
 
 const MAX = 3_000_000;
 const RETRY = "No se pudo conectar. Volvé a intentar en unos minutos.";
-
-/** Las fotos del teléfono pesan más que el tope: se achican acá y salen como JPG. */
-async function shrink(file: File): Promise<Blob> {
-    if (file.type === "application/pdf") return file;
-    const image = await createImageBitmap(file, { imageOrientation: "from-image" });
-    const scale = Math.min(1, 2000 / Math.max(image.width, image.height)), canvas = document.createElement("canvas");
-    canvas.width = Math.round(image.width * scale);
-    canvas.height = Math.round(image.height * scale);
-    const context = canvas.getContext("2d")!;
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error()), "image/jpeg", 0.85));
-}
 
 export function ReceiptForm() {
     const [due, setDue] = useState<{ tax: string; period: string; open: boolean } | null>(null);

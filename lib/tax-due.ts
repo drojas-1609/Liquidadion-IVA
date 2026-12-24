@@ -1,11 +1,10 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { PDFDocument } from "pdf-lib";
 import { MissingGlobalProrationCoefficientError } from "./invoice-model";
 import { FiledIibbMismatchError, UnbalancedEntryError } from "./accounting/journal";
 import { buildPeriodEntry, JournalAccountError, periodSourceKey, saveJournalEntry } from "./accounting/journal-service";
-import { paymentFields } from "./accounting/payment-pdf";
+import { asPdf, MAX_RECEIPT, paymentFields } from "./accounting/payment-pdf";
 import { recordAudit } from "./auth/audit";
 import { AuthError, ConflictError, NotFoundError, ValidationError } from "./auth/errors";
 import { pdfRows } from "./bank-statements/pdf-rows";
@@ -25,8 +24,6 @@ const NAME = { IVA: "IVA", IIBB: "Ingresos Brutos" } as const;
 const TAXES = ["IVA", "IIBB"] as const;
 export type DueNotice = "VEP" | "REMINDER";
 export interface DueScope { organizationId: string; periodId: string; clientId: string }
-/** Mismo tope que «Registrar pago con PDF». */
-export const MAX_RECEIPT = 3_000_000;
 const AUTO_DAYS = 3;
 
 const sha = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -68,7 +65,7 @@ export async function pendingDues(organizationId: string, client: Prisma.ClientW
     return open.flatMap((o): DueRow[] => {
         const due = dues.find((d) => d.periodId === o.periodId && d.tax === o.tax);
         if (due?.settledAt) return [];
-        const registered = new Set(o.settlements.map((s) => s.backup.sha256));
+        const registered = new Set(o.settlements.map((s) => s.backup?.sha256));
         const last = notices.find((n) => n.periodId === o.periodId && n.tax === o.tax);
         return [{
             periodId: o.periodId, clientId: o.clientId, clientName: o.client.name, tax: o.tax, period: `${String(o.period.month).padStart(2, "0")}/${o.period.year}`, pending: o.pending.toFixed(2),
@@ -237,24 +234,6 @@ export async function receiptRequest(id: string) {
     const { due, row } = await dueForClient(id);
     const period = await prisma.period.findUniqueOrThrow({ where: { id: due.periodId }, select: { month: true, year: true } });
     return { tax: NAME[due.tax as DispatchTax], period: `${String(period.month).padStart(2, "0")}/${period.year}`, open: row !== null };
-}
-
-/** PDF tal como llegó, o una foto JPG pasada a PDF para que siga el mismo camino que «Registrar pago con PDF». */
-async function asPdf(data: Uint8Array): Promise<Uint8Array> {
-    if (data.length <= MAX_RECEIPT) try {
-        if (new TextDecoder("latin1").decode(data.slice(0, 5)) === "%PDF-") {
-            const pages = (await PDFDocument.load(data, { ignoreEncryption: true })).getPageCount();
-            if (pages >= 1 && pages <= 20) return data;
-        } else if (data[0] === 0xff && data[1] === 0xd8) {
-            const doc = await PDFDocument.create(), image = await doc.embedJpg(data);
-            // Fecha fija: la misma foto da el mismo archivo y no se guarda dos veces.
-            doc.setCreationDate(new Date(0)); doc.setModificationDate(new Date(0));
-            doc.addPage([image.width, image.height]).drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-            const pdf = await doc.save();
-            if (pdf.length <= MAX_RECEIPT) return pdf;
-        }
-    } catch { /* No es un archivo legible. */ }
-    throw new ValidationError("Elegí un PDF o una foto, de hasta 3 MB.", "file");
 }
 
 export async function receiveReceipt(id: string, data: Uint8Array) {

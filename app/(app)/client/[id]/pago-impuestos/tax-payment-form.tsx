@@ -29,8 +29,8 @@ export function TaxPaymentForm({ clientId, payAccounts }: { clientId: string; pa
 
     return (
         <form className="card" onSubmit={savePayment} aria-labelledby="pay-title">
-            <h2 id="pay-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Registrar un pago sin PDF</h2>
-            <p className="hint">Para pagos con intereses o sin comprobante en PDF. Genera el asiento, pero no descuenta el saldo de los comprobantes de arriba.</p>
+            <h2 id="pay-title" style={{ fontSize: "1.25rem", fontWeight: "bold", marginBottom: "var(--spacing-sm)" }}>Pago de un período que no está en la lista</h2>
+            <p className="hint">Sólo para deudas sin asiento en la app. Si el período aparece arriba, usá su botón «Registrar pago»: este formulario no descuenta ese saldo.</p>
             <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: "var(--spacing-sm)", maxWidth: "36rem" }}>
                 <label>Impuesto
                     <select className="input" value={pay.tax} onChange={set("tax")}>
