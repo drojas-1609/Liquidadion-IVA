@@ -70,10 +70,14 @@ describe("Ganancias de sociedades", () => {
         });
     });
     it("honorarios: el tope y el impuesto cierran entre sí", () => {
-        // T = 0,25 × (1.000.000 + 600.000 − H) y H = 0,25 × (1.000.000 − T)  →  H = 160.000 y T = 360.000.
+        // T = 0,25 × (1.600.000 − H) y H = 0,25 × (1.600.000 − T)  →  H = T = 320.000. Los 600.000 ya eran gasto en el balance.
         const r = run({}, { directors: { amount: "600000.00", people: 2, booked: true } });
-        expect(step(r, "Honorarios")).toBe("440000.00");
-        expect(r.tax).toBe("360000.00");
+        expect(step(r, "Honorarios")).toBe("280000.00");
+        expect(r.tax).toBe("320000.00");
+        // Da lo mismo que estén o no registrados: la utilidad antes de honorarios es la misma.
+        const unbooked = run({ adjusted: { preTax: "1600000.00", tax: "0" }, historic: { preTax: "1600000.00" } }, { directors: { amount: "600000.00", people: 2, booked: false } });
+        expect(step(unbooked, "Honorarios")).toBe("-320000.00");
+        expect(unbooked.tax).toBe("320000.00");
         expect(step(run({ adjusted: { preTax: "0", tax: "0" }, historic: { preTax: "0" } }, { directors: { amount: "600000.00", people: 2, booked: false } }), "Honorarios")).toBe("-25000.00");
     });
     it("donaciones hasta el 5 % de la ganancia neta", () => {
