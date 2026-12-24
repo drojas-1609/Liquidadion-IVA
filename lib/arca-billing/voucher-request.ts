@@ -2,7 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { ConflictError, NotFoundError, ValidationError } from "../auth/errors";
 import prisma from "../prisma";
-import { confirmation, findOriginal, issueDeps, issuedForPdf, issuedViews, issueVoucher, parseIssueInput, parseOriginalRef, portalVouchers, prepareIssue, settle } from "./issue";
+import { confirmation, exportTables, findOriginal, issueDeps, issuedForPdf, issuedViews, issueVoucher, parseIssueInput, parseOriginalRef, portalVouchers, prepareIssue, settle } from "./issue";
 import { certificateCuit } from "./issuer-check";
 import type { VoucherPreview } from "./preview-types";
 import type { ClientScope } from "./products";
@@ -10,7 +10,7 @@ import { renderVoucherPdf, voucherPdfName } from "./voucher-pdf";
 
 /**
  * Pedidos de la pantalla de emisión, del estudio y del cliente (`portal`). «original» busca el comprobante que corrige una nota; «preview» lo arma sin consultar a ARCA;
- * «issue» lo emite; «retry» consulta uno que quedó en espera o registra la venta de uno ya autorizado.
+ * «countries» trae de ARCA los países para una factura E; «issue» lo emite; «retry» consulta uno que quedó en espera o registra la venta de uno ya autorizado.
  * El cliente sólo corrige lo emitido desde la app, y registrar ventas es del estudio.
  */
 export async function voucherRequest(scope: ClientScope, profileId: string, raw: unknown, portal = false) {
@@ -26,7 +26,8 @@ export async function voucherRequest(scope: ClientScope, profileId: string, raw:
         const { voucher: v, stored } = await prepareIssue(scope, parse(), representative, Date.now(), prisma, portal);
         const preview: VoucherPreview = {
             confirm: confirmation(v), letter: v.letter, kind: v.kind, code: v.code, point: v.point, date: v.date, service: v.service ?? null, due: v.due ?? null, payment: v.payment, currency: v.currency,
-            receiver: { name: v.receiver.name, doc: v.receiver.doc, docType: v.receiver.docType, condition: v.receiver.condition, address: v.receiver.address },
+            receiver: { name: v.receiver.name, doc: v.receiver.doc, docType: v.receiver.docType, condition: v.receiver.condition, address: v.receiver.address, country: v.receiver.country ?? null, taxId: v.receiver.taxId ?? null },
+            fce: v.fce ?? null,
             lines: v.lines.map((l, i) => ({ description: l.description, quantity: l.quantity.toFixed(), price: l.price.toFixed(), vat: l.vat, amount: l.amount.toFixed(2), activityCode: portal ? null : stored.classes[i].activityCode, iibbActivityCode: portal ? null : stored.classes[i].iibbActivityCode })),
             vat: v.vat.map((t) => ({ rate: t.rate, base: t.base.toFixed(2), amount: t.amount.toFixed(2) })),
             totals: { net: v.totals.net.toFixed(2), exempt: v.totals.exempt.toFixed(2), untaxed: v.totals.untaxed.toFixed(2), total: v.totals.total.toFixed(2) },
@@ -34,6 +35,7 @@ export async function voucherRequest(scope: ClientScope, profileId: string, raw:
         return { preview };
     }
     if (body.action === "original" && !portal) return { original: await findOriginal(scope, parseOriginalRef(body.original), await issueDeps(scope.organizationId, profileId)) };
+    if (body.action === "countries") return await exportTables(scope, await issueDeps(scope.organizationId, profileId));
     let voucherId: string;
     if (body.action === "issue") {
         if (typeof body.confirm !== "string") throw new ValidationError("Revisá el comprobante antes de emitirlo.", "confirm");

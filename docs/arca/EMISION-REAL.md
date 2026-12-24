@@ -1,6 +1,6 @@
 # Emisión real de comprobantes (EMI-3, parte 1)
 
-Facturas y notas A, B y C del país, emitidas por el estudio en nombre de un cliente o por el propio cliente desde su acceso. Nace apagada.
+Facturas y notas A, B y C del país, facturas de crédito MiPyME y facturas E de servicios, emitidas por el estudio en nombre de un cliente o por el propio cliente desde su acceso. Nace apagada.
 
 ## Activación
 
@@ -40,6 +40,21 @@ Repetir el mismo pedido no emite dos veces. Si el importador trajo la venta ante
 - Elige entre los productos y servicios que cargó el estudio y no ve actividades. Las notas son sólo sobre comprobantes emitidos desde la app.
 - **Mes cerrado o sin crear:** el cliente emite igual, dentro del plazo de ARCA. El comprobante sale con CAE y queda sin registrar en Ventas. Inicio, el resumen del cliente y Emitir comprobantes lo avisan; el estudio reabre el mes y toca «Registrar en ventas». Si ese mes ya se presentó, corresponde rectificar.
 
+## Factura E (servicios al exterior)
+
+- Se delega, se comprueba y se activa aparte (servicio `wsfex`), con su propio punto de venta. El logo es el mismo.
+- El país y el tipo de cliente («CUIT país») salen de las tablas de ARCA en el momento (FEXGetPARAM_DST_pais y FEXGetPARAM_DST_CUIT). No hay lista propia.
+- Entra en Ventas en pesos, al 0 % y con código de operación X: fuera de la apertura del débito fiscal, dentro del total de exportaciones.
+- **Ingresos Brutos:** suma a la base de su actividad, como las demás ventas. En Santa Cruz, el art. 167 inc. d) del Código Fiscal excluye las exportaciones de «productos y mercaderías»; no nombra los servicios. Otro criterio lo define el estudio.
+- Notas sólo sobre facturas E emitidas desde la app.
+
+## Factura de crédito MiPyME
+
+- Se marca en la factura común a un cliente con CUIT. Pide CBU (registrado en ARCA), forma de transmisión y vencimiento; remitos, opcional. El último CBU usado queda propuesto.
+- La app no decide si corresponde: lo controla ARCA, que rechaza la factura común cuando debía ser MiPyME (10192) y la MiPyME cuando el cliente no es empresa grande ni adherida (10180).
+- La nota sobre una MiPyME también es MiPyME y pregunta si el cliente rechazó el comprobante (anulación) o si es un ajuste.
+- Sin probar contra ARCA: homologación pide un CBU y una empresa grande registrados.
+
 ## Sin incluir
 
-Exportación, factura MiPyME, TurIVA, envío por WhatsApp y envío por mail desde el acceso del cliente.
+Exportación de productos, TurIVA, envío por WhatsApp y envío por mail desde el acceso del cliente.

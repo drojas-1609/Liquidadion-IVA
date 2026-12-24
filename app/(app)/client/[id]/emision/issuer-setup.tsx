@@ -39,7 +39,7 @@ export function IssuerSetup({ clientId, representative, initial, canEdit, letter
 
     const cards: { service: BillingService; title: string; intro: string; wsName: string; pointType: string }[] = [
         { service: "WSFE", title: `Facturas ${letters}`, intro: "Ventas en el país, en pesos o en moneda extranjera.", wsName: "Facturación Electrónica", pointType: "de factura electrónica para web services, según la condición de IVA del cliente" },
-        { service: "WSFEX", title: "Facturas E (exportación)", intro: "Servicios a clientes del exterior. Hacelo sólo si el cliente factura afuera.", wsName: "el de exportación (wsfex)", pointType: "«Comprobantes de Exportación - Web Services»" },
+        { service: "WSFEX", title: "Facturas E (exportación)", intro: "Servicios a clientes del exterior; productos, todavía no. Hacelo sólo si el cliente factura afuera.", wsName: "el de exportación (wsfex)", pointType: "«Comprobantes de Exportación - Web Services»" },
     ];
     return cards.map(({ service, title, intro, wsName, pointType }) => {
         const issuer = issuers.find((i) => i.service === service);
@@ -67,9 +67,9 @@ export function IssuerSetup({ clientId, representative, initial, canEdit, letter
                             {issuer.points.map((p) => <option key={p} value={p}>{String(p).padStart(5, "0")}</option>)}
                         </select></label>}
                 </div>}
-                {service === "WSFE" && issuer && isOwner && (ready || issuer.enabled) && (issuer.enabled
+                {issuer && isOwner && (ready || issuer.enabled) && (issuer.enabled
                     ? <div><button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => void send("PATCH", service, { enabled: false })}>Apagar la emisión</button></div>
-                    : <ActivationForm clientId={clientId} print={issuer.print} client={client} busy={busy !== null} onSubmit={(print) => void send("PATCH", service, { enabled: true, print })} />)}
+                    : <ActivationForm clientId={clientId} print={issuer.print ?? issuers.find((i) => i.print)?.print ?? null} client={client} busy={busy !== null} onSubmit={(print) => void send("PATCH", service, { enabled: true, print })} />)}
                 {error?.service === service && <p role="alert" className="text-error">{error.text}</p>}
             </section>
         );
