@@ -140,6 +140,14 @@ describe("buildArcaProposal / applyArcaProposal", () => {
         const p = buildArcaProposal(found(person({ taxes: [], monotributoCategory: "A" })), { name: "", address: "" }, []);
         expect(p.registrationInfo).toEqual(["Monotributo: A"]);
     });
+    it("propone la condición fiscal: elegida en el alta, con confirmación si ya había otra", () => {
+        const mono = found(person({ taxes: [{ id: "20", description: "MONOTRIBUTO", status: "AC" }], monotributoCategory: "A" }));
+        const field = (condition: string, o = mono) => buildArcaProposal(o, { name: "", address: "", condition }, []).fields.find((f) => f.field === "condition");
+        expect(field("")).toMatchObject({ proposed: "Monotributo", selected: true, overwrites: false });
+        expect(field("Responsable Inscripto")).toMatchObject({ proposed: "Monotributo", selected: false, overwrites: true });
+        expect(field("Monotributo")).toBeUndefined();
+        expect(field("", found(person({ taxes: [], monotributoCategory: "A" })))).toBeUndefined();
+    });
     it("formatArcaAddress omite partes vacías", () => {
         expect(formatArcaAddress(null)).toBe("");
         expect(formatArcaAddress({ street: "CALLE 1", locality: null, postalCode: null, provinceArcaId: null, provinceName: " " })).toBe("CALLE 1");

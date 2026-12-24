@@ -337,16 +337,18 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
 
     // ── Constancia de inscripción ──────────────────────────────────────────
     function applyConstancia(c: Constancia, p: ConstanciaProposal) {
-        if (p.name || p.cuit || p.address) {
+        if (p.name || p.cuit || p.address || p.condition) {
             setFields((f) => ({
                 ...f,
                 ...(p.name ? { name: p.name.proposed } : {}),
                 ...(p.cuit ? { cuit: p.cuit } : {}),
                 ...(p.address ? { address: p.address.proposed } : {}),
+                ...(p.condition ? { condition: p.condition } : {}),
             }));
             if (p.name) clearError("name");
             if (p.cuit) clearError("cuit");
             if (p.address) clearError("address");
+            if (p.condition) clearError("condition");
         }
         if (p.principalCode) setPrincipalCode(p.principalCode);
         if (p.registration) changeRegistration(p.registration);
@@ -360,15 +362,15 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
         for (const a of p.addActivities) {
             addActivity({
                 entry: "manual",
-                nomenclator: "NAES",
+                nomenclator: a.nomenclator,
                 nomenclatorJurisdiction: "",
-                nomenclatorReference: `Constancia de inscripción ARCA${a.article ? ` · art. ${a.article}` : ""}`,
+                nomenclatorReference: a.nomenclator === "ARCA" ? "883" : `Constancia de inscripción ARCA${a.article ? ` · art. ${a.article}` : ""}`,
                 code: a.code,
                 description: a.description,
                 origin: "MANUAL",
                 catalogId: null,
                 catalogVersion: null,
-                rates: Object.fromEntries(juris.map((code) => [code, { ...EMPTY_RATE, associated: true }])),
+                rates: a.nomenclator === "ARCA" ? {} : Object.fromEntries(juris.map((code) => [code, { ...EMPTY_RATE, associated: true }])),
             });
         }
     }
@@ -487,7 +489,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
         if (!sequencer.current.accepts(ticket, queried, fieldsRef.current.cuit)) return;
         if (outcome.status === "FOUND") {
             const existing = activitiesRef.current.filter((a) => a.nomenclator === "ARCA").map((a) => a.code);
-            const proposal = buildArcaProposal(outcome, { name: fieldsRef.current.name, address: fieldsRef.current.address }, existing);
+            const proposal = buildArcaProposal(outcome, { name: fieldsRef.current.name, address: fieldsRef.current.address, condition: initial.id ? fieldsRef.current.condition : "" }, existing);
             setSelection({ fields: proposal.fields.filter((f) => f.selected).map((f) => f.field), confirmOverwrite: false, activityCodes: [] });
             setLookup({ phase: "proposal", proposal });
         } else if (outcome.status === "NOT_FOUND") {
@@ -696,7 +698,7 @@ export function ClientProfileForm({ mode, initial, canManageArca = false, arcaCo
                 <ConstanciaPanel
                     clientId={initial.id ?? null}
                     cuit={fields.cuit}
-                    current={{ registration, jurisdictions, activities: activities.map((a) => ({ nomenclator: a.nomenclator, code: a.code })), name: fields.name, cuit: fields.cuit, address: fields.address, principalCode }}
+                    current={{ condition: fields.condition, registration, jurisdictions, activities: activities.map((a) => ({ nomenclator: a.nomenclator, code: a.code })), name: fields.name, cuit: fields.cuit, address: fields.address, principalCode }}
                     onApply={applyConstancia}
                     onFileForCreate={(b64) => { constanciaForCreate.current = b64; }}
                 />
@@ -1246,7 +1248,7 @@ function ArcaProposalPanel({
                     ))}
                 </ul>
             )}
-            {proposal.fields.length === 0 && <span style={HINT}>Sin cambios propuestos para nombre ni dirección.</span>}
+            {proposal.fields.length === 0 && <span style={HINT}>Sin cambios propuestos para nombre, dirección ni condición fiscal.</span>}
             {proposal.fields.map((f) => (
                 <label key={f.field} style={{ display: "flex", gap: "var(--spacing-xs)", alignItems: "flex-start" }}>
                     <input type="checkbox" checked={selection.fields.includes(f.field)} onChange={(e) => toggleField(f.field, e.target.checked)} />
