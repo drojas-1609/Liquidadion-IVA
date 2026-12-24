@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { IssuerView } from "@/lib/arca-billing/issuer";
+import type { PrintSuggestion } from "@/lib/arca-billing/print-suggestion";
 import type { BillingService } from "@/lib/arca-billing/services";
 
 const STATUS = {
@@ -68,17 +69,40 @@ export function IssuerSetup({ clientId, representative, initial, canEdit, letter
                 </div>}
                 {service === "WSFE" && issuer && isOwner && (ready || issuer.enabled) && (issuer.enabled
                     ? <div><button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => void send("PATCH", service, { enabled: false })}>Apagar la emisión</button></div>
-                    : <form className="stack" onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); void send("PATCH", service, { enabled: true, print: Object.fromEntries(new FormData(e.currentTarget)) }); }}>
-                        <h3>Activar la emisión real</h3>
-                        <p className="muted">Estos datos salen impresos en cada comprobante. Desde que la actives, las facturas son válidas ante ARCA.</p>
-                        <label className="field"><span>Razón social</span><input className="input" name="name" required maxLength={200} defaultValue={issuer.print?.name ?? client.name} /></label>
-                        <label className="field"><span>Domicilio comercial</span><input className="input" name="address" required maxLength={300} defaultValue={issuer.print?.address ?? client.address} /></label>
-                        <label className="field"><span>Ingresos Brutos (número o «Exento»)</span><input className="input" name="grossIncome" required maxLength={40} defaultValue={issuer.print?.grossIncome} /></label>
-                        <label className="field"><span>Inicio de actividades</span><input className="input" name="activityStart" type="date" required defaultValue={issuer.print?.activityStart} /></label>
-                        <div><button className="btn btn-primary" disabled={busy !== null}>Activar la emisión</button></div>
-                    </form>)}
+                    : <ActivationForm clientId={clientId} print={issuer.print} client={client} busy={busy !== null} onSubmit={(print) => void send("PATCH", service, { enabled: true, print })} />)}
                 {error?.service === service && <p role="alert" className="text-error">{error.text}</p>}
             </section>
         );
     });
+}
+
+/** Lo que ya se usó una vez queda guardado; la primera vez se completa con la constancia, sin pisar lo escrito. */
+function ActivationForm({ clientId, print, client, busy, onSubmit }: { clientId: string; print: IssuerView["print"]; client: { name: string; address: string }; busy: boolean; onSubmit: (print: unknown) => void }) {
+    const form = useRef<HTMLFormElement>(null);
+    const [note, setNote] = useState(print ? "" : "Buscando los datos en la constancia guardada…");
+    useEffect(() => {
+        if (print) return;
+        let live = true;
+        fetch(`/api/clients/${clientId}/billing-issuer`).then((r) => (r.ok ? r.json() : Promise.reject())).then((s: PrintSuggestion) => {
+            if (!live || !form.current) return;
+            for (const key of ["grossIncome", "activityStart"] as const) {
+                const input = form.current.elements.namedItem(key) as HTMLInputElement;
+                if (!input.value) input.value = s[key];
+            }
+            setNote(s.note);
+        }).catch(() => { if (live) setNote("No se pudieron buscar los datos: completalos a mano."); });
+        return () => { live = false; };
+    }, [clientId, print]);
+    return (
+        <form ref={form} className="stack" onSubmit={(e) => { e.preventDefault(); onSubmit(Object.fromEntries(new FormData(e.currentTarget))); }}>
+            <h3>Activar la emisión real</h3>
+            <p className="muted">Estos datos salen impresos en cada comprobante. Revisalos: desde que la actives, las facturas son válidas ante ARCA.</p>
+            <label className="field"><span>Razón social</span><input className="input" name="name" required maxLength={200} defaultValue={print?.name ?? client.name} /></label>
+            <label className="field"><span>Domicilio comercial</span><input className="input" name="address" required maxLength={300} defaultValue={print?.address ?? client.address} /></label>
+            <label className="field"><span>Ingresos Brutos (número o «Exento»)</span><input className="input" name="grossIncome" required maxLength={40} defaultValue={print?.grossIncome} /></label>
+            <label className="field"><span>Inicio de actividades</span><input className="input" name="activityStart" type="date" required defaultValue={print?.activityStart} /></label>
+            {note && <p role="status" className="muted">{note}</p>}
+            <div><button className="btn btn-primary" disabled={busy}>Activar la emisión</button></div>
+        </form>
+    );
 }

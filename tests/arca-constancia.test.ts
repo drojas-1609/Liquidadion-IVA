@@ -42,7 +42,7 @@ Los datos contenidos en la presente constancia deberán ser validados por el rec
 describe("constancia de inscripción ARCA", () => {
   it("lee encabezado, vigencia, impuestos y actividades nacionales", () => {
     const c = parseConstancia(CM);
-    expect(c).toMatchObject({ cuit: "30-00000000-0", name: "EMPRESA DE PRUEBA S. A. S.", issuedOn: "2026-11-20", validUntil: "2026-12-20", verifier: "100000000001", closingMonth: 12 });
+    expect(c).toMatchObject({ cuit: "30-00000000-0", name: "EMPRESA DE PRUEBA S. A. S.", issuedOn: "2026-11-20", validUntil: "2026-12-20", verifier: "100000000001", closingMonth: 12, startedOn: "2024-01" });
     expect(c.fiscalAddress).toBe("AV. SIEMPRE VIVA 742, 9405-EL CALAFATE - SANTA CRUZ");
     expect(c.nationalTaxes.map((t) => [t.name, t.since])).toEqual([["GANANCIAS SOCIEDADES", "2024-01"], ["IVA", "2024-01"], ["REG. SEG. SOCIAL EMPLEADOR", "2024-03"]]);
     expect(c.nationalActivities).toEqual([
@@ -193,7 +193,7 @@ describe("constancia de opción (Monotributo)", () => {
   const form = { registration: "", jurisdictions: [], activities: [], condition: "Responsable Inscripto" };
   it("lee los datos y propone Monotributo, régimen simplificado, jurisdicción y actividades", () => {
     const c = parseConstancia(OPCION);
-    expect(c).toMatchObject({ condition: "Monotributo", cuit: "20-00000000-1", name: "PERSONA DE PRUEBA", fiscalAddress: "CALLE FALSA 123 Piso:2, RIO GALLEGOS (CP 9400), SANTA CRUZ", issuedOn: "2026-11-20", validUntil: "2026-12-20", verifier: "100000000003" });
+    expect(c).toMatchObject({ condition: "Monotributo", cuit: "20-00000000-1", name: "PERSONA DE PRUEBA", fiscalAddress: "CALLE FALSA 123 Piso:2, RIO GALLEGOS (CP 9400), SANTA CRUZ", issuedOn: "2026-11-20", validUntil: "2026-12-20", verifier: "100000000003", startedOn: "2025-03-01" });
     expect(c.iibb).toMatchObject({ regime: "SIMPLIFICADO", active: true, since: "2025-04" });
     const p = proposeFromConstancia(c, form);
     expect(p).toMatchObject({ condition: "Monotributo", registration: "SIMPLIFICADO", headquarters: null, addJurisdictions: [{ code: "920" }], addActivities: [{ nomenclator: "ARCA", code: "620100" }, { nomenclator: "ARCA", code: "702092" }] });

@@ -124,3 +124,9 @@ export async function updateFileContent(token: string, fileId: string, mime: str
         body: Buffer.from(bytes),
     });
 }
+
+export async function downloadFile(token: string, fileId: string): Promise<Uint8Array> {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new DriveError(`Drive: no se pudo leer el archivo (${res.status}).`, res.status);
+    return new Uint8Array(await res.arrayBuffer());
+}
