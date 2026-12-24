@@ -67,12 +67,19 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect(before).toMatchObject({ version: null, copiedFromPrior: false, summary: { incomePending: "900.00", expensePending: "300.00", capitalGoods: "5000.00", activities: [{ code: "691001", amount: "900.00" }] } });
         expect(before.summary.monthsWithoutSales).toHaveLength(11);
         expect((await put({ year: 2026, version: null, data: DATA })).status).toBe(200);
-        expect((await load()).summary.categories).toEqual([{ category: 4, income: "900.00", incomeAdjustments: "50.00", expense: "300.00", expenseAdjustments: "0.00", net: "650.00" }]);
+        expect((await load()).summary.categories).toEqual([{ category: 4, income: "900.00", incomeAdjustments: "50.00", expense: "300.00", expenseAdjustments: "0.00", other: "0.00", net: "650.00" }]);
         expect(await load()).toMatchObject({ data: DATA, tax: { result: "640.00", tax: "0.00", balance: "-20.00" }, nationalPerceptions: "0.00" });
         expect(await db.auditLog.count({ where: { organizationId: ORG, action: "client.income_tax_year" } })).toBe(1);
     });
     it("el año siguiente propone categorías, modalidad y familia; no importes ni confirmaciones", async () => {
         expect(await load(2027)).toMatchObject({ copiedFromPrior: true, version: null, data: { activities: { "691001": 4 }, adjustments: [], modality: "SIMPLIFIED", family: [{ kind: "CHILD", months: 12, share: 50 }], special: { personalWork: true, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {} }, tax: null });
+    });
+    it("monotributista: exento lo facturado, y se guardan otras rentas y pérdidas sin pasarlas al año siguiente", async () => {
+        const { version } = await load();
+        const incomes: YearData["incomes"] = [{ kind: "DIRECTOR", amount: "700.00", expenses: "0.00", note: "Acta" }];
+        expect((await put({ year: 2026, version, data: { ...DATA, activities: {}, adjustments: [], incomes, losses: { 2024: "30.00" } } })).status).toBe(200);
+        expect(await loadIncomeTaxYear(db, scope, 2026, "2026-12-24", true)).toMatchObject({ data: { incomes, losses: { 2024: "30.00" } }, summary: { exempt: "900.00", monotributoExpenses: "300.00" }, tax: { result: "690.00" } });
+        expect((await load(2027)).data).toMatchObject({ incomes: [], losses: {} });
     });
     it("no pisa lo que guardó otra persona, ni acepta sociedades, sólo lectura o años futuros", async () => {
         const { version } = await load();

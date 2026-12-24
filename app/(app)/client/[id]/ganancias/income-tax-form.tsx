@@ -6,7 +6,7 @@ import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
 import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
 import type { IncomeTax } from "@/lib/income-tax/tax";
-import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, isCashBasis, MODALITY_LABEL, NONE, RELATIVE_LABEL, type AdjustmentReason, type Category, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
+import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, kindInfo, MODALITY_LABEL, NONE, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -27,6 +27,9 @@ const mapAmounts = <T extends object>(map: T, fn: (v: string) => string) => Obje
 /** Vacío o cero: sin dato. Un texto inválido se manda como 0,00 para que el servidor lo rechace y no se pierda sin aviso. */
 const toNumber = <T extends object>(map: T) => mapAmounts(Object.fromEntries(Object.entries(map).filter(([, v]) => !/^[\s0.,]*$/.test(v as string))) as T, (v) => parseAmountInput(v).toFixed(2));
 
+/** Vacío: cero. Un texto inválido viaja tal cual para que el servidor lo rechace. */
+const incomeAmount = (v: string) => /^[\s0.,]*$/.test(v) ? "0.00" : parseAmountInput(v) ? parseAmountInput(v).toFixed(2) : v;
+
 function AmountFields({ labels, values, disabled, onChange }: { labels: Record<string, string>; values: Record<string, string>; disabled: boolean; onChange: (key: string, v: string) => void }) {
     return (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))", gap: "0.75rem", alignItems: "end" }}>
@@ -37,20 +40,22 @@ function AmountFields({ labels, values, disabled, onChange }: { labels: Record<s
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean;
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean;
 }) {
     const router = useRouter();
-    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney) }));
+    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
     const change = (patch: Partial<YearData>) => setDraft((d) => ({ ...d, ...patch }));
     const setAdjustment = (i: number, patch: Partial<YearData["adjustments"][number]>) => change({ adjustments: draft.adjustments.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
+    const setIncome = (i: number, patch: Partial<YearData["incomes"][number]>) => change({ incomes: draft.incomes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
     const setRelative = (i: number, patch: Partial<Relative>) => change({ family: draft.family.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
     const assign = <T,>(map: Record<string, T>, key: string, v: T | null) => { const next = { ...map }; if (v === null) delete next[key]; else next[key] = v; return next; };
-    const target = (s: Supplier) => { const c = draft.suppliers[s.key]; return c === 0 ? "No computable" : c ? CATEGORY_LABEL[c] : "General"; };
+    const general = monotributo && draft.defaultExpense === null ? "Del monotributo" : "General";
+    const target = (s: Supplier) => { const c = draft.suppliers[s.key]; return c === 0 ? "No computable" : c ? CATEGORY_LABEL[c] : general; };
     const f = useColumnFilters(summary.suppliers, [
         { key: "name", label: "Proveedor", text: (s) => `${s.name} ${s.key.split("|")[1] ?? ""}` },
         { key: "amount", label: "Gasto del año", kind: "amount", text: (s) => pesos(s.amount) },
@@ -61,35 +66,47 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         setBusy(true); setError(null);
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
+            const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, losses: toNumber(draft.losses), deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
     }
 
     const s = summary;
+    /** Sólo tiene rentas cargadas a mano: los avisos sobre facturas no le sirven. */
+    const onlyOther = data.incomes.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
+    const missingMonths = !onlyOther && s.monthsWithoutSales.length + s.monthsWithoutPurchases.length > 0;
     const alerts = [
-        s.monthsWithoutSales.length > 0 && `Sin ventas cargadas en ${monthList(s.monthsWithoutSales)}. Si hubo, importalas antes de usar el total.`,
-        s.monthsWithoutPurchases.length > 0 && `Sin compras cargadas en ${monthList(s.monthsWithoutPurchases)}.`,
+        monotributo && `Es monotributista: lo facturado en el régimen (${pesos(s.monotributoIncome)}) es renta exenta y sólo se informa; sus gastos (${pesos(s.monotributoExpenses)}) no se deducen. Los honorarios de director o socio administrador y la participación en una sociedad simple van aparte, en «Otras rentas».`,
+        monotributo && "Si parte del año estuvo en el régimen general, la app no separa esos meses: asigná categoría a la actividad y corregí con ajustes.",
+        !onlyOther && s.monthsWithoutSales.length > 0 && `Sin ventas cargadas en ${monthList(s.monthsWithoutSales)}. Si hubo, importalas antes de usar el total.`,
+        !onlyOther && s.monthsWithoutPurchases.length > 0 && `Sin compras cargadas en ${monthList(s.monthsWithoutPurchases)}.`,
         Number(s.incomePending) !== 0 && `Falta asignar categoría a ${pesos(s.incomePending)} de ingresos.`,
         Number(s.expensePending) !== 0 && `Falta asignar categoría a ${pesos(s.expensePending)} de gastos.`,
         Number(s.capitalGoods) !== 0 && `Hay ${pesos(s.capitalGoods)} en compras de bienes de uso. No se suman como gasto: cargá la amortización del año como ajuste.`,
         Number(s.proratedVat) !== 0 && `Hay ${pesos(s.proratedVat)} de IVA de compras con prorrateo. La parte que no se computó en IVA es gasto: cargala como ajuste.`,
-        s.categories.some((c) => isCashBasis(c.category)) && "La segunda y la cuarta categoría van por lo cobrado y lo pagado. La app usa la fecha de la factura: ajustá lo que se cobró o pagó en otro año.",
+        !onlyOther && s.categories.some((c) => isCashBasis(c.category)) && "La segunda y la cuarta categoría van por lo cobrado y lo pagado. La app usa la fecha de la factura: ajustá lo que se cobró o pagó en otro año.",
     ].filter((a): a is string => typeof a === "string");
 
     const has = (c: Category) => s.categories.some((x) => x.category === c && Number(x.net) !== 0);
     const taxAlerts = tax ? [
-        (!yearClosed || s.monthsWithoutSales.length > 0 || s.monthsWithoutPurchases.length > 0 || Number(s.incomePending) !== 0 || Number(s.expensePending) !== 0) && "Es un cálculo provisorio: el año no terminó, o faltan meses o categorías.",
+        (!yearClosed || missingMonths || Number(s.incomePending) !== 0 || Number(s.expensePending) !== 0) && "Es un cálculo provisorio: el año no terminó, o faltan meses o categorías.",
         data.modality === null && "Elegí abajo si presenta por el régimen general o por la declaración simplificada.",
         data.modality === "SIMPLIFIED" && "Simplificada: ARCA pide adhesión y ratificación todos los años en «Sistema Registral», y presentar y pagar en término para tener los beneficios. Los importes siguen el orden de sus cuatro módulos.",
         data.modality === "GENERAL" && "En el régimen general también se declara el patrimonio al inicio y al cierre del año y el consumo. La app todavía no lo arma.",
         has(1) && year >= 2026 && "Desde 2026 están exentos los alquileres de viviendas (casa-habitación de quien alquila). Dejá en primera categoría sólo los que siguen gravados.",
-        has(2) && "En segunda categoría, los dividendos y las rentas financieras pueden tributar aparte, con otra alícuota. Este cálculo aplica la escala general.",
+        data.incomes.some((r) => r.kind === "DIVIDENDS") && "Dividendos: cargá el importe bruto, con lo retenido en «Retenciones de Ganancias». El 7 % vale para utilidades de ejercicios iniciados desde 2018.",
+        data.incomes.some((r) => kindInfo(r.kind).flat && Number(r.expenses) > Number(r.amount)) && "Una inversión dio pérdida. Sólo se compensa con ganancias futuras de la misma clase: la app no la arrastra ni la cruza con otras inversiones.",
+        data.incomes.some((r) => r.kind === "DIRECTOR" || r.kind === "MANAGING_PARTNER") && "Honorarios de director o socio administrador: van en el año en que la asamblea o la reunión de socios los aprobó. La parte que la sociedad no pudo deducir puede ser no computable: cargala como exenta.",
+        !data.special.contributionsPaid && s.categories.some((c) => c.category >= 3) && "Si trabaja por su cuenta, dirige una sociedad o es socio, confirmá abajo los aportes de autónomos: sin ellos no hay deducción especial por esas rentas.",
+        data.pensioner && !data.incomes.some((r) => r.kind === "PENSION") && "Marcaste que cumple las condiciones de jubilado, pero no hay una jubilación cargada en «Otras rentas».",
+        tax.lossesNotIndexed.length > 0 && `La pérdida de ${tax.lossesNotIndexed.join(" y ")} va sin actualizar: falta el índice de diciembre de ${year} o el del año de origen.`,
+        Object.entries(tax.lossesLeft).some(([y]) => Number(y) > year - 5) && `Quedan pérdidas para ${year + 1}, en pesos de su año: ${Object.entries(tax.lossesLeft).filter(([y]) => Number(y) > year - 5).map(([y, a]) => `${y}, ${pesos(a)}`).join("; ")}.`,
         has(3) && !data.special.personalWork && "Hay tercera categoría. Si trabaja personalmente en la actividad, marcalo abajo: habilita la deducción especial.",
-        Number(tax.result) < 0 && "El año da pérdida. Puede trasladarse a los años siguientes: la app todavía no la arrastra.",
+        Number(tax.result) < 0 && `El año da pérdida. Cargala en ${year + 1} como pérdida de ${year}: se puede usar durante cinco años.`,
         Number(tax.bankTaxCarried) !== 0 && `Quedan ${pesos(tax.bankTaxCarried)} del impuesto a los débitos y créditos para usar en otros años.`,
-        "No incluye sueldos, jubilaciones, rentas del exterior ni pérdidas de años anteriores.",
+        "No incluye rentas del exterior.",
     ].filter((a): a is string => typeof a === "string") : [];
 
     return (
@@ -100,18 +117,20 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 {s.categories.length === 0 ? <p>Todavía no hay importes con categoría. Asignala abajo a cada actividad.</p> : (
                     <div style={{ overflowX: "auto" }}>
                         <table className="table table-cards">
-                            <thead><tr><th>Categoría</th><th className="num">Ingresos</th><th className="num">Ajustes</th><th className="num">Gastos</th><th className="num">Ajustes</th><th className="num">Resultado</th></tr></thead>
+                            <thead><tr><th>Categoría</th><th className="num">Ingresos</th><th className="num">Ajustes</th><th className="num">Gastos</th><th className="num">Ajustes</th><th className="num">Otras rentas</th><th className="num">Resultado</th></tr></thead>
                             <tbody>{s.categories.map((c) => (
                                 <tr key={c.category}>
                                     <td><strong>{CATEGORY_LABEL[c.category]}</strong></td>
                                     <td className="num" data-label="Ingresos">{pesos(c.income)}</td><td className="num" data-label="Ajustes">{pesos(c.incomeAdjustments)}</td>
                                     <td className="num" data-label="Gastos">{pesos(c.expense)}</td><td className="num" data-label="Ajustes">{pesos(c.expenseAdjustments)}</td>
+                                    <td className="num" data-label="Otras rentas">{pesos(c.other)}</td>
                                     <td className="num" data-label="Resultado"><strong>{pesos(c.net)}</strong></td>
                                 </tr>
                             ))}</tbody>
                         </table>
                     </div>
                 )}
+                {Number(s.exempt) !== 0 && <p>Rentas exentas o no computables, para informar: {pesos(s.exempt)}.</p>}
                 {Number(s.notDeductible) !== 0 && <p>No computable: {pesos(s.notDeductible)}.</p>}
                 {alerts.length > 0 && <ul>{alerts.map((a) => <li key={a}>{a}</li>)}</ul>}
             </section>
@@ -157,6 +176,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                         <label key={k} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><input type="checkbox" style={{ flexShrink: 0 }} checked={draft.special[k]} onChange={(e) => change({ special: { ...draft.special, [k]: e.target.checked } })} /><span>{l}</span></label>
                     ))}
                 </fieldset>
+                <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><input type="checkbox" disabled={!canEdit} style={{ flexShrink: 0 }} checked={draft.pensioner} onChange={(e) => change({ pensioner: e.target.checked })} /><span>Es jubilado o pensionado y no paga Bienes Personales, o lo paga sólo por su única vivienda</span></label>
                 <h3>Cargas de familia</h3>
                 <p>Sólo residentes en el país, a cargo y con ingresos del año que no superen la ganancia no imponible. Si los dos padres tienen ganancia imponible, cada hijo va al 50 % o uno solo computa el 100 %.</p>
                 {draft.family.map((r, i) => (
@@ -169,6 +189,29 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                     </fieldset>
                 ))}
                 {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ family: [...draft.family, { kind: "CHILD", months: 12, share: 100 }] })}>Agregar familiar</button></div>}
+            </section>
+
+            <section className="card stack">
+                <h2>Otras rentas</h2>
+                <p>Lo que no está facturado en la app: alquileres, inversiones, sociedades, honorarios de director, sueldos y jubilaciones. No repitas una factura ya cargada.</p>
+                {draft.incomes.map((r, i) => (
+                    <fieldset key={i} disabled={!canEdit} style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" }}>
+                        <legend>Renta {i + 1}</legend>
+                        <label className="field" style={{ minWidth: 0, maxWidth: "100%" }}><span>Tipo</span><select style={{ maxWidth: "100%" }} value={r.kind} onChange={(e) => setIncome(i, { kind: e.target.value as IncomeKind })}>{Object.entries(INCOME_KINDS).map(([k, x]) => <option key={k} value={k}>{x.label}</option>)}</select></label>
+                        <label className="field"><span>{WAGES.includes(r.kind) ? "Total bruto del año" : r.kind === "COMPANY_SHARE" ? "Ganancia según su parte" : "Ingreso del año"}</span><input inputMode="decimal" placeholder="0,00" value={r.amount} onChange={(e) => setIncome(i, { amount: e.target.value })} /></label>
+                        <label className="field"><span>{WAGES.includes(r.kind) ? "Aportes y descuentos" : r.kind === "COMPANY_SHARE" ? "Pérdida según su parte" : "Costo y gastos"}</span><input inputMode="decimal" placeholder="0,00" value={r.expenses} onChange={(e) => setIncome(i, { expenses: e.target.value })} /></label>
+                        <label className="field"><span>Detalle</span><input maxLength={300} value={r.note} onChange={(e) => setIncome(i, { note: e.target.value })} /></label>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ incomes: draft.incomes.filter((_, j) => j !== i) })}>Quitar</button>
+                    </fieldset>
+                ))}
+                {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ incomes: [...draft.incomes, { kind: "SALARY", amount: "", expenses: "", note: "" }] })}>Agregar renta</button></div>}
+                <p>Los sueldos y jubilaciones salen del F.1357 que entrega quien paga. Desde 2026 están exentos los plazos fijos, también en moneda extranjera, y la venta de inmuebles.</p>
+            </section>
+
+            <section className="card stack">
+                <h2>Pérdidas de años anteriores</h2>
+                <p>Cargá lo que queda de cada año, en pesos de ese año. Las de 2025 en adelante se actualizan por IPC. No incluyas pérdidas de inversiones.</p>
+                <AmountFields labels={Object.fromEntries([5, 4, 3, 2, 1].map((n) => [`${year - n}`, `Pérdida de ${year - n}`]))} values={draft.losses} disabled={!canEdit} onChange={(k, v) => change({ losses: { ...draft.losses, [k]: v } })} />
             </section>
 
             <section className="card stack">
@@ -195,7 +238,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                                 return (
                                     <tr key={a.code}>
                                         <td>{name}</td><td className="num" data-label="Ingresos">{pesos(a.amount)}</td>
-                                        <td data-label="Categoría"><CategorySelect label={`Categoría de ${name}`} disabled={!canEdit} empty="Elegir" value={draft.activities[a.code] ?? null} onChange={(v) => change({ activities: assign(draft.activities, a.code, v as Category | null) })} /></td>
+                                        <td data-label="Categoría"><CategorySelect label={`Categoría de ${name}`} disabled={!canEdit} empty={monotributo ? "Monotributo (exento)" : "Elegir"} value={draft.activities[a.code] ?? null} onChange={(v) => change({ activities: assign(draft.activities, a.code, v as Category | null) })} /></td>
                                     </tr>
                                 );
                             })}</tbody>
@@ -208,7 +251,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 <h2>Gastos por proveedor</h2>
                 <label className="field">
                     <span>Categoría general de los gastos</span>
-                    <CategorySelect label="Categoría general de los gastos" disabled={!canEdit} empty={draft.defaultExpense === null && s.defaultExpense ? `Automática (${CATEGORY_LABEL[s.defaultExpense]})` : "Elegir"} value={draft.defaultExpense} onChange={(v) => change({ defaultExpense: v as Category | null })} />
+                    <CategorySelect label="Categoría general de los gastos" disabled={!canEdit} empty={draft.defaultExpense === null && s.defaultExpense ? `Automática (${CATEGORY_LABEL[s.defaultExpense]})` : monotributo ? "Del monotributo (no se deducen)" : "Elegir"} value={draft.defaultExpense} onChange={(v) => change({ defaultExpense: v as Category | null })} />
                 </label>
                 <p>Cambiá sólo los proveedores que van a otra categoría o que son gastos personales (no computables).</p>
                 {f.bar()}
@@ -220,7 +263,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                             {f.rows.map((p) => (
                                 <tr key={p.key}>
                                     <td>{p.name || p.key.split("|")[1]}</td><td className="num" data-label="Gasto">{pesos(p.amount)}</td>
-                                    <td data-label="Categoría"><CategorySelect label={`Categoría de ${p.name || p.key}`} disabled={!canEdit} empty="General" notDeductible value={draft.suppliers[p.key] ?? null} onChange={(v) => change({ suppliers: assign(draft.suppliers, p.key, v) })} /></td>
+                                    <td data-label="Categoría"><CategorySelect label={`Categoría de ${p.name || p.key}`} disabled={!canEdit} empty={general} notDeductible value={draft.suppliers[p.key] ?? null} onChange={(v) => change({ suppliers: assign(draft.suppliers, p.key, v) })} /></td>
                                 </tr>
                             ))}
                         </tbody>

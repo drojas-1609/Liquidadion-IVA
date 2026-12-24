@@ -22,12 +22,12 @@ export default async function IncomeTaxPage({ params, searchParams }: { params: 
         const { organizationId, role } = await requireClientAccess(profileId, id, ROLES_READ, { module: MODULES_CLIENT_DIRECTORY });
         const client = await prisma.client.findFirst({ where: { id, organizationId }, select: { name: true, cuit: true, condition: true, activities: { where: { nomenclator: "ARCA" }, select: { code: true, description: true } } } });
         if (!client) throw new NotFoundError();
-        const notice = !isHumanCuit(client.cuit) ? "Por ahora, el resumen es para personas humanas. Las sociedades vienen en la próxima etapa."
-            : client.condition === "Monotributo" ? "Este cliente es monotributista: lo que factura en el régimen no va como ingreso gravado de Ganancias." : null;
-        return { client, notice, canEdit: roleAllows(ROLES_UPDATE, role), loaded: notice ? null : await loadIncomeTaxYear(prisma, { organizationId, clientId: id }, year, today) };
+        const notice = !isHumanCuit(client.cuit) ? "Por ahora, el resumen es para personas humanas. Las sociedades vienen en la próxima etapa." : null;
+        const monotributo = client.condition === "Monotributo";
+        return { monotributo, client, notice, canEdit: roleAllows(ROLES_UPDATE, role), loaded: notice ? null : await loadIncomeTaxYear(prisma, { organizationId, clientId: id }, year, today, monotributo) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
-    const { client, notice, canEdit, loaded } = guard.data;
+    const { client, notice, canEdit, loaded, monotributo } = guard.data;
     return (
         <div className="container stack-lg">
             <header className="page-header" style={{ marginBottom: 0 }}>
@@ -41,7 +41,7 @@ export default async function IncomeTaxPage({ params, searchParams }: { params: 
                 </nav>
             </header>
             {loaded
-                ? <IncomeTaxForm key={`${year}-${loaded.version}`} clientId={id} year={year} canEdit={canEdit} yearClosed={year < thisYear} descriptions={Object.fromEntries(client.activities.map((a) => [a.code, a.description]))} {...loaded} />
+                ? <IncomeTaxForm key={`${year}-${loaded.version}`} clientId={id} year={year} canEdit={canEdit} monotributo={monotributo} yearClosed={year < thisYear} descriptions={Object.fromEntries(client.activities.map((a) => [a.code, a.description]))} {...loaded} />
                 : <section className="card"><p>{notice}</p></section>}
         </div>
     );

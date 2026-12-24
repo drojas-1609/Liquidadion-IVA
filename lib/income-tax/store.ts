@@ -7,14 +7,14 @@ import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summa
 import { computeTax } from "./tax";
 import { EMPTY_YEAR, NONE, parseYearData, type YearData } from "./types";
 
-type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVatLine" | "clientIncomeTaxYear">;
+type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVatLine" | "clientIncomeTaxYear" | "facpceIndex">;
 const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], incomes: [], losses: {}, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. */
-export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string) {
+export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false) {
     const saved = await db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { in: [year, year - 1] } }, select: { year: true, data: true, updatedAt: true } });
     const own = saved.find((r) => r.year === year), prior = saved.find((r) => r.year === year - 1);
     const read = (json: unknown): YearData => { const r = parseYearData(json); if (!r.ok) throw new Error("ClientIncomeTaxYear.data inválido"); return r.value; };
@@ -22,7 +22,7 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
 
     const where = { organizationId: scope.organizationId, period: { clientId: scope.clientId }, voucherDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } } satisfies Prisma.InvoiceWhereInput;
     // Renglones y prorrateo aparte y no anidados: con miles de facturas, PostgreSQL rechaza la consulta anidada (stack depth).
-    const [invoices, itemRows, globalRows] = await Promise.all([db.invoice.findMany({
+    const [invoices, itemRows, globalRows, indexRows] = await Promise.all([db.invoice.findMany({
         where,
         select: {
             id: true, category: true, voucherDate: true, voucherCode: true, netAmount: true, vatAmount: true, totalAmount: true, activityCode: true, purchaseCreditConcept: true,
@@ -33,6 +33,8 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     }),
     db.invoiceItem.findMany({ where: { invoice: { ...where, category: "SALES" } }, select: { invoiceId: true, activityCode: true, netAmount: true, exemptAmount: true, nonTaxedAmount: true } }),
     db.invoiceVatLine.findMany({ where: { creditAllocation: "GLOBAL_PRORATION", invoice: { ...where, category: "PURCHASES" } }, select: { invoiceId: true, vatAmount: true } }),
+    // La serie de FACPCE sigue al IPC nacional desde 2017: la variación entre diciembres es la misma.
+    db.facpceIndex.findMany({ where: { month: { in: Array.from({ length: 6 }, (_, i) => `${year - i}-12`) } }, select: { month: true, value: true } }),
     ]);
     const itemsOf = Map.groupBy(itemRows, (r) => r.invoiceId), globalOf = Map.groupBy(globalRows, (r) => r.invoiceId);
     const income: IncomeRow[] = [], expenses: ExpenseRow[] = [];
@@ -55,6 +57,6 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
         expenses.push({ month, supplier: doc, name: doc === NONE ? "Proveedores sin documento" : i.counterpartyName ?? "", amount, capitalGoods: i.purchaseCreditConcept === "CAPITAL_GOODS", proratedVat: globalVat.times(sign) });
     }
     const [ty, tm] = today.split("-").map(Number);
-    const summary = summarize(income, expenses, data, year < ty ? 12 : year > ty ? 0 : tm);
-    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, summary, tax: computeTax(summary, data, year), nationalPerceptions: nationalPerceptions.toFixed(2) };
+    const summary = summarize(income, expenses, data, year < ty ? 12 : year > ty ? 0 : tm, monotributo);
+    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, summary, tax: computeTax(summary, data, year, Object.fromEntries(indexRows.map((r) => [r.month.slice(0, 4), r.value.toString()]))), nationalPerceptions: nationalPerceptions.toFixed(2) };
 }
