@@ -102,7 +102,9 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         return { net, donationsAllowed, result, taxable, row, tax: row ? roundMoney(taxable.minus(row[0]).times(row[2]).div(100).plus(row[1])) : ZERO };
     };
     // El tope de honorarios depende del impuesto, y el impuesto del tope (decreto, art. 222): se repite hasta que coincide.
-    const feesFor = (tax: Dec) => min(fees, max(roundMoney(max(preTax.minus(tax), ZERO).times("0.25")), D(PER_DIRECTOR).times(data.directors.people)));
+    // La utilidad va antes de restarlos: si no, el gasto se limita a sí mismo (CNACAF, Sala I, «Papel Prensa», 27/05/2025).
+    const profitBeforeFees = preTax.plus(data.directors.booked ? fees : ZERO);
+    const feesFor = (tax: Dec) => min(fees, max(roundMoney(max(profitBeforeFees.minus(tax), ZERO).times("0.25")), D(PER_DIRECTOR).times(data.directors.people)));
     let feesAllowed = fees;
     for (let i = 0; i < 100; i++) { const next = feesFor(determine(feesAllowed).tax); if (next.equals(feesAllowed)) break; feesAllowed = next; }
     const t = determine(feesAllowed);
@@ -117,7 +119,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         add(4, "Ajuste por inflación impositivo: estático", fixed, `Capital expuesto al inicio: ${money(exposed)}`);
         add(4, "Ajuste por inflación impositivo: dinámico", dynamic);
     }
-    if (!fees.isZero()) add(4, "Honorarios de directores o socios administradores", (data.directors.booked ? fees : ZERO).minus(feesAllowed), `Deducibles: ${money(feesAllowed)} de ${money(fees)}. Tope: 25 % de la utilidad contable después del impuesto, o $ 12.500 por persona`);
+    if (!fees.isZero()) add(4, "Honorarios de directores o socios administradores", (data.directors.booked ? fees : ZERO).minus(feesAllowed), `Deducibles: ${money(feesAllowed)} de ${money(fees)}. Tope: 25 % de la utilidad contable antes de los honorarios y después del impuesto, o $ 12.500 por persona`);
     if (!donations.isZero()) add(4, "Donaciones", donations.minus(t.donationsAllowed), `Deducibles: ${money(t.donationsAllowed)} de ${money(donations)}. Tope: 5 % de la ganancia neta`);
     add(4, "Resultado impositivo", t.result, undefined, true);
 
