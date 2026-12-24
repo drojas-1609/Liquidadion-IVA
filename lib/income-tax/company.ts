@@ -29,7 +29,12 @@ export interface OpeningAccount { id: string; code: string; name: string; group:
 export function defaultExposure(a: Pick<OpeningAccount, "group" | "name" | "related">): { exposed: boolean; review: boolean } {
     if (a.group === "FIXED_ASSETS" || a.group === "INTANGIBLES" || a.group === "INVESTMENT_PROPERTY") return { exposed: false, review: false };
     if (a.group === "PROVISIONS") return { exposed: false, review: true };
-    if (a.group === "TAX_CREDITS") return { exposed: !/ganancias/i.test(a.name), review: /ganancias/i.test(a.name) };
+    // Anticipos, retenciones y pagos a cuenta de Ganancias (inc. a) 16), y el propio impuesto, que no es una provisión admitida (inc. b) I 1).
+    if ((a.group === "TAX_CREDITS" || a.group === "TAX_PAYABLES") && /ganancias|iigg|25\.?413|d[eé]bitos y cr[eé]ditos/i.test(a.name)) return { exposed: false, review: true };
+    // Acciones, cuotas y fondos comunes de inversión (inc. a) 7).
+    if (a.group === "INVESTMENTS" && /acci[oó]n|cuota|participaci|fondos? com[uú]n|\bfci\b/i.test(a.name)) return { exposed: false, review: true };
+    // Los honorarios de directores son pasivo sólo si se dedujeron (inc. b) I 3).
+    if (/honorarios.*(director|socio)|(director|socio).*honorarios/i.test(a.name)) return { exposed: true, review: true };
     return { exposed: true, review: a.related || a.group === "INVESTMENTS" || a.group === "OTHER_INVESTMENTS" };
 }
 

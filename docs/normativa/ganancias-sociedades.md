@@ -7,9 +7,9 @@ Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.go
 - **Punto de partida:** resultado del ejercicio según el libro ajustado. Se suma el impuesto registrado (art. 92 inc. d) y se saca el ajuste por inflación contable, que es la diferencia con el libro histórico.
 - **Escala** (art. 73): la del **año de inicio** del ejercicio. Cargadas: 2024 a 2027. Cada año hay que agregar la nueva.
 - **Ajuste por inflación impositivo** (arts. 105 a 108): sólo si el índice acumuló más del 100 % en 36 meses. Se usa la serie de FACPCE, que sigue al IPC nacional desde 2017.
-  - *Estático:* activo menos pasivo computables al cierre anterior, según la apertura histórica. Bienes de uso e intangibles no se computan. Quedan para revisar las inversiones, los anticipos de Ganancias, las previsiones y los saldos con partes relacionadas.
+  - *Estático:* activo menos pasivo computables al cierre anterior, según la apertura histórica. Bienes de uso e intangibles no se computan. Tampoco, salvo que el estudio lo cambie: acciones y fondos comunes (inc. a, punto 7), pagos a cuenta de Ganancias, incluido el impuesto a los débitos y créditos (punto 16), y el propio impuesto a las ganancias, que no es una provisión admitida (inc. b). Se reconocen por el nombre de la cuenta. Quedan para revisar esas cuentas, las demás inversiones, las previsiones, los honorarios de directores y los saldos con partes relacionadas.
   - *Dinámico:* la app propone compras de bienes de uso y movimientos del patrimonio neto; el estudio los confirma.
-- **Honorarios de directores y socios administradores** (art. 91 inc. i; decreto, art. 222): hasta el 25 % de la utilidad contable después del impuesto determinado, o $ 12.500 por persona. Como el impuesto depende del tope, se repite el cálculo hasta que coinciden. No se aplica el aumento del 40 % o 60 % del monto fijo. La utilidad se toma del libro ajustado, tal como quedó registrada: es un criterio a confirmar por el titular.
+- **Honorarios de directores y socios administradores** (art. 91 inc. i; decreto, art. 222): hasta el 25 % de la utilidad contable después del impuesto determinado, o $ 12.500 por persona. Como el impuesto depende del tope, se repite el cálculo hasta que coinciden. No se aplica el aumento del 40 % o 60 % del monto fijo. La utilidad se toma del libro ajustado cuando la norma contable vigente exige presentar los estados así (criterio del titular, 24/12/2026). Falta confirmar si va antes o después de restar los honorarios: la norma sólo dice «después del impuesto».
 - **Donaciones** (art. 85 inc. c): hasta el 5 % de la ganancia neta.
 - **Pérdidas** (art. 25): cinco años, primero la más vieja. Se actualizan por IPC las de ejercicios iniciados desde 2025; la app lo reconoce por el cierre (12/2025 en adelante), que puede fallar en ejercicios irregulares.
 - **Amortización** (arts. 87, 88 y 93): se propone la diferencia por IPC de los bienes de uso comprados desde 2018. No aplica el tope de autos (art. 92 inc. l).
@@ -20,6 +20,10 @@ Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.go
 Sección IV de la LGS (arts. 53 inc. b y 54): no pagan el impuesto; todo el resultado, ganancia o pérdida, se reparte según la participación cargada. Los retiros y sueldos tomados como gasto se suman a la parte de quien los cobró (art. 92 inc. b). Si optaron por el art. 73 inc. a) punto 8, tributan como sociedad de capital.
 
 La parte de cada socio pasa a su Ganancias personal, por CUIT, desde el papel guardado y en el año del cierre. No se copia: se calcula al abrir. Quien no tiene acceso a la sociedad ve un aviso, sin nombre ni importe.
+
+## Comparación con declaraciones presentadas
+
+El 24/12/2026 se comparó el cálculo con dos F.713 presentados y una planilla del estudio, de dos sociedades, a partir de los ajustes ya hechos por el estudio. Coinciden al centavo el resultado impositivo, el impuesto con el tramo del 35 %, el orden de los pagos a cuenta y el saldo de las dos declaraciones. Los datos no se guardan en el repositorio.
 
 ## Lo que no hace todavía
 

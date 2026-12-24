@@ -63,6 +63,10 @@ describe("Ganancias de sociedades", () => {
             expect(defaultExposure({ group: "TAX_CREDITS", name: "Anticipos de Ganancias", related: false })).toEqual({ exposed: false, review: true });
             expect(defaultExposure({ group: "TAX_CREDITS", name: "IVA saldo técnico", related: false })).toEqual({ exposed: true, review: false });
             expect(defaultExposure({ group: "OTHER_PAYABLES", name: "Socio", related: true }).review).toBe(true);
+            for (const [group, name] of [["TAX_PAYABLES", "Impuesto a las ganancias a pagar"], ["TAX_CREDITS", "Crédito fiscal Ley 25413"], ["INVESTMENTS", "Fondo Común de Inversión"]] as const) expect(defaultExposure({ group, name, related: false }), name).toEqual({ exposed: false, review: true });
+            expect(defaultExposure({ group: "TAX_PAYABLES", name: "IVA a pagar", related: false })).toEqual({ exposed: true, review: false });
+            expect(defaultExposure({ group: "INVESTMENTS", name: "Plazo fijo", related: false })).toEqual({ exposed: true, review: true });
+            expect(defaultExposure({ group: "OTHER_PAYABLES", name: "Provisión honorarios Directores", related: false })).toEqual({ exposed: true, review: true });
         });
     });
     it("honorarios: el tope y el impuesto cierran entre sí", () => {
