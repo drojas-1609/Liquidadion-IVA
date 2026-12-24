@@ -1,5 +1,5 @@
 import "server-only";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import prisma from "../prisma";
 import { recordAudit } from "../auth/audit";
 import { ConflictError, ValidationError } from "../auth/errors";
@@ -68,7 +68,7 @@ export async function chooseIssuerPoint(scope: IssuerScope, profileId: string, s
     });
 }
 
-/** Activa o apaga la emisión real. Sólo un cliente por vez (también lo impide la base) y sólo facturas del país. */
+/** Activa o apaga la emisión real. Sólo facturas del país. */
 export async function setIssuerEnabled(scope: IssuerScope, profileId: string, enabled: boolean, print: unknown, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<void> {
     const { organizationId, clientId, targetCuit } = scope, service = "WSFE";
     let data: Prisma.BillingIssuerUpdateManyMutationInput = { enabled };
@@ -82,14 +82,9 @@ export async function setIssuerEnabled(scope: IssuerScope, profileId: string, en
         if (!/^(19|20)\d\d-\d\d-\d\d$/.test(value.activityStart) || !isDate(value.activityStart.replace(/^19/, "20"))) throw new ValidationError("Revisá la fecha de inicio de actividades.", "activityStart");
         data = { enabled, print: value as unknown as Prisma.InputJsonValue };
     }
-    try {
-        await db.$transaction(async (tx) => {
-            const { count } = await tx.billingIssuer.updateMany({ where: { clientId, organizationId, service, targetCuit, ...(enabled ? { representativeCuit: representative ?? "", status: "OK", point: { not: null } } : {}) }, data });
-            if (!count) throw new ConflictError("Primero comprobá la delegación en ARCA y elegí el punto de venta.");
-            await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, enabled } });
-        });
-    } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new ConflictError("Ya hay otro cliente con la emisión activada. En esta etapa se habilita uno solo.");
-        throw e;
-    }
+    await db.$transaction(async (tx) => {
+        const { count } = await tx.billingIssuer.updateMany({ where: { clientId, organizationId, service, targetCuit, ...(enabled ? { representativeCuit: representative ?? "", status: "OK", point: { not: null } } : {}) }, data });
+        if (!count) throw new ConflictError("Primero comprobá la delegación en ARCA y elegí el punto de venta.");
+        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, enabled } });
+    });
 }

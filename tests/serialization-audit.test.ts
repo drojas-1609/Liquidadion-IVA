@@ -148,6 +148,11 @@ const EXPECTED = {
   "app/api/clients/[id]/billing-vouchers/[voucherId]/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/billing-vouchers/[voucherId]/email/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/mailbox/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/portal/route.ts": { models: [], serializer: null },
+  // Acceso del cliente: los mismos textos que la emisión del estudio, sin actividades.
+  "app/api/facturacion/comprobantes/route.ts": { models: [], serializer: null },
+  "app/api/facturacion/comprobantes/[voucherId]/route.ts": { models: [], serializer: null },
+  "app/api/facturacion/cuit/route.ts": { models: [], serializer: null },
   "app/api/vincular-gmail/route.ts": { models: [], serializer: null },
   "app/api/vincular-gmail/callback/route.ts": { models: [], serializer: null },
   "app/api/periods/[id]/arca-filing/route.ts": { models: [], serializer: null },

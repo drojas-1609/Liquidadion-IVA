@@ -7,6 +7,8 @@ const H = vi.hoisted(() => ({
   claims: { value: null as unknown },
   hasInvitation: vi.fn(),
   accept: vi.fn(),
+  hasPortal: vi.fn(),
+  acceptPortal: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -14,6 +16,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => H.claims.value }));
 vi.mock("@/lib/users/service", () => ({ hasAcceptableInvitation: H.hasInvitation, acceptInvitation: H.accept }));
+vi.mock("@/lib/billing-portal", () => ({ hasPortalInvitation: H.hasPortal, acceptPortalInvitation: H.acceptPortal }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "localhost:3000" }) }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -44,6 +47,7 @@ beforeEach(() => {
     error: null,
   });
   H.hasInvitation.mockResolvedValue(true);
+  H.hasPortal.mockResolvedValue(false);
   H.accept.mockResolvedValue({ organizationId: "org_a", membershipId: "m1" });
 });
 
@@ -69,6 +73,14 @@ describe("/auth/accept-invite — acción", () => {
     const r = await run({ token_hash: TOKEN, type: "invite", password: "x".repeat(12), confirm: "x".repeat(12) });
     expect(r.error).toMatch(/No encontramos una invitación/);
     expect(H.updateUser).not.toHaveBeenCalled();
+    expect(H.accept).not.toHaveBeenCalled();
+  });
+
+  it("cliente invitado a emitir: activa su acceso, no el del estudio, y va a su pantalla", async () => {
+    H.hasInvitation.mockResolvedValue(false);
+    H.hasPortal.mockResolvedValue(true);
+    await expect(run({ token_hash: TOKEN, type: "invite", password: "x".repeat(12), confirm: "x".repeat(12) })).rejects.toThrow(/REDIRECT:.*\/facturacion$/);
+    expect(H.acceptPortal).toHaveBeenCalledWith({ sub: SUB, email: "ana.sintetica@estudio.test" });
     expect(H.accept).not.toHaveBeenCalled();
   });
 

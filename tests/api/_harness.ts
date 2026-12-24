@@ -256,7 +256,7 @@ export interface DbMock {
   invoice: { findMany: Fn; findFirst: Fn; create: Fn; count: Fn; update: Fn; updateMany: Fn; delete: Fn };
   supplierOtherTaxesRule: { findMany: Fn; upsert: Fn };
   invoiceVatLine: { findMany: Fn; deleteMany: Fn };
-  issuedVoucher: { count: Fn };
+  issuedVoucher: { count: Fn; findMany: Fn };
   invoiceItem: { count: Fn };
   bankMovement: { findMany: Fn };
   deroReview: { findMany: Fn };
@@ -299,7 +299,7 @@ export function freshDbMock(): DbMock {
     supplierOtherTaxesRule: { findMany: vi.fn(async () => []), upsert: vi.fn() },
     invoiceVatLine: { findMany: vi.fn(), deleteMany: vi.fn() },
     // Comprobantes emitidos desde la app: ninguno en el harness (tests/integration/billing-issue-pg.test.ts).
-    issuedVoucher: { count: vi.fn(async () => 0) },
+    issuedVoucher: { count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
     invoiceItem: { count: vi.fn(async () => 0) },
     bankMovement: { findMany: vi.fn().mockResolvedValue([]) },
     // Revisiones pendientes del tablero (Dero): sin filas en el harness.

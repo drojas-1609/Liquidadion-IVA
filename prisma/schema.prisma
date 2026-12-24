@@ -207,6 +207,7 @@ model Client {
   deroReviews     DeroReview[]
   paymentReceipts PaymentReceipt[]
   billingAccess   BillingAccess[]
+  billingInvitations BillingInvitation[]
   billingIssuers          BillingIssuer[]
   billingProducts         BillingProduct[]
   issuedVouchers          IssuedVoucher[]
@@ -2680,16 +2681,31 @@ model ClientCmPoint {
   @@index([clientId, organizationId, createdAt])
 }
 
-/// Usuario externo sin membresía del estudio. Un único emisor por identidad.
+/// Usuario externo sin membresía del estudio: entra a /facturacion y emite por un solo cliente. Un acceso activo por cliente (índice único parcial).
 model BillingAccess {
   userId         String         @id @db.Uuid
   organizationId String
   clientId       String
+  email          String?        @db.VarChar(254)
   active         Boolean        @default(false)
   client         Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
   drafts         BillingDraft[]
 
   @@unique([userId, clientId, organizationId])
+}
+
+/// Invitación por correo para que el cliente emita sus comprobantes. Una por cliente; al aceptarla o anularla se borra.
+model BillingInvitation {
+  clientId       String    @id
+  organizationId String
+  /// Normalizado (trim + minúsculas).
+  email          String    @unique @db.VarChar(254)
+  /// auth.users.id devuelto por Supabase al invitar (NULL si la cuenta ya existía).
+  authUserId     String?   @db.Uuid
+  expiresAt      DateTime
+  sentAt         DateTime?
+  createdById    String    @db.Uuid
+  client         Client    @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
 }
 
 /// Habilitación de un cliente para emitir comprobantes con el certificado del estudio, por servicio de ARCA. No emite nada.
@@ -2709,7 +2725,7 @@ model BillingIssuer {
   point              Int?
   checkedAt          DateTime
   checkedById        String   @db.Uuid
-  /// Emisión real activada por el titular del estudio. Un solo cliente por organización y servicio (índice único parcial).
+  /// Emisión real activada por el titular del estudio.
   enabled            Boolean  @default(false)
   /// Datos del emisor que van impresos: { name, address, grossIncome, activityStart }.
   print              Json?
