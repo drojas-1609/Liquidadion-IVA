@@ -31,11 +31,17 @@ export function paymentFields(text:string){
     const money=t.match(/(?:IMPORTE (?:TOTAL|PAGADO)|MONTO (?:TOTAL|PAGADO)|TOTAL PAGADO|PAGASTE|IMPORTE|TOTAL)\s*:?\s*(?:ARS|\$)?\s*(\d[\d.]*,\d{2}|\d+\.\d{2})(?!\d)/)?.[1]
         // Sin rótulo: sólo si hay un único importe con signo pesos.
         ??[...new Set([...t.matchAll(/\$\s*(\d[\d.]*,\d{2})(?!\d)/g)].map(m=>m[1]))].filter((_,__,all)=>all.length===1)[0]??"";
-    const reference=t.match(/(?:VEP|TRANSACCION|OPERACION)\s*(?:N(?:RO|UMERO|º|°)?\.?)?\s*[:#-]?\s*([A-Z0-9-]*\d{4,}[A-Z0-9-]*)\b(?!\/)/)?.[1]??"";
+    const reference=t.match(/N(?:RO|UMERO|º|°)?\.? (?:DE )?VEP\s*[:#-]?\s*(\d{6,})\b/)?.[1]??t.match(/(?:VEP|TRANSACCION|OPERACION)\s*(?:N(?:RO|UMERO|º|°)?\.?)?\s*[:#-]?\s*([A-Z0-9-]*\d{4,}[A-Z0-9-]*)\b(?!\/)/)?.[1]??"";
     const cuit=t.match(/CUIT (?:DEL )?CONTRIBUYENTE\s*:?\s*(\d{2}-?\d{8}-?\d)/)?.[1]?.replace(/-/g,"");
     const plain=(raw:string)=>raw.includes(",")?raw.replace(/\./g,"").replace(",","."):raw;
     const interest=t.match(/INTERES(?:ES)?(?: RESARCITORIOS?)?\s*:?\s*(?:ARS|\$)?\s*(\d[\d.]*,\d{2}|\d+\.\d{2})(?!\d)/)?.[1]??"";
-    return {interest:plain(interest),date:date?date[3]+"-"+date[2]+"-"+date[1]:"",reference,cuit,
+    // Detalle del VEP: «5680 - SANTA CRUZ - IB - $ 1.000,00» y «5681 - … INTERESES - $ 10,00».
+    const detail=[...t.matchAll(/\b\d{2,5} - ([A-Z][A-Z .\/-]{1,60}?) ?- ?\$ ?(\d[\d.]*,\d{2})(?!\d)/g)];
+    const add=(rows:RegExpMatchArray[])=>rows.length?(rows.reduce((n,m)=>n+Math.round(Number(plain(m[2]))*100),0)/100).toFixed(2):"";
+    const surcharge=(m:RegExpMatchArray)=>/\b(INTERES|MULTA|RECARGO)/.test(m[1]);
+    const capital=add(detail.filter(m=>!surcharge(m)));
+    const idcb=t.match(/IMPUESTO SOBRE LOS (?:CREDITOS Y DEBITOS |DEBITOS Y CREDITOS )?\$ ?(\d[\d.]*,\d{2})(?!\d)/)?.[1]??"";
+    return {capital,idcb:plain(idcb),interest:add(detail.filter(surcharge))||plain(interest),date:date?date[3]+"-"+date[2]+"-"+date[1]:"",reference,cuit,
         amount:plain(money),
         rejected:/\b(RECHAZAD[AO]|IMPAGO|NO PAGADO|ANULADO|PENDIENTE DE PAGO|VEP PENDIENTE)\b/.test(t)};
 }
