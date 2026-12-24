@@ -29,3 +29,11 @@ CONCEPTO: 19 - OBLIGACION MENSUAL/ANUAL FECHA DE PAGO: 05/03/2026`;
     expect(paymentFields(text)).toMatchObject({date:"2026-03-05",reference:"1000000009",capital:"1000000.00",interest:"10000.00",idcb:"6060.00"});
     expect(paymentFields("IMPUESTOS: 30 - IVA - $ 2.500,10 FECHA DE PAGO: 05/03/2026")).toMatchObject({capital:"2500.10",interest:""});
 });
+it("tolera los errores típicos al leer una foto y no confunde intereses con capital",()=>{
+    const read=(ib:string,capital:string,ibInt:string,idcb:string)=>paymentFields(`Tu Factura $1.010.000,00 Impuesto sobre los ${idcb} Créditos y Débitos IMPUESTOS: 5680 - SANTA CRUZ - ${ib} - $ ${capital} 5681 - SANTA CRUZ - ${ibInt} - $ 10.000,00 CONCEPTO: 19 - OBLIGACION MENSUAL/ANUAL`);
+    const cases:[string,string,string,string][]=[["1B","1.000.000,00","IB INTERESES","$ 6.060,00"],["IB","1.000,000,00","IBINTERESES","$6,060,00"],["18","1,000.000.00","1B INTERESES","S 6.060,00"]];
+    for(const args of cases)
+        expect(read(...args),args.join("|")).toMatchObject({capital:"1000000.00",interest:"10000.00",idcb:"6060.00",amount:"1010000.00"});
+    // Si se pierde el renglón del impuesto, queda el total para calcularlo.
+    expect(read("??","ilegible","IB INTERESES","")).toMatchObject({capital:"",interest:"10000.00",amount:"1010000.00"});
+});
