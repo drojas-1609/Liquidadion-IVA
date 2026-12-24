@@ -74,7 +74,7 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
         put(v.letter, W / 2 - bold.widthOfTextAtSize(v.letter, 26) / 2, 776, 26, bold);
         put(`Cód. ${String(v.code).padStart(3, "0")}`, W / 2 - 15, 765, 7);
         let top = 792;
-        if (logo) { const { width, height } = logo.scaleToFit(170, 48); page.drawImage(logo, { x: L, y: 818 - height, width, height }); top = 818 - height - 16; }
+        if (logo) { const { width, height } = logo.scaleToFit(170, 48); page.drawImage(logo, { x: L, y: 818 - height, width, height }); top = 818 - height - 24; }
         let ly = block(issuer.name, L, top, 215, 13, bold) - 2;
         ly = block(issuer.address, L, ly, 215);
         ly = block(`Condición frente al IVA: ${v.issuer.condition}`, L, ly, 215);
