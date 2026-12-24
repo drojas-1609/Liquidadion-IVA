@@ -34,14 +34,14 @@ export default async function IncomeTaxPage({ params, searchParams }: { params: 
                 <div>
                     <p className="eyebrow"><Link href={`/client/${id}/dashboard`}>← Volver al cliente</Link></p>
                     <h1>Ganancias {year} · {client.name}</h1>
-                    <p className="subtitle">Ingresos y gastos del año por categoría, para comparar con la declaración de ARCA. Todavía no calcula deducciones personales ni el impuesto.</p>
+                    <p className="subtitle">Resultado por categoría, deducciones, impuesto y saldo del año, para comparar con la declaración de ARCA.</p>
                 </div>
                 <nav aria-label="Año" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                     {[thisYear, thisYear - 1, thisYear - 2].map((y) => <Link key={y} href={`/client/${id}/ganancias?anio=${y}`} className={`btn btn-sm ${y === year ? "btn-primary" : "btn-secondary"}`} aria-current={y === year ? "page" : undefined}>{y}</Link>)}
                 </nav>
             </header>
             {loaded
-                ? <IncomeTaxForm key={`${year}-${loaded.version}`} clientId={id} year={year} canEdit={canEdit} descriptions={Object.fromEntries(client.activities.map((a) => [a.code, a.description]))} {...loaded} />
+                ? <IncomeTaxForm key={`${year}-${loaded.version}`} clientId={id} year={year} canEdit={canEdit} yearClosed={year < thisYear} descriptions={Object.fromEntries(client.activities.map((a) => [a.code, a.description]))} {...loaded} />
                 : <section className="card"><p>{notice}</p></section>}
         </div>
     );

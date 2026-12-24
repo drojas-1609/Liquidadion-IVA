@@ -59,7 +59,8 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
     }, 60_000);
     afterAll(async () => { await clean(); await db.$disconnect(); });
 
-    const DATA: YearData = { ...EMPTY_YEAR, activities: { "691001": 4 }, adjustments: [{ side: "INCOME", category: 4, reason: "PRIOR_YEAR", amount: "50.00", note: "" }] };
+    const DATA: YearData = { ...EMPTY_YEAR, activities: { "691001": 4 }, adjustments: [{ side: "INCOME", category: 4, reason: "PRIOR_YEAR", amount: "50.00", note: "" }],
+        modality: "SIMPLIFIED", family: [{ kind: "CHILD", months: 3, share: 50 }], special: { personalWork: true, newProfessional: true, contributionsPaid: true }, deductions: { SELF_EMPLOYED: "10.00" }, credits: { WITHHOLDING: "20.00" } };
 
     it("lee el año por fecha de emisión, con notas de crédito y sin IVA; el estudio asigna y recalcula", async () => {
         const before = await load();
@@ -67,10 +68,11 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect(before.summary.monthsWithoutSales).toHaveLength(11);
         expect((await put({ year: 2026, version: null, data: DATA })).status).toBe(200);
         expect((await load()).summary.categories).toEqual([{ category: 4, income: "900.00", incomeAdjustments: "50.00", expense: "300.00", expenseAdjustments: "0.00", net: "650.00" }]);
+        expect(await load()).toMatchObject({ data: DATA, tax: { result: "640.00", tax: "0.00", balance: "-20.00" }, nationalPerceptions: "0.00" });
         expect(await db.auditLog.count({ where: { organizationId: ORG, action: "client.income_tax_year" } })).toBe(1);
     });
-    it("el año siguiente propone las categorías, no los ajustes", async () => {
-        expect(await load(2027)).toMatchObject({ copiedFromPrior: true, version: null, data: { activities: { "691001": 4 }, adjustments: [] } });
+    it("el año siguiente propone categorías, modalidad y familia; no importes ni confirmaciones", async () => {
+        expect(await load(2027)).toMatchObject({ copiedFromPrior: true, version: null, data: { activities: { "691001": 4 }, adjustments: [], modality: "SIMPLIFIED", family: [{ kind: "CHILD", months: 12, share: 50 }], special: { personalWork: true, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {} }, tax: null });
     });
     it("no pisa lo que guardó otra persona, ni acepta sociedades, sólo lectura o años futuros", async () => {
         const { version } = await load();
