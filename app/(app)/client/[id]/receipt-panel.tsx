@@ -73,13 +73,14 @@ export function ReceiptPanel({clientId,debts,periods,accounts,canEdit,uploads=[]
             const text=scan?await readImageText(new Blob([scan],{type:"image/jpeg"})).catch(()=>""):"";
             if(text)data=await send("previewReceipt",content,text);
         }
-        const debt=debts.find(d=>d.id===id), due=cents(debt?.pending??""), read=cents(data.amount), extra=cents(data.interest);
-        // Si el comprobante trae más que el saldo, la diferencia se propone como intereses.
+        const debt=debts.find(d=>d.id===id), due=cents(debt?.pending??""), capital=cents(data.capital), extra=cents(data.interest), read=capital?capital+extra:cents(data.amount);
+        // Sin el detalle del VEP, si el comprobante trae más que el saldo, la diferencia se propone como intereses.
         const surplus=extra||(debt&&taxOf(debt.kind)&&read>due?read-due:0);
         setPdf(content);setDate(data.date);setReference(data.reference);
-        setAmount(read?((read-surplus)/100).toFixed(2):"");setInterest(surplus>0?(surplus/100).toFixed(2):"");
+        setAmount(read?((read-surplus)/100).toFixed(2):"");setInterest(surplus>0?(surplus/100).toFixed(2):"");setIdcb(data.idcb);
         setNotice([!read&&!data.date&&!data.reference?"No se pudieron leer los datos: completalos a mano.":data.image?"Los datos se leyeron de una foto: comparalos con el comprobante.":"",
-            read&&read!==due?"El comprobante dice $ "+formatMoney(data.amount)+" y el saldo es $ "+formatMoney(debt!.pending)+". Revisá cuánto es impuesto y cuánto intereses.":""].filter(Boolean).join(" "));
+            capital&&capital!==due?"El comprobante paga $ "+formatMoney(data.capital)+" de impuesto y el saldo es $ "+formatMoney(debt!.pending)+".":
+            !capital&&read&&read!==due?"El comprobante dice $ "+formatMoney(data.amount)+" y el saldo es $ "+formatMoney(debt!.pending)+". Revisá cuánto es impuesto y cuánto intereses.":""].filter(Boolean).join(" "));
     }
     const uploadUrl=(u:Upload)=>"/api/periods/"+u.periodId+"/tax-due?tax="+u.tax+"&upload="+u.id;
     async function takeUpload(debt:string,u:Upload){
