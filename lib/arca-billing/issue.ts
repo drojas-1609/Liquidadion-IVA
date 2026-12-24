@@ -106,7 +106,8 @@ async function issuerRow(scope: ClientScope, representative: string, db: PrismaC
     const cuit = client.cuit.replace(/\D/g, "");
     const issuer = await db.billingIssuer.findFirst({ where: { ...scope, service: "WSFE", enabled: true, status: "OK", targetCuit: cuit, representativeCuit: representative } });
     if (!issuer?.point || !issuer.print) throw new ConflictError("La emisión no está activada para este cliente.");
-    return { cuit, condition: client.condition, point: issuer.point, print: issuer.print as unknown as IssuerPrint };
+    // El logo no se copia en cada comprobante.
+    return { cuit, condition: client.condition, point: issuer.point, print: { ...(issuer.print as unknown as IssuerPrint), logo: undefined } };
 }
 
 /** El comprobante que corrige una nota: emitido desde la app o, si no, el que figura en las ventas. */
@@ -367,9 +368,9 @@ export async function unregisteredVouchers(client: Prisma.ClientWhereInput, db: 
 }
 
 /** Todo lo que hace falta para volver a imprimir el mismo PDF. */
-export async function issuedForPdf(scope: ClientScope, id: string, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<{ voucher: Voucher; auth: Authorization; print: IssuerPrint; environment: Stored["environment"] }> {
+export async function issuedForPdf(scope: ClientScope, id: string, db: Pick<PrismaClient, "issuedVoucher" | "billingIssuer"> = prisma): Promise<{ voucher: Voucher; auth: Authorization; print: IssuerPrint; environment: Stored["environment"] }> {
     const r = UUID.test(id) ? await db.issuedVoucher.findFirst({ where: { ...scope, id, status: "AUTHORIZED" } }) : null;
     if (!r?.cae || !r.caeDue) throw new NotFoundError();
-    const stored = r.data as unknown as Stored;
-    return { voucher: buildVoucher(stored.input, day(r.date)), auth: { number: r.number, cae: r.cae, caeDue: day(r.caeDue).replaceAll("-", ""), rate: r.rate, recovered: false }, print: stored.print, environment: stored.environment };
+    const stored = r.data as unknown as Stored, issuer = await db.billingIssuer.findFirst({ where: { ...scope, service: "WSFE", targetCuit: r.issuerCuit }, select: { print: true } });
+    return { voucher: buildVoucher(stored.input, day(r.date)), auth: { number: r.number, cae: r.cae, caeDue: day(r.caeDue).replaceAll("-", ""), rate: r.rate, recovered: false }, print: { ...stored.print, logo: (issuer?.print as IssuerPrint | null)?.logo }, environment: stored.environment };
 }

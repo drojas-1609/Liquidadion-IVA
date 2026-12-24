@@ -277,6 +277,14 @@ describe("PDF y QR", () => {
     it("la factura C a consumidor final no lleva IVA contenido", async () => {
         expect(await textOf(await renderVoucherPdf(build({ issuer: mono, receiver: consumer, lines: noVat }), auth, print, "homologacion"))).not.toContain("IVA Contenido");
     });
+    it("imprime el logo, y si no se puede leer la factura sale igual", async () => {
+        const logo = "/9j/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAKABQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AnAKswAB//9k=", v = build({ receiver: consumer });
+        const images = (pdf: Uint8Array) => Buffer.from(pdf).toString("latin1").split("/Subtype /Image").length - 1;
+        const plain = await renderVoucherPdf(v, auth, print, "homologacion"), withLogo = await renderVoucherPdf(v, auth, { ...print, logo }, "homologacion");
+        expect([images(plain), images(withLogo)]).toEqual([0, 1]);
+        expect(await textOf(withLogo)).toBe(await textOf(plain));
+        expect(images(await renderVoucherPdf(v, auth, { ...print, logo: "/9j/AAAA" }, "homologacion"))).toBe(0);
+    });
     it("reparte en hojas un detalle largo", async () => {
         const v = build({ lines: Array.from({ length: 50 }, (_, i) => ({ ...base.lines[0], description: `Renglón ${i + 1} ${"palabra ".repeat(20)}` })) });
         const pdf = await renderVoucherPdf(v, auth, print, "homologacion");

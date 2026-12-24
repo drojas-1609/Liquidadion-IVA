@@ -2727,7 +2727,7 @@ model BillingIssuer {
   checkedById        String   @db.Uuid
   /// Emisión real activada por el titular del estudio.
   enabled            Boolean  @default(false)
-  /// Datos del emisor que van impresos: { name, address, grossIncome, activityStart }.
+  /// Datos del emisor que van impresos: { name, address, grossIncome, activityStart, logo? (JPG en base64) }.
   print              Json?
   client             Client   @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade)
 

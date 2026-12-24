@@ -10,7 +10,9 @@ import { amountInWords } from "./words";
 import { DOC_TYPE_SIN_IDENTIFICAR, FCE_DAYS, type Currency, type Voucher } from "./voucher";
 
 /** Datos del emisor que ARCA no recibe con el pedido de CAE, pero van en el comprobante (RG 1415/2003, Anexo II). */
-export interface IssuerPrint { name: string; address: string; grossIncome: string; activityStart: string }
+export interface IssuerPrint { name: string; address: string; grossIncome: string; activityStart: string;
+    /** JPG en base64. No se copia en cada comprobante: se imprime el logo vigente. */
+    logo?: string | null }
 
 const KIND = { FACTURA: "FACTURA", DEBITO: "NOTA DE DÉBITO", CREDITO: "NOTA DE CRÉDITO" } as const;
 const KIND_FCE = { FACTURA: "FACTURA DE CRÉDITO", DEBITO: "NOTA DE DÉBITO", CREDITO: "NOTA DE CRÉDITO" } as const;
@@ -51,6 +53,8 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     doc.setTitle(`${KIND[v.kind]} ${v.letter} ${number(v.point, auth.number)}`);
     doc.setCreator("Dero Company Gestión");
     const regular = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    // Un logo ilegible no puede impedir la factura.
+    const logo = issuer.logo ? await doc.embedJpg(issuer.logo).catch(() => null) : null;
     const known = new Set(regular.getCharacterSet());
     const clean = (s: string) => Array.from(s.normalize("NFC"), (c) => (known.has(c.codePointAt(0)!) || c === "\n" ? c : c === "\t" ? " " : "?")).join("");
     const W = 595, L = 36, R = W - 36, FLOOR = 60, symbol = SYMBOL[v.currency];
@@ -69,7 +73,9 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
         page.drawRectangle({ x: W / 2 - 18, y: 762, width: 36, height: 42, borderWidth: 1, borderColor: rgb(0, 0, 0) });
         put(v.letter, W / 2 - bold.widthOfTextAtSize(v.letter, 26) / 2, 776, 26, bold);
         put(`Cód. ${String(v.code).padStart(3, "0")}`, W / 2 - 15, 765, 7);
-        let ly = block(issuer.name, L, 792, 215, 13, bold) - 2;
+        let top = 792;
+        if (logo) { const { width, height } = logo.scaleToFit(170, 48); page.drawImage(logo, { x: L, y: 818 - height, width, height }); top = 818 - height - 16; }
+        let ly = block(issuer.name, L, top, 215, 13, bold) - 2;
         ly = block(issuer.address, L, ly, 215);
         ly = block(`Condición frente al IVA: ${v.issuer.condition}`, L, ly, 215);
         const x = W / 2 + 40;

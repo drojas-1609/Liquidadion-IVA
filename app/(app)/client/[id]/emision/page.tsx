@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InvoiceLogo } from "@/app/_components/invoice-logo";
 import { AccessNotice } from "@/app/_components/access-notice";
 import { certificateCuit } from "@/lib/arca-billing/issuer-check";
 import { issuerViews } from "@/lib/arca-billing/issuer";
@@ -35,7 +36,7 @@ export default async function BillingIssuerPage({ params, searchParams }: { para
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, issuers, products, activities, vouchers, mailbox, portal, canManage, canEdit, isOwner, today: date } = guard.data;
-    const enabled = issuers.some((i) => i.service === "WSFE" && i.enabled);
+    const issuer = issuers.find((i) => i.service === "WSFE"), enabled = issuer?.enabled === true;
     const condition = clientConditionCode(client.condition);
     return (
         <div className="container">
@@ -46,6 +47,7 @@ export default async function BillingIssuerPage({ params, searchParams }: { para
             </div>
             <Vouchers key={voucherId} clientId={id} enabled={enabled} canEdit={canEdit} products={products} activities={activities} initial={vouchers} today={date} mailbox={mailbox.email} />
             <Products clientId={id} initial={products} activities={activities} canEdit={canEdit} />
+            {issuer?.print && <InvoiceLogo url={`/api/clients/${id}/billing-logo`} initial={issuer.print.logo ?? null} canEdit={canEdit} />}
             <PortalAccess clientId={id} initial={portal} canManage={canManage} enabled={enabled} hasProducts={products.some((p) => p.active)} />
             <Mailbox clientId={id} initial={mailbox} canManage={canManage} />
             <IssuerSetup clientId={id} isOwner={isOwner} client={{ name: client.name, address: client.address ?? "" }} representative={certificateCuit()} initial={issuers} canEdit={canEdit}
