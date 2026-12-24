@@ -21,6 +21,8 @@ export interface Constancia {
     condition: "Monotributo" | null;
     cuit: string;
     name: string;
+    /** Inicio informado: YYYY-MM-DD (opción) o YYYY-MM, el mes de la actividad más antigua (inscripción). */
+    startedOn: string | null;
     /** Vigencia de la constancia: desde (fecha de emisión) y hasta, YYYY-MM-DD. */
     issuedOn: string | null;
     validUntil: string | null;
@@ -153,9 +155,13 @@ function parseOption(lines: string[], title: number): Constancia {
     const active = row >= 0 && lines[row + 1] === "AC";
     const start = lines.slice(row + 1).find((l) => /^FECHA DE INICIO:/.test(l));
     const since = active ? monthOf(start?.replace(/^.*?\d{2}-(?=\d{2}-\d{4})/, "")) : null;
+    // La fecha del Monotributo está en su propio bloque, antes del régimen siguiente.
+    const mono = lines.findIndex((l) => /^\d+ - MONOTRIBUTO$/.test(l));
+    const next = lines.findIndex((l, i) => i > mono && /^\d+ - /.test(l));
+    const opted = mono < 0 ? undefined : lines.slice(mono, next < 0 ? undefined : next).find((l) => /^FECHA DE INICIO:/.test(l));
     const jurisdiction = active ? provinceFromArcaName(lines[row].replace(/^.*INGRESOS BRUTOS\s*/, "")) : null;
     return {
-        condition: lines.some((l) => /^\d+ - MONOTRIBUTO$/.test(l)) ? "Monotributo" : null,
+        condition: mono >= 0 ? "Monotributo" : null, startedOn: dayOf(opted),
         cuit: /\d{2}-\d{8}-\d/.exec(lines[at])![0], name, ...validity(lines),
         fiscalAddress: address.join(", ") || null, jurisdictionalAddress: null, closingMonth: null, nationalTaxes: [],
         nationalActivities: lines.map((l) => /^(?:ACTIVIDAD:\s*)?F883 - (\d{6}) - (.+)$/.exec(l)).filter((m): m is RegExpExecArray => !!m)
@@ -222,8 +228,10 @@ export function parseConstancia(text: string): Constancia {
         headquartersCode = hit?.code ?? null;
     }
 
+    const nationalActivities = parseActivities(natBlock, false);
     return {
         condition: null,
+        startedOn: nationalActivities.map((a) => a.since).filter((s): s is string => !!s).sort()[0] ?? null,
         cuit: hm[2],
         name: hm[1].trim(),
         ...validity(lines),
@@ -231,7 +239,7 @@ export function parseConstancia(text: string): Constancia {
         jurisdictionalAddress,
         closingMonth: closing ? Number(closing[1]) : null,
         nationalTaxes,
-        nationalActivities: parseActivities(natBlock, false),
+        nationalActivities,
         iibb,
         jurisdictions,
         headquartersCode,

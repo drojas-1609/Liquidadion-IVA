@@ -5,7 +5,7 @@ import {
     REPLACE_CATEGORIES, backupFileName, backupFolderPath, guessExtension, mimeFor, withSuffix,
     type BackupCategory,
 } from "./naming";
-import { DriveError, createFolder, driveOAuthConfig, findFile, findFolder, refreshAccessToken, updateFileContent, uploadFile } from "./google";
+import { DriveError, createFolder, downloadFile, driveOAuthConfig, findFile, findFolder, refreshAccessToken, updateFileContent, uploadFile } from "./google";
 
 type Db = Pick<PrismaClient, "documentBackup" | "driveConnection" | "driveFolder" | "client" | "period">;
 
@@ -165,4 +165,15 @@ export async function backupAfterImport(db: Db, input: BackupInput): Promise<voi
     } catch (e) {
         console.error("[respaldo-drive] no se pudo respaldar", input.source, e instanceof Error ? e.message : e);
     }
+}
+
+/** El último archivo respaldado de ese origen: de la base si todavía no se subió, si no de Drive. null si no hay. */
+export async function readLatestBackup(db: Pick<PrismaClient, "documentBackup" | "driveConnection">, scope: { organizationId: string; clientId: string }, source: string): Promise<Uint8Array | null> {
+    const { organizationId, clientId } = scope;
+    const file = await db.documentBackup.findFirst({ where: { organizationId, clientId, source }, orderBy: { createdAt: "desc" }, select: { content: true, driveFileId: true } });
+    if (file?.content) return new Uint8Array(file.content);
+    const cfg = driveOAuthConfig(), key = driveTokenKey();
+    if (!file?.driveFileId || !cfg || !key) return null;
+    const conn = await db.driveConnection.findUnique({ where: { organizationId } });
+    return conn && downloadFile(await refreshAccessToken(cfg, openToken(conn.refreshTokenSealed, organizationId, key)), file.driveFileId);
 }

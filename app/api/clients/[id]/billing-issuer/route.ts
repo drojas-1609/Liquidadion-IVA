@@ -4,6 +4,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import type { Role } from "@prisma/client";
 import { ROLES_BILLING, ROLES_ORG_DELETE } from "@/lib/auth/roles";
 import { chooseIssuerPoint, issuerViews, setIssuerEnabled, verifyIssuer, type IssuerScope } from "@/lib/arca-billing/issuer";
+import { suggestPrint } from "@/lib/arca-billing/print-suggestion";
 import { isBillingService } from "@/lib/arca-billing/services";
 
 type Context = { params: Promise<{ id: string }> };
@@ -19,6 +20,14 @@ async function open(request: Request, context: Context, roles: readonly Role[] =
     return { profileId, scope, service: body.service, point: body.point, enabled: body.enabled, print: body.print };
 }
 const reply = async (scope: IssuerScope) => NextResponse.json({ issuers: await issuerViews(scope) }, { headers: { "Cache-Control": "private, no-store" } });
+
+// GET: propone los datos impresos que faltan, desde la constancia guardada. No guarda nada.
+export const GET = withApiAuthz(async (_request: Request, context: Context) => {
+    const { id } = await context.params;
+    const { profileId } = await requireAuthenticatedProfile();
+    const { organizationId, client } = await requireClientAccess(profileId, id, ROLES_ORG_DELETE, { module: "IVA" });
+    return NextResponse.json(await suggestPrint({ organizationId, clientId: id, targetCuit: client.cuit.replace(/\D/g, "") }), { headers: { "Cache-Control": "private, no-store" } });
+});
 
 // POST: le pregunta a ARCA si el cliente delegó el servicio y qué puntos de venta tiene. No emite nada.
 export const POST = withApiAuthz(async (request: Request, context: Context) => {

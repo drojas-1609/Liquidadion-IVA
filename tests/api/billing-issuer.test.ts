@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const H = vi.hoisted(() => ({ claims: null as unknown, db: null as unknown, verify: vi.fn(), choose: vi.fn(), enable: vi.fn() }));
+const H = vi.hoisted(() => ({ claims: null as unknown, db: null as unknown, verify: vi.fn(), choose: vi.fn(), enable: vi.fn(), suggest: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => H.claims }));
 vi.mock("@/lib/prisma", () => ({ get default() { return H.db; } }));
 vi.mock("@/lib/arca-billing/issuer", () => ({ verifyIssuer: H.verify, chooseIssuerPoint: H.choose, issuerViews: async () => [], setIssuerEnabled: H.enable }));
+vi.mock("@/lib/arca-billing/print-suggestion", () => ({ suggestPrint: H.suggest }));
 
 import { claimsFor, freshDbMock, freshRecorder, makeWorld, SUB_ACCOUNTANT_A, SUB_ADMIN_A, SUB_OWNER_A, SUB_OWNER_B, SUB_VIEWER_A, wireDb } from "./_harness";
-import { PATCH, POST, PUT } from "@/app/api/clients/[id]/billing-issuer/route";
+import { GET, PATCH, POST, PUT } from "@/app/api/clients/[id]/billing-issuer/route";
 
 const call = (handler: typeof POST, body: unknown, id = "c_a") => handler(new Request("http://localhost/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
 
@@ -55,6 +56,15 @@ describe("alta de emisores: quién puede", () => {
         expect(H.enable).not.toHaveBeenCalled();
         expect((await call(PATCH, { service: "WSFE", enabled: true, print: {} })).status).toBe(200);
         expect(H.enable).toHaveBeenCalledTimes(1);
+    });
+    it("los datos impresos se proponen sólo al titular", async () => {
+        H.suggest.mockReset().mockResolvedValue({ grossIncome: "", activityStart: "2025-03-01", note: "" });
+        const get = (id = "c_a") => GET(new Request("http://localhost/x"), { params: Promise.resolve({ id }) });
+        for (const [sub, status] of [[SUB_ADMIN_A, 403], [SUB_VIEWER_A, 403], [SUB_OWNER_B, 404]] as const) { H.claims = claimsFor(sub); expect((await get()).status).toBe(status); }
+        expect(H.suggest).not.toHaveBeenCalled();
+        H.claims = claimsFor(SUB_OWNER_A);
+        expect(await (await get()).json()).toMatchObject({ activityStart: "2025-03-01" });
+        expect(H.suggest).toHaveBeenCalledWith(expect.objectContaining({ clientId: "c_a", targetCuit: expect.stringMatching(/^\d{11}$/) }));
     });
     it("rechaza un servicio desconocido", async () => {
         expect((await call(POST, { service: "wsfe" })).status).toBe(422);
