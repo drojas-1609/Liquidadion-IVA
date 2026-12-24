@@ -6,7 +6,7 @@ import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
 import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
 import type { IncomeTax } from "@/lib/income-tax/tax";
-import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, kindInfo, MODALITY_LABEL, NONE, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
+import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, kindInfo, MODALITY_LABEL, NONE, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type OtherIncome, type Relative, type YearData } from "@/lib/income-tax/types";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -40,8 +40,8 @@ function AmountFields({ labels, values, disabled, onChange }: { labels: Record<s
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean;
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { incomes: OtherIncome[]; alerts: string[] };
 }) {
     const router = useRouter();
     const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
@@ -75,7 +75,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
     const s = summary;
     /** Sólo tiene rentas cargadas a mano: los avisos sobre facturas no le sirven. */
-    const onlyOther = data.incomes.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
+    const onlyOther = data.incomes.length + shares.incomes.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
     const missingMonths = !onlyOther && s.monthsWithoutSales.length + s.monthsWithoutPurchases.length > 0;
     const alerts = [
         monotributo && `Es monotributista: lo facturado en el régimen (${pesos(s.monotributoIncome)}) es renta exenta y sólo se informa; sus gastos (${pesos(s.monotributoExpenses)}) no se deducen. Los honorarios de director o socio administrador y la participación en una sociedad simple van aparte, en «Otras rentas».`,
@@ -194,6 +194,9 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
             <section className="card stack">
                 <h2>Otras rentas</h2>
                 <p>Lo que no está facturado en la app: alquileres, inversiones, sociedades, honorarios de director, sueldos y jubilaciones. No repitas una factura ya cargada.</p>
+                {shares.incomes.length > 0 && <><p>Participaciones en sociedades simples, según los papeles de cada sociedad. Ya están sumadas: no las repitas abajo.</p><ul>{shares.incomes.map((r) => <li key={r.note}>{r.note}: {Number(r.expenses) > 0 ? `pérdida de ${pesos(r.expenses)}` : pesos(r.amount)}</li>)}</ul></>}
+                {shares.alerts.length > 0 && <ul>{shares.alerts.map((a) => <li key={a}>{a}</li>)}</ul>}
+                {shares.incomes.length > 0 && draft.incomes.some((r) => r.kind === "COMPANY_SHARE") && <p role="status">También hay una participación en sociedad simple cargada a mano. Si es la misma, quitala: se está sumando dos veces.</p>}
                 {draft.incomes.map((r, i) => (
                     <fieldset key={i} disabled={!canEdit} style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" }}>
                         <legend>Renta {i + 1}</legend>

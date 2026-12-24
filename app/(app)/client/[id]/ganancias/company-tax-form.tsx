@@ -1,0 +1,209 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useColumnFilters } from "@/app/(app)/_components/column-filters";
+import { formatMoney, parseAmountInput } from "@/lib/format";
+import { addMonths, COMPANY_ADJUSTMENT_LABEL, MOVEMENT, type CompanyAdjustmentKind, type CompanyData, type MovementKind } from "@/lib/income-tax/company-types";
+import type { CompanyTaxView } from "@/lib/income-tax/company-store";
+import { CREDIT_LABEL } from "@/lib/income-tax/types";
+
+const MODULES = { 1: "Módulo 1 · Balance", 4: "Módulo 4 · Ajustes al resultado contable", 5: "Módulo 5 · Determinación del impuesto", 6: "Módulo 6 · Determinación del saldo" } as const;
+const pesos = (v: string) => `$ ${formatMoney(v)}`;
+const blank = (v: string) => /^[\s0.,]*$/.test(v);
+/** Vacío: cero. Un texto inválido viaja tal cual para que el servidor lo rechace. */
+const amount = (v: string) => { const n = blank(v) ? null : parseAmountInput(v); return blank(v) ? "0.00" : n ? n.toFixed(2) : v; };
+const shown = (v: string) => (Number(v) === 0 ? "" : formatMoney(v));
+const mapValues = <T extends object>(map: T, fn: (v: string) => string) => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, fn(v as string)])) as T;
+const filled = <T extends object>(map: T) => mapValues(Object.fromEntries(Object.entries(map).filter(([, v]) => !blank(v as string))) as T, amount);
+const grid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))", gap: "0.75rem", alignItems: "end" } as const;
+const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" } as const;
+
+export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; canEdit: boolean; view: CompanyTaxView }) {
+    const { data, tax, fiscalYear, suggested } = view;
+    const router = useRouter();
+    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), withdrawals: mapValues(data.withdrawals, formatMoney) }));
+    const [draft, setDraft] = useState(initial);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+    const change = (patch: Partial<CompanyData>) => setDraft((d) => ({ ...d, ...patch }));
+    const setAdjustment = (i: number, patch: Partial<CompanyData["adjustments"][number]>) => change({ adjustments: draft.adjustments.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
+    const setMovement = (i: number, patch: Partial<CompanyData["movements"][number]>) => change({ movements: draft.movements.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+    const isExposed = (a: CompanyTaxView["tax"]["inflation"]["accounts"][number]) => draft.exposed[a.id] ?? a.exposed;
+    const f = useColumnFilters(tax.inflation.accounts, [
+        { key: "account", label: "Cuenta", text: (a) => `${a.code} ${a.name}` },
+        { key: "amount", label: "Saldo al inicio", kind: "amount", text: (a) => pesos(a.amount) },
+        { key: "exposed", label: "Se computa", kind: "options", text: (a) => (isExposed(a) ? "Sí" : "No") },
+        { key: "review", label: "Revisar", kind: "options", text: (a) => (a.review ? "Revisar" : "—") },
+    ]);
+    const close = fiscalYear.endDate.slice(0, 7), months: string[] = [];
+    for (let m = fiscalYear.startDate.slice(0, 7); m <= close; m = addMonths(m, 1)) months.push(m);
+    const monthName = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
+    const simpleForm = view.legalForm === "SECTION_IV";
+    const lossMonths = [...new Set([...[5, 4, 3, 2, 1].map((n) => addMonths(close, -12 * n)), ...Object.keys(data.losses)])].sort();
+    const missing = suggested.movements.filter((s) => !draft.movements.some((m) => m.month === s.month && m.note === s.note.trim() && amount(m.amount) === s.amount));
+    const hasDepreciation = draft.adjustments.some((a) => a.kind === "DEPRECIATION");
+
+    async function save() {
+        setBusy(true); setError(null);
+        try {
+            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), withdrawals: filled(draft.withdrawals) };
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fiscalYearId: fiscalYear.id, version: view.version, data: body }) });
+            if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
+            router.refresh();
+        } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
+    }
+
+    const alerts = [
+        !fiscalYear.closed && "El ejercicio no está cerrado: el cálculo es provisorio.",
+        !view.saved && "Todavía no guardaste este papel de trabajo. Revisá los ajustes y guardalo.",
+        !view.legalForm && "Falta el tipo de sociedad en los datos de la entidad: se calcula como sociedad de capital.",
+        !view.axiPosted && "El ajuste por inflación contable no está registrado: se parte del resultado histórico.",
+        simpleForm && !data.opted && "Es una sociedad simple: no paga el impuesto. El resultado se reparte entre los socios, y cada uno lo declara.",
+        Number(suggested.depreciation) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
+        missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
+        "No incluye rentas del exterior, regímenes de promoción ni ventas de acciones con pérdida.",
+        ...tax.notes,
+    ].filter((a): a is string => typeof a === "string");
+
+    return (
+        <>
+            <section className="card stack">
+                <h2>{tax.simple ? "Resultado para los socios" : "Impuesto estimado"}</h2>
+                {view.unclassified.length > 0 ? (
+                    <div role="alert"><p>Hay cuentas con saldo sin rubro del balance. Clasificalas en el plan de cuentas para calcular:</p><ul>{view.unclassified.map((a) => <li key={a}>{a}</li>)}</ul></div>
+                ) : (
+                    <>
+                        {tax.balance !== null && <p><strong>{Number(tax.balance) < 0 ? "Saldo a favor" : "Saldo a pagar"}: {pesos(tax.balance.replace("-", ""))}</strong></p>}
+                        <ul>{alerts.map((a) => <li key={a}>{a}</li>)}</ul>
+                        <div style={{ overflowX: "auto" }}>
+                            <table className="table table-cards">
+                                <thead><tr><th>Concepto</th><th className="num">Importe</th></tr></thead>
+                                {([1, 4, 5, 6] as const).filter((m) => tax.steps.some((s) => s.module === m)).map((m) => (
+                                    <tbody key={m}>
+                                        <tr><th colSpan={2} scope="rowgroup">{MODULES[m]}</th></tr>
+                                        {tax.steps.filter((s) => s.module === m).map((s, i) => (
+                                            <tr key={i}>
+                                                <td>{s.total ? <strong>{s.label}</strong> : s.label}{s.note && <><br /><small>{s.note}</small></>}</td>
+                                                <td className="num" data-label="Importe">{s.total ? <strong>{pesos(s.amount)}</strong> : pesos(s.amount)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                ))}
+                            </table>
+                        </div>
+                        {tax.shares && (
+                            <div style={{ overflowX: "auto" }}>
+                                <table className="table table-cards">
+                                    <thead><tr><th>Socio</th><th className="num">Parte</th><th className="num">Resultado</th><th className="num">Retiros tomados como gasto</th><th className="num">Total a declarar</th></tr></thead>
+                                    <tbody>{tax.shares.map((s) => <tr key={s.cuit}><td><strong>{s.name}</strong><br /><small>{s.cuit}</small></td><td className="num" data-label="Parte">{Number(s.percent).toLocaleString("es-AR")} %</td><td className="num" data-label="Resultado">{pesos(s.amount)}</td><td className="num" data-label="Retiros">{pesos(s.withdrawals)}</td><td className="num" data-label="Total a declarar"><strong>{pesos(s.total)}</strong></td></tr>)}</tbody>
+                                </table>
+                                <p>Si el socio es cliente del estudio, el total pasa solo a su Ganancias cuando guardás este papel.</p>
+                            </div>
+                        )}
+                    </>
+                )}
+                <p><Link href={`/client/${clientId}/eecc`}>Datos de la entidad y balance</Link></p>
+            </section>
+
+            <section className="card stack">
+                <h2>Ajustes al resultado contable</h2>
+                <p>El impuesto registrado y el ajuste por inflación contable se sacan solos. Cargá el resto: gastos no deducibles, topes de autos y de representación, y diferencias de valuación.</p>
+                {simpleForm && <label style={{ display: "flex", gap: "0.5rem" }}><input type="checkbox" disabled={!canEdit} checked={draft.opted} onChange={(e) => change({ opted: e.target.checked })} /><span>Optó por tributar como sociedad de capital (la opción dura cinco ejercicios)</span></label>}
+                {canEdit && Number(suggested.depreciation) !== 0 && !hasDepreciation && (
+                    <p>Amortización de bienes comprados desde 2018, actualizada por IPC: {Number(suggested.depreciation) > 0 ? "resta" : "suma"} {pesos(suggested.depreciation.replace("-", ""))} más que la histórica. Los autos tienen un tope aparte.{" "}
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "DEPRECIATION", sign: Number(suggested.depreciation) > 0 ? "SUBTRACT" : "ADD", amount: formatMoney(suggested.depreciation.replace("-", "")), note: "Actualización por IPC" }] })}>Agregar</button></p>
+                )}
+                {draft.adjustments.map((a, i) => (
+                    <fieldset key={i} disabled={!canEdit} style={row}>
+                        <legend>Ajuste {i + 1}</legend>
+                        <label className="field"><span>Tipo</span><select value={a.kind} onChange={(e) => setAdjustment(i, { kind: e.target.value as CompanyAdjustmentKind })}>{Object.entries(COMPANY_ADJUSTMENT_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+                        <label className="field"><span>Efecto en la ganancia</span><select value={a.sign} onChange={(e) => setAdjustment(i, { sign: e.target.value as "ADD" | "SUBTRACT" })}><option value="ADD">Suma</option><option value="SUBTRACT">Resta</option></select></label>
+                        <label className="field"><span>Importe</span><input inputMode="decimal" placeholder="0,00" value={a.amount} onChange={(e) => setAdjustment(i, { amount: e.target.value })} /></label>
+                        <label className="field"><span>Detalle</span><input maxLength={300} value={a.note} onChange={(e) => setAdjustment(i, { note: e.target.value })} /></label>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: draft.adjustments.filter((_, j) => j !== i) })}>Quitar</button>
+                    </fieldset>
+                ))}
+                {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "NOT_DEDUCTIBLE", sign: "ADD", amount: "", note: "" }] })}>Agregar ajuste</button></div>}
+                <div style={grid}>
+                    <label className="field"><span>Donaciones a entidades reconocidas, registradas como gasto</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.donations} onChange={(e) => change({ donations: e.target.value })} /></label>
+                    {!tax.simple && <>
+                        <label className="field"><span>Honorarios de directores o socios administradores</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.directors.amount} onChange={(e) => change({ directors: { ...draft.directors, amount: e.target.value } })} /></label>
+                        <label className="field"><span>Cuántas personas los cobran</span><input type="number" min={0} max={100} disabled={!canEdit} value={draft.directors.people} onChange={(e) => change({ directors: { ...draft.directors, people: Math.trunc(Number(e.target.value)) } })} /></label>
+                    </>}
+                </div>
+                {!tax.simple && <label style={{ display: "flex", gap: "0.5rem" }}><input type="checkbox" disabled={!canEdit} checked={draft.directors.booked} onChange={(e) => change({ directors: { ...draft.directors, booked: e.target.checked } })} /><span>Los honorarios ya están como gasto en el balance</span></label>}
+                {!tax.simple && <p>Cargá sólo los honorarios asignados antes del vencimiento de la declaración. Los de síndicos no tienen este tope.</p>}
+            </section>
+
+            {tax.shares && (
+                <section className="card stack">
+                    <h2>Retiros de los socios</h2>
+                    <p>Sueldos, intereses o retiros que el balance tomó como gasto. No son deducibles: se suman a la parte de cada socio.</p>
+                    <div style={grid}>{tax.shares.map((s) => <label key={s.cuit} className="field"><span>{s.name}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.withdrawals[s.cuit] ?? ""} onChange={(e) => change({ withdrawals: { ...draft.withdrawals, [s.cuit]: e.target.value } })} /></label>)}</div>
+                </section>
+            )}
+
+            <section className="card stack">
+                <h2>Ajuste por inflación impositivo</h2>
+                {tax.inflation.applies === null ? <p>Faltan índices para saber si corresponde.</p> : !tax.inflation.applies ? <p>No corresponde: el índice acumuló {tax.inflation.accumulated?.replace(".", ",")} % en 36 meses y la ley pide más del 100 %.</p> : (
+                    <>
+                        <p>Corresponde: el índice acumuló {tax.inflation.accumulated?.replace(".", ",")} % en 36 meses.</p>
+                        <h3>Estático: saldos al inicio</h3>
+                        <p>Marcá qué cuentas se computan. Las que dicen «Revisar» dependen del caso: acciones y cuotas, anticipos de Ganancias, previsiones y saldos con socios.</p>
+                        {tax.inflation.accounts.length === 0 ? <p>El ejercicio no tiene saldos de apertura.</p> : (
+                            <>
+                                {f.bar()}
+                                <div style={{ overflowX: "auto" }}>
+                                    <table className="table table-cards">
+                                        <thead><tr><th>{f.head("account")}</th><th className="num">{f.head("amount", "right")}</th><th>{f.head("exposed")}</th><th>{f.head("review")}</th></tr></thead>
+                                        <tbody>{f.rows.map((a) => <tr key={a.id}><td>{a.code} {a.name}</td><td className="num" data-label="Saldo al inicio">{pesos(a.amount)}</td><td data-label="Se computa"><input type="checkbox" aria-label={`Computar ${a.name}`} disabled={!canEdit} checked={isExposed(a)} onChange={(e) => change({ exposed: { ...draft.exposed, [a.id]: e.target.checked } })} /></td><td data-label="Revisar">{a.review ? "Revisar" : "—"}</td></tr>)}</tbody>
+                                    </table>
+                                </div>
+                            </>
+                        )}
+                        <label className="field"><span>Valor al inicio de los bienes no computados que se vendieron en el ejercicio</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.soldAssets} onChange={(e) => change({ soldAssets: e.target.value })} /></label>
+                        <h3>Dinámico: movimientos del ejercicio</h3>
+                        {missing.length > 0 && (
+                            <>
+                                <p>De los libros. Revisá el tipo antes de agregarlos:</p>
+                                <ul>{missing.map((m, i) => <li key={i}>{monthName(m.month)} · {MOVEMENT[m.kind].label}: {pesos(m.amount)} ({m.note}){" "}{canEdit && <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ movements: [...draft.movements, { ...m, note: m.note.trim(), amount: formatMoney(m.amount) }] })}>Agregar</button>}</li>)}</ul>
+                            </>
+                        )}
+                        {draft.movements.map((m, i) => (
+                            <fieldset key={i} disabled={!canEdit} style={row}>
+                                <legend>Movimiento {i + 1}</legend>
+                                <label className="field" style={{ minWidth: 0, maxWidth: "100%" }}><span>Tipo</span><select style={{ maxWidth: "100%" }} value={m.kind} onChange={(e) => setMovement(i, { kind: e.target.value as MovementKind })}>{Object.entries(MOVEMENT).map(([k, x]) => <option key={k} value={k}>{x.label}</option>)}</select></label>
+                                <label className="field"><span>Mes</span><select value={m.month} onChange={(e) => setMovement(i, { month: e.target.value })}>{months.map((x) => <option key={x} value={x}>{monthName(x)}</option>)}</select></label>
+                                <label className="field"><span>Importe</span><input inputMode="decimal" placeholder="0,00" value={m.amount} onChange={(e) => setMovement(i, { amount: e.target.value })} /></label>
+                                <label className="field"><span>Detalle</span><input maxLength={300} value={m.note} onChange={(e) => setMovement(i, { note: e.target.value })} /></label>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ movements: draft.movements.filter((_, j) => j !== i) })}>Quitar</button>
+                            </fieldset>
+                        ))}
+                        {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ movements: [...draft.movements, { kind: "WITHDRAWAL", month: close, amount: "", note: "" }] })}>Agregar movimiento</button></div>}
+                    </>
+                )}
+            </section>
+
+            {!tax.simple && (
+                <>
+                    <section className="card stack">
+                        <h2>Pérdidas de ejercicios anteriores</h2>
+                        <p>Cargá lo que queda de cada una, en pesos de su cierre. Las de ejercicios iniciados desde 2025 se actualizan por IPC.</p>
+                        <div style={grid}>{lossMonths.map((m) => <label key={m} className="field"><span>Cierre {monthName(m)}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.losses[m] ?? ""} onChange={(e) => change({ losses: { ...draft.losses, [m]: e.target.value } })} /></label>)}</div>
+                    </section>
+                    <section className="card stack">
+                        <h2>Retenciones y pagos a cuenta</h2>
+                        <p>Tomalos de «Mis Retenciones» y del sistema de cuentas tributarias de ARCA.</p>
+                        <div style={grid}>{Object.entries(CREDIT_LABEL).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={(draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} /></label>)}</div>
+                    </section>
+                </>
+            )}
+
+            {error && <p role="alert">{error}</p>}
+            {canEdit && <div style={row}><button type="button" className="btn btn-primary" disabled={busy || (!dirty && view.saved)} onClick={save}>{busy ? "Guardando…" : "Guardar y recalcular"}</button>{dirty && <span role="status">Hay cambios sin guardar: el cálculo de arriba todavía no los incluye.</span>}</div>}
+        </>
+    );
+}

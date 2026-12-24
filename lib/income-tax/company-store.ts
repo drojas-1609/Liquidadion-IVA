@@ -1,0 +1,113 @@
+import "server-only";
+import type { Prisma } from "@prisma/client";
+import { openingSourceKey } from "../accounting/opening";
+import { D, sum, ZERO } from "../decimal";
+import { axiSourceKey } from "../eecc/axi-service";
+import { ASSET_GROUPS, isEquityGroup, LIABILITY_GROUPS, type EspGroup } from "../eecc/catalog";
+import type { FaPaper } from "../eecc/fixed-assets";
+import { computeCompany, defaultExposure, parseCompanyData } from "./company";
+import { addMonths, EMPTY_COMPANY, type CompanyData, type Movement } from "./company-types";
+import type { OtherIncome } from "./types";
+
+type Db = Prisma.TransactionClient;
+interface Scope { organizationId: string; clientId: string }
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+export const isClosed = (status: string) => status === "CLOSED" || status === "ISSUED";
+
+/** En la fila del año de cierre, un papel por ejercicio: dos cierres en el mismo año no se pisan. */
+export const companyPapers = (json: unknown) => ((json as { company?: Record<string, unknown> } | null)?.company ?? {});
+
+/** Papel de trabajo de Ganancias de un ejercicio, a partir de los libros contables. */
+export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string) {
+    const fy = await db.fiscalYear.findFirst({ where: { id: fiscalYearId, ...scope }, select: { id: true, name: true, startDate: true, endDate: true, status: true } });
+    if (!fy) return null;
+    const close = iso(fy.endDate).slice(0, 7);
+    const movements = { ...scope, ledger: "HISTORIC", kind: { not: "OPENING" }, date: { gte: fy.startDate, lte: fy.endDate } } satisfies Prisma.JournalEntryWhereInput;
+    const [saved, plan, totals, special, indexRows, corporate, partners, run] = await Promise.all([
+        db.clientIncomeTaxYear.findFirst({ where: { ...scope, year: fy.endDate.getUTCFullYear() }, select: { data: true, updatedAt: true } }),
+        db.chartAccount.findMany({ where: scope, select: { id: true, code: true, name: true, eeccEspGroup: true, eeccErGroup: true, eeccRelatedParty: true, eeccPartnerId: true } }),
+        db.journalLine.groupBy({ by: ["accountId"], where: { entry: movements }, _sum: { debit: true, credit: true } }),
+        db.journalEntry.findMany({ where: { ...scope, sourceKey: { in: [openingSourceKey(fy.id, "HISTORIC"), axiSourceKey(fy.id)] } }, select: { sourceKey: true, lines: { select: { accountId: true, debit: true, credit: true } } } }),
+        db.facpceIndex.findMany({ where: { month: { gte: addMonths(close, -72), lte: close } }, select: { month: true, value: true } }),
+        db.clientCorporate.findFirst({ where: scope, select: { legalForm: true, nonProfit: true, incomeTaxExempt: true } }),
+        db.clientPartner.findMany({ where: scope, select: { cuit: true, fullName: true, sharePercent: true }, orderBy: { fullName: "asc" } }),
+        db.eeccFixedAssetRun.findFirst({ where: { fiscalYearId: fy.id, organizationId: scope.organizationId, status: "POSTED" }, select: { paper: true } }),
+    ]);
+    const byId = new Map(plan.map((a) => [a.id, a])), group = (id: string) => (byId.get(id)?.eeccEspGroup ?? null) as EspGroup | null;
+    const net = (l: { debit: Prisma.Decimal | null; credit: Prisma.Decimal | null }) => D(l.debit ?? 0).minus(l.credit ?? 0);
+    const lines = (key: string) => special.find((e) => e.sourceKey === key)?.lines;
+    const historicLines = totals.map((t) => ({ accountId: t.accountId, amount: net(t._sum) }));
+    const axiLines = (lines(axiSourceKey(fy.id)) ?? []).map((l) => ({ accountId: l.accountId, amount: net(l) }));
+    // Resultado: haber menos debe. El impuesto va aparte, como gasto positivo.
+    const resultOf = (ls: { accountId: string; amount: Prisma.Decimal }[]) => {
+        const own = ls.filter((l) => group(l.accountId) === "RESULT"), isTax = (l: { accountId: string }) => byId.get(l.accountId)?.eeccErGroup === "INCOME_TAX";
+        return { preTax: sum(own.filter((l) => !isTax(l)).map((l) => l.amount)).negated().toFixed(2), tax: sum(own.filter(isTax).map((l) => l.amount)).toFixed(2) };
+    };
+
+    const openingTotals = new Map<string, Prisma.Decimal>();
+    for (const l of lines(openingSourceKey(fy.id, "HISTORIC")) ?? []) openingTotals.set(l.accountId, (openingTotals.get(l.accountId) ?? ZERO).plus(net(l)));
+    const opening = lines(openingSourceKey(fy.id, "HISTORIC")) ? [...openingTotals].flatMap(([id, amount]) => {
+        const a = byId.get(id)!, g = group(id);
+        return amount.isZero() || !g || !(ASSET_GROUPS.includes(g) || LIABILITY_GROUPS.includes(g)) ? [] : [{ id, code: a.code, name: a.name, group: g, related: a.eeccRelatedParty || a.eeccPartnerId !== null, amount: amount.toFixed(2) }];
+    }).sort((a, b) => a.code.localeCompare(b.code, "es", { numeric: true })) : null;
+    const unclassified = [...new Set([...historicLines.filter((l) => !l.amount.isZero()).map((l) => l.accountId), ...openingTotals.keys()])].filter((id) => !group(id)).map((id) => `${byId.get(id)?.code} ${byId.get(id)?.name}`);
+
+    // Movimientos para el ajuste dinámico: por asiento, para que un pase dentro del patrimonio no cuente.
+    const tracked = plan.filter((a) => { const g = a.eeccEspGroup as EspGroup | null; return !!g && (isEquityGroup(g) || (ASSET_GROUPS.includes(g) && !defaultExposure({ group: g, name: "", related: false }).exposed)); }).map((a) => a.id);
+    const rows = tracked.length === 0 ? [] : await db.journalLine.findMany({ where: { accountId: { in: tracked }, entry: movements }, select: { entryId: true, accountId: true, debit: true, credit: true, entry: { select: { date: true, description: true } } } });
+    const suggested: Movement[] = [];
+    for (const ls of Map.groupBy(rows, (r) => r.entryId).values()) {
+        const base = { month: iso(ls[0].entry.date).slice(0, 7), note: ls[0].entry.description };
+        const equity = sum(ls.filter((l) => isEquityGroup(group(l.accountId)!)).map(net)), assets = sum(ls.filter((l) => !isEquityGroup(group(l.accountId)!)).map(net));
+        if (!equity.isZero()) suggested.push({ ...base, kind: equity.isPositive() ? "DIVIDEND" : "CONTRIBUTION", amount: equity.abs().toFixed(2) });
+        if (assets.greaterThan(0)) suggested.push({ ...base, kind: "PURCHASE", amount: assets.toFixed(2) });
+    }
+    suggested.sort((a, b) => a.month.localeCompare(b.month));
+
+    // Amortización impositiva: costo actualizado por IPC en los bienes comprados desde 2018 (arts. 87, 88 y 93).
+    const details = (run?.paper as unknown as FaPaper | undefined)?.details ?? [];
+    const depreciation = sum(details.filter((d) => d.annex === "I" && d.acquisitionDate >= "2018-01-01" && d.restated).map((d) => D(d.restated!.depreciation).minus(d.historic.depreciation)));
+
+    const raw = companyPapers(saved?.data)[fy.id];
+    let data: CompanyData = EMPTY_COMPANY;
+    if (raw) { const r = parseCompanyData(raw); if (!r.ok) throw new Error("Papel de Ganancias de sociedades inválido"); data = r.value; }
+    const tax = computeCompany({
+        startDate: iso(fy.startDate), endDate: iso(fy.endDate), simple: corporate?.legalForm === "SECTION_IV",
+        adjusted: resultOf([...historicLines, ...axiLines]), historic: resultOf(historicLines), opening,
+        indexes: Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()])),
+        partners: partners.map((p) => ({ cuit: p.cuit, name: p.fullName, percent: p.sharePercent?.toString() ?? null })),
+    }, data);
+    return {
+        fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },
+        legalForm: corporate?.legalForm ?? null, exempt: !!corporate?.nonProfit && corporate.incomeTaxExempt,
+        data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, unclassified, axiPosted: axiLines.length > 0,
+        suggested: { movements: suggested, depreciation: depreciation.toFixed(2) },
+    };
+}
+export type CompanyTaxView = NonNullable<Awaited<ReturnType<typeof loadCompanyTax>>>;
+
+/**
+ * Lo que le toca a una persona por las sociedades simples de las que es socia (art. 54), según los papeles
+ * guardados de los ejercicios que cierran en el año. visible: clientes a los que llega quien consulta.
+ */
+export async function loadPartnerShares(db: Db, organizationId: string, cuit: string, year: number, visible: Prisma.ClientWhereInput) {
+    const companies = await db.clientPartner.findMany({ where: { organizationId, cuit, client: { corporate: { legalForm: "SECTION_IV" } } }, select: { clientId: true, client: { select: { name: true } } } });
+    if (companies.length === 0) return { incomes: [] as OtherIncome[], alerts: [] as string[] };
+    const seen = new Set((await db.client.findMany({ where: { AND: [visible, { id: { in: companies.map((c) => c.clientId) } }] }, select: { id: true } })).map((c) => c.id));
+    const incomes: OtherIncome[] = [], alerts: string[] = [];
+    if (companies.some((c) => !seen.has(c.clientId))) alerts.push("Es parte de una sociedad simple a la que no tenés acceso: el resultado de esa participación no está sumado.");
+    for (const c of companies.filter((c) => seen.has(c.clientId))) {
+        const years = await db.fiscalYear.findMany({ where: { organizationId, clientId: c.clientId, endDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } }, select: { id: true } });
+        if (years.length === 0) alerts.push(`${c.client.name}: no tiene un ejercicio que cierre en ${year}.`);
+        for (const { id } of years) {
+            const view = (await loadCompanyTax(db, { organizationId, clientId: c.clientId }, id))!;
+            if (view.saved && !view.tax.simple) continue; // Optó por tributar como sociedad: la persona no declara su parte.
+            const share = view.tax.shares?.find((s) => s.cuit === cuit);
+            if (!view.saved || !share || view.unclassified.length > 0) { alerts.push(`${c.client.name}: falta completar y guardar su Ganancias del ejercicio «${view.fiscalYear.name}» para sumar la participación.`); continue; }
+            if (!view.fiscalYear.closed) alerts.push(`${c.client.name}: el ejercicio «${view.fiscalYear.name}» no está cerrado; la participación es provisoria.`);
+            const loss = share.total.startsWith("-");
+            if (Number(share.total) !== 0) incomes.push({ kind: "COMPANY_SHARE", amount: loss ? "0.00" : share.total, expenses: loss ? share.total.slice(1) : "0.00", note: `${c.client.name} · ${view.fiscalYear.name}`.slice(0, 300) });
+        }
+    }
+    return { incomes, alerts };
+}

@@ -1,0 +1,124 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PrismaClient, type Prisma } from "@prisma/client";
+
+const H = vi.hoisted(() => ({ jar: new Map<string, string>(), sub: null as string | null, db: { current: null as unknown } }));
+vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => (H.sub ? { sub: H.sub, email: `${H.sub}@example.invalid`, authRole: "authenticated", raw: {} } : null) }));
+vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (H.jar.has(n) ? { value: H.jar.get(n) } : undefined), delete: ({ name }: { name: string }) => H.jar.delete(name) }) }));
+import { PUT } from "@/app/api/clients/[id]/income-tax/route";
+import { loadCompanyTax, loadPartnerShares } from "@/lib/income-tax/company-store";
+import { EMPTY_COMPANY, type CompanyData } from "@/lib/income-tax/company-types";
+import { loadIncomeTaxYear } from "@/lib/income-tax/store";
+
+/** Ganancias de sociedades en PostgreSQL local, desde los libros y con datos sintéticos. */
+const url = process.env.PR17_LOCAL_PG_URL;
+const local = url && /@(127\.0\.0\.1|localhost)[:/]/.test(url) ? url : null;
+const ORG = "org_ganso", SAS = "cliganso01", SIMPLE = "cliganso02", PERSON = "cliganso03", OWNER = "eeeeeeee-0000-4000-8000-0000000000b1", VIEWER = "eeeeeeee-0000-4000-8000-0000000000b2";
+const CUIT = "20-12345678-6", MONTHS = { "2023-12": 90, "2025-12": 160, "2026-06": 160, "2026-12": 200 };
+const day = (s: string) => new Date(`${s}T00:00:00Z`);
+
+describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
+    const db = new PrismaClient({ datasources: { db: { url: local ?? "postgresql://x" } } });
+    const load = async (clientId: string) => (await db.$transaction((tx) => loadCompanyTax(tx, { organizationId: ORG, clientId }, `fy_${clientId}`)))!;
+    const put = async (body: object, id: string, sub = OWNER) => {
+        H.sub = sub;
+        const res = await PUT(new Request("http://localhost/x", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+        return res.status;
+    };
+    const save = async (id: string, data: CompanyData) => put({ fiscalYearId: `fy_${id}`, version: (await load(id)).version, data }, id);
+    const clean = async () => {
+        await db.journalEntry.deleteMany({ where: { organizationId: ORG } });
+        await db.auditLog.deleteMany({ where: { organizationId: ORG } });
+        await db.client.deleteMany({ where: { organizationId: ORG } });
+        await db.organization.deleteMany({ where: { id: ORG } });
+        await db.profile.deleteMany({ where: { id: { in: [OWNER, VIEWER] } } });
+        await db.facpceIndex.deleteMany({ where: { importId: "imp_ganso" } });
+        await db.facpceIndexImport.deleteMany({ where: { id: "imp_ganso" } });
+    };
+    /** Asiento con importes por código de cuenta: positivo al debe. */
+    let n = 0;
+    let previous: { month: string; value: Prisma.Decimal }[] = [];
+    const entry = (clientId: string, date: string, kind: string, amounts: Record<string, number>, over: object = {}) => db.journalEntry.create({ data: {
+        organizationId: ORG, clientId, number: ++n, date: day(date), kind, description: `Asiento ${kind}`, ...over,
+        lines: { create: Object.entries(amounts).map(([code, v], position) => ({ organizationId: ORG, accountId: `${clientId}_${code}`, position, debit: Math.max(v, 0), credit: Math.max(-v, 0) })) },
+    } });
+    const PLAN = [["1.01.01.01", "Caja", "CASH_BANKS"], ["1.02.01.01", "Rodados", "FIXED_ASSETS"], ["2.01.01.01", "Proveedores", "TRADE_PAYABLES"], ["3.01.01.01", "Capital", "EQ_CAPITAL"], ["3.02.01.01", "Resultados no asignados", "EQ_RETAINED"], ["4.01.01.01", "Ventas", "RESULT", "SALES"], ["5.01.01.01", "Gastos", "RESULT", "ADMIN"], ["5.02.01.01", "Impuesto a las ganancias", "RESULT", "INCOME_TAX"], ["5.03.01.01", "RECPAM", "RESULT", "FIN_HOLDING"]];
+    const [CASH, CAR, SUPPLIERS, CAPITAL, RETAINED, SALES, COSTS, TAX, RECPAM] = PLAN.map((p) => p[0]);
+
+    beforeAll(async () => {
+        H.db.current = db;
+        await clean();
+        await db.organization.create({ data: { id: ORG, name: "Sintética" } });
+        for (const [id, role] of [[OWNER, "OWNER"], [VIEWER, "VIEWER"]] as const) {
+            await db.profile.create({ data: { id, email: `${id}@example.invalid` } });
+            await db.membership.create({ data: { profileId: id, organizationId: ORG, role, clientScope: "ALL" } });
+        }
+        await db.facpceIndexImport.create({ data: { id: "imp_ganso", trigger: "SCHEDULED", status: "OK", added: 4 } });
+        previous = await db.facpceIndex.findMany({ where: { month: { in: Object.keys(MONTHS) } }, select: { month: true, value: true } });
+        for (const [month, value] of Object.entries(MONTHS)) await db.facpceIndex.upsert({ where: { month }, create: { month, value, importId: "imp_ganso" }, update: { value } });
+        for (const [id, cuit] of [[SAS, "30-99999999-5"], [SIMPLE, "30-88888888-0"], [PERSON, CUIT]]) await db.client.create({ data: { id, organizationId: ORG, name: `Sintético ${id}`, cuit, condition: "Responsable Inscripto" } });
+        for (const id of [SAS, SIMPLE]) {
+            await db.clientCorporate.create({ data: { clientId: id, organizationId: ORG, legalForm: id === SAS ? "SAS" : "SECTION_IV" } });
+            await db.fiscalYear.create({ data: { id: `fy_${id}`, organizationId: ORG, clientId: id, name: "2026", startDate: day("2026-01-01"), endDate: day("2026-12-31"), status: "CLOSED" } });
+            await db.chartAccount.createMany({ data: PLAN.map(([code, name, eeccEspGroup, eeccErGroup]) => ({ id: `${id}_${code}`, organizationId: ORG, clientId: id, code, name, imputable: true, eeccEspGroup, eeccErGroup })) });
+            await entry(id, "2026-01-01", "OPENING", { [CASH]: 5000, [CAR]: 3000, [SUPPLIERS]: -1000, [CAPITAL]: -4000, [RETAINED]: -3000 }, { sourceKey: `OPENING:fy_${id}:HISTORIC`, fiscalYearId: `fy_${id}` });
+            await entry(id, "2026-06-10", "MANUAL", { [CASH]: 10000, [SALES]: -10000 });
+            await entry(id, "2026-06-11", "MANUAL", { [COSTS]: 2000, [CASH]: -2000 });
+            await entry(id, "2026-06-12", "MANUAL", { [CAR]: 800, [CASH]: -800 });
+            await entry(id, "2026-06-13", "MANUAL", { [RETAINED]: 400, [CASH]: -400 });
+            await entry(id, "2026-06-14", "MANUAL", { [RETAINED]: 500, [CAPITAL]: -500 });
+        }
+        await entry(SAS, "2026-12-31", "MANUAL", { [TAX]: 1500, [SUPPLIERS]: -1500 });
+        await entry(SAS, "2026-12-31", "AXI", { [RECPAM]: 700, [CAPITAL]: -700 }, { ledger: "ADJUSTED", sourceKey: `AXI:fy_${SAS}`, fiscalYearId: `fy_${SAS}` });
+        await db.clientPartner.createMany({ data: [{ organizationId: ORG, clientId: SIMPLE, fullName: "Persona Uno", cuit: CUIT, sharePercent: 40 }, { organizationId: ORG, clientId: SIMPLE, fullName: "Persona Dos", cuit: "27-11111111-4", sharePercent: 60 }] });
+    }, 60_000);
+    afterAll(async () => {
+        for (const { month, value } of previous) await db.facpceIndex.update({ where: { month }, data: { value } });
+        await clean();
+        await db.$disconnect();
+    });
+
+    it("parte del balance, saca impuesto y ajuste contable, y calcula el impositivo", async () => {
+        const v = await load(SAS), amounts = Object.fromEntries(v.tax.steps.map((s) => [s.label, s.amount]));
+        // Expuesto 5.000 − 1.000 = 4.000; por 25 % de inflación, pierde 1.000.
+        expect(amounts).toMatchObject({ "Resultado del ejercicio según el balance": "5800.00", "Impuesto a las ganancias registrado": "1500.00", "Se saca el ajuste por inflación contable": "700.00", "Ajuste por inflación impositivo: estático": "-1000.00", "Resultado impositivo": "7000.00", "Impuesto determinado": "1750.00" });
+        expect(v).toMatchObject({ saved: false, version: null, unclassified: [], fiscalYear: { closed: true } });
+    });
+    it("propone compras y dividendos; un pase dentro del patrimonio no cuenta", async () => {
+        expect((await load(SAS)).suggested.movements.map((m) => [m.kind, m.month, m.amount]).sort()).toEqual([["DIVIDEND", "2026-06", "400.00"], ["PURCHASE", "2026-06", "800.00"]]);
+    });
+    it("guarda por ejercicio, sin pisar a otra persona ni aceptar datos cruzados", async () => {
+        const data: CompanyData = { ...EMPTY_COMPANY, movements: [{ kind: "PURCHASE", month: "2026-06", amount: "800.00", note: "" }], credits: { ADVANCE: "50.00" } };
+        expect(await save(SAS, data)).toBe(200);
+        expect(await load(SAS)).toMatchObject({ saved: true, data, tax: { result: "7200.00", tax: "1800.00", balance: "1750.00" } });
+        expect(await put({ fiscalYearId: `fy_${SAS}`, version: null, data }, SAS)).toBe(409);
+        expect(await put({ fiscalYearId: `fy_${SIMPLE}`, version: null, data }, SAS)).toBe(404);
+        expect(await put({ fiscalYearId: `fy_${SAS}`, version: null, data }, PERSON)).toBe(422);
+        expect(await put({ fiscalYearId: `fy_${SAS}`, version: null, data }, SAS, VIEWER)).toBe(403);
+    });
+    it("otro ejercicio que cierra el mismo año no pisa al primero", async () => {
+        await db.clientIncomeTaxYear.updateMany({ where: { clientId: SAS }, data: { data: { company: { fy_otro: EMPTY_COMPANY, [`fy_${SAS}`]: EMPTY_COMPANY } } as object } });
+        expect(await save(SAS, { ...EMPTY_COMPANY, donations: "1.00" })).toBe(200);
+        const row = await db.clientIncomeTaxYear.findFirst({ where: { clientId: SAS } });
+        expect(Object.keys((row!.data as { company: object }).company).sort()).toEqual([`fy_${SAS}`, "fy_otro"].sort());
+    });
+    it("cuentas sin rubro: las informa", async () => {
+        await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { eeccEspGroup: null, eeccErGroup: null } });
+        expect((await load(SAS)).unclassified).toEqual([`${COSTS} Gastos`]);
+        await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { eeccEspGroup: "RESULT", eeccErGroup: "ADMIN" } });
+    });
+    it("la parte del socio pasa a su Ganancias personal, sólo si quien consulta ve la sociedad", async () => {
+        const shares = (visible: object) => db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, visible));
+        expect(await shares({ organizationId: ORG })).toMatchObject({ incomes: [], alerts: [expect.stringContaining("falta completar y guardar")] });
+        expect(await save(SIMPLE, { ...EMPTY_COMPANY, withdrawals: { [CUIT]: "100.00" } })).toBe(200);
+        expect((await load(SIMPLE)).tax).toMatchObject({ simple: true, tax: null, result: "7000.00" });
+        const { incomes, alerts } = await shares({ organizationId: ORG });
+        expect(alerts).toEqual([]);
+        expect(incomes).toMatchObject([{ kind: "COMPANY_SHARE", amount: "2900.00", expenses: "0.00" }]);
+        const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, incomes);
+        expect(person).toMatchObject({ data: { incomes: [] }, tax: { result: "2900.00" } });
+        const hidden = await shares({ organizationId: ORG, id: PERSON });
+        expect(hidden.incomes).toEqual([]);
+        expect(hidden.alerts.join()).not.toContain("Sintético");
+    });
+});
