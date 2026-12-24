@@ -48,14 +48,15 @@ describe("alta de emisores: quién puede", () => {
         expect(H.verify).not.toHaveBeenCalled();
         expect(H.choose).not.toHaveBeenCalled();
     });
-    it("sólo el titular activa la emisión real, y sólo para facturas del país", async () => {
+    it("sólo el titular activa la emisión real, del país o de exportación", async () => {
         H.claims = claimsFor(SUB_ADMIN_A);
         expect((await call(PATCH, { service: "WSFE", enabled: true })).status).toBe(403);
         H.claims = claimsFor(SUB_OWNER_A);
-        expect((await call(PATCH, { service: "WSFEX", enabled: true })).status).toBe(422);
+        expect((await call(PATCH, { service: "WSFEX" })).status).toBe(422);
         expect(H.enable).not.toHaveBeenCalled();
         expect((await call(PATCH, { service: "WSFE", enabled: true, print: {} })).status).toBe(200);
-        expect(H.enable).toHaveBeenCalledTimes(1);
+        expect((await call(PATCH, { service: "WSFEX", enabled: true, print: {} })).status).toBe(200);
+        expect(H.enable.mock.calls.map((c) => c[2])).toEqual(["WSFE", "WSFEX"]);
     });
     it("los datos impresos se proponen sólo al titular", async () => {
         H.suggest.mockReset().mockResolvedValue({ grossIncome: "", activityStart: "2025-03-01", note: "" });

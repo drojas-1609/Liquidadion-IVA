@@ -59,6 +59,18 @@ async function query(...args: Parameters<typeof call>): Promise<XmlElement> {
     return result;
 }
 
+export interface ForeignTables { countries: { code: number; name: string }[]; kinds: { doc: string; name: string }[] }
+/** Países de destino y «CUIT país» (uno por país y tipo de cliente) que acepta la factura E. */
+export async function foreignTables(deps: EmitDeps, cuit: string): Promise<ForeignTables> {
+    const read = async (method: string, row: string, key: string, valid: RegExp) => {
+        const rows = childrenNamed(child(await query(deps, "WSFEX", method, cuit), "FEXResultGet"), row).map((r) => ({ key: childText(r, key)?.trim() ?? "", name: childText(r, "DST_Ds")?.trim() ?? "" })).filter((r) => valid.test(r.key) && r.name);
+        if (!rows.length) throw new LookupFailure("INVALID_RESPONSE");
+        return rows.sort((a, b) => a.name.localeCompare(b.name, "es"));
+    };
+    const [countries, kinds] = await Promise.all([read("FEXGetPARAM_DST_pais", "ClsFEXResponse_DST_pais", "DST_Codigo", /^\d{1,3}$/), read("FEXGetPARAM_DST_CUIT", "ClsFEXResponse_DST_cuit", "DST_CUIT", /^\d{11}$/)]);
+    return { countries: countries.map((r) => ({ code: Number(r.key), name: r.name })), kinds: kinds.map((r) => ({ doc: r.key, name: r.name })) };
+}
+
 const integer = (value: string | null, max: number) => {
     if (value === null || !/^\d{1,15}$/.test(value) || Number(value) > max) throw new LookupFailure("INVALID_RESPONSE");
     return Number(value);
@@ -168,7 +180,7 @@ function domesticRequest(v: Voucher, r: Reservation): string {
 function exportRequest(v: Voucher, r: Reservation): string {
     const a = v.associated, invoice = v.kind === "FACTURA";
     return `<Cmp>` + tag("Id", r.id) + tag("Fecha_cbte", ymd(v.date)) + tag("Cbte_Tipo", v.code) + tag("Punto_vta", v.point) + tag("Cbte_nro", r.number) + tag("Tipo_expo", 2) + tag("Permiso_existente", "")
-        + tag("Dst_cmp", v.receiver.country!) + tag("Cliente", v.receiver.name) + tag("Domicilio_cliente", v.receiver.address) + tag("Id_impositivo", v.receiver.taxId!.trim())
+        + tag("Dst_cmp", v.receiver.country!) + tag("Cliente", v.receiver.name) + tag("Cuit_pais_cliente", v.receiver.doc) + tag("Domicilio_cliente", v.receiver.address) + tag("Id_impositivo", v.receiver.taxId!.trim())
         + tag("Moneda_Id", v.currency) + tag("Moneda_ctz", r.rate) + (invoice && v.currency !== "PES" ? tag("CanMisMonExt", v.paidInCurrency ? "S" : "N") : "")
         + tag("Imp_total", v.totals.total.toFixed(2))
         + (a ? `<Cmps_asoc><Cmp_asoc>${tag("Cbte_tipo", a.code)}${tag("Cbte_punto_vta", a.point)}${tag("Cbte_nro", a.number)}${tag("Cbte_cuit", v.issuer.cuit)}</Cmp_asoc></Cmps_asoc>` : "")

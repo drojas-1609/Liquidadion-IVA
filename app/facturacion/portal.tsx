@@ -1,16 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { dmy, KIND, SYMBOL, VoucherForm } from "@/app/(app)/client/[id]/emision/vouchers";
+import { dmy, SYMBOL, VoucherForm, voucherName } from "@/app/(app)/client/[id]/emision/vouchers";
 import type { IssuedView } from "@/lib/arca-billing/issue";
 import type { ProductView } from "@/lib/arca-billing/product-types";
+import type { BillingService } from "@/lib/arca-billing/services";
 import type { VoucherKind } from "@/lib/arca-billing/voucher";
 import { formatMoney } from "@/lib/format";
 
 const STATUS = { AUTHORIZED: "Autorizado", REJECTED: "Rechazado: no se emitió", RESERVED: "Esperando a ARCA" } as const;
 const CUT = "Se cortó la conexión. Recargá la página: si el comprobante figura en la lista, no lo emitas de nuevo.";
 
-export function Portal({ initial, products, discriminatesVat, enabled, today }: { initial: IssuedView[]; products: ProductView[]; discriminatesVat: boolean; enabled: boolean; today: string }) {
+export function Portal({ initial, products, discriminatesVat, enabled, services, cbu, today }: { services: BillingService[]; cbu: string; initial: IssuedView[]; products: ProductView[]; discriminatesVat: boolean; enabled: boolean; today: string }) {
     const [vouchers, setVouchers] = useState(initial);
     const [form, setForm] = useState<{ id: string; kind: VoucherKind; original?: IssuedView } | null>(null);
     const [busy, setBusy] = useState(false);
@@ -30,7 +31,7 @@ export function Portal({ initial, products, discriminatesVat, enabled, today }: 
     function settled(data: { voucherId: string; vouchers: IssuedView[] }) {
         setVouchers(data.vouchers); setForm(null);
         const v = data.vouchers.find((x) => x.id === data.voucherId);
-        if (v?.status === "AUTHORIZED") setMessage({ tone: "status", text: `Listo: ${KIND[v.kind].toLowerCase()} ${v.letter} ${v.label} autorizada por ARCA. Ya podés bajar el PDF.` });
+        if (v?.status === "AUTHORIZED") setMessage({ tone: "status", text: `Listo: ${voucherName(v)} ${v.label} autorizada por ARCA. Ya podés bajar el PDF.` });
         else if (v?.status === "REJECTED") setMessage({ tone: "alert", text: `ARCA la rechazó: ${v.messages.map((m) => m.text).join(" · ") || "sin detalle"}. No se emitió.` });
         else setMessage({ tone: "alert", text: "ARCA no confirmó la respuesta. No la emitas de nuevo: esperá unos minutos y tocá «Consultar en ARCA»." });
     }
@@ -41,7 +42,7 @@ export function Portal({ initial, products, discriminatesVat, enabled, today }: 
         <>
             {message && <p role={message.tone} className={`card ${message.tone === "alert" ? "text-error" : ""}`} style={{ marginBottom: "var(--spacing-lg)" }}>{message.text}</p>}
             {(form || !ready) && <section className="card stack" style={{ marginBottom: "var(--spacing-lg)" }}>
-                {form ? <VoucherForm key={form.id} {...form} portal products={products} activities={{ discriminatesVat, arca: [], iibb: [] }} today={today} busy={busy} call={call} onClose={() => setForm(null)} onDone={settled} />
+                {form ? <VoucherForm key={form.id} {...form} portal services={services} cbu={cbu} products={products} activities={{ discriminatesVat, arca: [], iibb: [] }} today={today} busy={busy} call={call} onClose={() => setForm(null)} onDone={settled} />
                     : <p>Todavía no podés emitir desde acá: el estudio tiene que terminar de habilitarlo.</p>}
             </section>}
             {!form && ready && <div style={{ marginBottom: "var(--spacing-lg)" }}><button type="button" className="btn btn-primary" onClick={() => start("FACTURA")}>Nueva factura</button></div>}
@@ -50,7 +51,7 @@ export function Portal({ initial, products, discriminatesVat, enabled, today }: 
                 {vouchers.length === 0 ? <p className="muted">Todavía no hay comprobantes emitidos desde acá.</p> : <div style={{ overflowX: "auto" }}><table className="table table-cards" style={{ width: "100%" }}>
                     <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th className="num">Total</th><th>Estado</th><th>Acciones</th></tr></thead>
                     <tbody>{vouchers.map((v) => <tr key={v.id}>
-                        <td data-label="Fecha">{dmy(v.date)}</td><td data-label="Comprobante">{KIND[v.kind]} {v.letter} {v.status === "REJECTED" ? "" : v.label}</td><td data-label="Cliente">{v.receiver}</td><td className="num" data-label="Total">{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
+                        <td data-label="Fecha">{dmy(v.date)}</td><td data-label="Comprobante">{voucherName(v)} {v.status === "REJECTED" ? "" : v.label}</td><td data-label="Cliente">{v.receiver}</td><td className="num" data-label="Total">{SYMBOL[v.currency]} {formatMoney(v.total)}</td>
                         <td data-label="Estado"><span>{STATUS[v.status]}{v.status === "REJECTED" && v.messages[0] && <small className="muted"> · {v.messages[0].text}</small>}</span></td>
                         <td data-label="Acciones"><div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
                             {v.status === "AUTHORIZED" && <a className="btn btn-secondary" href={`/api/facturacion/comprobantes/${v.id}`}>PDF</a>}

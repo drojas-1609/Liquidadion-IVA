@@ -26,7 +26,7 @@ export type Fce = { cbu: string; transfer: "SCA" | "ADC"; deliveryNotes?: string
 
 export interface VoucherInput {
     issuer: { cuit: string; condition: string };
-    receiver: { condition: number; docType: number; doc: string; name: string; address: string; /** Código de país de destino (tabla de WSFEX). */ country?: number; /** Identificación fiscal en su país. */ taxId?: string };
+    receiver: { condition: number; docType: number; doc: string; name: string; address: string; /** Código de país de destino (tabla de WSFEX). El documento es el «CUIT país», también de su tabla. */ country?: number; /** Identificación fiscal en su país. */ taxId?: string };
     kind: VoucherKind;
     point: number;
     date: string;
@@ -116,7 +116,7 @@ export function buildVoucher(input: VoucherInput, today: string): Voucher {
         if (!Number.isInteger(receiver.country) || !receiver.country) fail("Elegí el país del cliente.");
         text(receiver.taxId ?? "", 50, "Falta la identificación fiscal del cliente en su país.");
         text(receiver.address, 300, "Falta el domicilio del cliente.");
-        doc = "0";
+        if (receiver.docType !== DOC_TYPE_CUIT || !/^\d{11}$/.test(doc)) fail("Elegí el tipo de cliente del exterior.");
     } else if (receiver.docType === DOC_TYPE_CUIT) {
         const buyer = normalizeCuit(doc);
         if (!buyer.ok || doc === cuit) fail("Revisá el CUIT del cliente.");

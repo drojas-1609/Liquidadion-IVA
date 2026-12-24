@@ -156,4 +156,4 @@ export async function renderVoucherPdf(v: Voucher, auth: Authorization, issuer: 
     return doc.save();
 }
 
-export const voucherPdfName = (v: Voucher, auth: Pick<Authorization, "number">) => `${v.kind.toLowerCase()}-${v.letter}-${String(v.point).padStart(5, "0")}-${String(auth.number).padStart(8, "0")}.pdf`;
+export const voucherPdfName = (v: Voucher, auth: Pick<Authorization, "number">) => `${v.kind.toLowerCase()}${v.fce ? "-mipyme" : ""}-${v.letter}-${String(v.point).padStart(5, "0")}-${String(auth.number).padStart(8, "0")}.pdf`;

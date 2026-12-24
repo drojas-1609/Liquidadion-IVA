@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { extractText } from "unpdf";
 import { describe, expect, it } from "vitest";
-import { authorize, RejectedError, reserve, UncertainError, type EmitDeps } from "../lib/arca-billing/emit";
+import { authorize, foreignTables, RejectedError, reserve, UncertainError, type EmitDeps } from "../lib/arca-billing/emit";
 import { LookupFailure } from "../lib/arca-padron/http";
 import { D } from "../lib/decimal";
 import { qrMatrix, qrUrl } from "../lib/arca-billing/qr";
@@ -21,7 +21,7 @@ const base: VoucherInput = {
 const build = (over: Partial<VoucherInput> = {}) => buildVoucher({ ...base, ...over }, TODAY);
 const mono = { cuit: "20-12345678-6", condition: "Monotributo" };
 const consumer = { condition: 5, docType: 99, doc: "", name: "Consumidor final", address: "" };
-const abroad = { condition: 9, docType: 0, doc: "", name: "Foreign Client LLC", address: "1 Main St", country: 212, taxId: "98-7654321" };
+const abroad = { condition: 9, docType: 80, doc: "50000000016", name: "Foreign Client LLC", address: "1 Main St", country: 212, taxId: "98-7654321" };
 const noVat = [{ description: "Consultoría", quantity: "2", price: "150.5" }];
 const exportInvoice = { receiver: abroad, currency: "DOL", lines: noVat } as const;
 
@@ -55,6 +55,7 @@ describe("armado", () => {
         ["monotributista con IVA", { issuer: mono }, "no discrimina IVA"],
         ["responsable inscripto sin CUIT", { receiver: { ...base.receiver, docType: 99, doc: "" } }, "CUIT"],
         ["exterior sin identificación", { receiver: { ...abroad, taxId: "" }, lines: noVat }, "identificación fiscal"],
+        ["exterior sin CUIT país", { receiver: { ...abroad, doc: "" }, lines: noVat }, "cliente del exterior"],
         ["cantidad cero", { lines: [{ ...base.lines[0], quantity: "0" }] }, "cantidad"],
         ["pago en moneda extranjera con pesos", { paidInCurrency: true }, "moneda extranjera"],
     ])("rechaza %s", (_, over, message) => expect(() => build(over)).toThrow(message));
@@ -230,7 +231,13 @@ describe("factura E", () => {
         expect(r).toEqual({ number: 8, id: 42, rate: "1450.5" });
         expect(await authorize(a.deps, v, r)).toMatchObject({ number: 8, recovered: false });
         const body = a.body("FEXAuthorize");
-        for (const part of ["<Token>t-wsfex</Token>", "<Tipo_expo>2</Tipo_expo><Permiso_existente></Permiso_existente>", "<Imp_total>301.00</Imp_total>", "<Fecha_pago>20270105</Fecha_pago>", "<Pro_qty>2</Pro_qty>"]) expect(body).toContain(part);
+        for (const part of ["<Token>t-wsfex</Token>", "<Tipo_expo>2</Tipo_expo><Permiso_existente></Permiso_existente>", "<Imp_total>301.00</Imp_total>", "<Fecha_pago>20270105</Fecha_pago>", "<Pro_qty>2</Pro_qty>", "<Cuit_pais_cliente>50000000016</Cuit_pais_cliente><Domicilio_cliente>"]) expect(body).toContain(part);
+    });
+    it("trae países y tipos de cliente de las tablas de ARCA", async () => {
+        const list = (row: string, key: string, rows: [string, string][]) => `<FEXResultGet>${rows.map(([k, d]) => `<${row}><${key}>${k}</${key}><DST_Ds>${d}</DST_Ds></${row}>`).join("")}</FEXResultGet><FEXErr><ErrCode>0</ErrCode></FEXErr>`;
+        const pais = list("ClsFEXResponse_DST_pais", "DST_Codigo", [["225", "URUGUAY"], ["203", "BRASIL"]]), cuits = list("ClsFEXResponse_DST_cuit", "DST_CUIT", [["55000000018", "URUGUAY - Persona Jurídica"], ["x", "roto"]]);
+        expect(await foreignTables(arca({ FEXGetPARAM_DST_pais: pais, FEXGetPARAM_DST_CUIT: cuits }).deps, "20123456786")).toEqual({ countries: [{ code: 203, name: "BRASIL" }, { code: 225, name: "URUGUAY" }], kinds: [{ doc: "55000000018", name: "URUGUAY - Persona Jurídica" }] });
+        await expect(foreignTables(arca({ FEXGetPARAM_DST_pais: pais, FEXGetPARAM_DST_CUIT: "" }).deps, "20123456786")).rejects.toThrow("INVALID_RESPONSE");
     });
     it("tras un corte reconoce el pedido por su identificador", async () => {
         const saved = (id: number) => `<FEXResultGet><Id>${id}</Id><Fecha_cbte>20261223</Fecha_cbte><Dst_cmp>212</Dst_cmp><Id_impositivo>98-7654321</Id_impositivo><Moneda_Id>DOL</Moneda_Id><Moneda_ctz>1450.5</Moneda_ctz><Imp_total>301</Imp_total><Fch_venc_Cae>20270102</Fch_venc_Cae><Cae>${CAE}</Cae></FEXResultGet><FEXErr><ErrCode>0</ErrCode></FEXErr>`;

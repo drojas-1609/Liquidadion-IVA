@@ -62,7 +62,7 @@ async function main() {
     };
     const consumer = { condition: 5, docType: 99, doc: "", name: "Consumidor final", address: "" };
     // 212 = Estados Unidos en la tabla de países de ARCA.
-    const abroad: Partial<VoucherInput> = { receiver: { condition: 9, docType: 0, doc: "", name: "Test Client LLC", address: "1 Main St", country: 212, taxId: "98-7654321" }, currency: "DOL", lines: [{ description: "Servicio de prueba", quantity: "1", price: "100" }] };
+    const abroad: Partial<VoucherInput> = { receiver: { condition: 9, docType: 80, doc: "55000002126", name: "Test Client LLC", address: "1 Main St", country: 212, taxId: "98-7654321" }, currency: "DOL", lines: [{ description: "Servicio de prueba", quantity: "1", price: "100" }] };
     const inTwoMonths = new Date(Date.parse(today) + 60 * 86_400_000).toISOString().slice(0, 10);
     const products: Partial<VoucherInput> = { concept: 1, service: undefined, due: undefined, lines: [{ description: "Producto de prueba", quantity: "2", price: "500", vat }] };
     const fce: Partial<VoucherInput> = { ...products, due: inTwoMonths, fce: { cbu, transfer: "SCA" }, receiver: { ...base.receiver, docType: DOC_TYPE_CUIT, doc: big }, lines: [{ description: "Producto de prueba", quantity: "1", price: "6000000", vat }] };

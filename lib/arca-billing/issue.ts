@@ -12,13 +12,15 @@ import { postgresTicketStore, TicketStoreFailure, TicketUnavailable } from "../a
 import { XmlParseError } from "../arca-padron/xml";
 import { newPeriod, destination } from "../dero-period";
 import { assertNoSalesRangeOverlapUnderLock } from "../invoice-range";
+import { VAT_CONDITION_CLIENTE_EXTERIOR } from "../arca/catalogs";
 import { ZERO } from "../decimal";
 import { lockPeriodForWrite } from "../period-lock";
-import { authorize, consultOther, RejectedError, reserve, UncertainError, type ArcaMessage, type Authorization, type EmitDeps, type OriginalCheck } from "./emit";
+import { authorize, consultOther, foreignTables, RejectedError, reserve, UncertainError, type ForeignTables, type ArcaMessage, type Authorization, type EmitDeps, type OriginalCheck } from "./emit";
 import { certificateCuit } from "./issuer-check";
 import { billingActivities, checkClassification, type ClientScope } from "./products";
 import type { OriginalView } from "./preview-types";
 import { SALE_CONDITIONS } from "./product-types";
+import type { BillingService } from "./services";
 import { salesRecord, type LineClass } from "./register";
 import type { IssuerPrint } from "./voucher-pdf";
 import { argentinaDay, buildVoucher, VoucherError, type Currency, type LineVat, type Voucher, type VoucherInput, type VoucherKind } from "./voucher";
@@ -37,7 +39,11 @@ export interface IssueInput {
     date: string;
     service?: { from: string; to: string };
     due?: string;
-    receiver: { condition: number; docType: number; doc: string; name: string; address: string };
+    receiver: { condition: number; docType: number; doc: string; name: string; address: string; country?: number; taxId?: string };
+    /** Factura de crédito MiPyME. */
+    fce?: { cbu: string; transfer: "SCA" | "ADC"; deliveryNotes?: string };
+    /** Nota sobre una MiPyME: anula un comprobante que el cliente rechazó. */
+    annuls?: boolean;
     currency: Currency;
     paidInCurrency: boolean;
     payment: string;
@@ -58,8 +64,8 @@ const utc = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
 const LETTER_CONCEPT = { PRODUCT: 1, SERVICE: 2 } as const;
 
-/** Facturas y notas A, B y C. */
-const ORIGINAL_CODES = [1, 2, 3, 6, 7, 8, 11, 12, 13];
+/** Facturas y notas A, B y C, comunes y MiPyME. */
+const ORIGINAL_CODES = [1, 2, 3, 6, 7, 8, 11, 12, 13].flatMap((c) => [c, c + 200]);
 export function parseOriginalRef(value: unknown): OriginalRef {
     const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>, [code, point, number] = [v.code, v.point, v.number].map(Number);
     if (!ORIGINAL_CODES.includes(code) || !Number.isInteger(point) || point < 1 || point > 99998 || !Number.isInteger(number) || number < 1 || number > 99_999_999) throw new ValidationError("Revisá el tipo, el punto de venta y el número del comprobante que corrige la nota.", "associated");
@@ -68,7 +74,7 @@ export function parseOriginalRef(value: unknown): OriginalRef {
 
 /** Forma del pedido. Los importes, las fechas y las reglas de ARCA las controla `buildVoucher`. */
 export function parseIssueInput(body: unknown): IssueInput {
-    const o = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}), b = o(body), r = o(b.receiver), s = o(b.service);
+    const o = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}), b = o(body), r = o(b.receiver), s = o(b.service), f = o(b.fce);
     const str = (v: unknown, max = 300) => (typeof v === "string" && v.length <= max ? v : "");
     if (typeof b.id !== "string" || !UUID.test(b.id)) throw new ValidationError("Recargá la página y probá de nuevo.", "id");
     if (b.kind !== "FACTURA" && b.kind !== "DEBITO" && b.kind !== "CREDITO") throw new ValidationError("Elegí el tipo de comprobante.", "kind");
@@ -76,7 +82,8 @@ export function parseIssueInput(body: unknown): IssueInput {
     if (!Array.isArray(b.lines)) throw new ValidationError("Cargá al menos un renglón.", "lines");
     return {
         id: b.id, kind: b.kind, date: str(b.date), ...(b.service ? { service: { from: str(s.from), to: str(s.to) } } : {}), ...(b.due ? { due: str(b.due) } : {}),
-        receiver: { condition: Number(r.condition), docType: Number(r.docType), doc: str(r.doc, 20), name: str(r.name), address: str(r.address) },
+        receiver: { condition: Number(r.condition), docType: Number(r.docType), doc: str(r.doc, 20), name: str(r.name), address: str(r.address), ...(r.country ? { country: Number(r.country), taxId: str(r.taxId, 50) } : {}) },
+        ...(b.fce ? { fce: { cbu: str(f.cbu, 40).replace(/[\s-]/g, ""), transfer: str(f.transfer, 3) as "SCA", ...(f.deliveryNotes ? { deliveryNotes: str(f.deliveryNotes).trim() } : {}) } } : {}), ...(typeof b.annuls === "boolean" ? { annuls: b.annuls } : {}),
         currency: str(b.currency) as Currency, paidInCurrency: b.paidInCurrency === true, payment: str(b.payment),
         lines: b.lines.map(o).map((l) => ({ productId: str(l.productId, 40), description: str(l.description, 1000), quantity: str(l.quantity, 30), price: str(l.price, 30) })),
         ...(b.associatedId ? { associatedId: str(b.associatedId, 40) } : b.associated ? { associated: { ...parseOriginalRef(b.associated), date: str(o(b.associated).date) } } : {}),
@@ -100,12 +107,12 @@ export async function issueDeps(organizationId: string, profileId: string): Prom
     };
 }
 
-async function issuerRow(scope: ClientScope, representative: string, db: PrismaClient) {
+async function issuerRow(scope: ClientScope, representative: string, db: PrismaClient, service: BillingService) {
     const client = await db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true, condition: true } });
     if (!client) throw new NotFoundError();
     const cuit = client.cuit.replace(/\D/g, "");
-    const issuer = await db.billingIssuer.findFirst({ where: { ...scope, service: "WSFE", enabled: true, status: "OK", targetCuit: cuit, representativeCuit: representative } });
-    if (!issuer?.point || !issuer.print) throw new ConflictError("La emisión no está activada para este cliente.");
+    const issuer = await db.billingIssuer.findFirst({ where: { ...scope, service, enabled: true, status: "OK", targetCuit: cuit, representativeCuit: representative } });
+    if (!issuer?.point || !issuer.print) throw new ConflictError(service === "WSFE" ? "La emisión no está activada para este cliente." : "Las facturas de exportación no están activadas para este cliente.");
     // El logo no se copia en cada comprobante.
     return { cuit, condition: client.condition, point: issuer.point, print: { ...(issuer.print as unknown as IssuerPrint), logo: undefined } };
 }
@@ -120,9 +127,23 @@ async function localOriginal(scope: ClientScope, issuerCuit: string, { code, poi
     return { row, sale: sale && { date: day(sale.voucherDate!), total: sale.voucherTotalAmount!, docType: sale.counterpartyDocType ?? 0, doc: (sale.counterpartyDocNumber ?? "").replace(/\D/g, "") || "0", name: sale.counterpartyName ?? "", condition: sale.counterpartyVatConditionCode } };
 }
 
+/** Países y tipos de cliente del exterior, tal como los tiene ARCA hoy. */
+export async function exportTables(scope: ClientScope, deps: IssueDeps, db: PrismaClient = prisma): Promise<ForeignTables> {
+    const { cuit } = await issuerRow(scope, deps.representative, db, "WSFEX");
+    try { return await foreignTables(deps.emit, cuit); }
+    catch (e) { if (arcaTrouble(e) || e instanceof RejectedError) throw new ConflictError("No se pudo traer la lista de países de ARCA. Probá de nuevo en unos minutos."); throw e; }
+}
+
+/** El último CBU que se usó en una factura MiPyME, para no volver a escribirlo. */
+export async function lastCbu(scope: ClientScope, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<string> {
+    const row = await db.issuedVoucher.findFirst({ where: { ...scope, status: "AUTHORIZED", code: { in: [201, 206, 211] } }, orderBy: { createdAt: "desc" }, select: { data: true } });
+    const fce = (row?.data as unknown as Stored | undefined)?.input.fce;
+    return fce && "cbu" in fce ? fce.cbu : "";
+}
+
 /** Busca el comprobante que corrige la nota en la app y en ARCA. */
 export async function findOriginal(scope: ClientScope, ref: OriginalRef, deps: IssueDeps, db: PrismaClient = prisma): Promise<OriginalView> {
-    const { cuit } = await issuerRow(scope, deps.representative, db), { row, sale } = await localOriginal(scope, cuit, ref, db);
+    const { cuit } = await issuerRow(scope, deps.representative, db, "WSFE"), { row, sale } = await localOriginal(scope, cuit, ref, db);
     if (row) {
         const { input } = row.data as unknown as Stored, { docType, doc, name, condition } = input.receiver;
         return { associatedId: row.id, date: day(row.date), currency: input.currency, total: totalOf(row.data as unknown as Stored, row).toFixed(2), receiver: { docType, doc, name, condition }, inArca: true };
@@ -146,7 +167,8 @@ export async function findOriginal(scope: ClientScope, ref: OriginalRef, deps: I
  * Se emite igual y la venta espera a que el estudio la registre.
  */
 export async function prepareIssue(scope: ClientScope, input: IssueInput, representative: string, nowMs: number, db: PrismaClient = prisma, anyMonth = false) {
-    const issuer = await issuerRow(scope, representative, db);
+    const own = input.kind !== "FACTURA" && input.associatedId ? await db.issuedVoucher.findFirst({ where: { ...scope, id: input.associatedId, status: "AUTHORIZED" } }) : null;
+    const issuer = await issuerRow(scope, representative, db, own ? own.service as BillingService : input.receiver.condition === VAT_CONDITION_CLIENTE_EXTERIOR ? "WSFEX" : "WSFE");
     const products = await db.billingProduct.findMany({ where: { ...scope, active: true, id: { in: input.lines.map((l) => l.productId) } } });
     const rows = input.lines.map((l) => {
         const product = products.find((p) => p.id === l.productId);
@@ -159,7 +181,7 @@ export async function prepareIssue(scope: ClientScope, input: IssueInput, repres
     let original: { row: Row; stored: Stored } | null = null, sale: Awaited<ReturnType<typeof localOriginal>>["sale"] = null;
     if (input.kind !== "FACTURA") {
         const external = !input.associatedId && input.associated ? await localOriginal(scope, issuer.cuit, input.associated, db) : null;
-        const row = external ? external.row : input.associatedId ? await db.issuedVoucher.findFirst({ where: { ...scope, id: input.associatedId, status: "AUTHORIZED", service: "WSFE", issuerCuit: issuer.cuit } }) : null;
+        const row = external ? external.row : own?.issuerCuit === issuer.cuit ? own : null;
         if (row) original = { row, stored: row.data as unknown as Stored };
         else if (external) sale = external.sale;
         else throw new ValidationError("Elegí el comprobante que corrige la nota.", "associatedId");
@@ -167,18 +189,21 @@ export async function prepareIssue(scope: ClientScope, input: IssueInput, repres
     const today = argentinaDay(nowMs);
     // Con otro sistema, lo que dicen las ventas manda sobre lo que mandó la pantalla; si no está cargada, lo controla ARCA al emitir.
     const associated = original ? { code: original.row.code, point: original.row.point, number: original.row.number, date: day(original.row.date) } : input.kind !== "FACTURA" && input.associated ? { ...input.associated, date: sale?.date ?? input.associated.date } : null;
+    const receiver = original?.stored.input.receiver ?? (sale ? { ...input.receiver, docType: sale.docType, doc: sale.doc } : input.receiver);
+    // Una nota sobre una MiPyME también es MiPyME.
+    if (associated && associated.code > 200 && input.annuls === undefined) throw new ValidationError("Indicá si el cliente rechazó el comprobante.", "annuls");
+    const fce = associated ? (associated.code > 200 ? { annuls: input.annuls === true } : undefined) : input.fce;
     const data: VoucherInput = {
         issuer: { cuit: issuer.cuit, condition: issuer.condition }, kind: input.kind, point: issuer.point, date: input.date, concept,
-        ...(concept !== 1 ? { service: input.service, due: input.due } : {}),
+        ...(concept !== 1 ? { service: input.service } : {}), ...(concept !== 1 || input.fce ? { due: input.due } : {}), ...(fce ? { fce } : {}),
         // La nota va al mismo cliente y en la misma moneda que el comprobante que corrige.
-        receiver: original?.stored.input.receiver ?? (sale ? { ...input.receiver, docType: sale.docType, doc: sale.doc } : input.receiver), currency: original?.stored.input.currency ?? input.currency,
+        receiver, currency: original?.stored.input.currency ?? input.currency,
         ...(input.kind === "FACTURA" && input.currency !== "PES" ? { paidInCurrency: input.paidInCurrency } : {}), payment: input.payment,
-        lines: rows.map(({ product, line }) => ({ description: line.description.trim() || product.name, quantity: line.quantity, price: line.price, ...(product.vat ? { vat: product.vat as LineVat } : {}) })),
+        lines: rows.map(({ product, line }) => ({ description: line.description.trim() || product.name, quantity: line.quantity, price: line.price, ...(product.vat && receiver.condition !== VAT_CONDITION_CLIENTE_EXTERIOR ? { vat: product.vat as LineVat } : {}) })),
         ...(associated ? { associated } : {}),
     };
     let voucher: Voucher;
     try { voucher = buildVoucher(data, today); } catch (e) { if (e instanceof VoucherError) throw new ValidationError(e.message); throw e; }
-    if (voucher.ws !== "WSFE") throw new ValidationError("Las facturas de exportación todavía no se emiten desde la app.", "receiver");
     const classes: LineClass[] = rows.map(({ product: p }) => ({ kind: p.kind as LineClass["kind"], activityCode: p.activityCode, iibbActivityCode: p.iibbActivityCode }));
 
     let credited = ZERO;
@@ -196,7 +221,7 @@ export async function prepareIssue(scope: ClientScope, input: IssueInput, repres
         if (total && voucher.totals.total.plus(credited).greaterThan(total)) throw new ValidationError(`La nota de crédito supera lo que queda del comprobante (${total.minus(credited).toFixed(2)}).`, "lines");
     }
     // ARCA no acepta una fecha anterior a la del último del mismo tipo y punto de venta (10016).
-    const later = await db.issuedVoucher.findFirst({ where: { ...scope, issuerCuit: issuer.cuit, service: "WSFE", code: voucher.code, point: voucher.point, status: "AUTHORIZED", date: { gt: utc(voucher.date) } }, orderBy: { date: "desc" }, select: { date: true } });
+    const later = await db.issuedVoucher.findFirst({ where: { ...scope, issuerCuit: issuer.cuit, service: voucher.ws, code: voucher.code, point: voucher.point, status: "AUTHORIZED", date: { gt: utc(voucher.date) } }, orderBy: { date: "desc" }, select: { date: true } });
     if (later) throw new ValidationError(`Ya emitiste uno de este tipo con fecha ${day(later.date).split("-").reverse().join("/")}. ARCA no permite volver a una fecha anterior.`, "date");
     if (!anyMonth) await openPeriod(scope, voucher.date, db);
     return { voucher, stored: { input: data, classes, print: issuer.print }, check: { inBooks: sale !== null, credited } satisfies OriginalCheck };
@@ -216,7 +241,7 @@ async function openPeriod(scope: ClientScope, date: string, db: PrismaClient | P
 
 /** Resumen de lo que se va a emitir. La confirmación tiene que coincidir: si algo cambió entre medio, no se emite. */
 export function confirmation(v: Voucher): string {
-    return createHash("sha256").update(JSON.stringify([v.code, v.point, v.date, v.receiver, v.currency, v.service ?? null, v.due ?? null, v.associated ?? null, v.payment, v.paidInCurrency ?? false, v.lines.map((l) => [l.description, l.quantity.toFixed(), l.price.toFixed(), l.vat]), v.totals.total.toFixed(2)])).digest("hex");
+    return createHash("sha256").update(JSON.stringify([v.code, v.point, v.date, v.receiver, v.currency, v.service ?? null, v.due ?? null, v.associated ?? null, v.fce ?? null, v.payment, v.paidInCurrency ?? false, v.lines.map((l) => [l.description, l.quantity.toFixed(), l.price.toFixed(), l.vat]), v.totals.total.toFixed(2)])).digest("hex");
 }
 
 const arcaTrouble = (e: unknown) => e instanceof LookupFailure || e instanceof XmlParseError || e instanceof TicketStoreFailure || e instanceof TicketUnavailable;
@@ -371,6 +396,6 @@ export async function unregisteredVouchers(client: Prisma.ClientWhereInput, db: 
 export async function issuedForPdf(scope: ClientScope, id: string, db: Pick<PrismaClient, "issuedVoucher" | "billingIssuer"> = prisma): Promise<{ voucher: Voucher; auth: Authorization; print: IssuerPrint; environment: Stored["environment"] }> {
     const r = UUID.test(id) ? await db.issuedVoucher.findFirst({ where: { ...scope, id, status: "AUTHORIZED" } }) : null;
     if (!r?.cae || !r.caeDue) throw new NotFoundError();
-    const stored = r.data as unknown as Stored, issuer = await db.billingIssuer.findFirst({ where: { ...scope, service: "WSFE", targetCuit: r.issuerCuit }, select: { print: true } });
+    const stored = r.data as unknown as Stored, issuer = await db.billingIssuer.findFirst({ where: { ...scope, service: r.service, targetCuit: r.issuerCuit }, select: { print: true } });
     return { voucher: buildVoucher(stored.input, day(r.date)), auth: { number: r.number, cae: r.cae, caeDue: day(r.caeDue).replaceAll("-", ""), rate: r.rate, recovered: false }, print: { ...stored.print, logo: (issuer?.print as IssuerPrint | null)?.logo }, environment: stored.environment };
 }

@@ -46,7 +46,7 @@ export const PUT = withApiAuthz(async (request: Request, context: Context) => {
 // PATCH: el titular del estudio activa o apaga la emisión real.
 export const PATCH = withApiAuthz(async (request: Request, context: Context) => {
     const { profileId, scope, service, enabled, print } = await open(request, context, ROLES_ORG_DELETE);
-    if (service !== "WSFE" || typeof enabled !== "boolean") throw new ValidationError("Por ahora sólo se emiten facturas del país.", "service");
-    await setIssuerEnabled(scope, profileId, enabled, print);
+    if (typeof enabled !== "boolean") throw new ValidationError("Indicá si la emisión se activa o se apaga.", "enabled");
+    await setIssuerEnabled(scope, profileId, service, enabled, print);
     return reply(scope);
 });

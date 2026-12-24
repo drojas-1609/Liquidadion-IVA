@@ -45,8 +45,15 @@ export function salesRecord(v: Voucher, auth: Pick<Authorization, "number" | "ra
         items.forEach((item, i) => { if (match(i)) item.vatRateCode = t.id; });
         return { vatRateCode: t.id, netAmount: net, vatAmount: vat, creditAllocation: "NOT_APPLICABLE" as const, computableVatAmount: null, computableOverridden: false };
     });
-    const without = v.vat.length ? ZERO : pesos(v.totals.net), exempt = pesos(v.totals.exempt), untaxed = pesos(v.totals.untaxed);
-    spread((i) => v.lines[i].vat === null, without, "netAmount");
+    // Exportación: el Libro IVA la registra al 0 %, con su código de operación.
+    if (v.letter === "E") {
+        const net = pesos(v.totals.net);
+        spread(() => true, net, "netAmount");
+        items.forEach((item) => { item.vatRateCode = 3; });
+        vatLines.push({ vatRateCode: 3, netAmount: net, vatAmount: ZERO, creditAllocation: "NOT_APPLICABLE", computableVatAmount: null, computableOverridden: false });
+    }
+    const without = vatLines.length ? ZERO : pesos(v.totals.net), exempt = pesos(v.totals.exempt), untaxed = pesos(v.totals.untaxed);
+    if (!vatLines.length) spread((i) => v.lines[i].vat === null, without, "netAmount");
     spread((i) => v.lines[i].vat === "EXENTO", exempt, "exemptAmount");
     spread((i) => v.lines[i].vat === "NO_GRAVADO", untaxed, "nonTaxedAmount");
 
@@ -61,11 +68,11 @@ export function salesRecord(v: Voucher, auth: Pick<Authorization, "number" | "ra
         directComputableVatCreditAmount: ZERO, reportedComputableVatCreditAmount: null, grossIncomeTaxBaseAmount: iibbSalesBase(amounts), voucherTotalAmount: computeVoucherTotal(amounts),
         turivaRefundAmount: ZERO, lidSection: "GENERAL",
         // Sin ninguna alícuota y discriminando IVA (A o B), el Libro IVA pide el motivo: exenta o no gravada.
-        operationCode: v.letter === "C" || vatLines.length ? null : exempt.isZero() ? "N" : "E", vatLines,
+        operationCode: v.letter === "E" ? "X" : v.letter === "C" || vatLines.length ? null : exempt.isZero() ? "N" : "E", vatLines,
     };
     const largest = items.reduce((m, i) => (sum([i.netAmount, i.exemptAmount, i.nonTaxedAmount]).greaterThan(sum([m.netAmount, m.exemptAmount, m.nonTaxedAmount])) ? i : m));
     const buyer = buyerTypeFromVatCondition(v.receiver.condition), forced = buyerTypeForLetter(v.code, buyer, v.receiver.condition);
-    const resolved = { model, legacy: legacyColumnsFor(model), voucherVariant: v.letter === "A" ? "NONE" : null, turivaRelationCode: null, counterpartyVatConditionCode: v.receiver.condition, numberTo: auth.number };
+    const resolved = { model, legacy: legacyColumnsFor(model), voucherVariant: v.letter === "A" && !v.fce ? "NONE" : null, turivaRelationCode: null, counterpartyVatConditionCode: v.receiver.condition, numberTo: auth.number };
     const invoice = {
         ...manualInvoiceColumns({ input: { category: "SALES", pointOfSale: v.point, number: auth.number } as InvoiceV2Data, resolved: resolved as unknown as ManualInvoiceData, ...scope }),
         // Los controles por comprobante miran esta actividad; los cálculos, la de cada renglón.

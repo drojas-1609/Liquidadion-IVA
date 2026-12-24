@@ -16,7 +16,7 @@ import { DELETE as UNLINK, POST as INVITE } from "@/app/api/clients/[id]/mailbox
 import { GET as LINK_BACK } from "@/app/api/vincular-gmail/callback/route";
 import { GET as LINK_INFO, POST as LINK_START } from "@/app/api/vincular-gmail/route";
 import { POST as VOUCHERS } from "@/app/api/clients/[id]/billing-vouchers/route";
-import { confirmation, findOriginal, issuedViews, issueVoucher, parseIssueInput, portalVouchers, prepareIssue, reclassifyItem, settle, unregisteredVouchers, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
+import { confirmation, exportTables, findOriginal, issuedViews, lastCbu, issueVoucher, parseIssueInput, portalVouchers, prepareIssue, reclassifyItem, settle, unregisteredVouchers, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
 import { GET as PORTAL_PDF } from "@/app/api/facturacion/comprobantes/[voucherId]/route";
 import { PUT as PORTAL_LOGO } from "@/app/api/facturacion/logo/route";
 import { PUT as LOGO } from "@/app/api/clients/[id]/billing-logo/route";
@@ -29,6 +29,7 @@ import { productViews, saveProduct } from "@/lib/arca-billing/products";
 import { argentinaDay } from "@/lib/arca-billing/voucher";
 import { loadPeriodLiquidationInput } from "@/lib/liquidation-totals";
 import { loadPeriodExportData } from "@/lib/vat-export/load";
+import { invoiceIssues } from "@/lib/vat-export/classification";
 import { IVA_SIMPLE_FILE_NAMES, writeIvaSimpleFiles } from "@/lib/vat-export/iva-simple-csv";
 
 /** Emisión real contra un ARCA simulado, en PostgreSQL local y con datos sintéticos. */
@@ -50,6 +51,23 @@ function fakeArca() {
         expect(new URL(target).host).toBe("servicios1.afip.gov.ar");
         const action = String(new Headers(init.headers).get("SOAPAction")).replaceAll('"', ""), method = action.split("/").pop()!, ns = action.slice(0, -method.length), body = String(init.body);
         const reply = (xml: string) => new Response(`<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><${method}Response xmlns="${ns}"><${method}Result>${xml}</${method}Result></${method}Response></Body></Envelope>`);
+        const fex = tagOf(body, "Cbte_Tipo") || tagOf(body, "Cbte_tipo"), done = issued.get(fex) ?? [];
+        if (method === "FEXGetLast_CMP") return reply(`<FEXResult_LastCMP><Cbte_nro>${done.length}</Cbte_nro></FEXResult_LastCMP>`);
+        if (method === "FEXGetLast_ID") return reply(`<FEXResultGet><Id>${40 + state.asked}</Id></FEXResultGet>`);
+        if (method === "FEXGetPARAM_Ctz") return reply(`<FEXResultGet><Mon_ctz>1450.5</Mon_ctz></FEXResultGet>`);
+        if (method === "FEXGetPARAM_DST_pais") return reply("<FEXResultGet><ClsFEXResponse_DST_pais><DST_Codigo>225</DST_Codigo><DST_Ds>URUGUAY</DST_Ds></ClsFEXResponse_DST_pais></FEXResultGet>");
+        if (method === "FEXGetPARAM_DST_CUIT") return reply("<FEXResultGet><ClsFEXResponse_DST_cuit><DST_CUIT>55000000018</DST_CUIT><DST_Ds>URUGUAY - Persona Jurídica</DST_Ds></ClsFEXResponse_DST_cuit></FEXResultGet>");
+        if (method === "FEXAuthorize") {
+            state.asked++;
+            const n = Number(tagOf(body, "Cbte_nro"));
+            issued.set(fex, [...done, { number: n, body }]);
+            return reply(`<FEXResultAuth><Id>${tagOf(body, "Id")}</Id><Cuit>${CUIT}</Cuit><Cbte_tipo>${fex}</Cbte_tipo><Punto_vta>8</Punto_vta><Cbte_nro>${n}</Cbte_nro><Cae>${String(n).padStart(14, "8")}</Cae><Fch_venc_Cae>${ymd}</Fch_venc_Cae><Resultado>A</Resultado></FEXResultAuth>`);
+        }
+        if (method === "FEXGetCMP") {
+            const found = done.find((x) => x.number === Number(tagOf(body, "Cbte_nro")));
+            if (!found) return reply("<FEXErr><ErrCode>1020</ErrCode><ErrMsg>No existe</ErrMsg></FEXErr>");
+            return reply(`<FEXResultGet>${["Id", "Fecha_cbte", "Dst_cmp", "Id_impositivo", "Moneda_Id", "Moneda_ctz", "Imp_total"].map((t) => `<${t}>${tagOf(found.body, t)}</${t}>`).join("")}<Cae>${"8".repeat(14)}</Cae><Fch_venc_Cae>${ymd}</Fch_venc_Cae></FEXResultGet>`);
+        }
         const code = tagOf(body, "CbteTipo"), list = issued.get(code) ?? [];
         if (method === "FECompUltimoAutorizado") return reply(`<PtoVta>5</PtoVta><CbteTipo>${code}</CbteTipo><CbteNro>${list.length}</CbteNro>`);
         if (state.cut === "all") throw new TypeError("fetch failed");
@@ -128,9 +146,9 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
 
     it("apagada no emite; se activa con los datos impresos completos, y pueden emitir varios clientes", async () => {
         await expect(prepareIssue(scope, invoice(), REP, Date.now(), db)).rejects.toThrow("no está activada");
-        await expect(setIssuerEnabled(issuer, OWNER, true, { ...print, grossIncome: "" }, REP, db)).rejects.toThrow("Ingresos Brutos");
-        await setIssuerEnabled(issuer, OWNER, true, print, REP, db);
-        await setIssuerEnabled({ ...issuer, clientId: SECOND, targetCuit: "27333333334" }, OWNER, true, print, REP, db);
+        await expect(setIssuerEnabled(issuer, OWNER, "WSFE", true, { ...print, grossIncome: "" }, REP, db)).rejects.toThrow("Ingresos Brutos");
+        await setIssuerEnabled(issuer, OWNER, "WSFE", true, print, REP, db);
+        await setIssuerEnabled({ ...issuer, clientId: SECOND, targetCuit: "27333333334" }, OWNER, "WSFE", true, print, REP, db);
         expect(await db.billingIssuer.count({ where: { organizationId: ORG, enabled: true } })).toBe(2);
         await expect(prepareIssue(scope, invoice(), "20222222223", Date.now(), db)).rejects.toThrow("no está activada");
     });
@@ -151,6 +169,57 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
 
         const input = (await loadPeriodLiquidationInput(db, { organizationId: ORG, periodId: sale.periodId, clientId: CLIENT } as never))!;
         expect(input.iibbActivities!.slices.map((s) => [s.manualCode, s.base.toFixed(2)])).toEqual([["551010", "3000.33"], ["492190", "500.00"], ["791201", "666.66"]]);
+    });
+
+    it("factura E: se activa aparte, sale sin IVA y entra en Ventas en pesos como exportación; su nota la repite", async () => {
+        const abroad = { condition: 9, docType: 80, doc: "55000000018", name: "Cliente Exterior SA", address: "Calle Lejana 9", country: 225, taxId: "RUT-1" };
+        const input = (over: Partial<IssueInput> = {}) => invoice({ receiver: abroad, currency: "DOL", lines: [{ productId: product.hotel, description: "", quantity: "2", price: "100.5" }, { productId: product.tour, description: "", quantity: "1", price: "49.99" }], ...over });
+        await expect(issue(input())).rejects.toThrow("exportación no están activadas");
+        await expect(exportTables(scope, arca.deps, db)).rejects.toThrow("exportación no están activadas");
+        await verifyIssuer(issuer, OWNER, "WSFEX", async () => ({ kind: "RESULT", status: "OK", points: [8] }), REP, db);
+        await chooseIssuerPoint(issuer, OWNER, "WSFEX", 8, REP, db);
+        await setIssuerEnabled(issuer, OWNER, "WSFEX", true, print, REP, db);
+        expect(await exportTables(scope, arca.deps, db)).toEqual({ countries: [{ code: 225, name: "URUGUAY" }], kinds: [{ doc: "55000000018", name: "URUGUAY - Persona Jurídica" }] });
+
+        const row = await issue(parseIssueInput(JSON.parse(JSON.stringify(input()))));
+        expect(row).toMatchObject({ status: "AUTHORIZED", service: "WSFEX", code: 19, point: 8, number: 1, rate: "1450.5" });
+        expect(arca.issued.get("19")![0].body).toContain("<Dst_cmp>225</Dst_cmp><Cliente>Cliente Exterior SA</Cliente><Cuit_pais_cliente>55000000018</Cuit_pais_cliente>");
+        const sale = await db.invoice.findUniqueOrThrow({ where: { id: row.invoiceId! }, include: { items: { orderBy: { position: "asc" } }, vatLines: true } });
+        // 250,99 dólares a 1450,5.
+        expect([sale.voucherTotalAmount, sale.taxedNetAmount, sale.totalVatAmount, sale.grossIncomeTaxBaseAmount].map((d) => d!.toFixed(2))).toEqual(["364061.00", "364061.00", "0.00", "364061.00"]);
+        expect(sale).toMatchObject({ operationCode: "X", counterpartyDocType: 80, counterpartyDocNumber: "55000000018" });
+        expect(sale.vatLines.map((l) => [l.vatRateCode, l.netAmount.toFixed(2)])).toEqual([[3, "364061.00"]]);
+        expect(sale.items.map((i) => [i.iibbActivityCode, i.netAmount.toFixed(2)])).toEqual([["551010", "291550.50"], ["791201", "72510.50"]]);
+        const data = (await loadPeriodExportData(db, { organizationId: ORG, periodId: sale.periodId }))!;
+        expect(data.invoices.flatMap((i) => invoiceIssues(i, {} as never)).map((i) => i.level)).toEqual(["INFO"]);
+        expect(writeIvaSimpleFiles(data.invoices).totals.exportsTotal.toFixed(2)).toBe("364061.00");
+
+        const note = await issue(input({ kind: "CREDITO", associatedId: row.id, receiver: { condition: 5, docType: 99, doc: "", name: "Otro", address: "" }, lines: [{ productId: product.hotel, description: "", quantity: "1", price: "50" }] }));
+        expect(note).toMatchObject({ status: "AUTHORIZED", service: "WSFEX", code: 21, rate: "1450.5" });
+        await expect(issue(input({ kind: "CREDITO", associatedId: row.id, lines: [{ productId: product.hotel, description: "", quantity: "1", price: "250" }] }))).rejects.toThrow("supera");
+        H.sub = OWNER;
+        expect((await PDF(new Request("http://localhost/x"), { params: Promise.resolve({ id: CLIENT, voucherId: row.id }) })).status).toBe(200);
+        H.sub = null;
+        // Apagar la exportación no toca las facturas del país.
+        await setIssuerEnabled(issuer, OWNER, "WSFEX", false, null, REP, db);
+        expect((await issue(invoice())).status).toBe("AUTHORIZED");
+    });
+
+    it("factura MiPyME: lleva CBU y transmisión, entra en Ventas y su nota dice si anula", async () => {
+        const fce = { cbu: "11111111 11111111111111", transfer: "SCA" as const, deliveryNotes: "R 1" };
+        const row = await issue(parseIssueInput(JSON.parse(JSON.stringify(invoice({ fce })))));
+        expect(row).toMatchObject({ status: "AUTHORIZED", code: 201, point: 5 });
+        expect(arca.issued.get("201")![0].body).toContain(`<Opcional><Id>2101</Id><Valor>${"1".repeat(22)}</Valor></Opcional><Opcional><Id>27</Id><Valor>SCA</Valor></Opcional>`);
+        expect(await lastCbu(scope, db)).toBe("1".repeat(22));
+        expect(await lastCbu({ ...scope, clientId: SECOND }, db)).toBe("");
+        const sale = await db.invoice.findUniqueOrThrow({ where: { id: row.invoiceId! } });
+        expect([sale.voucherCode, sale.voucherTotalAmount?.toFixed(2)]).toEqual([201, "4849.56"]);
+        const note = (over: Partial<IssueInput> = {}) => invoice({ kind: "CREDITO", associatedId: row.id, lines: [{ productId: product.bus, description: "", quantity: "1", price: "100" }], ...over });
+        await expect(issue(note())).rejects.toThrow("rechazó");
+        expect(await issue(note({ annuls: false }))).toMatchObject({ status: "AUTHORIZED", code: 203 });
+        expect(arca.issued.get("203")![0].body).toContain("<Opcional><Id>22</Id><Valor>N</Valor></Opcional>");
+        await expect(issue(invoice({ fce: { ...fce, cbu: "123" } }))).rejects.toThrow("CBU");
+        await expect(issue(invoice({ fce, receiver: { condition: 5, docType: 99, doc: "", name: "Consumidor final", address: "" } }))).rejects.toThrow("con CUIT");
     });
 
     it("la condición de venta sale de la lista de ARCA", () => {
@@ -353,8 +422,8 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         const row = await issue(invoice());
         expect(JSON.stringify((await db.issuedVoucher.findUniqueOrThrow({ where: { id: row.id } })).data)).not.toContain("logo");
         expect(await pdf(row.id)).toBe(true);
-        await setIssuerEnabled(issuer, OWNER, false, null, REP, db);
-        await setIssuerEnabled(issuer, OWNER, true, print, REP, db);
+        await setIssuerEnabled(issuer, OWNER, "WSFE", false, null, REP, db);
+        await setIssuerEnabled(issuer, OWNER, "WSFE", true, print, REP, db);
         expect(await pdf(row.id)).toBe(true);
         expect(await put(null)).toBe(200);
         expect(await pdf(row.id)).toBe(false);

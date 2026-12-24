@@ -69,9 +69,9 @@ export async function chooseIssuerPoint(scope: IssuerScope, profileId: string, s
     });
 }
 
-/** Activa o apaga la emisión real. Sólo facturas del país. */
-export async function setIssuerEnabled(scope: IssuerScope, profileId: string, enabled: boolean, print: unknown, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<void> {
-    const { organizationId, clientId, targetCuit } = scope, service = "WSFE";
+/** Activa o apaga la emisión real de un servicio: facturas del país o de exportación. */
+export async function setIssuerEnabled(scope: IssuerScope, profileId: string, service: BillingService, enabled: boolean, print: unknown, representative: string | null = certificateCuit(), db: PrismaClient = prisma): Promise<void> {
+    const { organizationId, clientId, targetCuit } = scope;
     let data: Prisma.BillingIssuerUpdateManyMutationInput = { enabled };
     if (enabled) {
         const p = (print && typeof print === "object" ? print : {}) as Record<string, unknown>;
@@ -86,7 +86,7 @@ export async function setIssuerEnabled(scope: IssuerScope, profileId: string, en
     await db.$transaction(async (tx) => {
         if (enabled) {
             // Reactivar con otros datos no borra el logo.
-            const previous = await tx.billingIssuer.findFirst({ where: { clientId, organizationId, service, targetCuit }, select: { print: true } }), logo = (previous?.print as IssuerPrint | null)?.logo;
+            const rows = await tx.billingIssuer.findMany({ where: { clientId, organizationId, targetCuit }, select: { print: true } }), logo = rows.map((r) => (r.print as IssuerPrint | null)?.logo).find(Boolean);
             if (logo) data.print = { ...(data.print as Prisma.InputJsonObject), logo };
         }
         const { count } = await tx.billingIssuer.updateMany({ where: { clientId, organizationId, service, targetCuit, ...(enabled ? { representativeCuit: representative ?? "", status: "OK", point: { not: null } } : {}) }, data });
@@ -104,11 +104,12 @@ export async function setIssuerLogo(scope: IssuerScope, profileId: string, logo:
         if (logo.length > MAX_LOGO) throw new ValidationError("El logo es muy pesado. Probá con una imagen más simple.", "logo");
         await PDFDocument.create().then((d) => d.embedJpg(logo)).catch(() => { throw bad(); });
     }
-    const { organizationId, clientId, targetCuit } = scope, where = { clientId, organizationId, service: "WSFE", targetCuit };
+    const { organizationId, clientId, targetCuit } = scope, where = { clientId, organizationId, targetCuit };
     await db.$transaction(async (tx) => {
-        const row = await tx.billingIssuer.findFirst({ where, select: { print: true } });
-        if (!row?.print) throw new ConflictError("Primero hay que activar la emisión.");
-        await tx.billingIssuer.updateMany({ where, data: { print: { ...(row.print as Prisma.InputJsonObject), logo: logo as string | null } } });
-        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service: "WSFE", logo: logo !== null } });
+        // El mismo logo para las facturas del país y las de exportación.
+        const rows = (await tx.billingIssuer.findMany({ where, select: { service: true, print: true } })).filter((r) => r.print);
+        if (!rows.length) throw new ConflictError("Primero hay que activar la emisión.");
+        for (const r of rows) await tx.billingIssuer.updateMany({ where: { ...where, service: r.service }, data: { print: { ...(r.print as Prisma.InputJsonObject), logo: logo as string | null } } });
+        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { logo: logo !== null } });
     });
 }
