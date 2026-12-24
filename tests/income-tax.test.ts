@@ -3,7 +3,7 @@ import { D, ZERO } from "../lib/decimal";
 import { summarize, type ExpenseRow, type IncomeRow } from "../lib/income-tax/summary";
 import { TABLES } from "../lib/income-tax/tables";
 import { computeTax, scaleTax } from "../lib/income-tax/tax";
-import { EMPTY_YEAR, isHumanCuit, parseYearData, type YearData } from "../lib/income-tax/types";
+import { EMPTY_YEAR, isHumanCuit, parseYearData, type IncomeKind, type YearData } from "../lib/income-tax/types";
 
 const sale = (activity: string, amount: number, month = 1): IncomeRow => ({ month, activity, amount: D(amount) });
 const buy = (supplier: string, amount: number, over: Partial<ExpenseRow> = {}): ExpenseRow => ({ month: 1, supplier, name: supplier, amount: D(amount), capitalGoods: false, proratedVat: ZERO, ...over });
@@ -14,8 +14,8 @@ describe("resumen de Ganancias", () => {
         const r = summarize([sale("691001", 1000), sale("691001", -100), sale("471000", 500), sale("-", 70)], [buy("80|1", 200), buy("80|2", 50), buy("80|3", 30)],
             data({ activities: { "691001": 4, "471000": 3 }, suppliers: { "80|1": 3, "80|2": 0 } }), 12);
         expect(r.categories).toEqual([
-            { category: 3, income: "500.00", incomeAdjustments: "0.00", expense: "200.00", expenseAdjustments: "0.00", net: "300.00" },
-            { category: 4, income: "900.00", incomeAdjustments: "0.00", expense: "0.00", expenseAdjustments: "0.00", net: "900.00" },
+            { category: 3, income: "500.00", incomeAdjustments: "0.00", expense: "200.00", expenseAdjustments: "0.00", other: "0.00", net: "300.00" },
+            { category: 4, income: "900.00", incomeAdjustments: "0.00", expense: "0.00", expenseAdjustments: "0.00", other: "0.00", net: "900.00" },
         ]);
         expect(r).toMatchObject({ incomePending: "70.00", expensePending: "30.00", notDeductible: "50.00", defaultExpense: null });
     });
@@ -27,7 +27,7 @@ describe("resumen de Ganancias", () => {
         const r = summarize([sale("1", 100)], [buy("80|1", 900, { capitalGoods: true }), buy("80|2", 10, { proratedVat: D(2) })], data({ activities: { "1": 4 }, adjustments: [
             { side: "INCOME", category: 4, reason: "PRIOR_YEAR", amount: "30", note: "" }, { side: "INCOME", category: 4, reason: "OTHER_YEAR", amount: "20.50", note: "" }, { side: "EXPENSE", category: 4, reason: "AMORTIZATION", amount: "5", note: "" },
         ] }), 12);
-        expect(r.categories).toEqual([{ category: 4, income: "100.00", incomeAdjustments: "9.50", expense: "10.00", expenseAdjustments: "5.00", net: "94.50" }]);
+        expect(r.categories).toEqual([{ category: 4, income: "100.00", incomeAdjustments: "9.50", expense: "10.00", expenseAdjustments: "5.00", other: "0.00", net: "94.50" }]);
         expect(r).toMatchObject({ capitalGoods: "900.00", proratedVat: "2.00" });
     });
     it("avisa los meses sin datos hasta el mes en curso", () => {
@@ -87,6 +87,65 @@ describe("impuesto", () => {
         const r = run({ 4: 1000 }, { adjustments: [{ side: "INCOME", category: 4, reason: "PRIOR_YEAR", amount: "30", note: "" }, { side: "INCOME", category: 4, reason: "DISCOUNT", amount: "5", note: "" }, { side: "EXPENSE", category: 4, reason: "AMORTIZATION", amount: "7", note: "" }] });
         expect([r.at("Ingresos: ajuste"), r.at("Ingresos: otros"), r.at("Ingresos a distribuir"), r.at("Egresos computables a distribuir"), r.at("Resultado neto · Cuarta")]).toEqual(["30.00", "-5.00", "1025.00", "0.00", "1018.00"]);
     });
+    const other = (kind: IncomeKind, amount: string, expenses = "0") => ({ kind, amount, expenses, note: "" });
+    it("sueldo: descuentos, deducción del apartado 2 y doceava parte", () => {
+        const r = run({}, { incomes: [other("SALARY", "60000000", "10200000")] });
+        // (6.019.671,36 + 28.894.422,56) / 12 = 2.909.507,83; 49.800.000 − 34.914.093,92 − 2.909.507,83 = 11.976.398,25
+        expect([r.at("Aportes y descuentos"), r.at("Deducción especial"), r.at("Deducción especial: doceava"), r.at("Ganancia neta sujeta")]).toEqual(["-10200000.00", "-28894422.56", "-2909507.83", "11976398.25"]);
+        // 1.133.422,54 + 19 % de 1.460.106,66
+        expect(r.tax).toBe("1410842.81");
+    });
+    it("sueldo con trabajo propio: hasta el tope del apartado 1 se suman; sin aportes, sólo el sueldo (decreto, art. 98)", () => {
+        const incomes = [other("SALARY", "10000000")];
+        expect(run({ 4: 5000000 }, { incomes, special: PAID }).at("Deducción especial")).toBe("-15000000.00");
+        expect(run({ 4: 50000000 }, { incomes, special: PAID }).at("Deducción especial")).toBe("-21068849.78");
+        expect(run({ 4: 50000000 }, { incomes }).at("Deducción especial")).toBe("-10000000.00");
+        // Las deducciones generales bajan primero el trabajo propio y al final el sueldo.
+        expect(run({ 4: 5000000 }, { incomes, deductions: { SELF_EMPLOYED: "4000000" } }).at("Deducción especial")).toBe("-10000000.00");
+    });
+    it("jubilado: la específica reemplaza a las otras dos, salvo Bienes Personales u otros ingresos sobre el límite", () => {
+        const incomes = [other("PENSION", "50000000")];
+        const r = run({}, { incomes, pensioner: true });
+        expect([r.at("Deducción específica"), r.at("Ganancia no imponible"), r.at("Deducción especial"), r.at("Ganancia neta sujeta")]).toEqual(["-38792544.64", undefined, undefined, "11207455.36"]);
+        expect(run({}, { incomes }).at("Ganancia no imponible")).toBe("-6019671.36");
+        expect(run({}, { incomes: [...incomes, other("EXEMPT", "7000000")], pensioner: true }).at("Deducción específica")).toBeUndefined();
+        expect(run({}, { incomes: [...incomes, other("EXEMPT", "6000000")], pensioner: true }).at("Deducción específica")).toBe("-38792544.64");
+    });
+    it("cedular: alícuota propia, deducción repartida entre inversiones y sin tocar la escala", () => {
+        const r = run({ 4: 1000 }, { incomes: [other("DIVIDENDS", "1000000"), other("INVESTMENT_5", "6000000"), other("INVESTMENT_15", "7000000", "1000000"), other("SHARES", "100", "900")], losses: { 2024: "5000" } });
+        // Deducción 6.019.671,36 por mitades: 3.009.835,68 a cada una.
+        expect([r.at("2ª · Dividendos"), r.at("2ª · Inversiones en pesos"), r.at("2ª · Inversiones en moneda"), r.at("2ª · Venta de acciones")]).toEqual(["70000.00", "149508.22", "448524.65", "0.00"]);
+        expect(r).toMatchObject({ result: "1000.00", tax: "668032.87" });
+    });
+    it("la venta de inmuebles tributa en 2025 y está exenta desde 2026", () => {
+        const incomes = [other("PROPERTY", "3000000", "1000000")];
+        expect([run({}, { incomes }, 2025).tax, run({}, { incomes }, 2026).tax]).toEqual(["300000.00", "0.00"]);
+    });
+    it("sociedad simple: la parte del socio, con ganancia o pérdida, entra en tercera", () => {
+        expect(run({ 4: 1000 }, { incomes: [other("COMPANY_SHARE", "0", "400")] }).at("Resultado neto · Tercera")).toBe("-400.00");
+        expect(run({}, { incomes: [other("COMPANY_SHARE", "10000000")], special: { ...PAID, personalWork: true } }).at("Deducción especial")).toBe("-10000000.00");
+    });
+    it("pérdidas anteriores: cinco años, la más vieja primero, IPC desde 2025 y saldo en pesos de origen", () => {
+        const d = data({ activities: { "4": 4 }, losses: { 2020: "999", 2024: "600", 2025: "1000" } });
+        const r = computeTax(summarize([sale("4", 1000)], [], d, 12), d, 2026, { 2025: "100", 2026: "125" })!;
+        const at = (l: string) => r.steps.find((s) => s.label.startsWith(l));
+        expect([at("Pérdida de 2020"), at("Pérdida de 2024")?.amount, at("Pérdida de 2025")?.amount, at("Pérdida de 2025")?.note]).toEqual([undefined, "-600.00", "-400.00", "Actualizada por IPC: $ 1.250,00. Hasta agotar la ganancia"]);
+        // 1.250 − 400 = 850; en pesos de 2025: 680
+        expect(r).toMatchObject({ lossesLeft: { 2025: "680.00" }, lossesNotIndexed: [], tax: "0.00" });
+        expect(run({ 4: 1000 }, { losses: { 2025: "10" } }).lossesNotIndexed).toEqual(["2025"]);
+    });
+    it("el inquilino suma el 10 % al 40 %", () => {
+        const r = run({ 4: 40000000 }, { deductions: { RENT: "5000000", RENT_TENTH: "5000000" } });
+        expect([r.at("Alquiler de la vivienda (sólo"), r.at("Alquiler de la vivienda, 10")]).toEqual(["-2000000.00", "-500000.00"]);
+    });
+    it("monotributista: lo facturado es exento y sus gastos no restan; sólo tributa la sociedad", () => {
+        const d = data({ activities: { "9": 4 }, incomes: [other("DIRECTOR", "30000000"), other("MONOTRIBUTO", "50")], special: PAID });
+        const s = summarize([sale("1", 9000), sale("9", 500)], [buy("80|1", 300)], d, 12, true);
+        expect(s).toMatchObject({ exempt: "9050.00", monotributoIncome: "9000.00", monotributoExpenses: "300.00", incomePending: "0.00", expensePending: "0.00" });
+        const r = computeTax(s, d, 2026)!;
+        expect(r.steps[0]).toMatchObject({ label: "Ingresos por fecha de factura", amount: "500.00" });
+        expect(r.result).toBe("30000500.00");
+    });
     it("sin montos de ARCA para el año no inventa el impuesto", () => expect(computeTax(summarize([], [], EMPTY_YEAR, 12), EMPTY_YEAR, 2024)).toBeNull());
 });
 
@@ -100,6 +159,8 @@ describe("datos del año", () => {
         ["amortización de ingresos", { adjustments: [{ ...adj, reason: "AMORTIZATION" }] }], ["sin ajustes", { adjustments: null }],
         ["modalidad heredada", { modality: "toString" }], ["13 meses", { family: [{ kind: "CHILD", months: 13, share: 100 }] }], ["cónyuge al 50 %", { family: [{ kind: "SPOUSE", months: 12, share: 50 }] }],
         ["dos cónyuges todo el año", { family: [1, 2].map(() => ({ kind: "SPOUSE", months: 12, share: 100 })) }], ["deducción inexistente", { deductions: { constructor: "5" } }], ["pago negativo", { credits: { ADVANCE: "-5" } }],
+        ["renta inexistente", { incomes: [{ kind: "toString", amount: "1", expenses: "0", note: "" }] }], ["renta en cero", { incomes: [{ kind: "SALARY", amount: "0", expenses: "0.00", note: "" }] }], ["renta con texto", { incomes: [{ kind: "SALARY", amount: "abc", expenses: "0", note: "" }] }],
+        ["pérdida negativa", { losses: { 2024: "-5" } }], ["pérdida sin año", { losses: { x: "5" } }], ["jubilado que no es sí o no", { pensioner: "no" }],
         ["confirmación que no es sí o no", { special: { ...EMPTY_YEAR.special, contributionsPaid: "no" } }],
     ])("rechaza %s", (_, over) => expect(parseYearData({ ...EMPTY_YEAR, ...over }).ok).toBe(false));
     it("persona humana por CUIT", () => expect(["20-12345678-6", "27333333334", "30-99999999-5", "20"].map(isHumanCuit)).toEqual([true, true, false, false]));
