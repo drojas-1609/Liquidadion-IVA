@@ -376,10 +376,19 @@ describe("secuencias con TurIVA", () => {
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 describe("iibbSalesBase: base de IIBB de una venta", () => {
+  it.each([19, 20, 21, 22])("exportación (código %i): no suma, ni por comprobante ni por renglón", async (code) => {
+    const { iibbSalesBase } = await import("@/lib/invoice-model");
+    const { iibbItemSlices } = await import("@/lib/invoice-items");
+    const { Prisma } = await import("@prisma/client");
+    const zero = new Prisma.Decimal(0), net = new Prisma.Decimal(1000);
+    expect(iibbSalesBase({ taxedNetAmount: net, netWithoutVatBreakdownAmount: zero, nonTaxedAmount: zero, exemptAmount: zero }, code).toFixed(2)).toBe("0.00");
+    const [s] = iibbItemSlices({ voucherCode: code, pointOfSale: 8, iibbActivityCode: null, items: [{ netAmount: net, vatAmount: zero, exemptAmount: zero, nonTaxedAmount: zero, iibbActivityCode: "551010" }] });
+    expect([s.base.toNumber(), s.taxedBase!.toNumber()].map(Math.abs)).toEqual([0, 0]);
+  });
   it("gravado + sin discriminar + no gravado + exento (sin IVA ni tributos)", async () => {
     const { iibbSalesBase } = await import("@/lib/invoice-model");
     const { Prisma } = await import("@prisma/client");
     const D = (v: string) => new Prisma.Decimal(v);
-    expect(iibbSalesBase({ taxedNetAmount: D("1000"), netWithoutVatBreakdownAmount: D("10"), nonTaxedAmount: D("5"), exemptAmount: D("200") }).toFixed(2)).toBe("1215.00");
+    expect(iibbSalesBase({ taxedNetAmount: D("1000"), netWithoutVatBreakdownAmount: D("10"), nonTaxedAmount: D("5"), exemptAmount: D("200") }, 1).toFixed(2)).toBe("1215.00");
   });
 });

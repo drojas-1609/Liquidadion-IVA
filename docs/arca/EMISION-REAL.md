@@ -45,7 +45,7 @@ Repetir el mismo pedido no emite dos veces. Si el importador trajo la venta ante
 - Se delega, se comprueba y se activa aparte (servicio `wsfex`), con su propio punto de venta. El logo es el mismo.
 - El país y el tipo de cliente («CUIT país») salen de las tablas de ARCA en el momento (FEXGetPARAM_DST_pais y FEXGetPARAM_DST_CUIT). No hay lista propia.
 - Entra en Ventas en pesos, al 0 % y con código de operación X: fuera de la apertura del débito fiscal, dentro del total de exportaciones.
-- **Ingresos Brutos:** suma a la base de su actividad, como las demás ventas. En Santa Cruz, el art. 167 inc. d) del Código Fiscal excluye las exportaciones de «productos y mercaderías»; no nombra los servicios. Otro criterio lo define el estudio.
+- **Ingresos Brutos:** no suma a la base (criterio del estudio del 24/12/2026). Fundamento y límites en `docs/normativa/santa-cruz-codigo-fiscal-iibb.md`.
 - Notas sólo sobre facturas E emitidas desde la app.
 
 ## Factura de crédito MiPyME

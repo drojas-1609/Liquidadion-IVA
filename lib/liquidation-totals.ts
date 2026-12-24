@@ -1,3 +1,4 @@
+import { isExportVoucher } from "./arca/catalogs";
 import { ITEM_IIBB_SELECT, iibbItemSlices } from "./invoice-items";
 import { effectiveVatPrevious, effectiveVatReduction } from "./closed-balances";
 import { profileActivities, fiscalFields } from "@/lib/iibb/fiscal-activities";
@@ -299,7 +300,7 @@ export async function loadPeriodLiquidationInput(db: Db, scope: PeriodLiquidatio
                     grossIncomeTaxBaseAmount: z(g._sum.grossIncomeTaxBaseAmount), voucherTotalAmount: ZERO,
                 });
                 // taxedBase: neto gravado + neto sin discriminar, con signo (modo «solo gravado»).
-                return { pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: n.grossIncomeTaxBase, taxedBase: n.signedNet };
+                return { pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: n.grossIncomeTaxBase, taxedBase: isExportVoucher(g.voucherCode as number) ? ZERO : n.signedNet };
             }),
             ...legacySales.map((g) => ({ pointOfSale: g.pointOfSale, manualCode: g.iibbActivityCode, base: z(g._sum.netAmount) })),
             ...itemized.flatMap((i) => iibbItemSlices({ ...i, voucherCode: i.voucherCode as number })),

@@ -701,7 +701,7 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         exchangeRate: D(1),
         directComputableVatCreditAmount: directComputableOf(lines),
         reportedComputableVatCreditAmount: reportedCredit,
-        grossIncomeTaxBaseAmount: category === "SALES" ? iibbSalesBase(amounts) : null,
+        grossIncomeTaxBaseAmount: category === "SALES" ? iibbSalesBase(amounts, voucherCode) : null,
         voucherTotalAmount: computedTotal,
         turivaRefundAmount: header.turivaRefund.abs(),
         lidSection: section,

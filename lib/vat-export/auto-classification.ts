@@ -4,7 +4,8 @@ import { supplierAccountCuit } from "@/lib/supplier-purchase-account";
 import { arcaActivitiesOf } from "@/lib/counterparty-profile";
 import { natureFromName, suggestAttributes } from "@/lib/eecc/attributes";
 import { findTaxIdentityConflict, lockClientTaxIdentity } from "@/lib/tax-identity";
-import { buyerTypeFromVatCondition, buyerTypeForLetter, isExportVoucher } from "./classification";
+import { isExportVoucher } from "../arca/catalogs";
+import { buyerTypeFromVatCondition, buyerTypeForLetter } from "./classification";
 
 /**
  * Clasificación automática de las ventas para la presentación (actividad, tipo

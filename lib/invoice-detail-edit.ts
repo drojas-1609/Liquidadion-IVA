@@ -302,7 +302,7 @@ export function buildDetailedModel(
             exchangeRate: id.exchangeRate,
             directComputableVatCreditAmount: category === "PURCHASES" ? directComputableOf(lines) : ZERO,
             reportedComputableVatCreditAmount: reported,
-            grossIncomeTaxBaseAmount: category === "SALES" ? iibbSalesBase(amounts) : null,
+            grossIncomeTaxBaseAmount: category === "SALES" ? iibbSalesBase(amounts, id.voucherCode) : null,
             voucherTotalAmount: total,
             turivaRefundAmount: a.turivaRefundAmount,
             lidSection: id.lidSection,

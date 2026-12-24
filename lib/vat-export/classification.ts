@@ -1,7 +1,7 @@
 import "server-only";
 import { unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { Prisma } from "@prisma/client";
-import { VOUCHER_TYPES } from "../arca/catalogs";
+import { isExportVoucher, VOUCHER_TYPES } from "../arca/catalogs";
 import { isValidPassportNumber } from "../invoice-detail-edit";
 import { groupedPerceptions } from "../invoice-perceptions";
 import { purchaseHasNoVatBreakdown, voucherSign } from "../invoice-model";
@@ -106,10 +106,6 @@ export function buyerTypeForLetter(voucherCode: number | null, current: string |
 export function effectiveBuyerType(inv: Pick<ExportInvoice, "buyerType" | "counterpartyVatConditionCode" | "voucherCode">): string | null {
     const byLetter = buyerTypeForLetter(inv.voucherCode, inv.buyerType, inv.counterpartyVatConditionCode);
     return byLetter !== undefined ? byLetter : inv.buyerType ?? buyerTypeFromVatCondition(inv.counterpartyVatConditionCode);
-}
-
-export function isExportVoucher(code: number): boolean {
-    return VOUCHER_TYPES.find((t) => t.code === code)?.letter === "E";
 }
 
 /** Códigos de operación que corresponden a la parte exenta / no gravada / no alcanzada de la apertura (tipo 3). */

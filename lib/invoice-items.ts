@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { isExportVoucher } from "./arca/catalogs";
 import { voucherSign } from "./invoice-model";
 import type { IibbSaleSlice } from "./iibb/activity-base";
 
@@ -12,11 +13,11 @@ export interface ExportItem extends ItemAmounts { vatRateCode: number | null; ac
 export const ITEM_IIBB_SELECT = { netAmount: true, vatAmount: true, exemptAmount: true, nonTaxedAmount: true, iibbActivityCode: true } satisfies Prisma.InvoiceItemSelect;
 type IibbItem = ItemAmounts & { iibbActivityCode: string | null };
 
-/** Porciones de base de IIBB, con signo. Misma base que el comprobante: neto + exento + no gravado, sin IVA. */
+/** Porciones de base de IIBB, con signo. Misma base que el comprobante: neto + exento + no gravado, sin IVA; las E no suman. */
 export function iibbItemSlices(inv: { voucherCode: number; pointOfSale: number; iibbActivityCode: string | null; items: readonly IibbItem[] }): (IibbSaleSlice & { vat: Prisma.Decimal })[] {
-    const sign = voucherSign(inv.voucherCode);
+    const sign = voucherSign(inv.voucherCode), baseSign = isExportVoucher(inv.voucherCode) ? 0 : sign;
     return inv.items.map((i) => ({
         pointOfSale: inv.pointOfSale, manualCode: i.iibbActivityCode ?? inv.iibbActivityCode,
-        base: i.netAmount.plus(i.exemptAmount).plus(i.nonTaxedAmount).times(sign), taxedBase: i.netAmount.times(sign), vat: i.vatAmount.times(sign),
+        base: i.netAmount.plus(i.exemptAmount).plus(i.nonTaxedAmount).times(baseSign), taxedBase: i.netAmount.times(baseSign), vat: i.vatAmount.times(sign),
     }));
 }

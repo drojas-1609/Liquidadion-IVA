@@ -340,7 +340,7 @@ describe("normalizeInvoiceRow — lectura compatible", () => {
       expect(modeled.mode).toBe("MODELED");
       expect(asLegacy.mode).toBe("LEGACY");
       for (const k of ["vatDebit", "vatDirectCredit", "grossIncomeTaxBase", "signedNet", "signedTotal"] as const) {
-        expect(f2(modeled[k]), `${code}/${category}/${k}`).toBe(f2(asLegacy[k]));
+        expect(f2(modeled[k]), `${code}/${category}/${k}`).toBe(code === 19 && k === "grossIncomeTaxBase" ? "0.00" : f2(asLegacy[k])); // La E no suma a IIBB; una fila heredada no dice la letra.
       }
     }
   });

@@ -17,6 +17,7 @@ import { resolveCm, emptyRule, regime } from "@/lib/iibb/cm-rule";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
 import { docKey } from "@/lib/cm-sales-jurisdiction";
 import { voucherSign } from "@/lib/invoice-model";
+import { isExportVoucher } from "@/lib/arca/catalogs";
 import { ITEM_IIBB_SELECT, iibbItemSlices } from "@/lib/invoice-items";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
@@ -225,7 +226,7 @@ export default async function IibbActivitiesPeriodPage({ params, searchParams }:
             name: inv.counterpartyName ?? inv.entityName ?? "",
             amount: formatMoney((inv.grossIncomeTaxBaseAmount ?? inv.netAmount).toFixed(2)),
             code: inv.items.length ? [...new Set(inv.items.map((i) => i.iibbActivityCode ?? r.code ?? "—"))].join(" · ") : r.code,
-            source: inv.items.length ? "por renglón de la factura" : SOURCE[r.source],
+            source: inv.voucherCode != null && isExportVoucher(inv.voucherCode) ? "exportación: no suma a IIBB" : inv.items.length ? "por renglón de la factura" : SOURCE[r.source],
             manual: r.source === "MANUAL",
             byItem: inv.items.length > 0,
         };
