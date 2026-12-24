@@ -1,5 +1,9 @@
+import { provinceFromArcaName } from "../counterparty-input";
+import { jurisdictionName } from "../iibb/jurisdictions";
+
 /**
- * Lectura de la «Constancia de inscripción» de ARCA (PDF de la consulta
+ * Lectura de la «Constancia de inscripción» de ARCA y de la «Constancia de
+ * opción» del Monotributo (PDF de la consulta
  * pública, con el bloque de Comisión Arbitral). Recibe el texto ya extraído
  * del PDF (lib/arca-constancia/pdf-text) y devuelve los datos ordenados.
  *
@@ -13,6 +17,8 @@ export interface ConstanciaActivity { code: string; description: string; since: 
 export interface ConstanciaJurisdiction { code: string; name: string; since: string | null }
 
 export interface Constancia {
+    /** Sólo la constancia de opción lo informa. */
+    condition: "Monotributo" | null;
     cuit: string;
     name: string;
     /** Vigencia de la constancia: desde (fecha de emisión) y hasta, YYYY-MM-DD. */
@@ -27,7 +33,7 @@ export interface Constancia {
     iibb: {
         /** Texto tal cual figura, p. ej. «IIBB CONVENIO MULTILATERAL - ACTIVO». */
         raw: string;
-        regime: "CONVENIO_MULTILATERAL" | "LOCAL" | null;
+        regime: "CONVENIO_MULTILATERAL" | "LOCAL" | "SIMPLIFICADO" | null;
         active: boolean;
         since: string | null;
     } | null;
@@ -128,12 +134,46 @@ function appendTail(a: ConstanciaActivity, text: string, provincial: boolean) {
     a.description += ` ${t}`;
 }
 
+/** Vigencia y verificador, iguales en las dos constancias. */
+function validity(lines: string[]) {
+    const vig = lines.find((l) => /^Vigencia de la presente constancia/.test(l)) ?? "";
+    const vm = /constancia:\s*(\d{2}-\d{2}-\d{4})\s*a\s*(\d{2}-\d{2}-\d{4})/.exec(vig);
+    return { issuedOn: dayOf(vm?.[1]), validUntil: dayOf(vm?.[2]), verifier: /Verificador\s+(\d+)/.exec(vig)?.[1] ?? null };
+}
+
+/** «Constancia de opción»: CUIT, nombre y domicilio; regímenes con su estado (AC = activo) y actividades del F.883. */
+function parseOption(lines: string[], title: number): Constancia {
+    const at = lines.findIndex((l) => /^CUIT:\s*\d{2}-\d{8}-\d/.test(l));
+    if (at < 0 || at > title) throw new ConstanciaParseError("No se encontró el CUIT en la constancia.");
+    const [name = "", ...address] = lines.slice(at + 1, title);
+    // Mismo formato que la consulta de CUIT: «CALLE, LOCALIDAD (CP 9405), PROVINCIA».
+    const place = /^(\d{4})-(.+)$/.exec(address.at(-1) ?? "");
+    if (place && address.length > 2) address.splice(-2, 2, `${address.at(-2)} (CP ${place[1]})`, place[2]);
+    const row = lines.findIndex((l) => /^\d+ - REG\. SIMPLIFICADO IMP\. SOBRE LOS INGRESOS BRUTOS\b/.test(l));
+    const active = row >= 0 && lines[row + 1] === "AC";
+    const start = lines.slice(row + 1).find((l) => /^FECHA DE INICIO:/.test(l));
+    const since = active ? monthOf(start?.replace(/^.*?\d{2}-(?=\d{2}-\d{4})/, "")) : null;
+    const jurisdiction = active ? provinceFromArcaName(lines[row].replace(/^.*INGRESOS BRUTOS\s*/, "")) : null;
+    return {
+        condition: lines.some((l) => /^\d+ - MONOTRIBUTO$/.test(l)) ? "Monotributo" : null,
+        cuit: /\d{2}-\d{8}-\d/.exec(lines[at])![0], name, ...validity(lines),
+        fiscalAddress: address.join(", ") || null, jurisdictionalAddress: null, closingMonth: null, nationalTaxes: [],
+        nationalActivities: lines.map((l) => /^(?:ACTIVIDAD:\s*)?F883 - (\d{6}) - (.+)$/.exec(l)).filter((m): m is RegExpExecArray => !!m)
+            .map((m) => ({ code: m[1], description: m[2], since: null, principal: false, article: null })),
+        iibb: row < 0 ? null : { raw: `${lines[row].replace(/^\d+ - /, "")}${active ? " - ACTIVO" : ""}`, regime: active ? "SIMPLIFICADO" : null, active, since },
+        jurisdictions: jurisdiction ? [{ code: jurisdiction, name: jurisdictionName(jurisdiction), since }] : [],
+        headquartersCode: null, provincialActivities: [],
+    };
+}
+
 export function parseConstancia(text: string): Constancia {
     const lines = text
         .split(/\r?\n/)
         .map((l) => l.replace(/\s+/g, " ").trim())
         .filter(Boolean);
-    if (!lines.some((l) => l === "CONSTANCIA DE INSCRIPCION")) throw new ConstanciaParseError("El archivo no parece una constancia de inscripción de ARCA.");
+    const option = lines.findIndex((l) => norm(l) === "CONSTANCIA OPCION");
+    if (option >= 0) return parseOption(lines, option);
+    if (!lines.some((l) => l === "CONSTANCIA DE INSCRIPCION")) throw new ConstanciaParseError("El archivo no parece una constancia de inscripción ni de opción (Monotributo) de ARCA.");
 
     // Encabezado: «RAZÓN SOCIAL CUIT: 30-12345678-9», luego los domicilios (fiscal y jurisdiccional, dos líneas cada uno).
     const headIdx = lines.findIndex((l) => /CUIT:\s*\d{2}-\d{8}-\d/.test(l));
@@ -182,16 +222,11 @@ export function parseConstancia(text: string): Constancia {
         headquartersCode = hit?.code ?? null;
     }
 
-    const vig = lines.find((l) => /^Vigencia de la presente constancia/.test(l)) ?? "";
-    const vm = /constancia:\s*(\d{2}-\d{2}-\d{4})\s*a\s*(\d{2}-\d{2}-\d{4})/.exec(vig);
-    const ver = /Verificador\s+(\d+)/.exec(vig);
-
     return {
+        condition: null,
         cuit: hm[2],
         name: hm[1].trim(),
-        issuedOn: dayOf(vm?.[1]),
-        validUntil: dayOf(vm?.[2]),
-        verifier: ver?.[1] ?? null,
+        ...validity(lines),
         fiscalAddress,
         jurisdictionalAddress,
         closingMonth: closing ? Number(closing[1]) : null,

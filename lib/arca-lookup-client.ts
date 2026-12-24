@@ -12,6 +12,8 @@
  * inscripción en Ingresos Brutos, jurisdicciones ni equivalencias de
  * actividades: las actividades se proponen con nomenclador "ARCA".
  */
+import { CLIENT_CONDITIONS, clientConditionCode } from "./client-condition";
+import { vatConditionFromArca } from "./counterparty-input";
 import { normalizeCuit } from "./cuit";
 import { readApiError } from "./new-client-submit";
 
@@ -105,6 +107,8 @@ export function createLookupSequencer() {
 export interface ProposableFields {
     name: string;
     address: string;
+    /** Condición fiscal (IVA). Vacía en el alta: el valor inicial del formulario no lo eligió nadie. */
+    condition?: string;
 }
 
 export interface FieldProposal {
@@ -153,12 +157,16 @@ export function buildArcaProposal(
     const add = (field: keyof ProposableFields, label: string, proposed: string) => {
         const p = proposed.trim();
         if (p === "") return;
-        const current = form[field].trim();
+        const current = (form[field] ?? "").trim();
         if (current === p) return;
         fields.push({ field, label, current, proposed: p, overwrites: current !== "", selected: current === "" });
     };
     add("name", "Nombre / Razón Social", outcome.person.name ?? "");
     add("address", "Dirección (domicilio fiscal según ARCA)", formatArcaAddress(outcome.person.fiscalAddress));
+    if (form.condition !== undefined) {
+        const code = vatConditionFromArca(outcome.person);
+        add("condition", "Condición Fiscal (IVA)", CLIENT_CONDITIONS.find((c) => clientConditionCode(c) === code) ?? "");
+    }
 
     const existing = new Set(existingArcaActivityCodes.map((c) => c.toUpperCase()));
     const activities = outcome.person.activities.map((a) => {

@@ -164,3 +164,46 @@ describe("constancia: dirección y actividad principal (datos ficticios)", () =>
     expect(proposeFromConstancia({ ...c, jurisdictionalAddress: null }, empty).address?.proposed).toBe("AV. SIEMPRE VIVA 742, 9405-EL CALAFATE - SANTA CRUZ");
   });
 });
+
+// Constancia de opción ficticia, con el orden de texto del PDF de ARCA para monotributistas.
+const OPCION = `CUIT: 20-00000000-1
+PERSONA DE PRUEBA
+CALLE FALSA 123 Piso:2
+RIO GALLEGOS
+9400-SANTA CRUZ
+CONSTANCIA DE OPCIÓN
+Régimen Simplificado para Pequeños Contribuyentes
+020 - MONOTRIBUTO
+CATEGORÍA
+ALOCACIONES DE SERVICIOS
+FECHA DE INICIO: 01-03-2025
+5729 - REG. SIMPLIFICADO IMP. SOBRE LOS INGRESOS BRUTOS SANTA CRUZ
+AC
+(PRESENTACIÓN ESPONTÁNEA)
+FECHA DE INICIO: 01-04-2025
+5730 - REG. SIMPLIFICADO CONTRIBUCIÓN MUNICIPAL PCIA DE SANTA CRUZ - RIO GALLEGOS
+NA
+(JURISDICCIÓN NO ADHERIDA)
+FECHA DE INICIO: 01-03-2025
+ACTIVIDAD: F883 - 620100 - ACTIVIDAD DE PRUEBA UNO
+F883 - 702092 - ACTIVIDAD DE PRUEBA DOS
+Vigencia de la presente constancia: 20-11-2026 a 20-12-2026 Hora 10:15:00 Verificador 100000000003`;
+
+describe("constancia de opción (Monotributo)", () => {
+  const form = { registration: "", jurisdictions: [], activities: [], condition: "Responsable Inscripto" };
+  it("lee los datos y propone Monotributo, régimen simplificado, jurisdicción y actividades", () => {
+    const c = parseConstancia(OPCION);
+    expect(c).toMatchObject({ condition: "Monotributo", cuit: "20-00000000-1", name: "PERSONA DE PRUEBA", fiscalAddress: "CALLE FALSA 123 Piso:2, RIO GALLEGOS (CP 9400), SANTA CRUZ", issuedOn: "2026-11-20", validUntil: "2026-12-20", verifier: "100000000003" });
+    expect(c.iibb).toMatchObject({ regime: "SIMPLIFICADO", active: true, since: "2025-04" });
+    const p = proposeFromConstancia(c, form);
+    expect(p).toMatchObject({ condition: "Monotributo", registration: "SIMPLIFICADO", headquarters: null, addJurisdictions: [{ code: "920" }], addActivities: [{ nomenclator: "ARCA", code: "620100" }, { nomenclator: "ARCA", code: "702092" }] });
+    const done = proposeFromConstancia(c, { name: c.name, cuit: c.cuit, condition: "Monotributo", registration: "SIMPLIFICADO", jurisdictions: [{ code: "920", headquarters: false }], address: "CALLE FALSA 123  Piso:2, RIO GALLEGOS (CP 9400), SANTA CRUZ", activities: [{ nomenclator: "ARCA", code: "620100" }, { nomenclator: "ARCA", code: "702092" }] });
+    expect(isEmptyProposal(done)).toBe(true);
+  });
+  it("sin Ingresos Brutos activo no propone régimen ni jurisdicción", () => {
+    const p = proposeFromConstancia(parseConstancia(OPCION.replace("\nAC\n", "\nNA\n")), form);
+    expect(p).toMatchObject({ condition: "Monotributo", registration: null, addJurisdictions: [] });
+    expect(parseConstancia(OPCION.replace(/^5729.*\n/m, "")).iibb).toBeNull();
+    expect(() => parseConstancia("CONSTANCIA DE OPCIÓN\nsin cuit")).toThrow(/CUIT/);
+  });
+});

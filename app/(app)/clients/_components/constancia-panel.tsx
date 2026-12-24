@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { Constancia } from "@/lib/arca-constancia/parse";
 import { isEmptyProposal, proposeFromConstancia, type ConstanciaProposal, type FormIibbState } from "@/lib/arca-constancia/apply";
 import { jurisdictionLabel } from "@/lib/iibb/jurisdictions";
+import { IIBB_REGISTRATION_LABEL } from "@/lib/iibb/registration";
 
 /** Consulta pública de ARCA (constancia de inscripción); pide captcha, lo resuelve el usuario. */
 export const ARCA_CONSTANCIA_URL = "https://seti.afip.gob.ar/padron-puc-constancia-internet/ConsultaConstanciaAction.do";
@@ -84,7 +85,7 @@ export function ConstanciaPanel({
                     Abrir constancia en ARCA
                 </a>
                 <label className="btn btn-secondary">
-                    {state.phase === "reading" ? "Leyendo…" : "Cargar constancia de inscripción (PDF)"}
+                    {state.phase === "reading" ? "Leyendo…" : "Cargar constancia de ARCA (PDF)"}
                     <input
                         ref={input}
                         type="file"
@@ -99,7 +100,7 @@ export function ConstanciaPanel({
                 </label>
             </div>
             <p className="constancia-hint">
-                En ARCA ingresá el CUIT, resolvé el captcha y descargá el PDF; después cargalo acá. Se lee el régimen de Ingresos Brutos, las jurisdicciones (con la sede) y las actividades NAES.
+                En ARCA ingresá el CUIT, resolvé el captcha y descargá el PDF; después cargalo acá. Sirve la constancia de inscripción o la de opción del Monotributo. Se lee el régimen de Ingresos Brutos, las jurisdicciones (con la sede) y las actividades NAES.
             </p>
             {state.phase === "error" && <p role="alert" className="text-error">{state.text}</p>}
             {state.phase === "ready" && (
@@ -107,7 +108,7 @@ export function ConstanciaPanel({
                     state={state}
                     onApply={() => {
                         onApply(state.constancia, state.proposal);
-                        setState({ ...state, proposal: { ...state.proposal, registration: null, headquarters: null, addJurisdictions: [], addActivities: [], name: null, cuit: null, address: null, principalCode: null } });
+                        setState({ ...state, proposal: { ...state.proposal, registration: null, condition: null, headquarters: null, addJurisdictions: [], addActivities: [], name: null, cuit: null, address: null, principalCode: null } });
                     }}
                     onClose={() => setState({ phase: "idle" })}
                 />
@@ -139,14 +140,15 @@ function ConstanciaSummary({ state, onApply, onClose }: { state: Extract<State, 
                         {p.name && <li>Nombre / Razón Social: {p.name.current ? `${p.name.current} → ` : ""}{p.name.proposed}</li>}
                         {p.cuit && <li>CUIT: {p.cuit}</li>}
                         {p.address && <li>Dirección: {p.address.current ? `${p.address.current} → ` : ""}{p.address.proposed}</li>}
-                        {p.registration && <li>Régimen: {p.registration === "CONVENIO_MULTILATERAL" ? "Convenio Multilateral" : "Local"}</li>}
+                        {p.condition && <li>Condición fiscal (IVA): {p.condition}</li>}
+                        {p.registration && <li>Régimen de Ingresos Brutos: {IIBB_REGISTRATION_LABEL[p.registration]}</li>}
                         {p.addJurisdictions.map((j) => (
                             <li key={j.code}>Agregar jurisdicción {jurisdictionLabel(j.code)}{j.since ? ` (desde ${fmtMonth(j.since)})` : ""}</li>
                         ))}
                         {p.headquarters && <li>Sede: {jurisdictionLabel(p.headquarters)}</li>}
                         {p.addActivities.map((a) => (
-                            <li key={a.code}>
-                                Agregar actividad NAES {a.code} · {a.description}
+                            <li key={a.nomenclator + a.code}>
+                                Agregar actividad {a.nomenclator} {a.code} · {a.description}
                                 {a.article ? ` (art. ${a.article})` : ""}
                                 {a.principal ? " · principal" : ""}
                             </li>
