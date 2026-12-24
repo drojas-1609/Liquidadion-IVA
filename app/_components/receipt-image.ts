@@ -1,8 +1,8 @@
 /** Las fotos del teléfono pesan más que el tope: se achican acá y salen como JPG. */
-export async function shrink(file: Blob): Promise<Blob> {
+export async function shrink(file: Blob, max = 2000): Promise<Blob> {
     if (file.type === "application/pdf") return file;
     const image = await createImageBitmap(file, { imageOrientation: "from-image" });
-    return toCanvas(image, Math.min(1, 2000 / Math.max(image.width, image.height)));
+    return toCanvas(image, Math.min(1, max / Math.max(image.width, image.height)));
 }
 
 function toCanvas(image: ImageBitmap, scale: number): Promise<Blob> {

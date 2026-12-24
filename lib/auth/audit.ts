@@ -289,7 +289,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "client.arca_login": ["status", "envelope"],
   "tax.due.update": ["periodId", "clientId", "tax", "change"],
   "client.dispatch.create": ["periodId", "clientId", "tax", "kind", "sha256"],
-  "client.billing_issuer": ["service", "status", "point", "enabled"],
+  "client.billing_issuer": ["service", "status", "point", "enabled", "logo"],
   "client.billing_product": ["change"],
   "billing.voucher": ["service", "voucherCode", "pointOfSale", "number", "status"],
   "client.mailbox": ["change"],

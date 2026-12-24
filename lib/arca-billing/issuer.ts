@@ -1,4 +1,5 @@
 import "server-only";
+import { PDFDocument } from "pdf-lib";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import prisma from "../prisma";
 import { recordAudit } from "../auth/audit";
@@ -83,8 +84,31 @@ export async function setIssuerEnabled(scope: IssuerScope, profileId: string, en
         data = { enabled, print: value as unknown as Prisma.InputJsonValue };
     }
     await db.$transaction(async (tx) => {
+        if (enabled) {
+            // Reactivar con otros datos no borra el logo.
+            const previous = await tx.billingIssuer.findFirst({ where: { clientId, organizationId, service, targetCuit }, select: { print: true } }), logo = (previous?.print as IssuerPrint | null)?.logo;
+            if (logo) data.print = { ...(data.print as Prisma.InputJsonObject), logo };
+        }
         const { count } = await tx.billingIssuer.updateMany({ where: { clientId, organizationId, service, targetCuit, ...(enabled ? { representativeCuit: representative ?? "", status: "OK", point: { not: null } } : {}) }, data });
         if (!count) throw new ConflictError("Primero comprobá la delegación en ARCA y elegí el punto de venta.");
         await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service, enabled } });
+    });
+}
+
+const MAX_LOGO = 150_000;
+/** Cambia o quita (null) el logo que se imprime en los comprobantes. Recibe un JPG en base64, ya achicado por la pantalla. */
+export async function setIssuerLogo(scope: IssuerScope, profileId: string, logo: unknown, db: PrismaClient = prisma): Promise<void> {
+    if (logo !== null) {
+        const bad = () => new ValidationError("No se pudo leer la imagen. Elegí un logo en PNG o JPG.", "logo");
+        if (typeof logo !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(logo) || !logo.startsWith("/9j/")) throw bad();
+        if (logo.length > MAX_LOGO) throw new ValidationError("El logo es muy pesado. Probá con una imagen más simple.", "logo");
+        await PDFDocument.create().then((d) => d.embedJpg(logo)).catch(() => { throw bad(); });
+    }
+    const { organizationId, clientId, targetCuit } = scope, where = { clientId, organizationId, service: "WSFE", targetCuit };
+    await db.$transaction(async (tx) => {
+        const row = await tx.billingIssuer.findFirst({ where, select: { print: true } });
+        if (!row?.print) throw new ConflictError("Primero hay que activar la emisión.");
+        await tx.billingIssuer.updateMany({ where, data: { print: { ...(row.print as Prisma.InputJsonObject), logo: logo as string | null } } });
+        await recordAudit(tx, { organizationId, actorProfileId: profileId, action: "client.billing_issuer", targetType: "Client", targetId: clientId, metadata: { service: "WSFE", logo: logo !== null } });
     });
 }

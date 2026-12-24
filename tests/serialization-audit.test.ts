@@ -142,6 +142,7 @@ const EXPECTED = {
   "app/api/periods/[id]/tax-due/route.ts": { models: [], serializer: null },
   "app/api/comprobante/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/billing-issuer/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/billing-logo/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/billing-products/route.ts": { models: [], serializer: null },
   // Los importes de la revisión y de la lista ya son texto; la descarga es un PDF.
   "app/api/clients/[id]/billing-vouchers/route.ts": { models: [], serializer: null },
@@ -152,6 +153,7 @@ const EXPECTED = {
   // Acceso del cliente: los mismos textos que la emisión del estudio, sin actividades.
   "app/api/facturacion/comprobantes/route.ts": { models: [], serializer: null },
   "app/api/facturacion/comprobantes/[voucherId]/route.ts": { models: [], serializer: null },
+  "app/api/facturacion/logo/route.ts": { models: [], serializer: null },
   "app/api/facturacion/cuit/route.ts": { models: [], serializer: null },
   "app/api/vincular-gmail/route.ts": { models: [], serializer: null },
   "app/api/vincular-gmail/callback/route.ts": { models: [], serializer: null },

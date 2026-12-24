@@ -18,6 +18,8 @@ import { GET as LINK_INFO, POST as LINK_START } from "@/app/api/vincular-gmail/r
 import { POST as VOUCHERS } from "@/app/api/clients/[id]/billing-vouchers/route";
 import { confirmation, findOriginal, issuedViews, issueVoucher, parseIssueInput, portalVouchers, prepareIssue, reclassifyItem, settle, unregisteredVouchers, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
 import { GET as PORTAL_PDF } from "@/app/api/facturacion/comprobantes/[voucherId]/route";
+import { PUT as PORTAL_LOGO } from "@/app/api/facturacion/logo/route";
+import { PUT as LOGO } from "@/app/api/clients/[id]/billing-logo/route";
 import { POST as PORTAL_VOUCHERS } from "@/app/api/facturacion/comprobantes/route";
 import { DELETE as REVOKE, POST as INVITE_CLIENT } from "@/app/api/clients/[id]/portal/route";
 import { acceptPortalInvitation, hasPortalInvitation } from "@/lib/billing-portal";
@@ -33,6 +35,7 @@ import { IVA_SIMPLE_FILE_NAMES, writeIvaSimpleFiles } from "@/lib/vat-export/iva
 const url = process.env.PR17_LOCAL_PG_URL;
 const local = url && /@(127\.0\.0\.1|localhost)[:/]/.test(url) ? url : null;
 const ORG = "org_issue", CLIENT = "cliissue0001", SECOND = "cliissue0002", REP = "20111111112", CUIT = "20123456786";
+const LOGO_JPG = "/9j/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAKABQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAMF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AnAKswAB//9k=";
 const OWNER = "eeeeeeee-0000-4000-8000-0000000000f1", VIEWER = "eeeeeeee-0000-4000-8000-0000000000f2";
 const scope = { organizationId: ORG, clientId: CLIENT }, issuer = { ...scope, targetCuit: CUIT };
 const TODAY = argentinaDay(Date.now()), [YEAR, MONTH] = TODAY.split("-").map(Number), ymd = TODAY.replaceAll("-", "");
@@ -246,6 +249,12 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         const pdf = async (id: string) => (await PORTAL_PDF(web("GET"), { params: Promise.resolve({ voucherId: id }) })).status;
         const ask = async (body: unknown) => (await PORTAL_VOUCHERS(web("POST", body))).status;
         expect(await pdf(row.id)).toBe(200);
+        // Su logo sí lo cambia él.
+        const logoOf = async (clientId: string) => ((await db.billingIssuer.findFirstOrThrow({ where: { clientId, service: "WSFE" } })).print as { logo?: string | null }).logo ?? null;
+        expect((await PORTAL_LOGO(web("PUT", { logo: LOGO_JPG }))).status).toBe(200);
+        expect([await logoOf(CLIENT), await logoOf(SECOND)]).toEqual([LOGO_JPG, null]);
+        expect((await PORTAL_LOGO(web("PUT", { logo: null }))).status).toBe(200);
+        expect((await LOGO(web("PUT", { logo: LOGO_JPG }), ctx(CLIENT))).status).toBe(404);
         // Las rutas del estudio no le responden, ni con su propio cliente.
         expect((await VOUCHERS(web("POST", { action: "retry", id: row.id }), ctx(CLIENT))).status).toBe(404);
         expect((await PDF(web("GET"), { params: Promise.resolve({ id: CLIENT, voucherId: row.id }) })).status).toBe(404);
@@ -262,6 +271,7 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         expect((await REVOKE(web("DELETE"), ctx(CLIENT))).status).toBe(200);
         H.sub = PORTAL;
         expect(await pdf(row.id)).toBe(403);
+        expect((await PORTAL_LOGO(web("PUT", { logo: null }))).status).toBe(403);
         const logged = JSON.stringify(await db.auditLog.findMany({ where: { organizationId: ORG, action: "client.portal" } }));
         expect(logged).toContain("revoke");
         expect(logged).not.toContain(email);
@@ -330,6 +340,25 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         expect(text).not.toMatch(/prueba|sin validez/i);
         const post = await VOUCHERS(new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ action: "preview", input: invoice() }) }), { params: Promise.resolve({ id: CLIENT }) });
         expect(post.status).toBe(403);
+    });
+
+    it("logo: lo carga el estudio, no se copia en cada comprobante y sobrevive a reactivar", async () => {
+        const put = async (logo: unknown) => (await LOGO(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ logo }) }), { params: Promise.resolve({ id: CLIENT }) })).status;
+        const pdf = async (id: string) => Buffer.from(await (await PDF(new Request("http://localhost/x"), { params: Promise.resolve({ id: CLIENT, voucherId: id }) })).arrayBuffer()).toString("latin1").includes("/Subtype /Image");
+        H.sub = VIEWER;
+        expect(await put(LOGO_JPG)).toBe(403);
+        H.sub = OWNER;
+        for (const bad of ["", undefined, "iVBORw0KGgo=", "/9j/AAAA", `/9j/${"A".repeat(150_000)}`]) expect(await put(bad)).toBe(422);
+        expect(await put(LOGO_JPG)).toBe(200);
+        const row = await issue(invoice());
+        expect(JSON.stringify((await db.issuedVoucher.findUniqueOrThrow({ where: { id: row.id } })).data)).not.toContain("logo");
+        expect(await pdf(row.id)).toBe(true);
+        await setIssuerEnabled(issuer, OWNER, false, null, REP, db);
+        await setIssuerEnabled(issuer, OWNER, true, print, REP, db);
+        expect(await pdf(row.id)).toBe(true);
+        expect(await put(null)).toBe(200);
+        expect(await pdf(row.id)).toBe(false);
+        H.sub = null;
     });
 
     it("la auditoría no guarda CUIT, nombres ni importes", async () => {
