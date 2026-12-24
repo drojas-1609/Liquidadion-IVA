@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 import { ARCA_HOMO_BUILD_FLAG, arcaHomoBuildEligible, arcaHomoRuntimeEligible, arcaHomoLocalEligible } from "./lib/arca-padron/preview-gate";
 import { ARCA_PROD_BUILD_FLAG, arcaProdBuildEligible } from "./lib/arca-padron/production-build";
 import path from "node:path";
-import {mkdirSync,writeFileSync,rmSync} from "node:fs";
+import {copyFileSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
 
 import { SECURITY_HEADERS } from "./lib/security-headers";
 import { BUILD_FLAG_VAR, evaluateFixtureGate } from "./lib/preview-fixtures/gate";
@@ -16,6 +16,13 @@ import { BUILD_FLAG_VAR, evaluateFixtureGate } from "./lib/preview-fixtures/gate
  */
 const fixtureGate = evaluateFixtureGate(process.env, "build", new Date());
 const arcaBuildEligible = arcaHomoBuildEligible(process.env);
+// Lector de fotos de comprobantes (corre en el navegador): se sirve desde la app, sin servidores externos.
+const ocrDir = path.join(process.cwd(), "public/ocr");
+mkdirSync(ocrDir, { recursive: true });
+for (const file of ["tesseract.js/dist/worker.min.js", "tesseract.js-core/tesseract-core-lstm.wasm.js", "tesseract.js-core/tesseract-core-simd-lstm.wasm.js",
+  "tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm.js", "@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz"]) {
+  copyFileSync(path.join(process.cwd(), "node_modules", file), path.join(ocrDir, path.basename(file)));
+}
 // Constancia pública sin credenciales: sólo este build puede observar los secretos.
 const proofPath = path.join(process.cwd(), "public/.well-known/arca-preview-destination.json");
 rmSync(proofPath, {force:true});

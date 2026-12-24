@@ -1,12 +1,13 @@
 import "server-only";
 import { fxDifference } from "./usd";
 import { resolveCandidate } from "../account-rules-defaults";
-import { sum } from "../decimal";
+import { D, sum } from "../decimal";
 import { sheetExtension, parseBankSheet } from "./sheet";
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { recordAudit } from "../auth/audit";
 import { NotFoundError, ValidationError } from "../auth/errors";
+import { paidTotals } from "../accounting/journal";
 import { saveJournalEntry, JournalAccountError } from "../accounting/journal-service";
 import { ACCOUNT_ROLE_LABEL, type AccountRole } from "../accounting/chart-models";
 import { idcbComputablePercent, type MipymeCategory } from "../accounting/profile";
@@ -280,8 +281,8 @@ export async function generateMonthEntry(tx: Tx, scope: BankScope, financialAcco
     if (!movs.length&&!usd) throw new ValidationError("No hay movimientos sin contabilizar para ese mes.", "month");
     const payments=await tx.paymentReceipt.findMany({where:{organizationId:scope.organizationId,clientId:scope.clientId,movementId:null,
         date:{gte:from,lt:to},entry:{lines:{some:{credit:{gt:0},account:{code:fa.chartAccountCode}}}}},
-        select:{date:true,amount:true}});
-    if(payments.some(p=>movs.some(m=>+m.date===+p.date && m.amount.eq(p.amount.negated()))))
+        select:{date:true,entry:{select:{lines:{select:{debit:true,credit:true,account:{select:{role:true}}}}}}}});
+    if(payments.some(p=>{const {total,idcb}=paidTotals(p.entry.lines);return movs.some(m=>+m.date===+p.date&&(m.amount.eq(D(total).negated())||m.amount.eq(D(idcb).minus(total))));}))
         throw new ValidationError("Hay un pago con comprobante que coincide en fecha, cuenta e importe. Vinculá el débito desde Sueldos o Libro diario antes de generar el asiento.");
 
     const [transitId, suspenseId] = [await ensureRoleAccount(tx, scope, "INTERNAL_TRANSFER"), await ensureRoleAccount(tx, scope, "SUSPENSE")];

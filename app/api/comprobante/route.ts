@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { withApiAuthz } from "@/lib/auth/authz";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { dueIdFromToken } from "@/lib/receipt-link";
-import { MAX_RECEIPT, receiptRequest, receiveReceipt } from "@/lib/tax-due";
+import { receiptRequest, receiveReceipt } from "@/lib/tax-due";
+import { MAX_RECEIPT } from "@/lib/accounting/payment-pdf";
 
 // Pública: el cliente llega con el enlace firmado del aviso. El token va en un encabezado para que no quede en las direcciones registradas.
 const dueOf = (request: Request): string => {

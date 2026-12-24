@@ -275,13 +275,19 @@ export function buildTaxPaymentEntry(t: TaxPayment): DraftEntry {
     return entry;
 }
 
+/** Lo que salió de la cuenta con el pago, y la parte de impuesto a los débitos y créditos (el banco puede debitarla aparte). */
+export const paidTotals=(lines:{debit:Prisma.Decimal;credit:Prisma.Decimal;account:{role:string|null}}[])=>({
+    total:sum(lines.map(l=>l.credit)).toFixed(2),
+    idcb:sum(lines.filter(l=>l.account.role?.startsWith("IDCB_")).map(l=>l.debit)).toFixed(2)
+});
+
 const AMOUNT = /^\d{1,13}(\.\d{1,2})?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type TaxPaymentInput = Omit<TaxPayment, "idcbPercent">;
 export type InputResult<T> = { ok: true; value: T } | { ok: false; field: string; error: string };
 
-function amount(raw: unknown, field: string, required: boolean): InputResult<Prisma.Decimal> {
+export function amount(raw: unknown, field: string, required: boolean): InputResult<Prisma.Decimal> {
     if ((raw === undefined || raw === null || raw === "") && !required) return { ok: true, value: ZERO };
     // Acepta «56105.30», «56105,30» y «56.105,30» (miles con punto, decimales con coma).
     const t = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim() : "";

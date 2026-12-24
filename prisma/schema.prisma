@@ -2872,7 +2872,8 @@ model PaymentReceipt {
   client         Client         @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Restrict)
   entryId        String         @id
   obligationId   String
-  backupId       String         @unique
+  /// Nulo: pago registrado sin comprobante.
+  backupId       String?        @unique
   movementId     String?        @unique
   clientId       String
   organizationId String
@@ -2882,7 +2883,7 @@ model PaymentReceipt {
   accountId      String
   entry          JournalEntry   @relation("ReceiptEntry", fields: [entryId], references: [id], onDelete: Restrict)
   obligation     JournalEntry   @relation("ReceiptDebt", fields: [obligationId], references: [id], onDelete: Restrict)
-  backup         DocumentBackup @relation(fields: [backupId], references: [id], onDelete: Restrict)
+  backup         DocumentBackup? @relation(fields: [backupId], references: [id], onDelete: Restrict)
   movement       BankMovement?  @relation(fields: [movementId], references: [id], onDelete: Restrict)
 
   @@unique([clientId, reference])
