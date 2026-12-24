@@ -9,6 +9,7 @@ import { getAuthClaims } from "@/lib/auth/claims";
 import { isAuthError } from "@/lib/auth/errors";
 import { getSafeRedirectOrigin } from "@/lib/auth/origin";
 import { isWellFormedTokenHash } from "@/lib/auth/token-hash";
+import { acceptPortalInvitation, hasPortalInvitation } from "@/lib/billing-portal";
 import { acceptInvitation, hasAcceptableInvitation } from "@/lib/users/service";
 
 export interface AcceptInviteState {
@@ -89,7 +90,9 @@ export async function acceptInviteAction(_prev: AcceptInviteState, formData: For
   if (!verifiedEmail) return { error: INVALID_LINK };
 
   const identity = { sub: claims.sub, email: verifiedEmail };
-  if (!(await hasAcceptableInvitation(identity))) return { error: NO_INVITATION };
+  // Persona del estudio o cliente que emite sus comprobantes: son accesos distintos.
+  const studio = await hasAcceptableInvitation(identity);
+  if (!studio && !(await hasPortalInvitation(identity))) return { error: NO_INVITATION };
 
   if (newAccount) {
     try {
@@ -101,7 +104,7 @@ export async function acceptInviteAction(_prev: AcceptInviteState, formData: For
   }
 
   try {
-    await acceptInvitation(identity);
+    await (studio ? acceptInvitation(identity) : acceptPortalInvitation(identity));
   } catch (err) {
     if (isAuthError(err) && err.status === 409) return { error: err.message };
     console.error("[accept-invite] error no clasificado:", err instanceof Error ? err.name : typeof err);
@@ -109,5 +112,5 @@ export async function acceptInviteAction(_prev: AcceptInviteState, formData: For
   }
 
   const origin = getSafeRedirectOrigin({ headers: await headers() });
-  redirect(`${origin}/`);
+  redirect(`${origin}${studio ? "/" : "/facturacion"}`);
 }

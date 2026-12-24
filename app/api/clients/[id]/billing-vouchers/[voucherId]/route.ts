@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { parseJsonBody, requireAuthenticatedProfile, requireClientAccess, withApiAuthz } from "@/lib/auth/authz";
 import { ValidationError } from "@/lib/auth/errors";
 import { ROLES_BILLING, ROLES_EXPORT } from "@/lib/auth/roles";
-import { issuedForPdf, issuedViews, reclassifyItem } from "@/lib/arca-billing/issue";
-import { renderVoucherPdf, voucherPdfName } from "@/lib/arca-billing/voucher-pdf";
+import { issuedViews, reclassifyItem } from "@/lib/arca-billing/issue";
+import { voucherPdfResponse } from "@/lib/arca-billing/voucher-request";
 
 type Context = { params: Promise<{ id: string; voucherId: string }> };
 
@@ -12,10 +12,7 @@ export const GET = withApiAuthz(async (_request: Request, context: Context) => {
     const { id, voucherId } = await context.params;
     const { profileId } = await requireAuthenticatedProfile();
     const { organizationId } = await requireClientAccess(profileId, id, ROLES_EXPORT, { module: "IVA" });
-    const { voucher, auth, print, environment } = await issuedForPdf({ organizationId, clientId: id }, voucherId);
-    return new NextResponse(Buffer.from(await renderVoucherPdf(voucher, auth, print, environment)), {
-        headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${voucherPdfName(voucher, auth)}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
-    });
+    return voucherPdfResponse({ organizationId, clientId: id }, voucherId);
 });
 
 // PATCH: cambia la actividad con que se liquida un renglón. El comprobante no se toca.

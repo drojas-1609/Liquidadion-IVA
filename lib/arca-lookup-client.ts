@@ -44,10 +44,10 @@ export type CuitLookupOutcome =
     | { status: "NOT_CONFIGURED"; message: string }
     | { status: "ERROR"; message: string };
 
-export async function requestCuitLookup(cuit: string, fetchImpl: typeof fetch = fetch): Promise<CuitLookupOutcome> {
+export async function requestCuitLookup(cuit: string, fetchImpl: typeof fetch = fetch, url = "/api/arca/cuit-lookup"): Promise<CuitLookupOutcome> {
     let res: Response;
     try {
-        res = await fetchImpl("/api/arca/cuit-lookup", {
+        res = await fetchImpl(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ cuit }),

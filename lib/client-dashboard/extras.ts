@@ -206,6 +206,7 @@ const LABEL_ACTION: Record<string, string> = {
     "client.dispatch.cancel": "Aviso al cliente cancelado",
     "client.arca_login": "Ingreso a ARCA",
     "client.mailbox": "Correo del cliente actualizado",
+    "client.portal": "Acceso del cliente para emitir actualizado",
     "client.gross_income_year": "Ingresos anuales actualizados",
     "client.iibb_activity_config": "Actividades de IIBB actualizadas",
     "client.iibb_annual_review": "Revisión anual de IIBB",
@@ -240,6 +241,8 @@ export function activityLabel(action: string): string {
 /** Alertas internas del cliente (no reemplazan a las de ARCA). */
 export function buildAlerts(opts: {
     clientId: string;
+    /** Autorizados por ARCA que no están en ventas. */
+    unregistered?: number;
     today: Date;
     mipymeValidUntil: Date | null;
     mipymeCategory: string | null;
@@ -251,6 +254,7 @@ export function buildAlerts(opts: {
 }): Alert[] {
     const c = `/client/${opts.clientId}`;
     const out: Alert[] = [];
+    if (opts.unregistered) out.push({ level: "high", text: `${opts.unregistered} comprobante(s) emitido(s) sin registrar en ventas.`, href: `${c}/emision` });
     if (opts.mipymeCategory && opts.mipymeValidUntil) {
         const days = Math.round((opts.mipymeValidUntil.getTime() - opts.today.getTime()) / 86_400_000);
         if (days < 0) out.push({ level: "high", text: `Certificado MiPyME vencido el ${fmtDate(opts.mipymeValidUntil)}.`, href: `${c}/accounts` });

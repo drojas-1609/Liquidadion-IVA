@@ -13,15 +13,15 @@ import { formatMoney } from "@/lib/format";
 import { plainNumber, SALE_CONDITIONS } from "@/lib/arca-billing/product-types";
 import { ActivitySelect, type Activities } from "./products";
 
-const KIND: Record<VoucherKind, string> = { FACTURA: "Factura", DEBITO: "Nota de débito", CREDITO: "Nota de crédito" };
+export const KIND: Record<VoucherKind, string> = { FACTURA: "Factura", DEBITO: "Nota de débito", CREDITO: "Nota de crédito" };
 const STATUS = { AUTHORIZED: "Autorizado", REJECTED: "Rechazado por ARCA", RESERVED: "Sin respuesta de ARCA" } as const;
 /** Condiciones de quien compra en el país, según ARCA. */
 const CONDITIONS = [[1, "Responsable inscripto"], [6, "Monotributo"], [4, "Exento"], [5, "Consumidor final"], [13, "Monotributista social"], [16, "Monotributo promovido"], [7, "No categorizado"], [10, "Liberado Ley 19.640"], [15, "No alcanzado"]] as const;
-const SYMBOL = { PES: "$", DOL: "USD", "060": "EUR" } as const;
+export const SYMBOL = { PES: "$", DOL: "USD", "060": "EUR" } as const;
 /** Lo que puede corregir una nota, por código de ARCA. */
 const ORIGINALS = [[1, "Factura A"], [2, "Nota de débito A"], [3, "Nota de crédito A"], [6, "Factura B"], [7, "Nota de débito B"], [8, "Nota de crédito B"], [11, "Factura C"], [12, "Nota de débito C"], [13, "Nota de crédito C"]] as const;
 const MAILED = { SENT: "Enviado a", SENDING: "Envío sin confirmar a", FAILED: "No se envió a" } as const;
-const dmy = (iso: string) => iso.split("-").reverse().join("/");
+export const dmy = (iso: string) => iso.split("-").reverse().join("/");
 interface Line { key: number; productId: string; description: string; quantity: string; price: string }
 const emptyLine = (key: number): Line => ({ key, productId: "", description: "", quantity: "1", price: "" });
 
@@ -104,7 +104,8 @@ export function Vouchers({ clientId, enabled, canEdit, products, activities, ini
     );
 }
 
-function VoucherForm({ id, kind: initialKind, original, products, activities, today, busy, call, onClose, onDone }: {
+/** `portal`: la usa el cliente en su acceso. Sin actividades ni comprobantes de otros sistemas: eso lo ve el estudio. */
+export function VoucherForm({ id, kind: initialKind, original, products, activities, today, busy, call, onClose, onDone, portal = false }: { portal?: boolean;
     id: string; kind: VoucherKind; original?: IssuedView; products: ProductView[]; activities: Activities; today: string; busy: boolean;
     call: (url: string, method: "POST", body: unknown) => Promise<{ preview: VoucherPreview; original: OriginalView; voucherId: string; vouchers: IssuedView[] } | null>; onClose: () => void; onDone: (data: { voucherId: string; vouchers: IssuedView[] }) => void;
 }) {
@@ -140,7 +141,7 @@ function VoucherForm({ id, kind: initialKind, original, products, activities, to
     }
     async function find(cuit = doc.number) {
         setLookup("Consultando ARCA…");
-        const answer = await requestCuitLookup(cuit);
+        const answer = await requestCuitLookup(cuit, fetch, portal ? "/api/facturacion/cuit" : undefined);
         if (answer.status !== "FOUND") return setLookup(answer.status === "NOT_FOUND" ? "ARCA no informa ese CUIT." : answer.message);
         const data = recordDataFromArca(answer.person);
         setReceiver({ name: data.name ?? "", address: [data.address, data.locality].filter(Boolean).join(", "), condition: data.vatConditionCode?.toString() ?? "" });
@@ -168,12 +169,12 @@ function VoucherForm({ id, kind: initialKind, original, products, activities, to
                 <p><strong>{p.receiver.name}</strong> · {p.receiver.docType === 80 ? `CUIT ${p.receiver.doc}` : p.receiver.docType === 96 ? `DNI ${p.receiver.doc}` : "sin identificar"} · {CONDITIONS.find(([c]) => c === p.receiver.condition)?.[1]}{p.receiver.address && ` · ${p.receiver.address}`}</p>
                 <p>Fecha {dmy(p.date)} · {p.payment}{p.service && ` · período ${dmy(p.service.from)} al ${dmy(p.service.to)}`}{p.due && ` · vence ${dmy(p.due)}`}{corrects && ` · corrige ${corrects}`}</p>
                 <div style={{ overflowX: "auto" }}><table className="table" style={{ width: "100%" }}>
-                    <thead><tr><th>Descripción</th><th style={{ textAlign: "right" }}>Cantidad</th><th style={{ textAlign: "right" }}>Importe</th><th>IVA</th><th>Actividad IVA</th><th>Actividad IIBB</th></tr></thead>
-                    <tbody>{p.lines.map((l, i) => <tr key={i}><td>{l.description}</td><td style={{ textAlign: "right" }}>{l.quantity}</td><td style={{ textAlign: "right" }}>{money(l.amount)}</td><td>{l.vat === "EXENTO" ? "Exento" : l.vat === "NO_GRAVADO" ? "No gravado" : l.vat ? `${l.vat.replace(".", ",")} %` : "—"}</td><td>{name(activities.arca, l.activityCode)}</td><td>{name(activities.iibb, l.iibbActivityCode)}</td></tr>)}</tbody>
+                    <thead><tr><th>Descripción</th><th style={{ textAlign: "right" }}>Cantidad</th><th style={{ textAlign: "right" }}>Importe</th><th>IVA</th>{!portal && <><th>Actividad IVA</th><th>Actividad IIBB</th></>}</tr></thead>
+                    <tbody>{p.lines.map((l, i) => <tr key={i}><td>{l.description}</td><td style={{ textAlign: "right" }}>{l.quantity}</td><td style={{ textAlign: "right" }}>{money(l.amount)}</td><td>{l.vat === "EXENTO" ? "Exento" : l.vat === "NO_GRAVADO" ? "No gravado" : l.vat ? `${l.vat.replace(".", ",")} %` : "—"}</td>{!portal && <><td>{name(activities.arca, l.activityCode)}</td><td>{name(activities.iibb, l.iibbActivityCode)}</td></>}</tr>)}</tbody>
                 </table></div>
                 <p>{p.vat.length > 0 && <>Neto {money(p.totals.net)} · {p.vat.map((v) => `IVA ${v.rate.replace(".", ",")} % ${money(v.amount)}`).join(" · ")}<br /></>}<strong>Total {money(p.totals.total)}</strong></p>
-                {p.currency !== "PES" && <p className="muted">La cotización la da ARCA al emitir. En ventas se registra en pesos.</p>}
-                <p>Al emitir, ARCA la registra a nombre del cliente. No se puede borrar: se corrige con una nota.</p>
+                {p.currency !== "PES" && <p className="muted">La cotización la da ARCA al emitir. {!portal && " En ventas se registra en pesos."}</p>}
+                <p>Al emitir, ARCA la registra a {portal ? "tu nombre" : "nombre del cliente"}. No se puede borrar: se corrige con una nota.</p>
                 <div style={{ display: "flex", gap: "var(--spacing-sm)", flexWrap: "wrap" }}>
                     <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => { const data = await call("", "POST", { action: "issue", input: review.input, confirm: p.confirm }); if (data) onDone(data); }}>{busy ? "Emitiendo…" : `Emitir por ${money(p.totals.total)}`}</button>
                     <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setReview(null)}>Corregir</button>
@@ -187,7 +188,7 @@ function VoucherForm({ id, kind: initialKind, original, products, activities, to
     return (
         <form className="stack" onSubmit={check}>
             <h3>{KIND[kind]}{corrects && ` · corrige ${corrects}`}</h3>
-            {!original && <div style={row}>
+            {!original && !portal && <div style={row}>
                 <label className="field"><span>Tipo de comprobante</span><select className="input" value={kind} onChange={(e) => { setKind(e.target.value as VoucherKind); forget(); }}>{Object.entries(KIND).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 {external && <>
                     <label className="field"><span>Comprobante que corrige</span><select className="input" value={ref.code} onChange={(e) => { setRef({ ...ref, code: Number(e.target.value) }); forget(); }}>{ORIGINALS.filter(([code]) => (code < 11) === activities.discriminatesVat).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>

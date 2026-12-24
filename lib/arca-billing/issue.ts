@@ -139,8 +139,12 @@ export async function findOriginal(scope: ClientScope, ref: OriginalRef, deps: I
     return { associatedId: null, date, currency: found.currency, total: Number(found.total).toFixed(2), receiver: { docType: Number(docType), doc, name: sale?.name ?? "", condition: sale?.condition ?? null }, inArca: true };
 }
 
-/** Arma el comprobante con los datos de la base y controla todo lo que se puede saber sin preguntarle a ARCA. */
-export async function prepareIssue(scope: ClientScope, input: IssueInput, representative: string, nowMs: number, db: PrismaClient = prisma) {
+/**
+ * Arma el comprobante con los datos de la base y controla todo lo que se puede saber sin preguntarle a ARCA.
+ * `anyMonth`: el cliente factura lo del mes en los primeros días del siguiente, aunque el estudio ya lo haya cerrado (decisión del estudio, 24/12/2026).
+ * Se emite igual y la venta espera a que el estudio la registre.
+ */
+export async function prepareIssue(scope: ClientScope, input: IssueInput, representative: string, nowMs: number, db: PrismaClient = prisma, anyMonth = false) {
     const issuer = await issuerRow(scope, representative, db);
     const products = await db.billingProduct.findMany({ where: { ...scope, active: true, id: { in: input.lines.map((l) => l.productId) } } });
     const rows = input.lines.map((l) => {
@@ -193,19 +197,19 @@ export async function prepareIssue(scope: ClientScope, input: IssueInput, repres
     // ARCA no acepta una fecha anterior a la del último del mismo tipo y punto de venta (10016).
     const later = await db.issuedVoucher.findFirst({ where: { ...scope, issuerCuit: issuer.cuit, service: "WSFE", code: voucher.code, point: voucher.point, status: "AUTHORIZED", date: { gt: utc(voucher.date) } }, orderBy: { date: "desc" }, select: { date: true } });
     if (later) throw new ValidationError(`Ya emitiste uno de este tipo con fecha ${day(later.date).split("-").reverse().join("/")}. ARCA no permite volver a una fecha anterior.`, "date");
-    await openPeriod(scope, voucher.date, db);
+    if (!anyMonth) await openPeriod(scope, voucher.date, db);
     return { voucher, stored: { input: data, classes, print: issuer.print }, check: { inBooks: sale !== null, credited } satisfies OriginalCheck };
 }
 const totalOf = (s: Stored, row: Row) => buildVoucher(s.input, day(row.date)).totals.total;
 
 /** El mes de la fecha tiene que estar abierto: si no, la factura quedaría fuera de la liquidación. */
-async function openPeriod(scope: ClientScope, date: string, db: PrismaClient | Prisma.TransactionClient): Promise<string | null> {
+async function openPeriod(scope: ClientScope, date: string, db: PrismaClient | Prisma.TransactionClient, issued = false): Promise<string | null> {
     const [year, month] = date.split("-").map(Number), label = `${String(month).padStart(2, "0")}/${year}`;
     const period = await db.period.findFirst({ where: { ...scope, year, month }, select: { id: true, status: true } });
-    if (period && period.status !== "OPEN") throw new ConflictError(`El período ${label} está cerrado: reabrilo o usá otra fecha.`);
+    if (period && period.status !== "OPEN") throw new ConflictError(`El período ${label} está cerrado: reabrilo ${issued ? "para registrar la venta. Si ya presentaste ese mes, corresponde rectificarlo" : "o usá otra fecha"}.`);
     if (period) return period.id;
     const latest = await db.period.findFirst({ where: scope, orderBy: [{ year: "desc" }, { month: "desc" }], select: { year: true, month: true } });
-    if (destination({ year, month }, null, latest) !== "create") throw new ConflictError(`El cliente no tiene el período ${label}: crealo antes de emitir.`);
+    if (destination({ year, month }, null, latest) !== "create") throw new ConflictError(`El cliente no tiene el período ${label}: crealo ${issued ? "para registrar la venta" : "antes de emitir"}.`);
     return null;
 }
 
@@ -217,13 +221,13 @@ export function confirmation(v: Voucher): string {
 const arcaTrouble = (e: unknown) => e instanceof LookupFailure || e instanceof XmlParseError || e instanceof TicketStoreFailure || e instanceof TicketUnavailable;
 const auditOf = (row: Pick<Row, "service" | "code" | "point" | "number">, status: string) => ({ service: row.service, voucherCode: row.code, pointOfSale: row.point, number: row.number, status });
 
-export async function issueVoucher(scope: ClientScope, profileId: string, input: IssueInput, confirm: string, deps: IssueDeps, db: PrismaClient = prisma): Promise<Row> {
+export async function issueVoucher(scope: ClientScope, profileId: string, input: IssueInput, confirm: string, deps: IssueDeps, db: PrismaClient = prisma, anyMonth = false): Promise<Row> {
     const repeated = await db.issuedVoucher.findUnique({ where: { id: input.id } });
     if (repeated) {
         if (repeated.clientId !== scope.clientId || repeated.organizationId !== scope.organizationId) throw new NotFoundError();
         return repeated;
     }
-    const { voucher, stored, check } = await prepareIssue(scope, input, deps.representative, deps.emit.nowMs(), db);
+    const { voucher, stored, check } = await prepareIssue(scope, input, deps.representative, deps.emit.nowMs(), db, anyMonth);
     if (confirmation(voucher) !== confirm) throw new ConflictError("El comprobante cambió desde que lo revisaste. Revisalo de nuevo.");
     const waiting = () => new ConflictError("Hay un comprobante de este tipo esperando respuesta de ARCA. Resolvelo antes de emitir otro.");
     if (await db.issuedVoucher.count({ where: { ...scope, code: voucher.code, point: voucher.point, status: "RESERVED" } })) throw waiting();
@@ -289,7 +293,7 @@ async function registerSale(row: Row, voucher: Voucher, classes: LineClass[], pr
     const { organizationId, clientId } = row, scope = { organizationId, clientId };
     return db.$transaction(async (tx) => {
         const [year, month] = voucher.date.split("-").map(Number);
-        const periodId = await openPeriod(scope, voucher.date, tx) ?? await newPeriod(tx, { ...scope, actorProfileId: profileId }, { year, month });
+        const periodId = await openPeriod(scope, voucher.date, tx, true) ?? await newPeriod(tx, { ...scope, actorProfileId: profileId }, { year, month });
         await lockPeriodForWrite(tx, periodId, organizationId);
         const { invoice, vatLines, items } = salesRecord(voucher, { number: row.number, rate: row.rate }, classes, { ...scope, periodId });
         const lines = items.map(({ organizationId: own, ...i }) => { void own; return i; });
@@ -338,15 +342,28 @@ export interface IssuedView {
 /** Los que falta resolver (sin respuesta de ARCA o sin registrar en ventas) y, si se pide, uno puntual. Los demás se ven en Ventas. */
 export async function issuedViews(scope: ClientScope, id: string | null = null, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<IssuedView[]> {
     const rows = await db.issuedVoucher.findMany({ where: { ...scope, OR: [{ status: "RESERVED" }, { status: "AUTHORIZED", invoiceId: null }, ...(id ? [{ id }] : [])] }, orderBy: [{ createdAt: "desc" }], take: 100, include: { emails: { orderBy: { createdAt: "desc" }, take: 1 }, invoice: { select: { items: { select: { position: true, description: true, activityCode: true, iibbActivityCode: true }, orderBy: { position: "asc" } } } } } });
-    return rows.map((r) => {
-        const { input } = r.data as unknown as Stored, v = buildVoucher(input, day(r.date));
-        return {
-            id: r.id, status: r.status as IssuedView["status"], letter: v.letter, kind: v.kind, code: r.code, label: `${String(r.point).padStart(5, "0")}-${String(r.number).padStart(8, "0")}`, date: day(r.date), receiver: v.receiver.name,
-            currency: v.currency, total: v.totals.total.toFixed(2), registered: r.invoiceId !== null, messages: r.messages as unknown as ArcaMessage[], items: r.invoice?.items ?? [],
-            email: r.emails[0] ? { to: r.emails[0].recipient, status: r.emails[0].status as "SENT", at: r.emails[0].createdAt.toISOString() } : null,
-            lines: input.lines.map((l) => ({ description: l.description, quantity: l.quantity, price: l.price })),
-        };
-    });
+    return rows.map(issuedView);
+}
+type ViewRow = Row & { emails?: { recipient: string; status: string; createdAt: Date }[]; invoice?: { items: IssuedView["items"] } | null };
+function issuedView(r: ViewRow): IssuedView {
+    const { input } = r.data as unknown as Stored, v = buildVoucher(input, day(r.date)), email = r.emails?.[0];
+    return {
+        id: r.id, status: r.status as IssuedView["status"], letter: v.letter, kind: v.kind, code: r.code, label: `${String(r.point).padStart(5, "0")}-${String(r.number).padStart(8, "0")}`, date: day(r.date), receiver: v.receiver.name,
+        currency: v.currency, total: v.totals.total.toFixed(2), registered: r.invoiceId !== null, messages: r.messages as unknown as ArcaMessage[], items: r.invoice?.items ?? [],
+        email: email ? { to: email.recipient, status: email.status as "SENT", at: email.createdAt.toISOString() } : null,
+        lines: input.lines.map((l) => ({ description: l.description, quantity: l.quantity, price: l.price })),
+    };
+}
+/** Lo que ve el cliente en su acceso: los últimos que se emitieron desde la app. shortcut: sin paginar, agregarlo si alguno pasa los 200. */
+export async function portalVouchers(scope: ClientScope, db: Pick<PrismaClient, "issuedVoucher"> = prisma): Promise<IssuedView[]> {
+    return (await db.issuedVoucher.findMany({ where: scope, orderBy: { createdAt: "desc" }, take: 200 })).map(issuedView);
+}
+/** Autorizados por ARCA que todavía no están en ventas, por cliente. */
+export async function unregisteredVouchers(client: Prisma.ClientWhereInput, db: Pick<PrismaClient, "issuedVoucher"> = prisma) {
+    const rows = await db.issuedVoucher.findMany({ where: { client, status: "AUTHORIZED", invoiceId: null }, select: { client: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } });
+    const byClient = new Map<string, { id: string; name: string; count: number }>();
+    for (const { client: c } of rows) byClient.set(c.id, { ...c, count: (byClient.get(c.id)?.count ?? 0) + 1 });
+    return [...byClient.values()];
 }
 
 /** Todo lo que hace falta para volver a imprimir el mismo PDF. */

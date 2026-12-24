@@ -2,10 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { PrismaClient } from "@prisma/client";
 import { extractText } from "unpdf";
 
+const PORTAL = vi.hoisted(() => "eeeeeeee-0000-4000-8000-0000000000f3");
 const H = vi.hoisted(() => ({ jar: new Map<string, string>(), sub: null as string | null, db: { current: null as unknown } }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => (H.sub ? { sub: H.sub, email: `${H.sub}@example.invalid`, authRole: "authenticated", raw: {} } : null) }));
 vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
+vi.mock("@/lib/users/invitation-mailer", () => ({ sendInvitationEmail: async () => ({ status: "SENT", channel: "invite", authUserId: PORTAL }) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (H.jar.has(n) ? { value: H.jar.get(n) } : undefined), delete: ({ name }: { name: string }) => H.jar.delete(name) }) }));
 import { DELETE as DELETE_INVOICE } from "@/app/api/invoices/[id]/route";
 import { GET as PDF } from "@/app/api/clients/[id]/billing-vouchers/[voucherId]/route";
@@ -14,7 +16,11 @@ import { DELETE as UNLINK, POST as INVITE } from "@/app/api/clients/[id]/mailbox
 import { GET as LINK_BACK } from "@/app/api/vincular-gmail/callback/route";
 import { GET as LINK_INFO, POST as LINK_START } from "@/app/api/vincular-gmail/route";
 import { POST as VOUCHERS } from "@/app/api/clients/[id]/billing-vouchers/route";
-import { confirmation, findOriginal, issuedViews, issueVoucher, parseIssueInput, prepareIssue, reclassifyItem, settle, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
+import { confirmation, findOriginal, issuedViews, issueVoucher, parseIssueInput, portalVouchers, prepareIssue, reclassifyItem, settle, unregisteredVouchers, type IssueDeps, type IssueInput } from "@/lib/arca-billing/issue";
+import { GET as PORTAL_PDF } from "@/app/api/facturacion/comprobantes/[voucherId]/route";
+import { POST as PORTAL_VOUCHERS } from "@/app/api/facturacion/comprobantes/route";
+import { DELETE as REVOKE, POST as INVITE_CLIENT } from "@/app/api/clients/[id]/portal/route";
+import { acceptPortalInvitation, hasPortalInvitation } from "@/lib/billing-portal";
 import { assertNotIssued } from "@/lib/arca-billing/issued-guard";
 import { chooseIssuerPoint, setIssuerEnabled, verifyIssuer } from "@/lib/arca-billing/issuer";
 import { productViews, saveProduct } from "@/lib/arca-billing/products";
@@ -89,7 +95,7 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         await db.auditLog.deleteMany({ where: { organizationId: ORG } });
         await db.client.deleteMany({ where: { organizationId: ORG } });
         await db.organization.deleteMany({ where: { id: ORG } });
-        await db.profile.deleteMany({ where: { id: { in: [OWNER, VIEWER] } } });
+        await db.profile.deleteMany({ where: { id: { in: [OWNER, VIEWER, PORTAL] } } });
     };
 
     beforeAll(async () => {
@@ -117,11 +123,12 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
     beforeEach(async () => { await wipe(); arca = fakeArca(); });
     afterAll(async () => { await clean(); await db.$disconnect(); });
 
-    it("apagada no emite; se activa de a un cliente y con los datos impresos completos", async () => {
+    it("apagada no emite; se activa con los datos impresos completos, y pueden emitir varios clientes", async () => {
         await expect(prepareIssue(scope, invoice(), REP, Date.now(), db)).rejects.toThrow("no está activada");
         await expect(setIssuerEnabled(issuer, OWNER, true, { ...print, grossIncome: "" }, REP, db)).rejects.toThrow("Ingresos Brutos");
         await setIssuerEnabled(issuer, OWNER, true, print, REP, db);
-        await expect(setIssuerEnabled({ ...issuer, clientId: SECOND, targetCuit: "27333333334" }, OWNER, true, print, REP, db)).rejects.toThrow("otro cliente");
+        await setIssuerEnabled({ ...issuer, clientId: SECOND, targetCuit: "27333333334" }, OWNER, true, print, REP, db);
+        expect(await db.billingIssuer.count({ where: { organizationId: ORG, enabled: true } })).toBe(2);
         await expect(prepareIssue(scope, invoice(), "20222222223", Date.now(), db)).rejects.toThrow("no está activada");
     });
 
@@ -200,6 +207,65 @@ describe.skipIf(!local)("emisión real en PostgreSQL", () => {
         await db.period.update({ where: { id }, data: { status: "OPEN", closedAt: null, closedById: null } });
         expect((await settle(pending, OWNER, null, db)).invoiceId).not.toBeNull();
         expect(arca.state.asked).toBe(1);
+    });
+
+    it("el cliente factura lo del mes aunque esté cerrado: sale con CAE y el estudio la registra al reabrir", async () => {
+        await issue(invoice());
+        const { id } = await period(), input = invoice();
+        await db.period.update({ where: { id }, data: { status: "CLOSED", closedAt: new Date(), closedById: OWNER } });
+        const { voucher } = await prepareIssue(scope, input, REP, Date.now(), db, true);
+        const row = await issueVoucher(scope, OWNER, input, confirmation(voucher), arca.deps, db, true);
+        expect(row).toMatchObject({ status: "AUTHORIZED", number: 2, invoiceId: null });
+        expect(await unregisteredVouchers({ organizationId: ORG }, db)).toEqual([{ id: CLIENT, name: "EMISOR SINTETICO", count: 1 }]);
+        await expect(settle(row, OWNER, null, db)).rejects.toThrow("reabrilo para registrar la venta");
+        await db.period.update({ where: { id }, data: { status: "OPEN", closedAt: null, closedById: null } });
+        expect((await settle(row, OWNER, null, db)).invoiceId).not.toBeNull();
+        expect(await unregisteredVouchers({ organizationId: ORG }, db)).toEqual([]);
+        expect(arca.state.asked).toBe(2);
+    });
+
+    it("acceso del cliente: invitado, sólo ve y corrige lo suyo, y al quitárselo deja de entrar", async () => {
+        const row = await issue(invoice()), email = "cliente@example.invalid", ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+        const web = (method: string, body?: unknown) => new Request("http://localhost/x", { method, headers: { host: "localhost" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+        const invite = async (id: string, to: string) => (await INVITE_CLIENT(web("POST", { email: to }), ctx(id))).status;
+        H.sub = VIEWER;
+        expect(await invite(CLIENT, email)).toBe(403);
+        H.sub = OWNER;
+        expect(await invite(CLIENT, `${VIEWER}@example.invalid`)).toBe(409);
+        expect(await invite(CLIENT, email)).toBe(201);
+        expect(await invite(CLIENT, email)).toBe(409);
+        expect(await invite(SECOND, email)).toBe(409);
+
+        const identity = { sub: PORTAL, email };
+        expect(await hasPortalInvitation({ sub: OWNER, email })).toBe(false);
+        await acceptPortalInvitation(identity);
+        await expect(acceptPortalInvitation(identity)).rejects.toThrow("No encontramos");
+        expect(await invite(CLIENT, "otra@example.invalid")).toBe(409);
+
+        H.sub = PORTAL;
+        const pdf = async (id: string) => (await PORTAL_PDF(web("GET"), { params: Promise.resolve({ voucherId: id }) })).status;
+        const ask = async (body: unknown) => (await PORTAL_VOUCHERS(web("POST", body))).status;
+        expect(await pdf(row.id)).toBe(200);
+        // Las rutas del estudio no le responden, ni con su propio cliente.
+        expect((await VOUCHERS(web("POST", { action: "retry", id: row.id }), ctx(CLIENT))).status).toBe(404);
+        expect((await PDF(web("GET"), { params: Promise.resolve({ id: CLIENT, voucherId: row.id }) })).status).toBe(404);
+        // No busca comprobantes de otros sistemas ni registra ventas.
+        expect(await ask({ action: "original", original: { code: 1, point: 9, number: 44 } })).toBe(422);
+        expect(await ask({ action: "retry", id: row.id })).toBe(404);
+        expect(await ask({ action: "issue", confirm: "x", input: invoice({ kind: "CREDITO", associated: { code: 1, point: 9, number: 44, date: TODAY } }) })).toBe(422);
+        expect((await portalVouchers(scope, db)).map((v) => [v.id, v.items])).toEqual([[row.id, []]]);
+        // Lo de otro cliente no existe para él.
+        await db.issuedVoucher.update({ where: { id: row.id }, data: { clientId: SECOND, invoiceId: null } });
+        expect(await pdf(row.id)).toBe(404);
+
+        H.sub = OWNER;
+        expect((await REVOKE(web("DELETE"), ctx(CLIENT))).status).toBe(200);
+        H.sub = PORTAL;
+        expect(await pdf(row.id)).toBe(403);
+        const logged = JSON.stringify(await db.auditLog.findMany({ where: { organizationId: ORG, action: "client.portal" } }));
+        expect(logged).toContain("revoke");
+        expect(logged).not.toContain(email);
+        H.sub = null;
     });
 
     it("si el importador la cargó antes, completa esa venta en lugar de duplicarla", async () => {

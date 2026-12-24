@@ -1,3 +1,4 @@
+import { unregisteredVouchers } from "@/lib/arca-billing/issue";
 import {revalidatePath} from "next/cache";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
@@ -98,7 +99,8 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
         }):[];
         const canLogin = roleAllows(ROLES_ARCA_LOGIN, role) && await prisma.arcaClientCredential.count({ where: { ...scope, targetCuit: full.cuit.replace(/\D/g, "") } }) > 0;
         const payments = hasIva ? await pendingDues(organizationId, { id }) : [];
-        return { payments, sends: dispatchEnabled(organizationId), reviews, canLogin, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
+        const unregistered = hasIva ? (await unregisteredVouchers({ id, organizationId }))[0]?.count ?? 0 : 0;
+        return { unregistered, payments, sends: dispatchEnabled(organizationId), reviews, canLogin, client: full, role, hasIva, hasClients: modules.includes("CLIENTS"), position, backups, activity, employer, chart, drive };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     const { client, role, hasIva, hasClients, position, backups, activity, employer, chart, drive } = guard.data;
@@ -113,6 +115,7 @@ export default async function ClientDashboard({ params }: { params: Promise<{ id
     const zone = client.payrollZoneCode != null ? annexIZone(client.payrollZoneCode) : null;
     const alerts = buildAlerts({
         clientId: client.id,
+        unregistered: guard.data.unregistered,
         today,
         mipymeValidUntil: client.mipymeValidUntil,
         mipymeCategory: client.mipymeCategory,

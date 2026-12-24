@@ -1,12 +1,12 @@
 # Emisión real de comprobantes (EMI-3, parte 1)
 
-Facturas y notas A, B y C del país, emitidas por el estudio en nombre de un cliente. Nace apagada.
+Facturas y notas A, B y C del país, emitidas por el estudio en nombre de un cliente o por el propio cliente desde su acceso. Nace apagada.
 
 ## Activación
 
 1. Pasos en ARCA y «Comprobar en ARCA» (pantalla Emisión electrónica del cliente).
 2. Elegir el punto de venta.
-3. El titular completa los datos impresos y toca «Activar la emisión». La base admite un solo cliente activo por estudio.
+3. El titular completa los datos impresos y toca «Activar la emisión». Pueden estar activos varios clientes a la vez.
 
 Si una comprobación posterior no encuentra la delegación o el punto de venta, la emisión se apaga sola.
 
@@ -31,8 +31,15 @@ Repetir el mismo pedido no emite dos veces. Si el importador trajo la venta ante
 - Sólo productos: hasta 5 días antes o después, sin pasar al mes siguiente.
 - Con servicios: hasta 10 días antes o después.
 - Nunca anterior a la del último comprobante del mismo tipo y punto de venta.
-- El mes de la fecha tiene que estar abierto: conviene no cerrarlo antes de que venza ese plazo.
+- Cuando emite el estudio, el mes de la fecha tiene que estar abierto. Cuando emite el cliente, no (ver abajo).
+
+## Acceso del cliente
+
+- El estudio lo invita por correo desde Emitir comprobantes («Acceso del cliente»); la invitación vence y se puede reenviar, anular o quitar. Un acceso por cliente. Un usuario del estudio no puede usar ese mismo correo.
+- El cliente entra por el mismo ingreso y ve sólo `/facturacion`: emite, baja el PDF, hace notas y consulta en ARCA lo que quedó sin respuesta. El cliente sale de su acceso, nunca del pedido; las rutas del estudio no le responden.
+- Elige entre los productos y servicios que cargó el estudio y no ve actividades. Las notas son sólo sobre comprobantes emitidos desde la app.
+- **Mes cerrado o sin crear:** el cliente emite igual, dentro del plazo de ARCA. El comprobante sale con CAE y queda sin registrar en Ventas. Inicio, el resumen del cliente y Emitir comprobantes lo avisan; el estudio reabre el mes y toca «Registrar en ventas». Si ese mes ya se presentó, corresponde rectificar.
 
 ## Sin incluir
 
-Exportación, factura MiPyME, TurIVA, envío por WhatsApp y emisión por el propio cliente (etapa 4).
+Exportación, factura MiPyME, TurIVA, envío por WhatsApp y envío por mail desde el acceso del cliente.
