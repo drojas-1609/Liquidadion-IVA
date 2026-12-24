@@ -1,0 +1,85 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PrismaClient, type Prisma } from "@prisma/client";
+
+const H = vi.hoisted(() => ({ jar: new Map<string, string>(), sub: null as string | null, db: { current: null as unknown } }));
+vi.mock("@/lib/auth/claims", () => ({ getAuthClaims: async () => (H.sub ? { sub: H.sub, email: `${H.sub}@example.invalid`, authRole: "authenticated", raw: {} } : null) }));
+vi.mock("@/lib/prisma", () => ({ get default() { return H.db.current; } }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (H.jar.has(n) ? { value: H.jar.get(n) } : undefined), delete: ({ name }: { name: string }) => H.jar.delete(name) }) }));
+import { PUT } from "@/app/api/clients/[id]/income-tax/route";
+import { loadIncomeTaxYear } from "@/lib/income-tax/store";
+import { EMPTY_YEAR, type YearData } from "@/lib/income-tax/types";
+
+/** Resumen anual de Ganancias en PostgreSQL local, con datos sintéticos. */
+const url = process.env.PR17_LOCAL_PG_URL;
+const local = url && /@(127\.0\.0\.1|localhost)[:/]/.test(url) ? url : null;
+const ORG = "org_gan", CLIENT = "cligan0001", COMPANY = "cligan0002", OWNER = "eeeeeeee-0000-4000-8000-0000000000a1", VIEWER = "eeeeeeee-0000-4000-8000-0000000000a2";
+const scope = { organizationId: ORG, clientId: CLIENT };
+
+describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
+    const db = new PrismaClient({ datasources: { db: { url: local ?? "postgresql://x" } } });
+    const load = (year = 2026) => loadIncomeTaxYear(db, scope, year, "2026-12-24");
+    const put = async (body: unknown, sub = OWNER, id = CLIENT) => {
+        H.sub = sub;
+        const res = await PUT(new Request("http://localhost/x", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+        return { status: res.status, body: await res.json() };
+    };
+    const clean = async () => {
+        for (const m of [db.invoice, db.period, db.auditLog, db.client] as { deleteMany(a: object): Promise<unknown> }[]) await m.deleteMany({ where: { organizationId: ORG } });
+        await db.organization.deleteMany({ where: { id: ORG } });
+        await db.profile.deleteMany({ where: { id: { in: [OWNER, VIEWER] } } });
+    };
+    let n = 0;
+    const invoice = async (periodId: string, category: "SALES" | "PURCHASES", code: number, date: string, net: number, over: Partial<Prisma.InvoiceUncheckedCreateInput> = {}) => {
+        const vat = net * 0.21, computable = category === "PURCHASES" ? vat : 0;
+        return db.invoice.create({ data: {
+            organizationId: ORG, clientId: CLIENT, periodId, category, source: "MANUAL", pointOfSale: 1, number: ++n, voucherCode: code, voucherDate: new Date(`${date}T00:00:00Z`), voucherVariant: "NONE",
+            counterpartyDocType: 80, counterpartyDocNumber: "30999999995", counterpartyName: "Contraparte Sintética SA", currencyCode: "PES", exchangeRate: 1, netAmount: net, vatAmount: vat, totalAmount: net + vat,
+            taxedNetAmount: net, totalVatAmount: vat, directComputableVatCreditAmount: computable, reportedComputableVatCreditAmount: computable, netWithoutVatBreakdownAmount: 0, nonTaxedAmount: 0, exemptAmount: 0,
+            vatPerceptionAmount: 0, nationalPerceptionAmount: 0, iibbPerceptionAmount: 0, municipalPerceptionAmount: 0, internalTaxesAmount: 0, otherTaxesAmount: 0, grossIncomeTaxBaseAmount: category === "SALES" ? net : null, voucherTotalAmount: net + vat,
+            vatLines: { create: { organization: undefined, vatRateCode: 5, netAmount: net, vatAmount: vat, creditAllocation: category === "SALES" ? "NOT_APPLICABLE" : "DIRECT_COMPUTABLE", computableVatAmount: category === "SALES" ? null : computable } as never },
+            ...over,
+        } });
+    };
+
+    beforeAll(async () => {
+        H.db.current = db;
+        await clean();
+        await db.organization.create({ data: { id: ORG, name: "Sintética" } });
+        for (const [id, role] of [[OWNER, "OWNER"], [VIEWER, "VIEWER"]] as const) {
+            await db.profile.create({ data: { id, email: `${id}@example.invalid` } });
+            await db.membership.create({ data: { profileId: id, organizationId: ORG, role, clientScope: "ALL" } });
+        }
+        for (const [id, cuit] of [[CLIENT, "20123456786"], [COMPANY, "30999999995"]]) await db.client.create({ data: { id, organizationId: ORG, name: "Sintético", cuit, condition: "Responsable Inscripto" } });
+        const p = await db.period.create({ data: { ...scope, year: 2026, month: 12 } }), jan = await db.period.create({ data: { ...scope, year: 2027, month: 1 } });
+        await invoice(p.id, "SALES", 1, "2026-12-01", 1000, { activityCode: "691001" });
+        await invoice(p.id, "SALES", 3, "2026-12-02", 100, { activityCode: "691001" });
+        await invoice(p.id, "PURCHASES", 1, "2026-11-30", 300);
+        await invoice(p.id, "PURCHASES", 1, "2026-12-05", 5000, { purchaseCreditConcept: "CAPITAL_GOODS" });
+        await invoice(jan.id, "SALES", 1, "2027-01-02", 77, { activityCode: "691001" });
+    }, 60_000);
+    afterAll(async () => { await clean(); await db.$disconnect(); });
+
+    const DATA: YearData = { ...EMPTY_YEAR, activities: { "691001": 4 }, adjustments: [{ side: "INCOME", category: 4, reason: "PRIOR_YEAR", amount: "50.00", note: "" }] };
+
+    it("lee el año por fecha de emisión, con notas de crédito y sin IVA; el estudio asigna y recalcula", async () => {
+        const before = await load();
+        expect(before).toMatchObject({ version: null, copiedFromPrior: false, summary: { incomePending: "900.00", expensePending: "300.00", capitalGoods: "5000.00", activities: [{ code: "691001", amount: "900.00" }] } });
+        expect(before.summary.monthsWithoutSales).toHaveLength(11);
+        expect((await put({ year: 2026, version: null, data: DATA })).status).toBe(200);
+        expect((await load()).summary.categories).toEqual([{ category: 4, income: "900.00", incomeAdjustments: "50.00", expense: "300.00", expenseAdjustments: "0.00", net: "650.00" }]);
+        expect(await db.auditLog.count({ where: { organizationId: ORG, action: "client.income_tax_year" } })).toBe(1);
+    });
+    it("el año siguiente propone las categorías, no los ajustes", async () => {
+        expect(await load(2027)).toMatchObject({ copiedFromPrior: true, version: null, data: { activities: { "691001": 4 }, adjustments: [] } });
+    });
+    it("no pisa lo que guardó otra persona, ni acepta sociedades, sólo lectura o años futuros", async () => {
+        const { version } = await load();
+        expect((await put({ year: 2026, version: null, data: DATA })).status).toBe(409);
+        expect((await put({ year: 2026, version, data: DATA })).status).toBe(200);
+        expect((await put({ year: 2026, version, data: DATA })).status).toBe(409);
+        expect((await put({ year: 2026, version: null, data: DATA }, OWNER, COMPANY)).status).toBe(422);
+        expect((await put({ year: 2026, version: null, data: DATA }, VIEWER)).status).toBe(403);
+        expect((await put({ year: 2099, version: null, data: DATA })).status).toBe(422);
+        expect(await db.clientIncomeTaxYear.count({ where: { organizationId: ORG } })).toBe(1);
+    });
+});

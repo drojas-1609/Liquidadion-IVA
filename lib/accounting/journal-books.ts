@@ -62,6 +62,11 @@ export interface PurchaseRow {
     total: Dec;
 }
 
+/** Gasto de una compra, sin signo ni impuestos internos: importes, tributos y el IVA que no se computa. */
+export function purchaseExpense(r: Pick<PurchaseRow, "taxedNet" | "netWithoutVat" | "nonTaxed" | "exempt" | "municipalPerception" | "otherTaxes" | "totalVat" | "directComputable" | "globalVat">): Dec {
+    return sum([r.taxedNet, r.netWithoutVat, r.nonTaxed, r.exempt, r.municipalPerception, r.otherTaxes, r.totalVat.minus(r.directComputable).minus(r.globalVat)]);
+}
+
 export interface SaleRow {
     sign: 1 | -1;
     counterparty: BookCounterparty;
@@ -136,8 +141,7 @@ export function buildPurchasesBookEntry(input: { year: number; month: number; ro
     const globalByExpense = new Map<string, Dec>();
     for (const r of input.rows) {
         const s = r.sign;
-        const nonComputable = r.totalVat.minus(r.directComputable).minus(r.globalVat);
-        const expense = sum([r.taxedNet, r.netWithoutVat, r.nonTaxed, r.exempt, r.municipalPerception, r.otherTaxes, nonComputable]);
+        const expense = purchaseExpense(r);
         L.add(r.expenseAccountId, expense.times(s), input.describe(r.expenseAccountId));
         L.add(a.vatCredit, r.directComputable.plus(r.globalVat).times(s), "IVA crédito fiscal");
         L.add(a.vatPerceptions, r.vatPerception.times(s), "Percepciones de IVA");

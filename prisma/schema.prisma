@@ -255,6 +255,7 @@ model Client {
   counterparties            ClientCounterparty[]
   iibbRateYears             ClientIibbRateYear[]
   grossIncomeYears          ClientGrossIncomeYear[]
+  incomeTaxYears            ClientIncomeTaxYear[]
   chartAccounts             ChartAccount[]
   journalEntries            JournalEntry[]
   fiscalYears               FiscalYear[]
@@ -429,6 +430,23 @@ model ClientGrossIncomeYear {
   client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([clientId, incomeYear])
+  @@index([organizationId])
+}
+
+/// Ganancias de personas humanas: lo que decide el estudio para cada año (lib/income-tax/types.ts).
+/// Los importes se leen de los comprobantes; acá no se copian.
+model ClientIncomeTaxYear {
+  clientId       String
+  organizationId String
+  year           Int
+  /// YearData: categoría por actividad y proveedor, y ajustes.
+  data           Json
+  updatedById    String   @db.Uuid
+  updatedAt      DateTime @updatedAt
+
+  client Client @relation(fields: [clientId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([clientId, year])
   @@index([organizationId])
 }
 

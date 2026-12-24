@@ -128,6 +128,7 @@ export const AUDIT_ACTIONS = [
   "client.arca_constancia",
   "client.iibb_activity_config",
   "client.gross_income_year",
+  "client.income_tax_year",
   "client.iibb_annual_review",
   "invoice.iibb_activity",
   "period.cm_saved",
@@ -314,6 +315,7 @@ const METADATA_ALLOW: Record<AuditAction, readonly string[]> = {
   "client.iibb_activity_config": ["principalCode", "posCount", "providersCount"],
   // Ingresos brutos anuales (tramos de alícuota): año y si se cargó o se borró; nunca el monto.
   "client.gross_income_year": ["incomeYear", "cleared"],
+  "client.income_tax_year": ["year"],
   // Revisión anual de alícuotas: año y cantidad de alícuotas confirmadas; nunca las tasas.
   "client.iibb_annual_review": ["fiscalYear", "count"],
   // Corrección manual de actividad de IIBB: cantidad de comprobantes y período.

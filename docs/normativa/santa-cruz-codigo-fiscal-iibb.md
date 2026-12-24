@@ -30,3 +30,11 @@ El estudio informa que está exento de IIBB en Santa Cruz. No aparece en las nor
 - la Ley Impositiva 3485, Anexo I, grava la actividad 492120 con alícuota (`data/iibb-rate-rules/santa-cruz-ley-3485-2026.json`, regla `anexo-i-2`).
 
 Falta identificar la norma (ley especial, decreto o resolución de ASIP). Hasta tenerla, la app lo trata como **criterio del estudio con fundamento cargado en la ficha**: no es una regla automática.
+
+## Servicios prestados al exterior (consulta del 24/12/2026)
+
+- **Código Fiscal, art. 167 inc. d:** excluye la exportación de «productos y mercaderías». No nombra a los servicios. La Ley 3934 (2025) y la Resolución ASIP 124/2025 sólo agregaron casos de Zona Franca.
+- **[Ley provincial 3781](https://boletinoficial.santacruz.gob.ar/legislacion/leyes/8624) (2022):** aprobó el Consenso Fiscal 2021 ([Ley nacional 27.687](https://www.argentina.gob.ar/normativa/nacional/norma-372538/texto)). En el punto de Ingresos Brutos, las provincias se comprometen a mantener desgravados los servicios cuya utilización o explotación efectiva sea en el exterior.
+- El Código no se adaptó y no se encontró un criterio publicado por ASIP.
+
+Hay un fundamento legal a favor de no gravarlos, pero no una exención expresa del Código. **La app los sigue sumando a la base** hasta que el estudio defina el criterio, preferentemente con una consulta escrita a ASIP.

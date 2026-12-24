@@ -28,7 +28,7 @@ export function unpack(data:Buffer,key:Buffer){
 }
 
 // Datos de negocio de esta instalación de un solo estudio. Nunca copiar otra organización.
-const tables="Organization Client ClientPosActivity ClientIibbProvider ClientIibbRateYear ClientGrossIncomeYear Period Invoice InvoiceVatLine PeriodVatSettings PeriodVatCreditAdjustment PeriodIibbCostAdjustment ImportPendingRow InvoiceIibbCostSplit PeriodIibbPosition TaxRecord InvoiceImportDeletion PeriodLiquidationVersion ChartAccount JournalEntry FiscalYear JournalLine PayrollF931 PayrollUnionSlip ClientJurisdiction ClientActivity ClientActivityRate SupplierPurchaseAccount SupplierOtherTaxesRule ArcaPeriodSetting ClientCounterparty ClientAccountRule FinancialAccount BankStatement BankMovement MovementRule ClientCorporate ClientPartner ClientOfficer ClientMinute ClientCapitalEvent ClientContribution ClientPartnerLoan StudioAuditor FacpceIndex FacpceIndexImport EeccAxiRun FixedAsset EeccFixedAssetRun EeccInventoryItem EeccInventoryRun EeccInvestmentItem EeccInvestmentRun CmSalesRule ClientCmPoint BillingDraft PaymentReceipt CmWorkpaper InvoicePayment".split(" ");
+const tables="Organization Client ClientPosActivity ClientIibbProvider ClientIibbRateYear ClientGrossIncomeYear Period Invoice InvoiceVatLine PeriodVatSettings PeriodVatCreditAdjustment PeriodIibbCostAdjustment ImportPendingRow InvoiceIibbCostSplit PeriodIibbPosition TaxRecord InvoiceImportDeletion PeriodLiquidationVersion ChartAccount JournalEntry FiscalYear JournalLine PayrollF931 PayrollUnionSlip ClientJurisdiction ClientActivity ClientActivityRate SupplierPurchaseAccount SupplierOtherTaxesRule ArcaPeriodSetting ClientCounterparty ClientAccountRule FinancialAccount BankStatement BankMovement MovementRule ClientCorporate ClientPartner ClientOfficer ClientMinute ClientCapitalEvent ClientContribution ClientPartnerLoan StudioAuditor FacpceIndex FacpceIndexImport EeccAxiRun FixedAsset EeccFixedAssetRun EeccInventoryItem EeccInventoryRun EeccInvestmentItem EeccInvestmentRun CmSalesRule ClientCmPoint BillingDraft PaymentReceipt CmWorkpaper InvoicePayment ClientIncomeTaxYear".split(" ");
 
 export async function weeklyBackup(db:PrismaClient,slot:string){
     const key=driveTokenKey(),cfg=driveOAuthConfig();
@@ -102,7 +102,8 @@ export async function weeklyBackup(db:PrismaClient,slot:string){
  UNION ALL SELECT 'BillingDraft' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."BillingDraft" r
  UNION ALL SELECT 'PaymentReceipt' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."PaymentReceipt" r
  UNION ALL SELECT 'CmWorkpaper' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."CmWorkpaper" r
- UNION ALL SELECT 'InvoicePayment' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."InvoicePayment" r`;
+ UNION ALL SELECT 'InvoicePayment' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."InvoicePayment" r
+ UNION ALL SELECT 'ClientIncomeTaxYear' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."ClientIncomeTaxYear" r`;
         if(result.length!==tables.length)throw Error("INCOMPLETE");
         return '{"version":1,"createdAt":'+JSON.stringify(new Date())+',"tables":{'+result.map(r=>JSON.stringify(r.name)+":"+r.rows).join(",")+"}}";
     },{isolationLevel:"RepeatableRead",timeout:12000});

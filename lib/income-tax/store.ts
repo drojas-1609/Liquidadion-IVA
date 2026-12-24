@@ -1,0 +1,53 @@
+import "server-only";
+import type { Prisma } from "@prisma/client";
+import { purchaseExpense } from "../accounting/journal-books";
+import { D, sum, ZERO } from "../decimal";
+import { isModeled, voucherSign } from "../invoice-model";
+import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
+import { EMPTY_YEAR, NONE, parseYearData, type YearData } from "./types";
+
+type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVatLine" | "clientIncomeTaxYear">;
+const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
+
+/** Resumen del año. Sin datos propios propone las categorías del año anterior, nunca sus ajustes. */
+export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string) {
+    const saved = await db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { in: [year, year - 1] } }, select: { year: true, data: true, updatedAt: true } });
+    const own = saved.find((r) => r.year === year), prior = saved.find((r) => r.year === year - 1);
+    const read = (json: unknown): YearData => { const r = parseYearData(json); if (!r.ok) throw new Error("ClientIncomeTaxYear.data inválido"); return r.value; };
+    const data = own ? read(own.data) : prior ? { ...read(prior.data), adjustments: [] } : EMPTY_YEAR;
+
+    const where = { organizationId: scope.organizationId, period: { clientId: scope.clientId }, voucherDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } } satisfies Prisma.InvoiceWhereInput;
+    // Renglones y prorrateo aparte y no anidados: con miles de facturas, PostgreSQL rechaza la consulta anidada (stack depth).
+    const [invoices, itemRows, globalRows] = await Promise.all([db.invoice.findMany({
+        where,
+        select: {
+            id: true, category: true, voucherDate: true, voucherCode: true, netAmount: true, vatAmount: true, totalAmount: true, activityCode: true, purchaseCreditConcept: true,
+            counterpartyDocType: true, counterpartyDocNumber: true, counterpartyName: true, grossIncomeTaxBaseAmount: true,
+            taxedNetAmount: true, totalVatAmount: true, directComputableVatCreditAmount: true, netWithoutVatBreakdownAmount: true, nonTaxedAmount: true, exemptAmount: true,
+            municipalPerceptionAmount: true, internalTaxesAmount: true, otherTaxesAmount: true, voucherTotalAmount: true,
+        },
+    }),
+    db.invoiceItem.findMany({ where: { invoice: { ...where, category: "SALES" } }, select: { invoiceId: true, activityCode: true, netAmount: true, exemptAmount: true, nonTaxedAmount: true } }),
+    db.invoiceVatLine.findMany({ where: { creditAllocation: "GLOBAL_PRORATION", invoice: { ...where, category: "PURCHASES" } }, select: { invoiceId: true, vatAmount: true } }),
+    ]);
+    const itemsOf = Map.groupBy(itemRows, (r) => r.invoiceId), globalOf = Map.groupBy(globalRows, (r) => r.invoiceId);
+    const income: IncomeRow[] = [], expenses: ExpenseRow[] = [];
+    for (const i of invoices) {
+        const month = i.voucherDate!.getUTCMonth() + 1, modeled = isModeled(i) && i.voucherCode !== null;
+        const sign = modeled ? voucherSign(i.voucherCode!) : 1;
+        if (i.category === "SALES") {
+            const items = itemsOf.get(i.id);
+            if (items) for (const it of items) income.push({ month, activity: activityKey(it.activityCode ?? i.activityCode), amount: sum([it.netAmount, it.exemptAmount, it.nonTaxedAmount]).times(sign) });
+            else income.push({ month, activity: activityKey(i.activityCode), amount: modeled ? sum([i.taxedNetAmount, i.netWithoutVatBreakdownAmount, i.nonTaxedAmount, i.exemptAmount].map(z)).times(sign) : i.netAmount });
+            continue;
+        }
+        const globalVat = sum((globalOf.get(i.id) ?? []).map((l) => l.vatAmount));
+        const amount = modeled
+            ? purchaseExpense({ taxedNet: z(i.taxedNetAmount), netWithoutVat: z(i.netWithoutVatBreakdownAmount), nonTaxed: z(i.nonTaxedAmount), exempt: z(i.exemptAmount), municipalPerception: z(i.municipalPerceptionAmount), otherTaxes: z(i.otherTaxesAmount), totalVat: z(i.totalVatAmount), directComputable: z(i.directComputableVatCreditAmount), globalVat }).plus(z(i.internalTaxesAmount)).times(sign)
+            : i.totalAmount.minus(i.vatAmount);
+        const doc = i.counterpartyDocType !== null && i.counterpartyDocNumber && /^\w{1,20}$/.test(i.counterpartyDocNumber) ? `${i.counterpartyDocType}|${i.counterpartyDocNumber}` : NONE;
+        expenses.push({ month, supplier: doc, name: doc === NONE ? "Proveedores sin documento" : i.counterpartyName ?? "", amount, capitalGoods: i.purchaseCreditConcept === "CAPITAL_GOODS", proratedVat: globalVat.times(sign) });
+    }
+    const [ty, tm] = today.split("-").map(Number);
+    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, summary: summarize(income, expenses, data, year < ty ? 12 : year > ty ? 0 : tm) };
+}
