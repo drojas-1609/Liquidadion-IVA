@@ -79,6 +79,7 @@ export function ReceiptPanel({clientId,debts,periods,accounts,canEdit,uploads=[]
         setPdf(content);setDate(data.date);setReference(data.reference);
         setAmount(read?((read-surplus)/100).toFixed(2):"");setInterest(surplus>0?(surplus/100).toFixed(2):"");setIdcb(data.idcb);
         setNotice([!read&&!data.date&&!data.reference?"No se pudieron leer los datos: completalos a mano.":data.image?"Los datos se leyeron de una foto: comparalos con el comprobante.":"",
+            capital&&cents(data.amount)&&cents(data.amount)!==capital+extra?"Lo leído no suma el total del comprobante ($ "+formatMoney(data.amount)+"): revisá cada importe.":"",
             capital&&capital!==due?"El comprobante paga $ "+formatMoney(data.capital)+" de impuesto y el saldo es $ "+formatMoney(debt!.pending)+".":
             !capital&&read&&read!==due?"El comprobante dice $ "+formatMoney(data.amount)+" y el saldo es $ "+formatMoney(debt!.pending)+". Revisá cuánto es impuesto y cuánto intereses.":""].filter(Boolean).join(" "));
     }
