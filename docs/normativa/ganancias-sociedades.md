@@ -1,0 +1,26 @@
+# Ganancias de sociedades (GAN-02)
+
+Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.gob.ar/infolegInternet/anexos/330000-334999/332890/texact.htm), [decreto 862/2019](https://servicios.infoleg.gob.ar/infolegInternet/anexos/330000-334999/332991/texact.htm), [escalas de ARCA](https://www.arca.gob.ar/gananciasYBienes/ganancias/personas-juridicas/determinacion/escala.asp) y [manual del F.713](https://www.arca.gob.ar/gananciasYBienes/documentos/Manual-GPJ.pdf). Código en `lib/income-tax/company*.ts`.
+
+## Cálculo
+
+- **Punto de partida:** resultado del ejercicio según el libro ajustado. Se suma el impuesto registrado (art. 92 inc. d) y se saca el ajuste por inflación contable, que es la diferencia con el libro histórico.
+- **Escala** (art. 73): la del **año de inicio** del ejercicio. Cargadas: 2024 a 2027. Cada año hay que agregar la nueva.
+- **Ajuste por inflación impositivo** (arts. 105 a 108): sólo si el índice acumuló más del 100 % en 36 meses. Se usa la serie de FACPCE, que sigue al IPC nacional desde 2017.
+  - *Estático:* activo menos pasivo computables al cierre anterior, según la apertura histórica. Bienes de uso e intangibles no se computan. Quedan para revisar las inversiones, los anticipos de Ganancias, las previsiones y los saldos con partes relacionadas.
+  - *Dinámico:* la app propone compras de bienes de uso y movimientos del patrimonio neto; el estudio los confirma.
+- **Honorarios de directores y socios administradores** (art. 91 inc. i; decreto, art. 222): hasta el 25 % de la utilidad contable después del impuesto determinado, o $ 12.500 por persona. Como el impuesto depende del tope, se repite el cálculo hasta que coinciden. No se aplica el aumento del 40 % o 60 % del monto fijo. La utilidad se toma del libro ajustado, tal como quedó registrada: es un criterio a confirmar por el titular.
+- **Donaciones** (art. 85 inc. c): hasta el 5 % de la ganancia neta.
+- **Pérdidas** (art. 25): cinco años, primero la más vieja. Se actualizan por IPC las de ejercicios iniciados desde 2025; la app lo reconoce por el cierre (12/2025 en adelante), que puede fallar en ejercicios irregulares.
+- **Amortización** (arts. 87, 88 y 93): se propone la diferencia por IPC de los bienes de uso comprados desde 2018. No aplica el tope de autos (art. 92 inc. l).
+- **Impuesto a los débitos y créditos:** no genera saldo a favor.
+
+## Sociedades simples
+
+Sección IV de la LGS (arts. 53 inc. b y 54): no pagan el impuesto; todo el resultado, ganancia o pérdida, se reparte según la participación cargada. Los retiros y sueldos tomados como gasto se suman a la parte de quien los cobró (art. 92 inc. b). Si optaron por el art. 73 inc. a) punto 8, tributan como sociedad de capital.
+
+La parte de cada socio pasa a su Ganancias personal, por CUIT, desde el papel guardado y en el año del cierre. No se copia: se calcula al abrir. Quien no tiene acceso a la sociedad ve un aviso, sin nombre ni importe.
+
+## Lo que no hace todavía
+
+Fuente extranjera, promoción, quebrantos específicos, tope de autos y de gastos de representación, retenciones de la sociedad simple a los socios, anticipos y presentación en ARCA.
