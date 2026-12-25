@@ -130,6 +130,7 @@ export async function loadPartnerShares(db: Db, organizationId: string, cuit: st
             const share = view.tax.shares?.find((s) => s.cuit === cuit);
             if (!view.saved || !share || view.unclassified.length > 0) { alerts.push(`${c.client.name}: falta completar y guardar su Ganancias del ejercicio «${view.fiscalYear.name}» para sumar la participación.`); continue; }
             if (!view.fiscalYear.closed) alerts.push(`${c.client.name}: el ejercicio «${view.fiscalYear.name}» no está cerrado; la participación es provisoria.`);
+            if (view.data.foreign.items.length > 0) alerts.push(`${c.client.name}: tuvo rentas del exterior en «${view.fiscalYear.name}». La parte que corresponde a esta persona no está sumada.`);
             const loss = share.total.startsWith("-");
             if (Number(share.total) !== 0) incomes.push({ kind: "COMPANY_SHARE", amount: loss ? "0.00" : share.total, expenses: loss ? share.total.slice(1) : "0.00", note: `${c.client.name} · ${view.fiscalYear.name}`.slice(0, 300) });
         }

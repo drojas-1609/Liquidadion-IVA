@@ -135,6 +135,17 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(hidden.incomes).toEqual([]);
         expect(hidden.alerts.join()).not.toContain("Sintético");
     });
+    it("rentas del exterior: se guardan, y el socio de una sociedad simple recibe el aviso", async () => {
+        const foreign = { items: [{ note: "Dividendos", income: "400.00", expenses: "0.00", tax: "60.00", booked: "-1.00" }], losses: { "2024-12": "10.00" }, credits: { "2024-12": "5.00" } };
+        expect(await save(SIMPLE, { ...EMPTY_COMPANY, foreign })).toBe(200);
+        const v = await load(SIMPLE);
+        expect(v.data.foreign).toEqual(foreign);
+        expect(v.tax.result).toBe("7001.00");
+        const { incomes, alerts } = await db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, { organizationId: ORG }));
+        expect(incomes).toMatchObject([{ amount: "2800.40" }]);
+        expect(alerts).toEqual([expect.stringContaining("no está sumada")]);
+        expect(await save(SIMPLE, EMPTY_COMPANY)).toBe(200);
+    });
     it("los anticipos toman la base y el saldo a favor del papel guardado del ejercicio anterior", async () => {
         await db.fiscalYear.create({ data: { id: "fy_ganso_prev", organizationId: ORG, clientId: SAS, name: "2025", startDate: day("2025-01-01"), endDate: day("2025-12-31"), status: "CLOSED" } });
         expect((await load(SAS)).advances).toMatchObject({ prior: null });

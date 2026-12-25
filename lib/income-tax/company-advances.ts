@@ -10,7 +10,7 @@ import { addMonths, type AdvanceKind, type CompanyData } from "./company-types";
  */
 const COUNT = 9, PERCENT = "11.11", MINIMUM = 2_500, FROM = "2025-12";
 
-export interface PriorYear { name: string; closed: boolean; /** Impuesto menos retenciones y percepciones. */ base: string; /** Saldo a favor. */ favor: string }
+export interface PriorYear { name: string; closed: boolean; /** Impuesto menos retenciones, percepciones y lo pagado en el exterior. */ base: string; /** Saldo a favor. */ favor: string }
 export interface AdvanceRow { number: number; dueDate: string | null; /** Falta el calendario de feriados de ese año. */ estimated: boolean; amount: string | null }
 
 const fullYear = (start: string, end: string) => addMonths(start.slice(0, 7), 11) === end.slice(0, 7);

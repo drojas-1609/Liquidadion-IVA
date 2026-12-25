@@ -5,11 +5,11 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
-import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type MovementKind } from "@/lib/income-tax/company-types";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type ForeignIncome, type MovementKind } from "@/lib/income-tax/company-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
 
-const MODULES = { 1: "Módulo 1 · Balance", 4: "Módulo 4 · Ajustes al resultado contable", 5: "Módulo 5 · Determinación del impuesto", 6: "Módulo 6 · Determinación del saldo" } as const;
+const MODULES = { 1: "Módulo 1 · Balance", 3: "Módulo 3 · Atribución del resultado contable", 4: "Módulo 4 · Ajustes al resultado contable", 5: "Módulo 5 · Determinación del impuesto", 6: "Módulo 6 · Determinación del saldo" } as const;
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
 const blank = (v: string) => /^[\s0.,]*$/.test(v);
 /** Vacío: cero. Un texto inválido viaja tal cual para que el servidor lo rechace. */
@@ -23,7 +23,7 @@ const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "en
 export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; canEdit: boolean; view: CompanyTaxView }) {
     const { data, tax, fiscalYear, suggested } = view;
     const router = useRouter();
-    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
+    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), foreign: { items: data.foreign.items.map((f) => ({ note: f.note, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -42,9 +42,10 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     for (let m = fiscalYear.startDate.slice(0, 7); m <= close; m = addMonths(m, 1)) months.push(m);
     const monthName = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
     const simpleForm = view.legalForm === "SECTION_IV";
-    const lossMonths = [...new Set([...[5, 4, 3, 2, 1].map((n) => addMonths(close, -12 * n)), ...Object.keys(data.losses)])].sort();
+    const lossMonths = [...new Set([...[5, 4, 3, 2, 1].map((n) => addMonths(close, -12 * n)), ...Object.keys(data.losses), ...Object.keys(data.foreign.losses), ...Object.keys(data.foreign.credits)])].sort();
     const missing = suggested.movements.filter((s) => !draft.movements.some((m) => m.month === s.month && m.note === s.note.trim() && amount(m.amount) === s.amount));
     const setCar = (i: number, patch: Partial<Car>) => change({ cars: draft.cars.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+    const setForeign = (i: number, patch: Partial<ForeignIncome>) => change({ foreign: { ...draft.foreign, items: draft.foreign.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) } });
     const isCar = (id: string) => draft.cars.some((c) => c.assetId === id);
     const possibleCars = suggested.assets.filter((a) => a.car && !isCar(a.id));
     // Los autos no llevan la actualización por IPC: su amortización va con el tope.
@@ -74,7 +75,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     async function save() {
         setBusy(true); setError(null);
         try {
-            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
+            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), foreign: { items: draft.foreign.items.map((f) => ({ note: f.note, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), credits: filled(draft.foreign.credits) }, representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
             const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fiscalYearId: fiscalYear.id, version: view.version, data: body }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
@@ -93,7 +94,8 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         Number(depreciationUpdate) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
         missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
         bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
-        "No incluye rentas del exterior, regímenes de promoción ni ventas de acciones con pérdida.",
+        draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
+        "No incluye regímenes de promoción, ventas de acciones con pérdida ni sucursales en el exterior.",
         ...tax.notes,
         ...(view.advances?.notes ?? []),
     ].filter((a): a is string => typeof a === "string");
@@ -111,7 +113,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                         <div style={{ overflowX: "auto" }}>
                             <table className="table table-cards">
                                 <thead><tr><th>Concepto</th><th className="num">Importe</th></tr></thead>
-                                {([1, 4, 5, 6] as const).filter((m) => tax.steps.some((s) => s.module === m)).map((m) => (
+                                {([1, 3, 4, 5, 6] as const).filter((m) => tax.steps.some((s) => s.module === m)).map((m) => (
                                     <tbody key={m}>
                                         <tr><th colSpan={2} scope="rowgroup">{MODULES[m]}</th></tr>
                                         {tax.steps.filter((s) => s.module === m).map((s, i) => (
@@ -198,6 +200,32 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 ))}</div>
             </section>
 
+            <section className="card stack">
+                <h2>Rentas del exterior</h2>
+                <p>Dividendos, intereses, alquileres y ventas de bienes que están afuera. Exportar bienes o servicios desde el país es ganancia argentina: no va acá.</p>
+                <p>Cargá todo en pesos, al tipo de cambio del Banco Nación del día de cada operación: comprador para ingresos e impuestos, vendedor para gastos.</p>
+                {draft.foreign.items.map((x, i) => (
+                    <fieldset key={i} disabled={!canEdit} style={row}>
+                        <legend>Renta del exterior {i + 1}</legend>
+                        <label className="field"><span>País y concepto</span><input maxLength={300} value={x.note} onChange={(e) => setForeign(i, { note: e.target.value })} /></label>
+                        <label className="field"><span>Ganancia antes del impuesto de allá</span><input inputMode="decimal" placeholder="0,00" value={x.income} onChange={(e) => setForeign(i, { income: e.target.value })} /></label>
+                        <label className="field"><span>Gastos deducibles, sin ese impuesto</span><input inputMode="decimal" placeholder="0,00" value={x.expenses} onChange={(e) => setForeign(i, { expenses: e.target.value })} /></label>
+                        <label className="field"><span>Impuesto a la renta pagado allá</span><input inputMode="decimal" placeholder="0,00" value={x.tax} onChange={(e) => setForeign(i, { tax: e.target.value })} /></label>
+                        <label className="field"><span>Resultado registrado en el balance</span><input placeholder="0,00" title="Con signo menos si es pérdida" value={x.booked} onChange={(e) => setForeign(i, { booked: e.target.value })} /></label>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ foreign: { ...draft.foreign, items: draft.foreign.items.filter((_, j) => j !== i) } })}>Quitar</button>
+                    </fieldset>
+                ))}
+                {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ foreign: { ...draft.foreign, items: [...draft.foreign.items, { note: "", income: "", expenses: "", tax: "", booked: "" }] } })}>Agregar renta del exterior</button></div>}
+                {draft.foreign.items.length > 0 && <p>«Resultado registrado en el balance» es lo neto que ya está en los libros por esa renta, sin el ajuste por inflación contable y con signo menos si es pérdida. La app lo saca de la ganancia argentina. Las inversiones en el exterior tampoco entran en el ajuste estático: revisá esas cuentas abajo.</p>}
+                {!tax.simple && (
+                    <details open={Object.keys({ ...data.foreign.losses, ...data.foreign.credits }).length > 0}>
+                        <summary>Pérdidas e impuestos del exterior de años anteriores</summary>
+                        <p>Lo que quedó sin usar de cada cierre. Vale cinco años. Las pérdidas se actualizan por IPC igual que las argentinas; el impuesto, no.</p>
+                        <div style={grid}>{(["losses", "credits"] as const).flatMap((k) => lossMonths.map((m) => <label key={k + m} className="field"><span>{k === "losses" ? "Pérdida del exterior" : "Impuesto pagado afuera"}, cierre {monthName(m)}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.foreign[k][m] ?? ""} onChange={(e) => change({ foreign: { ...draft.foreign, [k]: { ...draft.foreign[k], [m]: e.target.value } } })} /></label>))}</div>
+                    </details>
+                )}
+            </section>
+
             {tax.shares && (
                 <section className="card stack">
                     <h2>Retiros de los socios</h2>
@@ -259,7 +287,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                             <h2>Anticipos de este ejercicio</h2>
                             {!view.advances.rows ? <p>La app calcula los anticipos de ejercicios de doce meses que cierran desde 12/2025. Para este, tomá los importes de «Cuentas Tributarias» y cargá el total más abajo, en «Anticipos pagados».</p> : (
                                 <>
-                                    <p>Son 9, del 11,11 % de la base cada uno. {view.advances.prior ? `La base sale de «${view.advances.prior.name}»: impuesto menos retenciones y percepciones.${view.advances.prior.closed ? "" : " Ese ejercicio no está cerrado: es provisoria."}` : "No hay un papel guardado del ejercicio anterior, de doce meses: cargá la base, que es el impuesto de esa declaración menos retenciones y percepciones."}</p>
+                                    <p>Son 9, del 11,11 % de la base cada uno. {view.advances.prior ? `La base sale de «${view.advances.prior.name}»: impuesto menos retenciones, percepciones y lo pagado en el exterior.${view.advances.prior.closed ? "" : " Ese ejercicio no está cerrado: es provisoria."}` : "No hay un papel guardado del ejercicio anterior, de doce meses: cargá la base, que es el impuesto de esa declaración menos retenciones, percepciones y lo pagado en el exterior."}</p>
                                     <label className="field"><span>{view.advances.prior ? "Otra base, si la declaración presentada fue distinta o pediste la reducción de anticipos" : "Base de cálculo"}</span><input inputMode="decimal" placeholder={view.advances.prior ? formatMoney(view.advances.prior.base) : "0,00"} disabled={!canEdit} value={draft.advances.base} onChange={(e) => change({ advances: { ...draft.advances, base: e.target.value } })} /></label>
                                     {view.advances.rows[0].amount === "0.00" && <p>Con esta base no hay que ingresar anticipos: cada uno quedaría por debajo de $ 2.500.</p>}
                                     {advances.bar()}

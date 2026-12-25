@@ -17,12 +17,27 @@ Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.go
 - **Gastos de representación** (art. 91 inc. h; decreto, art. 221): hasta el 1,5 % de las remuneraciones pagadas en el ejercicio al personal en relación de dependencia, sin gratificaciones ni retribuciones extraordinarias. Los importes de los libros se proponen por el nombre de la cuenta y son lo devengado: el estudio los lleva a lo pagado.
 - **Impuesto a los débitos y créditos:** no genera saldo a favor; el sobrante pasa a otros períodos. Lo que se toma como pago a cuenta no se deduce ([decreto 380/2001, anexo, art. 13](https://servicios.infoleg.gob.ar/infolegInternet/anexos/65000-69999/66561/texact.htm), y [ley 27.264, art. 6](https://servicios.infoleg.gob.ar/infolegInternet/anexos/260000-264999/263953/texact.htm), para MiPyMEs). Si el crédito cargado supera lo que los libros llevaron al activo en el ejercicio, la app avisa y propone sumar la diferencia, hasta el gasto registrado. No sabe si una parte viene de otro ejercicio: lo decide el estudio. Reconoce las cuentas por el nombre.
 
+## Rentas del exterior
+
+Ley, arts. 1, 25 (último párrafo), 106 (inc. a, punto 8), 124 a 133, 147, 155, 159, 160 y 165 a 176; decreto, arts. 285, 286 y 303 a 311. Se leyó el texto actualizado, con las reformas de las leyes 27.743 y 27.802.
+
+- **Qué entra:** ganancias de bienes situados o actividades hechas afuera (art. 124). Exportar desde el país es fuente argentina.
+- **Separación:** el importe neto que ya figura en el libro histórico se saca del resultado argentino y la renta se determina aparte. Se carga la ganancia **antes** del impuesto de allá (decreto, art. 308) y los gastos que le corresponden; si un gasto sirve a las dos fuentes, va la proporción (decreto, art. 303).
+- **Moneda** (art. 155; decreto, art. 286): la app no convierte. Se carga en pesos, al tipo de cambio del Banco Nación del día de cada operación: comprador para ingresos e impuesto pagado, vendedor para gastos.
+- **Pérdidas** (arts. 25 y 131): la del exterior no baja la ganancia argentina; se usa sólo contra ganancias del exterior, cinco años, con la misma actualización por IPC. La argentina sí baja la del exterior: primero la del año y después las anteriores, una vez usadas las pérdidas del exterior.
+- **Impuesto pagado afuera** (arts. 1, 165, 167 y 175): baja el impuesto hasta lo que éste aumenta por sumar la ganancia del exterior, es decir, la diferencia entre la escala con y sin ella. Es un único límite para todos los países. Lo que no entra se usa en los cinco años siguientes, primero lo más viejo; la ley no prevé actualizarlo. Sólo valen impuestos nacionales a la renta, ingresados y con comprobante.
+- **Donaciones:** la ganancia del exterior no cuenta para el tope del 5 % (art. 160 inc. a, punto 1).
+- **Ajuste por inflación:** las inversiones en el exterior no son activo computable. La app no las reconoce por el nombre: se revisan en el ajuste estático.
+- **Anticipos:** el impuesto pagado afuera se resta de la base (RG 5211, art. 3 inc. a, punto v).
+- **Sociedades simples** (arts. 147 y 174): el resultado y el impuesto del exterior también son de los socios, pero la app no los reparte. Avisa en el papel de la sociedad y en la Ganancias personal del socio.
+- **No calcula:** sucursales en el exterior (se determinan en su moneda), atribución de rentas de sociedades controladas ni de trusts (art. 130, incs. d a f), requisitos de participación para tomar el impuesto pagado por la sociedad del exterior (decreto, art. 306), pérdidas por venta de acciones y títulos, que sólo se compensan entre sí (art. 132), ni devoluciones del impuesto extranjero (arts. 173 y 176).
+
 ## Anticipos
 
 Fuentes consultadas el 24/12/2026: [RG 5211/2022, texto actualizado](https://biblioteca.afip.gob.ar/search/query/norma.aspx?p=t:RAG|n:5211|o:3|a:2022|f:24/06/2022), [RG 5685/2025](https://biblioteca.arca.gob.ar/search/query/norma.aspx?p=t:RAG|n:5685|o:9|a:2025|f:29/04/2025) y [RG 3077/2011, art. 6](https://servicios.infoleg.gob.ar/infolegInternet/anexos/180000-184999/181103/norma.htm). Código en `lib/income-tax/company-advances.ts`.
 
 - **Cantidad y porcentaje** (arts. 2 y 3): 9 anticipos del 11,11 %, iguales para PyMEs y para el resto, en ejercicios que cierran desde 12/2025 (RG 5685, art. 3). El régimen anterior no se calcula: ahí se carga el total.
-- **Base** (art. 3 inc. a): impuesto del ejercicio anterior menos retenciones y percepciones. **No** se restan el impuesto a los débitos y créditos, los anticipos ni el saldo a favor. Sale del papel guardado del ejercicio anterior; se puede reemplazar por la de la declaración presentada o por la estimada, si se pidió la reducción (arts. 8 a 16). Los demás conceptos que admite la norma (promoción, combustibles, impuestos pagados en el exterior) se restan a mano.
+- **Base** (art. 3 inc. a): impuesto del ejercicio anterior menos retenciones, percepciones e impuesto pagado en el exterior. **No** se restan el impuesto a los débitos y créditos, los anticipos ni el saldo a favor. Sale del papel guardado del ejercicio anterior; se puede reemplazar por la de la declaración presentada o por la estimada, si se pidió la reducción (arts. 8 a 16). Los demás conceptos que admite la norma (promoción, combustibles) se restan a mano.
 - **Vencimiento** (arts. 4 y 5): todos los meses desde el siguiente al de la declaración, que vence el quinto mes después del cierre. Día 13 para CUIT terminados en 0 a 3, 14 para 4 a 6 y 15 para 7 a 9, con corrimiento por feriados. Si falta el calendario del año, la fecha dice «estimada».
 - **Mínimo** (art. 6): $ 2.500 por anticipo.
 - **Cancelación:** pago, saldo a favor anterior o impuesto a los débitos y créditos (decreto 380/2001, anexo, art. 13). La suma pasa a «Anticipos pagados» de la declaración. La app avisa si el saldo a favor usado supera el del ejercicio anterior, o si el impuesto a los débitos usado supera lo registrado en los libros.
@@ -40,4 +55,4 @@ El 24/12/2026 se comparó el cálculo con dos F.713 presentados y una planilla d
 
 ## Lo que no hace todavía
 
-Fuente extranjera, promoción, quebrantos específicos, venta de autos con tope, retenciones de la sociedad simple a los socios, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.
+Sucursales y sociedades controladas en el exterior, reparto de rentas del exterior a los socios, promoción, quebrantos específicos, venta de autos con tope, retenciones de la sociedad simple a los socios, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.
