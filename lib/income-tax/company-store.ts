@@ -124,7 +124,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
         fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },
         legalForm: corporate?.legalForm ?? null, exempt: !!corporate?.nonProfit && corporate.incomeTaxExempt,
         data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, advances, unclassified, axiPosted: axiLines.length > 0,
-        suggested: { movements: suggested, assets, disposed: disposed.map((a) => ({ id: a.id, name: a.description, acquired: iso(a.acquisitionDate), cost: a.cost.toFixed(2), years: a.usefulLifeYears, sold: iso(a.disposalDate!), residual: a.cost.minus(accumulatedAfter(a.cost, a.usefulLifeYears, Math.max(fiscalYearsBetween(iso(a.acquisitionDate), iso(fy.startDate)), 0))).toFixed(2) })), representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
+        suggested: { movements: suggested, assets, disposed: disposed.map((a) => ({ id: a.id, name: a.description, property: /inmueble|edificio/i.test(a.category), acquired: iso(a.acquisitionDate), cost: a.cost.toFixed(2), years: a.usefulLifeYears, sold: iso(a.disposalDate!), residual: a.cost.minus(accumulatedAfter(a.cost, a.usefulLifeYears, Math.max(fiscalYearsBetween(iso(a.acquisitionDate), iso(fy.startDate)), 0))).toFixed(2) })), representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
     };
 }
 export type CompanyTaxView = NonNullable<Awaited<ReturnType<typeof loadCompanyTax>>>;

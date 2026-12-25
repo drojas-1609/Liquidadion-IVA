@@ -64,4 +64,4 @@ El 24/12/2026 se comparó el cálculo con dos F.713 presentados y una planilla d
 
 ## Lo que no hace todavía
 
-Sucursales y sociedades controladas en el exterior, promoción, quebrantos específicos, venta y reemplazo de inmuebles, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.
+Sucursales y sociedades controladas en el exterior, promoción, quebrantos específicos, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.
