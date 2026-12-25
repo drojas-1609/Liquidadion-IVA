@@ -43,21 +43,45 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         add(1, `${name} a distribuir`, base.plus(timing).plus(other), undefined, true);
     }
 
+    // Pérdidas de los cinco años anteriores, primero la más vieja (ley, art. 25; decreto, art. 75).
+    const lossesNotIndexed = new Set<string>();
+    const applyLosses = (map: Record<string, string>, label: string, room: () => Dec, consume: (d: Dec) => void, module: TaxStep["module"] = 3) => {
+        const rest: Record<string, string> = {};
+        for (let y = year - 5; y < year; y++) {
+            if (!map[y]) continue;
+            const [from, to] = [indexes[y], indexes[year]], indexed = y >= 2025 && from && to;
+            if (y >= 2025 && !indexed) lossesNotIndexed.add(String(y));
+            const coefficient = indexed ? D(to).div(from) : D(1), current = roundMoney(D(map[y]).times(coefficient)), used = min(current, room());
+            add(module, `${label} de ${y}`, used.negated(), [indexed && `Actualizada por IPC: $ ${formatMoney(current.toFixed(2))}`, used.lessThan(current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
+            consume(used);
+            // Lo que queda vuelve a pesos del año de origen: así se carga el año siguiente.
+            if (used.lessThan(current)) rest[y] = roundMoney(current.minus(used).div(coefficient)).toFixed(2);
+        }
+        return rest;
+    };
+
     // Módulo 2: resultado por categoría; los quebrantos de una se compensan con las otras.
     const left = new Map(ORDER.map((c) => [c, ZERO]));
     const of = (kinds: readonly IncomeKind[], field: "amount" | "expenses") => sum(data.incomes.filter((r) => kinds.includes(r.kind)).map((r) => r[field]));
     const wages = of(WAGES, "amount");
     let loss = ZERO;
+    // Derivados que no son de cobertura (arts. 25 y 48 inc. j): sus pérdidas anteriores se restan dentro de la segunda categoría (ARCA, consulta 7527832).
+    const derivatives = of(["DERIVATIVES"], "amount").minus(of(["DERIVATIVES"], "expenses"));
+    let derivativeGain = positive(derivatives);
+    const derivativeLossesLeft = applyLosses(data.derivativeLosses, "Pérdida de derivados", () => derivativeGain, (d) => { derivativeGain = derivativeGain.minus(d); }, 2);
+    const derivativeUsed = positive(derivatives).minus(derivativeGain);
+    if (!summary.categories.some((c) => c.category === 2)) loss = derivativeUsed;
     for (const c of summary.categories) {
         const amortization = sum(data.adjustments.filter((a) => a.reason === "AMORTIZATION" && a.category === c.category).map((a) => a.amount));
-        add(2, `Resultado neto · ${CATEGORY_LABEL[c.category]}`, D(c.net), [!D(c.other).isZero() && `Incluye otras rentas por $ ${formatMoney(c.other)}`, !amortization.isZero() && `Incluye amortizaciones por $ ${formatMoney(amortization.toFixed(2))}`].filter(Boolean).join(". ") || undefined);
-        if (D(c.net).isNegative()) loss = loss.minus(c.net); else left.set(c.category, D(c.net));
+        const own = c.category === 2 ? D(c.net).minus(derivativeUsed) : D(c.net);
+        add(2, `Resultado neto · ${CATEGORY_LABEL[c.category]}`, own, [!D(c.other).isZero() && `Incluye otras rentas por $ ${formatMoney(c.other)}`, !amortization.isZero() && `Incluye amortizaciones por $ ${formatMoney(amortization.toFixed(2))}`, c.category === 2 && !derivativeUsed.isZero() && `Después de $ ${formatMoney(derivativeUsed.toFixed(2))} de pérdidas anteriores de derivados`].filter(Boolean).join(". ") || undefined);
+        if (own.isNegative()) loss = loss.minus(own); else left.set(c.category, own);
     }
     left.set(WAGE, min(wages, left.get(4)!));
     left.set(4, left.get(4)!.minus(left.get(WAGE)!));
     const absorb = (amount: Dec) => { for (const c of ORDER) { const used = min(left.get(c)!, amount); left.set(c, left.get(c)!.minus(used)); amount = amount.minus(used); } };
     absorb(loss);
-    const net = sum(summary.categories.map((c) => c.net));
+    const net = sum(summary.categories.map((c) => c.net)).minus(derivativeUsed);
     add(2, "Resultado neto del año", net, undefined, true);
     const foreignNet = of(["FOREIGN"], "amount").minus(of(["FOREIGN"], "expenses"));
     if (data.incomes.some((r) => r.kind === "FOREIGN")) add(2, "Resultado neto del exterior", foreignNet, foreignNet.isNegative() ? "No baja la ganancia argentina" : undefined, true);
@@ -84,22 +108,6 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     const result = net.minus(deductions);
     add(3, "Resultado después de deducciones generales", result, undefined, true);
 
-    // Pérdidas de los cinco años anteriores, primero la más vieja (ley, art. 25; decreto, art. 75).
-    const lossesNotIndexed = new Set<string>();
-    const applyLosses = (map: Record<string, string>, label: string, room: () => Dec, consume: (d: Dec) => void, module: TaxStep["module"] = 3) => {
-        const rest: Record<string, string> = {};
-        for (let y = year - 5; y < year; y++) {
-            if (!map[y]) continue;
-            const [from, to] = [indexes[y], indexes[year]], indexed = y >= 2025 && from && to;
-            if (y >= 2025 && !indexed) lossesNotIndexed.add(String(y));
-            const coefficient = indexed ? D(to).div(from) : D(1), current = roundMoney(D(map[y]).times(coefficient)), used = min(current, room());
-            add(module, `${label} de ${y}`, used.negated(), [indexed && `Actualizada por IPC: $ ${formatMoney(current.toFixed(2))}`, used.lessThan(current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
-            consume(used);
-            // Lo que queda vuelve a pesos del año de origen: así se carga el año siguiente.
-            if (used.lessThan(current)) rest[y] = roundMoney(current.minus(used).div(coefficient)).toFixed(2);
-        }
-        return rest;
-    };
     // Exterior (arts. 128 y 131): primero sus pérdidas; después la pérdida argentina del año y, si sobra ganancia, las anteriores.
     let abroad = positive(foreignNet);
     const foreignLossesLeft = applyLosses(data.foreign.losses, "Pérdida del exterior", () => abroad, (d) => { abroad = abroad.minus(d); });
@@ -187,6 +195,6 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         balance = balance.minus(used);
     }
     add(4, balance.isNegative() ? "Saldo a favor" : "Saldo a pagar", balance.abs(), undefined, true);
-    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft };
+    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft, derivativeLoss: positive(derivatives.negated()).toFixed(2), derivativeLossesLeft };
 }
 export type IncomeTax = NonNullable<ReturnType<typeof computeTax>>;

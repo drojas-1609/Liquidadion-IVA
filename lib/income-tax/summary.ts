@@ -54,11 +54,15 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
         t[key] = t[key].plus(D(a.amount).times(SUBTRACTS.includes(a.reason) ? -1 : 1));
     }
     const monotributoIncome = exempt;
+    let derivatives = ZERO;
     for (const r of data.incomes) {
         const { scale, flat, foreign } = kindInfo(r.kind);
-        if (scale) totals.get(scale)!.other = totals.get(scale)!.other.plus(r.amount).minus(WAGES.includes(r.kind) ? 0 : r.expenses);
+        if (r.kind === "DERIVATIVES") derivatives = derivatives.plus(r.amount).minus(r.expenses);
+        else if (scale) totals.get(scale)!.other = totals.get(scale)!.other.plus(r.amount).minus(WAGES.includes(r.kind) ? 0 : r.expenses);
         else if (!flat && !foreign) exempt = exempt.plus(r.amount);
     }
+    // Su pérdida no baja otras rentas (art. 25): la informa y arrastra computeTax.
+    if (derivatives.isPositive()) totals.get(2)!.other = totals.get(2)!.other.plus(derivatives);
     for (const l of sales) totals.get(l.category)!.other = totals.get(l.category)!.other.plus(l.amount);
     const money = (d: Dec) => d.toFixed(2);
     return {
