@@ -118,6 +118,30 @@ describe("impuesto", () => {
         expect([r.at("2ª · Dividendos"), r.at("2ª · Inversiones en pesos"), r.at("2ª · Inversiones en moneda"), r.at("2ª · Venta de acciones")]).toEqual(["70000.00", "149488.22", "448464.65", "0.00"]);
         expect(r).toMatchObject({ result: "1000.00", tax: "667952.87" });
     });
+    describe("ventas del exterior al 15 % (arts. 94, 132 y 165)", () => {
+        it("pagan 15 % aparte de la escala, sin deducciones personales ni pérdidas argentinas", () => {
+            const alone = run({ 4: 20000000 }), r = run({ 4: 20000000 }, { incomes: [other("FOREIGN_SALES", "3000000", "1000000"), other("FOREIGN_PROPERTY", "1000000")] });
+            expect(D(r.tax).minus(alone.tax).toFixed(2)).toBe("450000.00");
+            expect(run({ 4: -500 }, { incomes: [other("FOREIGN_SALES", "1000")], losses: { 2024: "900" } })).toMatchObject({ tax: "150.00", yearLoss: "500.00", lossesLeft: { 2024: "900.00" } });
+        });
+        it("la pérdida de valores no baja inmuebles, otras rentas del exterior ni inversiones argentinas", () => {
+            const incomes = [other("FOREIGN_PROPERTY", "1000"), other("FOREIGN", "20000000"), other("SHARES", "1000")], alone = run({}, { incomes });
+            expect(run({}, { incomes: [...incomes, other("FOREIGN_SALES", "100", "900")] })).toMatchObject({ tax: alone.tax, foreignSalesLoss: "800.00", foreignLoss: "0.00", investmentLoss: "0.00", foreignSalesLossesLeft: {} });
+        });
+        it("las anteriores bajan sólo esas ventas; las argentinas no las bajan", () => {
+            const r = run({}, { incomes: [other("FOREIGN_SALES", "1000")], foreignSalesLosses: { 2020: "9", 2023: "400", 2024: "700" }, investmentLosses: { 2024: "50" } });
+            expect(r).toMatchObject({ tax: "0.00", foreignSalesLossesLeft: { 2024: "100.00" }, investmentLossesLeft: { 2024: "50.00" } });
+            expect(run({}, { incomes: [other("FOREIGN_SALES", "1000")], investmentLosses: { 2024: "50" } }).tax).toBe("150.00");
+        });
+        it("el impuesto de afuera se computa hasta el 15 %, y el resto queda para otros años", () => {
+            const r = run({ 4: 20000000 }, { incomes: [other("FOREIGN_SALES", "1000000")], credits: { FOREIGN_TAX: "200000.00" } });
+            expect([r.at("Impuesto a la renta pagado"), r.foreignCreditsLeft]).toEqual(["-150000.00", { 2026: "50000.00" }]);
+        });
+        it("los años ya guardados se leen igual, y rechaza datos inválidos", () => {
+            expect(parseYearData({ ...EMPTY_YEAR, foreignSalesLosses: undefined })).toEqual({ ok: true, value: EMPTY_YEAR });
+            expect(parseYearData({ ...EMPTY_YEAR, foreignSalesLosses: { 2024: "-1" } }).ok).toBe(false);
+        });
+    });
     describe("derivados que no son de cobertura (arts. 25 y 48 inc. j)", () => {
         it("la ganancia va a la escala, en segunda categoría", () => {
             expect(run({ 4: 20000000 }, { incomes: [other("DERIVATIVES", "9000000", "4000000")] }).tax).toBe(run({ 4: 20000000 }, { incomes: [other("CAPITAL", "5000000")] }).tax);

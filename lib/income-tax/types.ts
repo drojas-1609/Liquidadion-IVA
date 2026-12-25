@@ -28,7 +28,7 @@ export interface Relative { kind: keyof typeof RELATIVE_LABEL; months: number; s
 
 /**
  * Rentas que no salen de las facturas de la app. scale: categoría que va a la escala; flat: alícuota propia
- * (arts. 95 a 99); foreign: fuente extranjera, se determina aparte (título VIII); ninguna: exenta, sólo se informa.
+ * (arts. 94, tercer párrafo, y 95 a 99); foreign: fuente extranjera, se determina aparte (título VIII); ninguna: exenta, sólo se informa.
  */
 export const INCOME_KINDS = {
     RENT: { label: "1ª · Alquileres gravados", scale: 1 },
@@ -47,6 +47,8 @@ export const INCOME_KINDS = {
     SHARES: { label: "2ª · Venta de acciones o cuotas sociales sin exención (15 %)", flat: 15 },
     PROPERTY: { label: "2ª · Venta de inmuebles comprados desde 2018 (15 %)", flat: 15 },
     FOREIGN: { label: "Exterior · Dividendos, intereses, alquileres y otras (sin ventas de acciones, títulos ni inmuebles)", foreign: true },
+    FOREIGN_SALES: { label: "Exterior · Venta de acciones, títulos, fondos y monedas digitales (15 %)", flat: 15 },
+    FOREIGN_PROPERTY: { label: "Exterior · Venta de inmuebles comprados desde 2018 (15 %)", flat: 15 },
     MONOTRIBUTO: { label: "Exenta · Ingresos del monotributo sin factura en la app" },
     EXEMPT: { label: "Exenta o no computable · Otra" },
 } as const satisfies Record<string, { label: string; scale?: Category; flat?: number; foreign?: true }>;
@@ -106,6 +108,8 @@ export interface YearData {
     investmentLosses: Record<string, string>;
     /** Igual que losses, para los derivados que no son de cobertura. */
     derivativeLosses: Record<string, string>;
+    /** Igual que losses, para FOREIGN_SALES (art. 132). */
+    foreignSalesLosses: Record<string, string>;
     /** Igual que losses, para el exterior: pérdidas e impuesto pagado afuera que quedaron sin usar. */
     foreign: { losses: Record<string, string>; credits: Record<string, string> };
     /** Código de actividad → categoría. NONE: ventas sin actividad. */
@@ -119,7 +123,7 @@ export interface YearData {
     sales: AssetSale[];
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [] };
+export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [] };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -146,7 +150,7 @@ export function parseYearData(body: unknown): Result {
         if (typeof a.note !== "string" || a.note.length > 300) return bad("La nota del ajuste admite hasta 300 caracteres.");
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
-    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [] } = body;
+    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [] } = body;
     if (modality !== null && !(typeof modality === "string" && Object.hasOwn(MODALITY_LABEL, modality))) return bad("Elegí la forma de presentación.");
     if (!Array.isArray(family) || family.length > 30) return bad("Revisá las cargas de familia.");
     const relatives: Relative[] = [];
@@ -172,9 +176,9 @@ export function parseYearData(body: unknown): Result {
     if (!isObject(foreign) || !byYear(foreign.losses) || !byYear(foreign.credits)) return bad("Revisá las pérdidas y los impuestos del exterior de años anteriores.");
     const sold = parseSales(sales);
     if (!sold.ok) return sold;
-    if (!byYear(losses) || !byYear(investmentLosses) || !byYear(derivativeLosses)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
+    if (!byYear(losses) || !byYear(investmentLosses) || !byYear(derivativeLosses) || !byYear(foreignSalesLosses)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
     return { ok: true, value: {
-        pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },
+        pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreignSalesLosses: { ...foreignSalesLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },
         modality: modality as Modality | null, family: relatives,
         special: { personalWork: special.personalWork as boolean, newProfessional: special.newProfessional as boolean, contributionsPaid: special.contributionsPaid as boolean },
         deductions: { ...deductions as YearData["deductions"] }, credits: { ...credits as YearData["credits"] }, activities: Object.fromEntries(activities) as YearData["activities"], defaultExpense: body.defaultExpense as Category | null, suppliers: Object.fromEntries(suppliers) as YearData["suppliers"], adjustments, sales: sold.value } };

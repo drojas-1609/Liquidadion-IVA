@@ -56,8 +56,13 @@ Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de un
 - Se determinan aparte. Una pérdida del exterior no baja la ganancia argentina; queda cinco años contra ganancias del exterior. La pérdida argentina sí baja la del exterior, primero la del año y después las anteriores.
 - De las deducciones personales, sólo la ganancia no imponible y las cargas de familia, en lo que superan a la ganancia argentina, bajan la del exterior. La deducción especial, no (art. 128). La app compara con la ganancia argentina que queda después de deducciones generales y pérdidas anteriores.
 - Lo que queda se suma a la escala. El impuesto pagado afuera se computa hasta la diferencia entre la escala con y sin esa ganancia; el sobrante, cinco años.
-- **No incluye** ventas de acciones, títulos, monedas digitales ni inmuebles del exterior, que pagan 15 % aparte (art. 94), ni la conversión de moneda.
+- **Ventas de acciones, cuotas, títulos, fondos, monedas digitales e inmuebles del exterior** (ley, art. 94, tercer párrafo): pagan 15 % aparte de la escala. El precio se convierte al tipo comprador y el costo, en moneda extranjera, al tipo vendedor, los dos del día de la venta (arts. 143 y 155). Los intereses corridos se separan y van a la escala si la venta es hasta 15 días antes de su cobro (decreto, art. 233). La exención de inmuebles de 2026 es sólo para los del país (art. 26 inc. n).
+  - Las pérdidas por acciones, títulos, fondos y monedas digitales sólo bajan ganancias por esas mismas ventas en el exterior, en el año o en los cinco siguientes, con IPC desde 2025 (art. 132). Las inversiones argentinas no se cruzan con ellas.
+  - El impuesto pagado afuera se computa hasta lo que pagan la escala por el exterior y estas ventas, en conjunto (arts. 1, 165 y 175).
+  - *Criterio de la app, a confirmar por el titular:* las deducciones personales y las pérdidas argentinas generales no bajan estas ventas. La ley no lo aclara: los arts. 128 y 131 hablan de la ganancia neta del exterior en general. El material del Consejo Profesional de CABA (05/05/2026) las liquida aparte, sin restarles nada.
+  - La pérdida por un inmueble del exterior no figura en el art. 132. La app avisa y no la usa.
+- **No incluye** la conversión de moneda.
 
 ## Lo que no hace todavía
 
-Ventas de bienes del exterior al 15 %, patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Ajuste por inflación impositivo de las empresas unipersonales (arts. 53 inc. d y 105).
+Patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Ajuste por inflación impositivo de las empresas unipersonales (arts. 53 inc. d y 105).

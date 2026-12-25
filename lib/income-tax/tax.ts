@@ -160,8 +160,13 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     if (!gained.isZero() && !marketNet.equals(gained)) add(4, "Pérdida del año en otras inversiones", min(gained, gained.minus(marketNet)).negated(), "Baja las demás ganancias por inversiones, en proporción");
     let pool = positive(marketNet);
     const investmentLossesLeft = applyLosses(data.investmentLosses, "Pérdida de inversiones", () => pool, (d) => { pool = pool.minus(d); }, 4);
+    // Ventas del exterior (arts. 94, tercer párrafo, y 132): sus pérdidas no se cruzan con las inversiones argentinas ni con los inmuebles.
+    const abroadSales = of(["FOREIGN_SALES"], "amount").minus(of(["FOREIGN_SALES"], "expenses"));
+    let abroadPool = positive(abroadSales);
+    const foreignSalesLossesLeft = applyLosses(data.foreignSalesLosses, "Pérdida de ventas del exterior", () => abroadPool, (d) => { abroadPool = abroadPool.minus(d); }, 4);
     let undistributed = pool;
     const flat = flats.map((f) => {
+        if (f.kind === "FOREIGN_SALES") return { ...f, net: abroadPool };
         if (!MARKET.includes(f.kind)) return { ...f, net: positive(f.net) };
         if (!gains.includes(f)) return { ...f, net: ZERO };
         const net = f === gains.at(-1) ? undistributed : roundMoney(pool.times(f.net).div(gained));
@@ -169,16 +174,17 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         return { ...f, net };
     });
     const investments = sum(flat.filter((f) => f.kind.startsWith("INVESTMENT")).map((f) => f.net)), relief = min(investments, D(table.exempt));
-    let tax = scaled;
+    let tax = scaled, flatAbroad = ZERO;
     for (const f of flat) {
         const share = f.kind.startsWith("INVESTMENT") && !investments.isZero() ? roundMoney(relief.times(f.net).div(investments)) : ZERO;
         const amount = roundMoney(f.net.minus(share).times(f.rate).div(100));
         add(4, kindInfo(f.kind).label, amount, f.exempt ? "Exenta desde 2026" : `Sobre $ ${formatMoney(f.net.minus(share).toFixed(2))}${share.isZero() ? "" : `, después de la deducción de $ ${formatMoney(share.toFixed(2))}`}`);
         tax = tax.plus(amount);
+        if (f.kind === "FOREIGN_SALES" || f.kind === "FOREIGN_PROPERTY") flatAbroad = flatAbroad.plus(amount);
     }
     if (flat.length > 0) add(4, "Impuesto total", tax, undefined, true);
     // Impuesto de afuera: hasta lo que aumenta el argentino por esa ganancia (art. 1). El resto, cinco años, primero lo más viejo (art. 175).
-    const foreignCreditsLeft: Record<string, string> = {}, foreignLimit = scaled.minus(scaleTax(local, table).tax);
+    const foreignCreditsLeft: Record<string, string> = {}, foreignLimit = scaled.minus(scaleTax(local, table).tax).plus(flatAbroad);
     const paidAbroad = [...Array.from({ length: 5 }, (_, i) => year - 5 + i).map((y) => [y, data.foreign.credits[y] ?? "0"] as const), [year, data.credits.FOREIGN_TAX ?? "0"] as const];
     let room = foreignLimit;
     for (const [y, a] of paidAbroad) { const used = min(D(a), room); room = room.minus(used); if (used.lessThan(a)) foreignCreditsLeft[y] = D(a).minus(used).toFixed(2); }
@@ -195,6 +201,6 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         balance = balance.minus(used);
     }
     add(4, balance.isNegative() ? "Saldo a favor" : "Saldo a pagar", balance.abs(), undefined, true);
-    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft, derivativeLoss: positive(derivatives.negated()).toFixed(2), derivativeLossesLeft };
+    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft, derivativeLoss: positive(derivatives.negated()).toFixed(2), derivativeLossesLeft, foreignSalesLoss: positive(abroadSales.negated()).toFixed(2), foreignSalesLossesLeft };
 }
 export type IncomeTax = NonNullable<ReturnType<typeof computeTax>>;
