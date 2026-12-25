@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
-import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type ForeignIncome, type MovementKind } from "@/lib/income-tax/company-types";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type ForeignIncome, type MovementKind, SPECIFIC_KIND, type SpecificKind, type SpecificResult } from "@/lib/income-tax/company-types";
 import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
@@ -25,7 +25,7 @@ const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "en
 export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; canEdit: boolean; view: CompanyTaxView }) {
     const { data, tax, fiscalYear, suggested } = view;
     const router = useRouter();
-    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), sales: mapSales(data.sales, formatMoney), foreign: { items: data.foreign.items.map((f) => ({ note: f.note, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
+    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), sales: mapSales(data.sales, formatMoney), foreign: { items: data.foreign.items.map((f) => ({ note: f.note, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, specific: { items: data.specific.items.map((x) => ({ ...x, result: formatMoney(x.result), booked: formatMoney(x.booked) })), losses: { SECURITIES: mapValues(data.specific.losses.SECURITIES, formatMoney), DERIVATIVES: mapValues(data.specific.losses.DERIVATIVES, formatMoney) } }, representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -44,10 +44,13 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     for (let m = fiscalYear.startDate.slice(0, 7); m <= close; m = addMonths(m, 1)) months.push(m);
     const monthName = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
     const simpleForm = view.legalForm === "SECTION_IV";
-    const lossMonths = [...new Set([...[5, 4, 3, 2, 1].map((n) => addMonths(close, -12 * n)), ...Object.keys(data.losses), ...Object.keys(data.foreign.losses), ...Object.keys(data.foreign.credits)])].sort();
+    const lossMonths = [...new Set([...[5, 4, 3, 2, 1].map((n) => addMonths(close, -12 * n)), ...Object.keys(data.losses), ...Object.keys(data.foreign.losses), ...Object.keys(data.foreign.credits), ...Object.values(data.specific.losses).flatMap((m) => Object.keys(m))])].sort();
     const missing = suggested.movements.filter((s) => !draft.movements.some((m) => m.month === s.month && m.note === s.note.trim() && amount(m.amount) === s.amount));
     const setCar = (i: number, patch: Partial<Car>) => change({ cars: draft.cars.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
     const setForeign = (i: number, patch: Partial<ForeignIncome>) => change({ foreign: { ...draft.foreign, items: draft.foreign.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) } });
+    const setSpecific = (i: number, patch: Partial<SpecificResult>) => change({ specific: { ...draft.specific, items: draft.specific.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) } });
+    const addSpecific = (x: SpecificResult) => change({ specific: { ...draft.specific, items: [...draft.specific.items, x] } });
+    const securities = suggested.securities.filter((x) => !draft.specific.items.some((y) => y.note.trim() === x.note));
     const isCar = (id: string) => draft.cars.some((c) => c.assetId === id);
     const possibleCars = suggested.assets.filter((a) => a.car && !isCar(a.id));
     // Los autos no llevan la actualización por IPC: su amortización va con el tope.
@@ -77,7 +80,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     async function save() {
         setBusy(true); setError(null);
         try {
-            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), sales: mapSales(draft.sales, amount), foreign: { items: draft.foreign.items.map((f) => ({ note: f.note, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), credits: filled(draft.foreign.credits) }, representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
+            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), sales: mapSales(draft.sales, amount), foreign: { items: draft.foreign.items.map((f) => ({ note: f.note, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), credits: filled(draft.foreign.credits) }, specific: { items: draft.specific.items.map((x) => ({ ...x, result: amount(x.result), booked: amount(x.booked) })), losses: { SECURITIES: filled(draft.specific.losses.SECURITIES), DERIVATIVES: filled(draft.specific.losses.DERIVATIVES) } }, representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
             const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fiscalYearId: fiscalYear.id, version: view.version, data: body }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
@@ -97,6 +100,8 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         Number(depreciationUpdate) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
         missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
         bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
+        securities.length > 0 && "Hay cuentas de acciones, títulos o derivados en los resultados: si hubo ventas o rescates, cargalos en «Acciones, títulos y derivados».",
+        draft.specific.items.some((x) => !blank(x.result) && blank(x.booked)) && "Hay una venta de acciones o títulos sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
         draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
         tax.simple ? "No incluye regímenes de promoción, ventas de acciones con pérdida ni sucursales en el exterior. Si hubo ventas de acciones, títulos o inmuebles del exterior, el socio paga 15 % aparte (art. 94): no las cargues acá." : "No incluye regímenes de promoción, ventas de acciones con pérdida ni sucursales en el exterior.",
         ...tax.notes,
@@ -212,6 +217,34 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
             </section>
 
             <AssetSalesSection sales={draft.sales} settled={tax.sales} disposed={suggested.disposed} disabled={!canEdit} start={fiscalYear.startDate} end={fiscalYear.endDate} onChange={(sales) => change({ sales })} />
+
+            <section className="card stack">
+                <h2>Acciones, títulos y derivados</h2>
+                <p>Ventas y rescates del país. Si una clase da pérdida, no baja las demás ganancias: queda cinco años para ganancias de la misma clase{tax.simple ? ", y no pasa a los socios" : ""}. Los derivados de cobertura no van acá.</p>
+                {canEdit && securities.length > 0 && <ul>{securities.map((x) => <li key={x.note}>{x.note}: {pesos(x.booked)} en los libros{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`Cargar ${x.note}`} onClick={() => addSpecific({ kind: /derivad|futuro/i.test(x.note) ? "DERIVATIVES" : "SECURITIES", note: x.note, result: formatMoney(x.booked), booked: formatMoney(x.booked) })}>Cargar</button></li>)}</ul>}
+                {draft.specific.items.map((x, i) => (
+                    <fieldset key={i} disabled={!canEdit} style={row}>
+                        <legend>Resultado {i + 1}</legend>
+                        <label className="field" style={{ minWidth: 0, maxWidth: "100%" }}><span>Clase</span><select style={{ maxWidth: "100%" }} value={x.kind} onChange={(e) => setSpecific(i, { kind: e.target.value as SpecificKind })}>{Object.entries(SPECIFIC_KIND).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
+                        <label className="field"><span>Detalle</span><input maxLength={300} value={x.note} onChange={(e) => setSpecific(i, { note: e.target.value })} /></label>
+                        <label className="field"><span>Ganancia o pérdida impositiva</span><input placeholder="0,00" title="Con signo menos si es pérdida" value={x.result} onChange={(e) => setSpecific(i, { result: e.target.value })} /></label>
+                        <label className="field"><span>Registrado en el balance</span><input placeholder="0,00" title="Con signo menos si es pérdida" value={x.booked} onChange={(e) => setSpecific(i, { booked: e.target.value })} /></label>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ specific: { ...draft.specific, items: draft.specific.items.filter((_, j) => j !== i) } })}>Quitar</button>
+                    </fieldset>
+                ))}
+                {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => addSpecific({ kind: "SECURITIES", note: "", result: "", booked: "" })}>Agregar resultado</button></div>}
+                {draft.specific.items.length > 0 && <p>La ganancia impositiva es el precio menos el costo de lo comprado primero. Acciones, cuotas y fondos: el de compra, actualizado por IPC si es desde 2018 (art. 65). Títulos, bonos y monedas digitales: el valor impositivo al inicio, o el de compra si es del ejercicio (art. 67). Con signo menos si es pérdida.</p>}
+                <details open={Object.values(data.specific.losses).some((m) => Object.keys(m).length > 0)}>
+                    <summary>Pérdidas de estas clases de ejercicios anteriores</summary>
+                    <p>Lo que quedó sin usar de cada cierre, en pesos de ese cierre. No las repitas en «Pérdidas de ejercicios anteriores».</p>
+                    {(Object.keys(SPECIFIC_KIND) as SpecificKind[]).map((k) => (
+                        <fieldset key={k} disabled={!canEdit}>
+                            <legend>{SPECIFIC_KIND[k]}</legend>
+                            <div style={grid}>{lossMonths.map((m) => <label key={m} className="field"><span>Cierre {monthName(m)}</span><input inputMode="decimal" placeholder="0,00" value={draft.specific.losses[k][m] ?? ""} onChange={(e) => change({ specific: { ...draft.specific, losses: { ...draft.specific.losses, [k]: { ...draft.specific.losses[k], [m]: e.target.value } } } })} /></label>)}</div>
+                        </fieldset>
+                    ))}
+                </details>
+            </section>
 
             <section className="card stack">
                 <h2>Rentas del exterior</h2>

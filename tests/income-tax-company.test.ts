@@ -260,5 +260,47 @@ describe("Ganancias de sociedades", () => {
             for (const advances of [null, {}, { base: "x", paid: {} }, { base: "", paid: { 10: {} } }, { base: "", paid: { 1: { OTRO: "1.00" } } }, { base: "", paid: { 1: { PAID: "-1" } } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, advances }).ok).toBe(false);
         });
     });
+    describe("quebrantos específicos (art. 25)", () => {
+        const item = { kind: "SECURITIES" as const, note: "Bonos", result: "-100000.00", booked: "-100000.00" };
+        const specific = (over: { items?: CompanyData["specific"]["items"]; SECURITIES?: Record<string, string>; DERIVATIVES?: Record<string, string> }) => ({ specific: { items: over.items ?? [], losses: { SECURITIES: over.SECURITIES ?? {}, DERIVATIVES: over.DERIVATIVES ?? {} } } });
+        const books = (preTax: string) => ({ adjusted: { preTax, tax: "0.00" }, historic: { preTax } });
+        it("la pérdida en acciones no baja la ganancia del negocio", () => {
+            const r = run(books("900000.00"), specific({ items: [item] }));
+            expect(r).toMatchObject({ result: "1000000.00", tax: "250000.00" });
+            expect(r.notes.join()).toContain("pérdida de $ 100.000,00. No baja otras ganancias");
+        });
+        it("dentro de la clase se compensan; entre clases, no", () => {
+            const gain = { ...item, note: "Acciones", result: "60000.00", booked: "50000.00" };
+            // Clase: −100.000 + 60.000 = −40.000. Balance: 1.000.000 + 10.000 de diferencia + 40.000.
+            expect(run({}, specific({ items: [item, gain] })).result).toBe("1050000.00");
+            expect(run({}, specific({ items: [item, { ...gain, kind: "DERIVATIVES" }] })).result).toBe("1110000.00");
+        });
+        it("las anteriores se usan sólo contra su clase, actualizadas, y vencen a los cinco años", () => {
+            const r = run({}, specific({ items: [{ ...item, result: "300000.00", booked: "300000.00" }], SECURITIES: { "2020-12": "9.00", "2023-12": "50000.00", "2025-12": "400000.00" }, DERIVATIVES: { "2024-12": "70000.00" } }));
+            // 300.000 − 50.000 = 250.000, de los 400.000 × 200/160 = 500.000.
+            expect(r).toMatchObject({ result: "1000000.00", tax: "175000.00", specificLeft: { SECURITIES: { "2025-12": "200000.00" }, DERIVATIVES: { "2024-12": "70000.00" } } });
+        });
+        it("si el resto da pérdida, primero compensa dentro de la clase y la pérdida general queda entera", () => {
+            const r = run(books("-100000.00"), specific({ items: [{ ...item, result: "80000.00", booked: "80000.00" }], SECURITIES: { "2024-12": "80000.00" } }));
+            expect(r.tax).toBe("0.00");
+            expect(r.specificLeft.SECURITIES).toEqual({});
+            expect(r.notes.join()).toContain("pérdida impositiva de $ 180.000,00");
+        });
+        it("la sociedad simple no pasa la pérdida a los socios y reparte después de usar las anteriores", () => {
+            const partners = [{ cuit: "20-11111111-2", name: "Uno", percent: "50" }, { cuit: "27-11111111-4", name: "Dos", percent: "50" }];
+            const loss = run({ ...books("900000.00"), simple: true, partners }, specific({ items: [item] }));
+            expect(loss.shares).toMatchObject([{ amount: "500000.00" }, { amount: "500000.00" }]);
+            expect(loss.notes.join()).toContain("ni pasa a los socios");
+            const r = run({ simple: true, partners }, specific({ items: [{ ...item, result: "300000.00", booked: "300000.00" }], SECURITIES: { "2024-12": "100000.00" } }));
+            expect(r.shares).toMatchObject([{ amount: "450000.00" }, { amount: "450000.00" }]);
+            expect(step(r, "Resultado para repartir")).toBe("900000.00");
+        });
+        it("valida y acepta papeles viejos", () => {
+            expect(parseCompanyData({ ...EMPTY_COMPANY, specific: undefined })).toEqual({ ok: true, value: EMPTY_COMPANY });
+            const good = { ...EMPTY_COMPANY, ...specific({ items: [item], DERIVATIVES: { "2025-12": "1.00" } }) };
+            expect(parseCompanyData(good)).toEqual({ ok: true, value: good });
+            for (const s of [{}, { items: [], losses: { SECURITIES: {} } }, specific({ items: [{ ...item, result: "--1" }] }).specific, specific({ items: [{ ...item, kind: "OTRA" as never }] }).specific, specific({ SECURITIES: { x: "1.00" } }).specific]) expect(parseCompanyData({ ...EMPTY_COMPANY, specific: s }).ok).toBe(false);
+        });
+    });
     it("suma meses", () => { expect(addMonths("2026-01", -1)).toBe("2025-12"); expect(addMonths("2026-12", -36)).toBe("2023-12"); });
 });

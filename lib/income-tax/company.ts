@@ -5,7 +5,7 @@ import { formatMoney } from "../format";
 import { settleSales, type SalePeriod } from "./asset-sales";
 import { CAR_COST, parseSales } from "./asset-sales-types";
 import { advancesTotal } from "./company-advances";
-import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, type Car, type CompanyAdjustment, type CompanyData, type ForeignIncome, type Movement } from "./company-types";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, SPECIFIC_KIND, type Car, type CompanyAdjustment, type CompanyData, type ForeignIncome, type Movement, type SpecificKind, type SpecificResult } from "./company-types";
 import { CREDIT_LABEL, type CreditKey } from "./types";
 
 /**
@@ -103,31 +103,36 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     const donations = D(data.donations), fees = simple ? ZERO : D(data.directors.amount);
     // Título VIII: lo del exterior sale del resultado argentino y se determina aparte.
     const foreignBooked = sum(data.foreign.items.map((f) => f.booked)), foreignResult = sum(data.foreign.items.map((f) => D(f.income).minus(f.expenses)));
-    const beforeFees = D(input.historic.preTax).minus(foreignBooked).plus(manual).plus(carDepreciation).plus(carExpenses).plus(sales.total).plus(representation).plus(fixed).plus(dynamic).plus(donations).plus(data.directors.booked ? fees : ZERO);
+    // Art. 25: la pérdida de una clase no baja otras ganancias. Sale del resultado y queda para ganancias de su clase.
+    const specific = (Object.keys(SPECIFIC_KIND) as SpecificKind[]).map((kind) => { const items = data.specific.items.filter((x) => x.kind === kind); return { kind, items, net: sum(items.map((x) => x.result)) }; });
+    const specificItems = sum(specific.map((s) => sum(s.items.map((x) => D(x.result).minus(x.booked))).plus(max(s.net.negated(), ZERO))));
+    const beforeFees = D(input.historic.preTax).minus(foreignBooked).plus(manual).plus(carDepreciation).plus(carExpenses).plus(sales.total).plus(specificItems).plus(representation).plus(fixed).plus(dynamic).plus(donations).plus(data.directors.booked ? fees : ZERO);
 
     // Pérdidas anteriores: cinco años; las de ejercicios iniciados desde 2025 se actualizan por IPC (art. 25).
     const inFiveYears = (map: Record<string, string>) => Object.entries(map).sort(([a], [b]) => a.localeCompare(b)).filter(([m]) => m < close && addMonths(m, 60) >= close);
-    const current = (map: Record<string, string>) => simple ? [] : inFiveYears(map).map(([month, amount]) => {
+    const current = (map: Record<string, string>) => inFiveYears(map).map(([month, amount]) => {
         const from = at(month), indexed = month >= "2025-12" && from && closeIndex;
         if (month >= "2025-12" && !indexed) notes.push(`La pérdida de ${month} va sin actualizar: falta un índice.`);
         const coefficient = indexed ? closeIndex.div(from) : D(1);
         return { month, coefficient, indexed: !!indexed, current: roundMoney(D(amount).times(coefficient)) };
     });
-    const losses = current(data.losses), foreignLosses = current(data.foreign.losses);
+    // La sociedad simple pasa a los socios todas sus pérdidas, menos las específicas (art. 54).
+    const losses = simple ? [] : current(data.losses), foreignLosses = simple ? [] : current(data.foreign.losses);
+    const specificLosses = specific.map((s) => { const list = current(data.specific.losses[s.kind]), gain = max(s.net, ZERO); return { ...s, list, gain, used: min(sum(list.map((l) => l.current)), gain) }; }), specificUsed = sum(specificLosses.map((s) => s.used));
     const scale = COMPANY_SCALE[Number(input.startDate.slice(0, 4))];
     const determine = (feesAllowed: Dec) => {
         const net = beforeFees.minus(feesAllowed);
         // La sociedad simple no las deduce: las computan los socios (decreto, art. 202).
         const donationsAllowed = simple ? ZERO : min(donations, roundMoney(max(net, ZERO).times("0.05")));
         const result = net.minus(donationsAllowed);
-        const afterLosses = result.minus(sum(losses.map((l) => l.current))), local = max(afterLosses, ZERO);
+        const own = result.minus(specificUsed), afterLosses = own.minus(sum(losses.map((l) => l.current))), local = max(afterLosses, ZERO);
         // La pérdida del exterior no baja la ganancia argentina; al revés sí, después de usar las del exterior (art. 131).
         const foreign = simple ? ZERO : max(max(foreignResult.minus(sum(foreignLosses.map((l) => l.current))), ZERO).plus(min(afterLosses, ZERO)), ZERO);
         const taxable = local.plus(foreign);
         const taxOn = (base: Dec) => { const row = scale?.findLast(([from]) => base.greaterThan(from)) ?? scale?.[0]; return row ? roundMoney(base.minus(row[0]).times(row[2]).div(100).plus(row[1])) : ZERO; };
         const row = scale?.findLast(([from]) => taxable.greaterThan(from)) ?? scale?.[0], tax = taxOn(taxable);
         // Art. 1: el impuesto de afuera se computa hasta lo que aumenta el argentino por sumar esa ganancia.
-        return { net, donationsAllowed, result, taxable, foreign, row, tax, foreignLimit: tax.minus(taxOn(local)) };
+        return { net, donationsAllowed, result, own, taxable, foreign, row, tax, foreignLimit: tax.minus(taxOn(local)) };
     };
     // El tope de honorarios depende del impuesto, y el impuesto del tope (decreto, art. 222): se repite hasta que coincide.
     // La utilidad va antes de restarlos: si no, el gasto se limita a sí mismo (CNACAF, Sala I, «Papel Prensa», 27/05/2025).
@@ -147,6 +152,10 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     if (!carDepreciation.isZero()) add(4, "Autos: amortización y alquiler por encima del tope", carDepreciation, `Se deduce lo que corresponde a un auto de ${money(D(CAR_COST))}`);
     if (!carExpenses.isZero()) add(4, "Autos: gastos por encima del tope", carExpenses, `Tope: ${money(D(CAR_EXPENSES))} por auto`);
     for (const l of sales.lines) add(4, l.label, D(l.amount), l.note);
+    for (const s of specific) {
+        for (const x of s.items) add(4, `${SPECIFIC_KIND[s.kind]}: ${x.note || "sin detalle"}`, D(x.result).minus(x.booked), `Resultado impositivo ${money(D(x.result))}, registrado ${money(D(x.booked))}`);
+        if (s.net.isNegative()) add(4, `Pérdida específica: ${SPECIFIC_KIND[s.kind]}`, s.net.abs(), "No baja otras ganancias: queda para las de su clase (art. 25)");
+    }
     if (!representation.isZero()) add(4, "Gastos de representación por encima del tope", representation, `Deducibles: ${money(representationCap)}, el 1,5 % de los sueldos pagados`);
     if (applies) {
         add(4, "Ajuste por inflación impositivo: estático", fixed, `Capital expuesto al inicio: ${money(exposed)}`);
@@ -159,36 +168,45 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     if (data.foreign.items.length > 0) add(4, "Resultado del exterior", foreignResult, undefined, true);
 
     const lossesLeft: Record<string, string> = {}, foreignLossesLeft: Record<string, string> = {}, foreignCreditsLeft: Record<string, string> = {};
+    const specificLeft: Record<SpecificKind, Record<string, string>> = { SECURITIES: {}, DERIVATIVES: {} };
     let shares: { cuit: string; name: string; percent: string; amount: string; withdrawals: string; total: string; foreign: string; foreignTax: string; withholding: string; perception: string; bankTax: string; donations: string }[] | null = null;
     let balance: Dec | null = null, advanceBase: Dec | null = null, bankTaxCarried = ZERO;
+    const absorb = (list: typeof losses, gain: Dec, left: Record<string, string>, label: string) => {
+        let available = gain;
+        for (const l of list) {
+            const used = min(l.current, available);
+            add(5, `${label} ${l.month.slice(5)}/${l.month.slice(0, 4)}`, used.negated(), [l.indexed && `Actualizada por IPC: ${money(l.current)}`, used.lessThan(l.current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
+            available = available.minus(used);
+            if (used.lessThan(l.current)) left[l.month] = roundMoney(l.current.minus(used).div(l.coefficient)).toFixed(2);
+        }
+        return available;
+    };
+    const carry = (map: Record<string, string>, text: string) => { const left = Object.entries(map).filter(([m]) => addMonths(m, 60) > close); if (left.length > 0) notes.push(`${text}: ${left.map(([m, a]) => `${m.slice(5)}/${m.slice(0, 4)}, $ ${formatMoney(a)}`).join("; ")}.`); };
+    // Primero dentro de su clase, contra la ganancia neta del mismo tipo de operaciones (art. 25).
+    for (const s of specificLosses) {
+        absorb(s.list, s.gain, specificLeft[s.kind], `${SPECIFIC_KIND[s.kind]}: pérdida del cierre`);
+        if (s.net.isNegative()) notes.push(`${SPECIFIC_KIND[s.kind]}: pérdida de ${money(s.net.abs())}. No baja otras ganancias${simple ? " ni pasa a los socios" : ""}. Cargala en los próximos ejercicios en su clase, cierre ${close.slice(5)}/${close.slice(0, 4)}: vale cinco años.`);
+        carry(specificLeft[s.kind], `${SPECIFIC_KIND[s.kind]}: quedan pérdidas para el próximo ejercicio, en pesos de su cierre`);
+    }
     if (simple) {
+        if (!specificUsed.isZero()) add(5, "Resultado para repartir entre los socios", t.own, undefined, true);
         // Art. 54: todo el resultado, ganancia o pérdida, va a los socios. No hay impuesto de la sociedad.
         const percent = sum(input.partners.map((p) => p.percent ?? 0));
         if (input.partners.length === 0 || !percent.equals(100)) notes.push(`Las participaciones de los socios suman ${percent.toString()} %: completalas en los datos de la entidad para repartir el resultado.`);
         else {
             // El último se lleva el redondeo.
             const split = (total: Dec) => { let rest = total; return input.partners.map((p, i) => { const part = i === input.partners.length - 1 ? rest : roundMoney(total.times(p.percent!).div(100)); rest = rest.minus(part); return part.toFixed(2); }); };
-            const [amount, foreign, foreignTax, withholding, perception, bankTax, gifts] = [t.result, foreignResult, sum(data.foreign.items.map((f) => f.tax)), data.credits.WITHHOLDING, data.credits.PERCEPTION, data.credits.BANK_TAX, donations].map((v) => split(D(v ?? 0)));
+            const [amount, foreign, foreignTax, withholding, perception, bankTax, gifts] = [t.own, foreignResult, sum(data.foreign.items.map((f) => f.tax)), data.credits.WITHHOLDING, data.credits.PERCEPTION, data.credits.BANK_TAX, donations].map((v) => split(D(v ?? 0)));
             shares = input.partners.map((p, i) => {
                 const own = D(data.withdrawals[p.cuit] ?? 0);
                 return { cuit: p.cuit, name: p.name, percent: p.percent!, amount: amount[i], withdrawals: own.toFixed(2), total: own.plus(amount[i]).toFixed(2), foreign: foreign[i], foreignTax: foreignTax[i], withholding: withholding[i], perception: perception[i], bankTax: bankTax[i], donations: gifts[i] };
             });
         }
     } else {
-        const absorb = (list: typeof losses, gain: Dec, left: Record<string, string>, label: string) => {
-            let available = gain;
-            for (const l of list) {
-                const used = min(l.current, available);
-                add(5, `${label} ${l.month.slice(5)}/${l.month.slice(0, 4)}`, used.negated(), [l.indexed && `Actualizada por IPC: ${money(l.current)}`, used.lessThan(l.current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
-                available = available.minus(used);
-                if (used.lessThan(l.current)) left[l.month] = roundMoney(l.current.minus(used).div(l.coefficient)).toFixed(2);
-            }
-            return available;
-        };
         // La pérdida argentina del año se compensa primero con lo que queda de la ganancia del exterior; después, las anteriores.
         const foreignGain = absorb(foreignLosses, max(foreignResult, ZERO), foreignLossesLeft, "Pérdida del exterior del cierre");
-        const yearLoss = max(t.result.negated().minus(foreignGain), ZERO);
-        absorb(losses, max(t.result, ZERO).plus(max(foreignGain.plus(min(t.result, ZERO)), ZERO)), lossesLeft, "Pérdida del cierre");
+        const yearLoss = max(t.own.negated().minus(foreignGain), ZERO);
+        absorb(losses, max(t.own, ZERO).plus(max(foreignGain.plus(min(t.own, ZERO)), ZERO)), lossesLeft, "Pérdida del cierre");
         add(5, "Ganancia neta sujeta a impuesto", t.taxable, t.foreign.isZero() ? undefined : `Incluye ${money(t.foreign)} del exterior`, true);
         if (t.row) {
             add(5, "Impuesto determinado", t.tax, `$ ${formatMoney(D(t.row[1]).toFixed(2))} más el ${t.row[2]} % de lo que supera $ ${formatMoney(D(t.row[0]).toFixed(2))}`, true);
@@ -214,7 +232,6 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         } else notes.push(`La app no tiene la escala de ARCA para ejercicios iniciados en ${input.startDate.slice(0, 4)}: muestra el resultado, sin el impuesto.`);
         if (!yearLoss.isZero()) notes.push(`El ejercicio da pérdida impositiva de ${money(yearLoss)}${foreignGain.isZero() ? "" : ", después de compensar la ganancia del exterior"}. Cargala en los próximos como pérdida del cierre ${close.slice(5)}/${close.slice(0, 4)}: vale cinco años.`);
         if (foreignResult.isNegative()) notes.push(`El exterior da pérdida de ${money(foreignResult.abs())}: no baja la ganancia argentina. Cargala en los próximos ejercicios como pérdida del exterior del cierre ${close.slice(5)}/${close.slice(0, 4)}: vale cinco años.`);
-        const carry = (map: Record<string, string>, text: string) => { const left = Object.entries(map).filter(([m]) => addMonths(m, 60) > close); if (left.length > 0) notes.push(`${text}: ${left.map(([m, a]) => `${m.slice(5)}/${m.slice(0, 4)}, $ ${formatMoney(a)}`).join("; ")}.`); };
         carry(lossesLeft, "Quedan pérdidas para el próximo ejercicio, en pesos de su cierre");
         carry(foreignLossesLeft, "Quedan pérdidas del exterior para el próximo ejercicio, en pesos de su cierre");
         carry(foreignCreditsLeft, "Queda impuesto pagado en el exterior para usar en los próximos ejercicios");
@@ -223,7 +240,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     }
     // Lo tomado como pago a cuenta no se deduce (decreto 380/2001, art. 13; ley 27.264, art. 6): lo que el crédito supera al activo salió del gasto.
     const bankTaxTwice = max(min(D(data.credits.BANK_TAX ?? 0).plus(simple ? ZERO : advancesTotal(data, "BANK_TAX")).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
-    return { simple, steps, notes, sales, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft,
+    return { simple, steps, notes, sales, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft, specificLeft,
         inflation: { applies, accumulated: accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), accounts } };
 }
 export type CompanyTax = ReturnType<typeof computeCompany>;
@@ -238,7 +255,7 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation } = body;
     if (typeof opted !== "boolean" || !Array.isArray(adjustments) || !isObject(directors) || !isObject(exposed) || !Array.isArray(movements) || !isObject(losses) || !isObject(credits) || !isObject(withdrawals)) return bad("Datos inválidos.");
     if (adjustments.length > 200 || movements.length > 1000 || Object.keys(exposed).length > 5000 || Object.keys(losses).length > 20 || Object.keys(withdrawals).length > 200) return bad("Hay demasiados datos.");
     if (!adjustments.every((a) => isObject(a) && typeof a.kind === "string" && Object.hasOwn(COMPANY_ADJUSTMENT_LABEL, a.kind) && (a.sign === "ADD" || a.sign === "SUBTRACT") && isPositive(a.amount) && isNote(a.note))) return bad("Cada ajuste lleva un importe mayor que cero: elegí si suma o resta.");
@@ -255,10 +272,14 @@ export function parseCompanyData(body: unknown): Result {
     if (!isObject(representation) || !isAmount(representation.amount) || !isAmount(representation.wages)) return bad("Revisá los gastos de representación.");
     if (!isObject(foreign) || !Array.isArray(foreign.items) || foreign.items.length > 200 || !foreign.items.every((f) => isObject(f) && isNote(f.note) && isAmount(f.income) && isAmount(f.expenses) && isAmount(f.tax) && typeof f.booked === "string" && isAmount(f.booked.replace(/^-/, "")))
         || ![foreign.losses, foreign.credits].every((map) => isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)))) return bad("Revisá las rentas del exterior: los importes van en pesos y sólo el registrado en el balance puede ser negativo.");
+    const signed = (v: unknown) => typeof v === "string" && isAmount(v.replace(/^-/, "")), classes = isObject(specific) && isObject(specific.losses) ? specific.losses : null;
+    if (!isObject(specific) || !classes || !Array.isArray(specific.items) || specific.items.length > 200 || !specific.items.every((x) => isObject(x) && typeof x.kind === "string" && Object.hasOwn(SPECIFIC_KIND, x.kind) && isNote(x.note) && signed(x.result) && signed(x.booked))
+        || !Object.keys(SPECIFIC_KIND).every((k) => { const map = classes[k]; return isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)); })) return bad("Revisá las acciones, títulos y derivados: cada resultado lleva su importe, y cada pérdida anterior, su cierre.");
     const paid = isObject(advances) && isObject(advances.paid) ? advances.paid : null;
     if (!isObject(advances) || !paid || !(advances.base === "" || isAmount(advances.base)) || !Object.entries(paid).every(([n, p]) => /^[1-9]$/.test(n) && isObject(p) && Object.entries(p).every(([k, a]) => Object.hasOwn(ADVANCE_KIND, k) && isPositive(a)))) return bad("Revisá la base y los importes de los anticipos.");
     return { ok: true, value: {
         foreign: { items: (foreign.items as ForeignIncome[]).map(({ note, income, expenses, tax, booked }) => ({ note: note.trim(), income, expenses, tax, booked })), losses: { ...(foreign.losses as object) }, credits: { ...(foreign.credits as object) } },
+        specific: { items: (specific.items as SpecificResult[]).map(({ kind, note, result, booked }) => ({ kind, note: note.trim(), result, booked })), losses: { SECURITIES: { ...(classes.SECURITIES as object) }, DERIVATIVES: { ...(classes.DERIVATIVES as object) } } },
         cars: (cars as Car[]).map(({ assetId, name, depreciation, years, expenses }) => ({ assetId, name: name.trim(), depreciation, years, expenses })),
         sales: sold.value,
         representation: { amount: representation.amount, wages: representation.wages },
