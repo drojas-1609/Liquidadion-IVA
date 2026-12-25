@@ -27,6 +27,7 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
     if (!fiscalYearId && (typeof year !== "number" || !Number.isInteger(year) || year < 2020 || year > Number(todayInArgentina().slice(0, 4)))) throw new ValidationError("Año inválido.", "year");
     const parsed = fiscalYearId ? parseCompanyData(body?.data) : parseYearData(body?.data);
     if (!parsed.ok) throw new ValidationError(parsed.error, "data");
+    if (!fiscalYearId && "regime" in parsed.value && parsed.value.regime.from && !parsed.value.regime.from.startsWith(`${year}-`)) throw new ValidationError(`El cambio de régimen tiene que ser de ${year}.`, "data");
     let data = parsed.value as unknown as object;
 
     const version = await prisma.$transaction(async (tx) => {

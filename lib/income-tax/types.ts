@@ -1,4 +1,4 @@
-import { parseSales, type AssetSale } from "./asset-sales-types";
+import { isDate, parseSales, type AssetSale } from "./asset-sales-types";
 import type { Movement, MovementKind } from "./company-types";
 import { EMPTY_WEALTH, parseWealth, type YearWealth } from "./wealth-types";
 
@@ -91,7 +91,7 @@ export const CREDIT_LABEL = {
 } as const;
 export type CreditKey = keyof typeof CREDIT_LABEL;
 /** En sociedades, el impuesto de afuera se carga con cada renta del exterior. */
-export const PERSON_CREDIT_LABEL = { FOREIGN_TAX: "Impuesto a la renta pagado en el exterior", ...CREDIT_LABEL } as const;
+export const PERSON_CREDIT_LABEL = { FOREIGN_TAX: "Impuesto a la renta pagado en el exterior", MONOTRIBUTO: "Impuesto integrado del monotributo pagado después de la exclusión", ...CREDIT_LABEL } as const;
 export type PersonCreditKey = keyof typeof PERSON_CREDIT_LABEL;
 
 /** Ajuste estático de la empresa unipersonal: lo que se computa al cierre anterior (art. 106 incs. a) y b)). */
@@ -120,7 +120,17 @@ export interface YearInflation {
     movements: Movement[];
 }
 
+/** Vacío: según la condición actual del cliente. TO_*: cambió durante el año; from es el primer día del régimen nuevo. */
+export const REGIME_LABEL = { GENERAL: "Régimen general todo el año", MONOTRIBUTO: "Monotributo todo el año", TO_GENERAL: "Pasó del monotributo al régimen general", TO_MONOTRIBUTO: "Pasó del régimen general al monotributo" } as const;
+export interface YearRegime {
+    kind: "" | keyof typeof REGIME_LABEL;
+    from: string;
+    /** Deduce las compras de los 12 meses anteriores: el estudio confirma el tope de ingresos y que no lo usó antes. */
+    priorPurchases: boolean;
+}
+
 export interface YearData {
+    regime: YearRegime;
     modality: Modality | null;
     family: Relative[];
     /** Deducción especial, art. 30 inc. c) ap. 1. La cuarta categoría no necesita personalWork. */
@@ -155,7 +165,7 @@ export interface YearData {
     wealth: YearWealth;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
+export const EMPTY_YEAR: YearData = { regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -182,7 +192,10 @@ export function parseYearData(body: unknown): Result {
         if (typeof a.note !== "string" || a.note.length > 300) return bad("La nota del ajuste admite hasta 300 caracteres.");
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
-    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH } = body;
+    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH, regime = EMPTY_YEAR.regime } = body;
+    if (!isObject(regime) || !(regime.kind === "" || (typeof regime.kind === "string" && Object.hasOwn(REGIME_LABEL, regime.kind))) || typeof regime.from !== "string" || typeof regime.priorPurchases !== "boolean") return bad("Revisá el régimen del año.");
+    const changed = regime.kind === "TO_GENERAL" || regime.kind === "TO_MONOTRIBUTO";
+    if (changed && !isDate(regime.from)) return bad("Completá desde qué día rige el cambio de régimen.");
     if (modality !== null && !(typeof modality === "string" && Object.hasOwn(MODALITY_LABEL, modality))) return bad("Elegí la forma de presentación.");
     if (!Array.isArray(family) || family.length > 30) return bad("Revisá las cargas de familia.");
     const relatives: Relative[] = [];
@@ -218,6 +231,7 @@ export function parseYearData(body: unknown): Result {
         movements.push({ kind: m.kind as MovementKind, month: m.month, amount: m.amount, note: m.note.trim() });
     }
     return { ok: true, value: {
+        regime: { kind: regime.kind as YearRegime["kind"], from: changed ? regime.from : "", priorPurchases: regime.kind === "TO_GENERAL" && regime.priorPurchases },
         inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements },
         pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreignSalesLosses: { ...foreignSalesLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },
         modality: modality as Modality | null, family: relatives,

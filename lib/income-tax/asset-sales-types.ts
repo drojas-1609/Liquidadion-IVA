@@ -45,7 +45,7 @@ export const mapSales = (sales: readonly AssetSale[], fn: (v: string) => string)
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isAmount = (v: unknown): v is string => typeof v === "string" && /^\d{1,16}(\.\d{1,2})?$/.test(v);
-const isDate = (v: unknown): v is string => typeof v === "string" && /^(19|20)\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v;
+export const isDate = (v: unknown): v is string => typeof v === "string" && /^(19|20)\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v;
 const isName = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 300;
 const isLife = (v: unknown): v is number => Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 50;
 

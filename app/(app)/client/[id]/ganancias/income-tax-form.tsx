@@ -9,13 +9,14 @@ import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
 import type { PartnerShare } from "@/lib/income-tax/shares";
 import type { IncomeTax } from "@/lib/income-tax/tax";
-import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, MARKET, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
+import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, MARKET, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData, type YearRegime } from "@/lib/income-tax/types";
 import type { PersonInflation } from "@/lib/income-tax/inflation";
 import type { SettledWealth } from "@/lib/income-tax/wealth";
 import { mapWealth, type WealthItem } from "@/lib/income-tax/wealth-types";
 import { AmountFields } from "./amount-fields";
 import { AssetSalesSection } from "./asset-sales-section";
 import { InflationSection } from "./inflation-section";
+import { RegimeSection } from "./regime-section";
 import { WealthSection } from "./wealth-section";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -50,8 +51,8 @@ const shareText = (s: PartnerShare) => [`${s.note}: ${signed(s.amount)}`, Number
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax, sales, inflation, wealth }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] }; wealth: SettledWealth & { carried: WealthItem[] };
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, currentMonotributo, monotributo, regime, shares, shareBankTax, sales, inflation, wealth }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; currentMonotributo: boolean; monotributo: boolean; regime: { split: boolean; transitionFrom: string | null; suggestion: Pick<YearRegime, "kind" | "from"> | null; notes: string[] }; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] }; wealth: SettledWealth & { carried: WealthItem[] };
 }) {
     const router = useRouter();
     const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), wealth: mapWealth(data.wealth, showBalance, formatMoney), inflation: { ...data.inflation, opening: mapAmounts(data.inflation.opening, formatMoney), drawings: Number(data.inflation.drawings) === 0 ? "" : formatMoney(data.inflation.drawings), movements: data.inflation.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })) }, deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreignSalesLosses: mapAmounts(data.foreignSalesLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
@@ -89,14 +90,14 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
     const missingMonths = !onlyOther && s.monthsWithoutSales.length + s.monthsWithoutPurchases.length > 0;
     const alerts = [
         monotributo && `Es monotributista: lo facturado en el régimen (${pesos(s.monotributoIncome)}) es renta exenta y sólo se informa; sus gastos (${pesos(s.monotributoExpenses)}) no se deducen. Los honorarios de director o socio administrador y la participación en una sociedad simple van aparte, en «Otras rentas».`,
-        monotributo && "Si parte del año estuvo en el régimen general, la app no separa esos meses: asigná categoría a la actividad y corregí con ajustes.",
+        regime.split && `Año con cambio de régimen: lo facturado en el monotributo (${pesos(s.regimeIncome)}) es renta exenta y no está en las categorías; sus gastos (${pesos(s.monotributoExpenses)}) no se deducen.`,
         !onlyOther && s.monthsWithoutSales.length > 0 && `Sin ventas cargadas en ${monthList(s.monthsWithoutSales)}. Si hubo, importalas antes de usar el total.`,
         !onlyOther && s.monthsWithoutPurchases.length > 0 && `Sin compras cargadas en ${monthList(s.monthsWithoutPurchases)}.`,
         Number(s.incomePending) !== 0 && `Falta asignar categoría a ${pesos(s.incomePending)} de ingresos.`,
         Number(s.expensePending) !== 0 && `Falta asignar categoría a ${pesos(s.expensePending)} de gastos.`,
         Number(s.capitalGoods) !== 0 && `Hay ${pesos(s.capitalGoods)} en compras de bienes de uso. No se suman como gasto: cargá la amortización del año como ajuste. Si vendió alguno, cargalo en «Venta de bienes de uso».`,
-        inflation.business && inflation.applies && !inflation.loaded && "Corresponde el ajuste por inflación de la empresa y no hay datos cargados: el resultado puede cambiar mucho. Cargalos en «Ajuste por inflación de la empresa».",
-        inflation.business && inflation.applies === null && yearClosed && `Falta el índice de diciembre de ${year}: no se sabe si corresponde el ajuste por inflación de la empresa.`,
+        inflation.business && inflation.applies && !inflation.split && !inflation.loaded && "Corresponde el ajuste por inflación de la empresa y no hay datos cargados: el resultado puede cambiar mucho. Cargalos en «Ajuste por inflación de la empresa».",
+        inflation.business && !inflation.split && inflation.applies === null && yearClosed && `Falta el índice de diciembre de ${year}: no se sabe si corresponde el ajuste por inflación de la empresa.`,
         Number(s.proratedVat) !== 0 && `Hay ${pesos(s.proratedVat)} de IVA de compras con prorrateo. La parte que no se computó en IVA es gasto: cargala como ajuste.`,
         !onlyOther && s.categories.some((c) => isCashBasis(c.category)) && "La segunda y la cuarta categoría van por lo cobrado y lo pagado. La app usa la fecha de la factura: ajustá lo que se cobró o pagó en otro año.",
     ].filter((a): a is string => typeof a === "string");
@@ -180,6 +181,8 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 )}
             </section>
 
+            <RegimeSection year={year} value={draft.regime} currentMonotributo={currentMonotributo} result={regime} transition={s.transition} disabled={!canEdit} onChange={(next) => change({ regime: next })} />
+
             <section className="card stack">
                 <h2>Forma de presentación y familia</h2>
                 <label className="field">
@@ -238,7 +241,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
             <InflationSection year={year} value={draft.inflation} result={inflation} disabled={!canEdit} onChange={(next) => change({ inflation: next })} />
 
             <WealthSection year={year} simplified={draft.modality === "SIMPLIFIED"} value={draft.wealth} result={wealth} disabled={!canEdit} onChange={(next) => change({ wealth: next })}
-                drawings={inflation.business && inflation.applies ? { monthly: draft.inflation.movements.some((m) => m.kind === "WITHDRAWAL"), current: draft.inflation.drawings, set: (v) => change({ inflation: { ...draft.inflation, drawings: v } }) } : null} dirty={dirty} />
+                drawings={inflation.business && inflation.applies && !inflation.split ? { monthly: draft.inflation.movements.some((m) => m.kind === "WITHDRAWAL"), current: draft.inflation.drawings, set: (v) => change({ inflation: { ...draft.inflation, drawings: v } }) } : null} dirty={dirty} />
 
             <section className="card stack">
                 <h2>Pérdidas de años anteriores</h2>
