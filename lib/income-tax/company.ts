@@ -3,7 +3,7 @@ import { D, roundMoney, sum, ZERO } from "../decimal";
 import type { EspGroup } from "../eecc/catalog";
 import { formatMoney } from "../format";
 import { advancesTotal } from "./company-advances";
-import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, type Car, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
 import { CREDIT_LABEL, type CreditKey } from "./types";
 
 /**
@@ -23,6 +23,10 @@ export const COMPANY_SCALE: Readonly<Record<number, readonly (readonly [from: st
 };
 /** Art. 91 inc. i): monto fijo por persona. */
 const PER_DIRECTOR = 12_500;
+/** Art. 92 inc. l): costo máximo amortizable por auto; RG (AFIP) 94/98: gastos por auto y por año. Importes nominales, sin actualizar. */
+const CAR_COST = 20_000, CAR_EXPENSES = 7_200;
+/** Art. 91 inc. h): porcentaje de los sueldos pagados. */
+const REPRESENTATION_PERCENT = "1.5";
 
 
 export interface OpeningAccount { id: string; code: string; name: string; group: EspGroup | null; related: boolean; /** Saldo deudor positivo. */ amount: string }
@@ -85,8 +89,12 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
 
     const preTax = D(input.adjusted.preTax), accountingInflation = D(input.historic.preTax).minus(preTax);
     const manual = sum(data.adjustments.map((a) => D(a.amount).times(a.sign === "ADD" ? 1 : -1)));
+    // Cada auto con su propio tope: lo que le sobra a uno no cubre a otro.
+    const over = (spent: string, cap: Dec) => max(D(spent).minus(cap), ZERO);
+    const carDepreciation = sum(data.cars.map((c) => over(c.depreciation, roundMoney(D(CAR_COST).div(c.years))))), carExpenses = sum(data.cars.map((c) => over(c.expenses, D(CAR_EXPENSES))));
+    const representationCap = roundMoney(D(data.representation.wages).times(REPRESENTATION_PERCENT).div(100)), representation = over(data.representation.amount, representationCap);
     const donations = D(data.donations), fees = simple ? ZERO : D(data.directors.amount);
-    const beforeFees = D(input.historic.preTax).plus(manual).plus(fixed).plus(dynamic).plus(donations).plus(data.directors.booked ? fees : ZERO);
+    const beforeFees = D(input.historic.preTax).plus(manual).plus(carDepreciation).plus(carExpenses).plus(representation).plus(fixed).plus(dynamic).plus(donations).plus(data.directors.booked ? fees : ZERO);
 
     // Pérdidas anteriores: cinco años; las de ejercicios iniciados desde 2025 se actualizan por IPC (art. 25).
     const losses = simple ? [] : Object.entries(data.losses).sort(([a], [b]) => a.localeCompare(b)).filter(([m]) => m < close && addMonths(m, 60) >= close).map(([month, amount]) => {
@@ -118,6 +126,9 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     if (!D(input.adjusted.tax).isZero()) add(4, "Impuesto a las ganancias registrado", D(input.adjusted.tax), "No es deducible (art. 92 inc. d)");
     if (!accountingInflation.isZero()) add(4, "Se saca el ajuste por inflación contable", accountingInflation, "Diferencia entre el libro ajustado y el histórico");
     for (const a of data.adjustments) add(4, COMPANY_ADJUSTMENT_LABEL[a.kind], D(a.amount).times(a.sign === "ADD" ? 1 : -1), a.note || undefined);
+    if (!carDepreciation.isZero()) add(4, "Autos: amortización y alquiler por encima del tope", carDepreciation, `Se deduce lo que corresponde a un auto de ${money(D(CAR_COST))}`);
+    if (!carExpenses.isZero()) add(4, "Autos: gastos por encima del tope", carExpenses, `Tope: ${money(D(CAR_EXPENSES))} por auto`);
+    if (!representation.isZero()) add(4, "Gastos de representación por encima del tope", representation, `Deducibles: ${money(representationCap)}, el 1,5 % de los sueldos pagados`);
     if (applies) {
         add(4, "Ajuste por inflación impositivo: estático", fixed, `Capital expuesto al inicio: ${money(exposed)}`);
         add(4, "Ajuste por inflación impositivo: dinámico", dynamic);
@@ -190,7 +201,7 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, advances = EMPTY_COMPANY.advances } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, representation = EMPTY_COMPANY.representation } = body;
     if (typeof opted !== "boolean" || !Array.isArray(adjustments) || !isObject(directors) || !isObject(exposed) || !Array.isArray(movements) || !isObject(losses) || !isObject(credits) || !isObject(withdrawals)) return bad("Datos inválidos.");
     if (adjustments.length > 200 || movements.length > 1000 || Object.keys(exposed).length > 5000 || Object.keys(losses).length > 20 || Object.keys(withdrawals).length > 200) return bad("Hay demasiados datos.");
     if (!adjustments.every((a) => isObject(a) && typeof a.kind === "string" && Object.hasOwn(COMPANY_ADJUSTMENT_LABEL, a.kind) && (a.sign === "ADD" || a.sign === "SUBTRACT") && isPositive(a.amount) && isNote(a.note))) return bad("Cada ajuste lleva un importe mayor que cero: elegí si suma o resta.");
@@ -201,9 +212,13 @@ export function parseCompanyData(body: unknown): Result {
     if (!Object.entries(losses).every(([m, a]) => MONTH.test(m) && isPositive(a))) return bad("Cada pérdida anterior lleva su mes de cierre y un importe mayor que cero.");
     if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && isPositive(a))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (!Object.entries(withdrawals).every(([k, a]) => /^\d{2}-\d{8}-\d$/.test(k) && isPositive(a))) return bad("Revisá los retiros de los socios.");
+    if (!Array.isArray(cars) || cars.length > 500 || !cars.every((c) => isObject(c) && typeof c.assetId === "string" && /^\w{0,40}$/.test(c.assetId) && isNote(c.name) && isAmount(c.depreciation) && isAmount(c.expenses) && Number.isInteger(c.years) && Number(c.years) >= 1 && Number(c.years) <= 50)) return bad("Revisá los autos: cada uno lleva sus importes y una vida útil de 1 a 50 años.");
+    if (!isObject(representation) || !isAmount(representation.amount) || !isAmount(representation.wages)) return bad("Revisá los gastos de representación.");
     const paid = isObject(advances) && isObject(advances.paid) ? advances.paid : null;
     if (!isObject(advances) || !paid || !(advances.base === "" || isAmount(advances.base)) || !Object.entries(paid).every(([n, p]) => /^[1-9]$/.test(n) && isObject(p) && Object.entries(p).every(([k, a]) => Object.hasOwn(ADVANCE_KIND, k) && isPositive(a)))) return bad("Revisá la base y los importes de los anticipos.");
     return { ok: true, value: {
+        cars: (cars as Car[]).map(({ assetId, name, depreciation, years, expenses }) => ({ assetId, name: name.trim(), depreciation, years, expenses })),
+        representation: { amount: representation.amount, wages: representation.wages },
         advances: { base: advances.base as string, paid: Object.fromEntries(Object.entries(paid).map(([n, p]) => [n, { ...(p as object) }])) },
         opted, donations, soldAssets, exposed: { ...exposed } as CompanyData["exposed"], losses: { ...losses } as CompanyData["losses"], credits: { ...credits } as CompanyData["credits"], withdrawals: { ...withdrawals } as CompanyData["withdrawals"],
         directors: { amount: directors.amount, people: Number(directors.people), booked: directors.booked },

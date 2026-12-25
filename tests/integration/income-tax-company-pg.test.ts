@@ -102,6 +102,20 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         const row = await db.clientIncomeTaxYear.findFirst({ where: { clientId: SAS } });
         expect(Object.keys((row!.data as { company: object }).company).sort()).toEqual([`fy_${SAS}`, "fy_otro"].sort());
     });
+    it("propone los rodados del cuadro de bienes de uso y los sueldos de los libros", async () => {
+        const detail = (assetId: string, description: string, dep: string, restated: string) => ({ assetId, annex: "I", category: "General", description, acquisitionDate: "2025-03-01", usefulLifeYears: 5, historic: { depreciation: dep }, restated: { depreciation: restated } });
+        await db.eeccFixedAssetRun.create({ data: { organizationId: ORG, fiscalYearId: `fy_${SAS}`, status: "POSTED", fingerprint: "0".repeat(64), blocked: false, computedById: OWNER, postedAt: new Date(), postedById: OWNER, paper: { details: [detail("fa1", "Auto sintético", "6000.00", "9000.00"), detail("fa2", "Escritorio", "100.00", "150.00")] } } });
+        await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Sueldos y jornales" } });
+        expect((await load(SAS)).suggested).toMatchObject({ wages: "2000.00", representation: "0.00", assets: [{ id: "fa1", car: true, years: 5, depreciation: "6000.00", update: "3000.00" }, { id: "fa2", car: false, update: "50.00" }] });
+        const before = Number((await load(SAS)).tax.result), data: CompanyData = { ...EMPTY_COMPANY, cars: [{ assetId: "fa1", name: "Auto sintético", depreciation: "6000.00", years: 5, expenses: "7300.00" }], representation: { amount: "50.00", wages: "2000.00" } };
+        expect(await save(SAS, data)).toBe(200);
+        const v = await load(SAS);
+        expect(v.data).toMatchObject({ cars: data.cars, representation: data.representation });
+        // 2.000 de amortización, 100 de gastos y 20 de representación; el papel anterior sumaba $ 1 de donaciones, dentro del tope.
+        expect(Number(v.tax.result) - before).toBe(2120);
+        await db.eeccFixedAssetRun.deleteMany({ where: { organizationId: ORG } });
+        await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Gastos" } });
+    });
     it("cuentas sin rubro: las informa", async () => {
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { eeccEspGroup: null, eeccErGroup: null } });
         expect((await load(SAS)).unclassified).toEqual([`${COSTS} Gastos`]);
