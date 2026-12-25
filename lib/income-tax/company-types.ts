@@ -30,6 +30,10 @@ export const MOVEMENT = {
 export type MovementKind = keyof typeof MOVEMENT;
 export interface Movement { kind: MovementKind; month: string; amount: string; note: string }
 
+/** Con qué se canceló cada anticipo. */
+export const ADVANCE_KIND = { PAID: "Pagado", PRIOR_BALANCE: "Saldo a favor", BANK_TAX: "Déb. y créd." } as const;
+export type AdvanceKind = keyof typeof ADVANCE_KIND;
+
 export interface CompanyData {
     /** Sociedad simple que optó por tributar como sociedad de capital (art. 73 inc. a) punto 8). */
     opted: boolean;
@@ -46,7 +50,9 @@ export interface CompanyData {
     /** Mes de cierre (AAAA-MM) → pérdida que queda, en pesos de ese cierre. */
     losses: Record<string, string>;
     credits: Partial<Record<CreditKey, string>>;
+    /** base: vacía, la del ejercicio anterior. paid: número de anticipo → con qué se canceló; si hay algo, reemplaza a credits.ADVANCE. */
+    advances: { base: string; paid: Record<string, Partial<Record<AdvanceKind, string>>> };
     /** Sociedad simple: CUIT del socio → retiros y sueldos que el balance tomó como gasto (art. 92 inc. b). */
     withdrawals: Record<string, string>;
 }
-export const EMPTY_COMPANY: CompanyData = { opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, withdrawals: {} };
+export const EMPTY_COMPANY: CompanyData = { opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
-import { addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type CompanyAdjustmentKind, type CompanyData, type MovementKind } from "@/lib/income-tax/company-types";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type CompanyAdjustmentKind, type CompanyData, type MovementKind } from "@/lib/income-tax/company-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
 
@@ -23,7 +23,7 @@ const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "en
 export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; canEdit: boolean; view: CompanyTaxView }) {
     const { data, tax, fiscalYear, suggested } = view;
     const router = useRouter();
-    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), withdrawals: mapValues(data.withdrawals, formatMoney) }));
+    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -50,10 +50,24 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     const bankTaxLeft = Number(tax.bankTaxTwice) - draft.adjustments.filter((a) => a.sign === "ADD" && isBankTax(a.note)).reduce((s, a) => s + Number(amount(a.amount)), 0);
     const bankTaxMissing = bankTaxLeft >= 0.01 ? bankTaxLeft.toFixed(2) : null;
 
+    const cancelled = (n: number) => Object.values(draft.advances.paid[n] ?? {}).reduce((s, v) => s + (Number(amount(v)) || 0), 0);
+    const advancesPaid = Object.keys(draft.advances.paid).reduce((s, n) => s + cancelled(Number(n)), 0);
+    const setPaid = (n: number, k: AdvanceKind, v: string) => change({ advances: { ...draft.advances, paid: { ...draft.advances.paid, [n]: { ...draft.advances.paid[n], [k]: v } } } });
+    type Advance = NonNullable<NonNullable<CompanyTaxView["advances"]>["rows"]>[number];
+    const due = (r: Advance) => (r.dueDate ? r.dueDate.split("-").reverse().join("/") : "—");
+    const left = (r: Advance) => (r.amount === null ? null : Math.max(Number(r.amount) - cancelled(r.number), 0).toFixed(2));
+    const advances = useColumnFilters(view.advances?.rows ?? [], [
+        { key: "number", label: "Anticipo", kind: "options", text: (r) => String(r.number) },
+        { key: "due", label: "Vence", text: due },
+        { key: "amount", label: "Corresponde", kind: "amount", text: (r) => (r.amount === null ? "" : pesos(r.amount)) },
+        ...(Object.keys(ADVANCE_KIND) as AdvanceKind[]).map((k) => ({ key: k, label: ADVANCE_KIND[k], kind: "amount" as const, text: (r: Advance) => pesos(amount(draft.advances.paid[r.number]?.[k] ?? "")) })),
+        { key: "left", label: "Falta", kind: "amount", text: (r) => { const l = left(r); return l === null ? "" : pesos(l); } },
+    ]);
+
     async function save() {
         setBusy(true); setError(null);
         try {
-            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), withdrawals: filled(draft.withdrawals) };
+            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
             const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fiscalYearId: fiscalYear.id, version: view.version, data: body }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
@@ -71,6 +85,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
         "No incluye rentas del exterior, regímenes de promoción ni ventas de acciones con pérdida.",
         ...tax.notes,
+        ...(view.advances?.notes ?? []),
     ].filter((a): a is string => typeof a === "string");
 
     return (
@@ -203,10 +218,42 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                         <p>Cargá lo que queda de cada una, en pesos de su cierre. Las de ejercicios iniciados desde 2025 se actualizan por IPC.</p>
                         <div style={grid}>{lossMonths.map((m) => <label key={m} className="field"><span>Cierre {monthName(m)}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.losses[m] ?? ""} onChange={(e) => change({ losses: { ...draft.losses, [m]: e.target.value } })} /></label>)}</div>
                     </section>
+                    {view.advances && (
+                        <section className="card stack">
+                            <h2>Anticipos de este ejercicio</h2>
+                            {!view.advances.rows ? <p>La app calcula los anticipos de ejercicios de doce meses que cierran desde 12/2025. Para este, tomá los importes de «Cuentas Tributarias» y cargá el total más abajo, en «Anticipos pagados».</p> : (
+                                <>
+                                    <p>Son 9, del 11,11 % de la base cada uno. {view.advances.prior ? `La base sale de «${view.advances.prior.name}»: impuesto menos retenciones y percepciones.${view.advances.prior.closed ? "" : " Ese ejercicio no está cerrado: es provisoria."}` : "No hay un papel guardado del ejercicio anterior, de doce meses: cargá la base, que es el impuesto de esa declaración menos retenciones y percepciones."}</p>
+                                    <label className="field"><span>{view.advances.prior ? "Otra base, si la declaración presentada fue distinta o pediste la reducción de anticipos" : "Base de cálculo"}</span><input inputMode="decimal" placeholder={view.advances.prior ? formatMoney(view.advances.prior.base) : "0,00"} disabled={!canEdit} value={draft.advances.base} onChange={(e) => change({ advances: { ...draft.advances, base: e.target.value } })} /></label>
+                                    {view.advances.rows[0].amount === "0.00" && <p>Con esta base no hay que ingresar anticipos: cada uno quedaría por debajo de $ 2.500.</p>}
+                                    {advances.bar()}
+                                    <div style={{ overflowX: "auto" }}>
+                                        <table className="table table-cards">
+                                            <thead><tr><th>{advances.head("number")}</th><th>{advances.head("due")}</th><th className="num">{advances.head("amount", "right")}</th>{Object.keys(ADVANCE_KIND).map((k) => <th key={k} className="num">{advances.head(k, "right")}</th>)}<th className="num">{advances.head("left", "right")}</th></tr></thead>
+                                            <tbody>{advances.rows.map((r) => {
+                                                const l = left(r);
+                                                return (
+                                                    <tr key={r.number}>
+                                                        <td><strong>Anticipo {r.number}</strong></td>
+                                                        <td data-label="Vence">{due(r)}{r.estimated && " (estimada)"}</td>
+                                                        <td className="num" data-label="Corresponde">{r.amount === null ? "—" : pesos(r.amount)}</td>
+                                                        {(Object.entries(ADVANCE_KIND) as [AdvanceKind, string][]).map(([k, label]) => <td key={k} className="num" data-label={label}><input inputMode="decimal" placeholder="0,00" aria-label={`${label}, anticipo ${r.number}`} style={{ width: "8.5rem", maxWidth: "100%", textAlign: "right" }} disabled={!canEdit} value={draft.advances.paid[r.number]?.[k] ?? ""} onChange={(e) => setPaid(r.number, k, e.target.value)} /></td>)}
+                                                        <td className="num" data-label="Falta">{l === null ? "—" : pesos(l)}</td>
+                                                    </tr>
+                                                );
+                                            })}</tbody>
+                                        </table>
+                                    </div>
+                                    <p>Cancelado: <strong>{pesos(advancesPaid.toFixed(2))}</strong>. Pasa solo a «Anticipos pagados». «Saldo a favor» es el del año anterior y «Déb. y créd.», el impuesto a los débitos y créditos: lo que uses acá no lo repitas abajo. Las fechas son calculadas: manda el calendario de ARCA.</p>
+                                </>
+                            )}
+                            {view.advances.next && <p>{view.advances.next.amount === "0.00" ? "Con este resultado, el ejercicio siguiente no tendría anticipos." : `Con este resultado, el ejercicio siguiente tendría ${view.advances.next.count} anticipos de ${pesos(view.advances.next.amount)}, desde ${monthName(view.advances.next.from)}.`}</p>}
+                        </section>
+                    )}
                     <section className="card stack">
                         <h2>Retenciones y pagos a cuenta</h2>
                         <p>Tomalos de «Mis Retenciones» y del sistema de cuentas tributarias de ARCA.</p>
-                        <div style={grid}>{Object.entries(CREDIT_LABEL).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={(draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} /></label>)}</div>
+                        <div style={grid}>{Object.entries(CREDIT_LABEL).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit || (k === "ADVANCE" && advancesPaid > 0)} value={k === "ADVANCE" && advancesPaid > 0 ? formatMoney(advancesPaid.toFixed(2)) : (draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} /></label>)}</div>
                     </section>
                 </>
             )}

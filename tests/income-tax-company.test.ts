@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COMPANY_SCALE, computeCompany, defaultExposure, parseCompanyData, type CompanyInput } from "@/lib/income-tax/company";
+import { planAdvances } from "@/lib/income-tax/company-advances";
 import { addMonths, EMPTY_COMPANY, isBankTax, type CompanyData } from "@/lib/income-tax/company-types";
 
 /** Datos sintéticos. Índices: 100 % en 36 meses y 25 % en el año, para controlar a mano. */
@@ -126,6 +127,55 @@ describe("Ganancias de sociedades", () => {
     it("valida lo que llega", () => {
         expect(parseCompanyData(EMPTY_COMPANY).ok).toBe(true);
         for (const bad of [null, {}, { ...EMPTY_COMPANY, donations: "-1" }, { ...EMPTY_COMPANY, losses: { "2025-13": "1.00" } }, { ...EMPTY_COMPANY, credits: { toString: "1.00" } }, { ...EMPTY_COMPANY, adjustments: [{ kind: "OTHER", sign: "ADD", amount: "0.00", note: "" }] }, { ...EMPTY_COMPANY, movements: [{ kind: "PURCHASE", month: "2026-00", amount: "1.00", note: "" }] }]) expect(parseCompanyData(bad).ok).toBe(false);
+    });
+    describe("anticipos", () => {
+        const prior = { name: "2025", closed: true, base: "1000000.00", favor: "100000.00" };
+        const plan = (o: Partial<Parameters<typeof planAdvances>[0]> = {}, d: Partial<CompanyData> = {}) => planAdvances({ startDate: "2026-01-01", endDate: "2026-12-31", cuit: "30-11111111-4", prior, bankTax: { expense: "0.00", asset: "50000.00" }, nextBase: null, ...o }, { ...EMPTY_COMPANY, ...d });
+        it("son nueve del 11,11 %, desde el sexto mes después del cierre anterior", () => {
+            const rows = plan().rows!;
+            expect(rows.map((r) => r.amount)).toEqual(Array(9).fill("111100.00"));
+            // 13/06 es sábado y 15/06 feriado: el primer grupo pasa al 16 y el segundo, al 17.
+            expect(rows[0]).toMatchObject({ number: 1, dueDate: "2026-06-17", estimated: false });
+            expect(rows[8]).toMatchObject({ number: 9, estimated: true });
+            expect(rows[8].dueDate!.slice(0, 7)).toBe("2027-02");
+        });
+        it("la base cargada reemplaza a la propuesta; sin ninguna, no hay importe", () => {
+            expect(plan({}, { advances: { base: "500000.00", paid: {} } }).rows![0].amount).toBe("55550.00");
+            expect(plan({}, { advances: { base: "0.00", paid: {} } }).rows![0].amount).toBe("0.00");
+            expect(plan({ prior: null }).rows![0].amount).toBeNull();
+        });
+        it("por debajo de $ 2.500 no se ingresan", () => {
+            expect(plan({ prior: { ...prior, base: "22502.25" } }).rows![0].amount).toBe("2500.00");
+            expect(plan({ prior: { ...prior, base: "22500.00" } }).rows![0].amount).toBe("0.00");
+        });
+        it("no calcula el régimen anterior ni ejercicios irregulares", () => {
+            expect(plan({ startDate: "2024-12-01", endDate: "2025-11-30" }).rows).toBeNull();
+            expect(plan({ startDate: "2025-01-01", endDate: "2025-12-31" }).rows).toHaveLength(9);
+            expect(plan({ startDate: "2026-04-01" }).rows).toBeNull();
+        });
+        it("avisa si el saldo a favor o el impuesto a los débitos se usan dos veces", () => {
+            const paid = { 1: { PRIOR_BALANCE: "100000.00", BANK_TAX: "11100.00" } };
+            expect(plan({}, { advances: { base: "", paid } }).notes).toEqual([]);
+            expect(plan({}, { advances: { base: "", paid }, credits: { PRIOR_BALANCE: "100000.00", BANK_TAX: "50000.00" } }).notes).toEqual([expect.stringContaining("sobran $ 100.000,00"), expect.stringContaining("se usaron $ 61.100,00")]);
+            expect(plan({ prior: null }, { advances: { base: "", paid }, credits: { PRIOR_BALANCE: "1.00" } }).notes).toEqual([expect.stringContaining("también en la declaración")]);
+        });
+        it("lo cancelado pasa a la declaración y reemplaza el total cargado a mano", () => {
+            const r = run({}, { advances: { base: "", paid: { 1: { PAID: "10000.00", BANK_TAX: "5000.00" }, 2: { PRIOR_BALANCE: "1000.00" } } }, credits: { ADVANCE: "99999.00", WITHHOLDING: "30000.00", BANK_TAX: "7000.00" } });
+            expect(step(r, "Anticipos pagados")).toBe("-16000.00");
+            expect(r.balance).toBe("197000.00");
+        });
+        it("la base del ejercicio siguiente resta retenciones y percepciones, no el resto", () => {
+            const r = run({}, { credits: { WITHHOLDING: "30000.00", PERCEPTION: "20000.00", BANK_TAX: "7000.00", PRIOR_BALANCE: "5000.00", ADVANCE: "1.00" } });
+            expect(r.advanceBase).toBe("200000.00");
+            expect(plan({ nextBase: r.advanceBase }).next).toEqual({ amount: "22220.00", count: 9, from: "2027-06" });
+        });
+        it("el impuesto a los débitos usado en anticipos tampoco se deduce", () => {
+            expect(run({ bankTax: { expense: "8000.00", asset: "0.00" } }, { advances: { base: "", paid: { 1: { BANK_TAX: "5000.00" } } } }).bankTaxTwice).toBe("5000.00");
+        });
+        it("acepta papeles viejos y rechaza datos inválidos", () => {
+            expect(parseCompanyData({ ...EMPTY_COMPANY, advances: undefined })).toMatchObject({ ok: true, value: { advances: { base: "", paid: {} } } });
+            for (const advances of [null, {}, { base: "x", paid: {} }, { base: "", paid: { 10: {} } }, { base: "", paid: { 1: { OTRO: "1.00" } } }, { base: "", paid: { 1: { PAID: "-1" } } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, advances }).ok).toBe(false);
+        });
     });
     it("suma meses", () => { expect(addMonths("2026-01", -1)).toBe("2025-12"); expect(addMonths("2026-12", -36)).toBe("2023-12"); });
 });

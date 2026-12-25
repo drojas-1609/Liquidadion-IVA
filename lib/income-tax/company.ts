@@ -2,7 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { D, roundMoney, sum, ZERO } from "../decimal";
 import type { EspGroup } from "../eecc/catalog";
 import { formatMoney } from "../format";
-import { addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
+import { advancesTotal } from "./company-advances";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
 import { CREDIT_LABEL, type CreditKey } from "./types";
 
 /**
@@ -127,7 +128,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
 
     const lossesLeft: Record<string, string> = {};
     let shares: { cuit: string; name: string; percent: string; amount: string; withdrawals: string; total: string }[] | null = null;
-    let balance: Dec | null = null, bankTaxCarried = ZERO;
+    let balance: Dec | null = null, advanceBase: Dec | null = null, bankTaxCarried = ZERO;
     if (simple) {
         // Art. 54: todo el resultado, ganancia o pérdida, va a los socios. No hay impuesto de la sociedad.
         const percent = sum(input.partners.map((p) => p.percent ?? 0));
@@ -153,8 +154,11 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         if (t.row) {
             add(5, "Impuesto determinado", t.tax, `$ ${formatMoney(D(t.row[1]).toFixed(2))} más el ${t.row[2]} % de lo que supera $ ${formatMoney(D(t.row[0]).toFixed(2))}`, true);
             balance = t.tax;
+            // De la base de los anticipos se restan retenciones y percepciones; no el impuesto a los débitos ni el saldo a favor (RG 5211, art. 3).
+            advanceBase = max(t.tax.minus(data.credits.WITHHOLDING ?? 0).minus(data.credits.PERCEPTION ?? 0), ZERO);
+            const advances = advancesTotal(data);
             for (const k of Object.keys(CREDIT_LABEL) as CreditKey[]) {
-                const credit = D(data.credits[k] ?? 0);
+                const credit = k === "ADVANCE" && !advances.isZero() ? advances : D(data.credits[k] ?? 0);
                 if (credit.isZero()) continue;
                 const used = k === "BANK_TAX" ? min(credit, balance) : credit;
                 if (k === "BANK_TAX") bankTaxCarried = credit.minus(used);
@@ -170,8 +174,8 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         if (feesAllowed.lessThan(fees)) notes.push("Hay honorarios por encima del tope. Esa parte puede ser no computable para quien los cobró (decreto, art. 223).");
     }
     // Lo tomado como pago a cuenta no se deduce (decreto 380/2001, art. 13; ley 27.264, art. 6): lo que el crédito supera al activo salió del gasto.
-    const bankTaxTwice = simple ? ZERO : max(min(D(data.credits.BANK_TAX ?? 0).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
-    return { simple, steps, notes, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, lossesLeft,
+    const bankTaxTwice = simple ? ZERO : max(min(D(data.credits.BANK_TAX ?? 0).plus(advancesTotal(data, "BANK_TAX")).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
+    return { simple, steps, notes, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft,
         inflation: { applies, accumulated: accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), accounts } };
 }
 export type CompanyTax = ReturnType<typeof computeCompany>;
@@ -186,7 +190,7 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, advances = EMPTY_COMPANY.advances } = body;
     if (typeof opted !== "boolean" || !Array.isArray(adjustments) || !isObject(directors) || !isObject(exposed) || !Array.isArray(movements) || !isObject(losses) || !isObject(credits) || !isObject(withdrawals)) return bad("Datos inválidos.");
     if (adjustments.length > 200 || movements.length > 1000 || Object.keys(exposed).length > 5000 || Object.keys(losses).length > 20 || Object.keys(withdrawals).length > 200) return bad("Hay demasiados datos.");
     if (!adjustments.every((a) => isObject(a) && typeof a.kind === "string" && Object.hasOwn(COMPANY_ADJUSTMENT_LABEL, a.kind) && (a.sign === "ADD" || a.sign === "SUBTRACT") && isPositive(a.amount) && isNote(a.note))) return bad("Cada ajuste lleva un importe mayor que cero: elegí si suma o resta.");
@@ -197,7 +201,10 @@ export function parseCompanyData(body: unknown): Result {
     if (!Object.entries(losses).every(([m, a]) => MONTH.test(m) && isPositive(a))) return bad("Cada pérdida anterior lleva su mes de cierre y un importe mayor que cero.");
     if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && isPositive(a))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (!Object.entries(withdrawals).every(([k, a]) => /^\d{2}-\d{8}-\d$/.test(k) && isPositive(a))) return bad("Revisá los retiros de los socios.");
+    const paid = isObject(advances) && isObject(advances.paid) ? advances.paid : null;
+    if (!isObject(advances) || !paid || !(advances.base === "" || isAmount(advances.base)) || !Object.entries(paid).every(([n, p]) => /^[1-9]$/.test(n) && isObject(p) && Object.entries(p).every(([k, a]) => Object.hasOwn(ADVANCE_KIND, k) && isPositive(a)))) return bad("Revisá la base y los importes de los anticipos.");
     return { ok: true, value: {
+        advances: { base: advances.base as string, paid: Object.fromEntries(Object.entries(paid).map(([n, p]) => [n, { ...(p as object) }])) },
         opted, donations, soldAssets, exposed: { ...exposed } as CompanyData["exposed"], losses: { ...losses } as CompanyData["losses"], credits: { ...credits } as CompanyData["credits"], withdrawals: { ...withdrawals } as CompanyData["withdrawals"],
         directors: { amount: directors.amount, people: Number(directors.people), booked: directors.booked },
         adjustments: (adjustments as CompanyAdjustment[]).map(({ kind, sign, amount, note }) => ({ kind, sign, amount, note: note.trim() })),
