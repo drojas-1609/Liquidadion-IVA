@@ -114,9 +114,35 @@ describe("impuesto", () => {
     });
     it("cedular: alícuota propia, deducción repartida entre inversiones y sin tocar la escala", () => {
         const r = run({ 4: 1000 }, { incomes: [other("DIVIDENDS", "1000000"), other("INVESTMENT_5", "6000000"), other("INVESTMENT_15", "7000000", "1000000"), other("SHARES", "100", "900")], losses: { 2024: "5000" } });
-        // Deducción 6.019.671,36 por mitades: 3.009.835,68 a cada una.
-        expect([r.at("2ª · Dividendos"), r.at("2ª · Inversiones en pesos"), r.at("2ª · Inversiones en moneda"), r.at("2ª · Venta de acciones")]).toEqual(["70000.00", "149508.22", "448524.65", "0.00"]);
-        expect(r).toMatchObject({ result: "1000.00", tax: "668032.87" });
+        // La pérdida de 800 en acciones baja 400 a cada una; la deducción de 6.019.671,36, 3.009.835,68.
+        expect([r.at("2ª · Dividendos"), r.at("2ª · Inversiones en pesos"), r.at("2ª · Inversiones en moneda"), r.at("2ª · Venta de acciones")]).toEqual(["70000.00", "149488.22", "448464.65", "0.00"]);
+        expect(r).toMatchObject({ result: "1000.00", tax: "667952.87" });
+    });
+    describe("pérdidas de inversiones (arts. 25 y 98)", () => {
+        it("la del año no baja la escala ni los dividendos, y queda para el siguiente", () => {
+            const r = run({ 4: 20000000 }, { incomes: [other("DIVIDENDS", "1000"), other("SHARES", "100", "900")] }), alone = run({ 4: 20000000 }, { incomes: [other("DIVIDENDS", "1000")] });
+            expect(r).toMatchObject({ tax: alone.tax, yearLoss: "0.00", investmentLoss: "800.00", investmentLossesLeft: {} });
+        });
+        it("las anteriores bajan en proporción a cada alícuota, la más vieja primero, antes de la deducción especial", () => {
+            const r = run({}, { incomes: [other("INVESTMENT_5", "10000000"), other("SHARES", "30000000")], investmentLosses: { 2020: "9", 2024: "8000000" } });
+            // Quedan 32.000.000: 8.000.000 al 5 %, menos 6.019.671,36, y 24.000.000 al 15 %.
+            expect([r.at("Pérdida de inversiones de 2020"), r.at("Pérdida de inversiones de 2024"), r.at("2ª · Inversiones en pesos"), r.at("2ª · Venta de acciones")]).toEqual([undefined, "-8000000.00", "99016.43", "3600000.00"]);
+            expect(r).toMatchObject({ investmentLoss: "0.00", investmentLossesLeft: {}, tax: "3699016.43" });
+        });
+        it("lo que no se usa queda en pesos de su año, y no compensa inmuebles", () => {
+            const d = data({ incomes: [other("SHARES", "1000"), other("PROPERTY", "5000")], investmentLosses: { 2025: "1000" } });
+            const r = computeTax(summarize([], [], d, 12), d, 2026, { 2025: "100", 2026: "125" })!;
+            expect(r).toMatchObject({ investmentLossesLeft: { 2025: "200.00" }, lossesLeft: {}, tax: "0.00" });
+            expect(run({}, { incomes: [other("PROPERTY", "5000")], investmentLosses: { 2024: "1000" } }, 2025)).toMatchObject({ tax: "750.00", investmentLossesLeft: { 2024: "1000.00" } });
+        });
+        it("el reparto con centavos no pierde ni agrega nada", () => {
+            const r = run({}, { incomes: [other("INVESTMENT_5", "0.01"), other("INVESTMENT_15", "0.01"), other("SHARES", "0.01")], investmentLosses: { 2024: "0.01" } });
+            expect(r).toMatchObject({ tax: "0.00", investmentLossesLeft: {} });
+        });
+        it("los años ya guardados se leen igual", () => {
+            expect(parseYearData({ ...EMPTY_YEAR, investmentLosses: undefined })).toEqual({ ok: true, value: EMPTY_YEAR });
+            expect(parseYearData({ ...EMPTY_YEAR, investmentLosses: { x: "1" } }).ok).toBe(false);
+        });
     });
     it("la venta de inmuebles tributa en 2025 y está exenta desde 2026", () => {
         const incomes = [other("PROPERTY", "3000000", "1000000")];
