@@ -44,6 +44,15 @@ export interface Car { assetId: string; name: string; depreciation: string; year
 /** Renta del exterior, en pesos. income: antes del impuesto de allá. booked: lo que el balance ya tiene, con signo. */
 export interface ForeignIncome { note: string; income: string; expenses: string; tax: string; booked: string }
 
+/** Clases cuyas pérdidas sólo bajan ganancias del mismo tipo (art. 25). */
+export const SPECIFIC_KIND = {
+    SECURITIES: "Acciones, cuotas, fondos comunes, títulos y monedas digitales",
+    DERIVATIVES: "Derivados que no son de cobertura",
+} as const;
+export type SpecificKind = keyof typeof SPECIFIC_KIND;
+/** Resultado de ventas o rescates de una clase. result: el impositivo; booked: lo que el balance ya tiene. Los dos con signo. */
+export interface SpecificResult { kind: SpecificKind; note: string; result: string; booked: string }
+
 export interface CompanyData {
     /** Sociedad simple que optó por tributar como sociedad de capital (art. 73 inc. a) punto 8). */
     opted: boolean;
@@ -55,6 +64,8 @@ export interface CompanyData {
     sales: AssetSale[];
     /** Título VIII. losses y credits: mes de cierre → pérdida del exterior e impuesto pagado afuera que quedaron sin usar. */
     foreign: { items: ForeignIncome[]; losses: Record<string, string>; credits: Record<string, string> };
+    /** Resultados de naturaleza específica. losses: clase → mes de cierre → pérdida que queda, en pesos de ese cierre. */
+    specific: { items: SpecificResult[]; losses: Record<SpecificKind, Record<string, string>> };
     /** Gastos de representación registrados y sueldos pagados en el ejercicio, base del tope (art. 91 inc. h). */
     representation: { amount: string; wages: string };
     /** Donaciones a entidades reconocidas, registradas como gasto. */
@@ -72,4 +83,4 @@ export interface CompanyData {
     /** Sociedad simple: CUIT del socio → retiros y sueldos que el balance tomó como gasto (art. 92 inc. b). */
     withdrawals: Record<string, string>;
 }
-export const EMPTY_COMPANY: CompanyData = { opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, credits: {} }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };
+export const EMPTY_COMPANY: CompanyData = { opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };

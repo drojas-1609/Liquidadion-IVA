@@ -140,6 +140,20 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         await db.clientIncomeTaxYear.deleteMany({ where: { clientId: SAS, year: 2025 } });
         await db.fiscalYear.delete({ where: { id: "fy25_ganso" } });
     });
+    it("propone la cuenta de títulos con su signo y guarda la pérdida específica", async () => {
+        const before = Number((await load(SAS)).tax.result);
+        await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Resultado por venta de bonos" } });
+        expect((await load(SAS)).suggested.securities).toEqual([{ note: "Resultado por venta de bonos", booked: "-2000.00" }]);
+        const specific: CompanyData["specific"] = { items: [{ kind: "SECURITIES", note: "Bonos", result: "-2500.00", booked: "-2000.00" }], losses: { SECURITIES: { "2024-12": "10.00" }, DERIVATIVES: {} } };
+        const { data } = await load(SAS);
+        expect(await save(SAS, { ...data, specific })).toBe(200);
+        const v = await load(SAS);
+        expect(v.data.specific).toEqual(specific);
+        // Sale del resultado la pérdida registrada, 2.000; los 2.500 impositivos quedan para su clase.
+        expect(Number(v.tax.result) - before).toBe(2000);
+        expect(await save(SAS, data)).toBe(200);
+        await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Gastos" } });
+    });
     it("cuentas sin rubro: las informa", async () => {
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { eeccEspGroup: null, eeccErGroup: null } });
         expect((await load(SAS)).unclassified).toEqual([`${COSTS} Gastos`]);

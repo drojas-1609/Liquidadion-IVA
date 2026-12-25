@@ -104,6 +104,9 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
     })).filter((a) => Number(a.depreciation) > 0);
     const booked = (pattern: RegExp) => sum(totals.filter((t) => group(t.accountId) === "RESULT" && pattern.test(byId.get(t.accountId)!.name)).map((t) => net(t._sum))).toFixed(2);
 
+    // Por el nombre de la cuenta, con el signo del resultado: decide el estudio.
+    const securities = totals.filter((t) => group(t.accountId) === "RESULT" && /\bacciones\b|t[ií]tulos|bonos\b|fondos? com[uú]n|\bfci\b|cripto|monedas? digital|derivados|futuros/i.test(byId.get(t.accountId)!.name) && !/dividendo/i.test(byId.get(t.accountId)!.name)).map((t) => ({ note: byId.get(t.accountId)!.name.trim(), booked: net(t._sum).negated().toFixed(2) })).filter((x) => Number(x.booked) !== 0);
+
     const raw = companyPapers(saved?.data)[fy.id];
     let data: CompanyData = EMPTY_COMPANY;
     if (raw) { const r = parseCompanyData(raw); if (!r.ok) throw new Error("Papel de Ganancias de sociedades inválido"); data = r.value; }
@@ -124,7 +127,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
         fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },
         legalForm: corporate?.legalForm ?? null, exempt: !!corporate?.nonProfit && corporate.incomeTaxExempt,
         data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, advances, unclassified, axiPosted: axiLines.length > 0,
-        suggested: { movements: suggested, assets, disposed: disposed.map((a) => ({ id: a.id, name: a.description, property: /inmueble|edificio/i.test(a.category), acquired: iso(a.acquisitionDate), cost: a.cost.toFixed(2), years: a.usefulLifeYears, sold: iso(a.disposalDate!), residual: a.cost.minus(accumulatedAfter(a.cost, a.usefulLifeYears, Math.max(fiscalYearsBetween(iso(a.acquisitionDate), iso(fy.startDate)), 0))).toFixed(2) })), representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
+        suggested: { movements: suggested, assets, securities, disposed: disposed.map((a) => ({ id: a.id, name: a.description, property: /inmueble|edificio/i.test(a.category), acquired: iso(a.acquisitionDate), cost: a.cost.toFixed(2), years: a.usefulLifeYears, sold: iso(a.disposalDate!), residual: a.cost.minus(accumulatedAfter(a.cost, a.usefulLifeYears, Math.max(fiscalYearsBetween(iso(a.acquisitionDate), iso(fy.startDate)), 0))).toFixed(2) })), representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
     };
 }
 export type CompanyTaxView = NonNullable<Awaited<ReturnType<typeof loadCompanyTax>>>;
