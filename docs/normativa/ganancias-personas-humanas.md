@@ -36,7 +36,7 @@ Leyes 27.799 y 27.826, [RG 5820](https://biblioteca.arca.gob.ar/search/query/nor
 Se cargan a mano, porque no salen de las facturas de la app.
 
 - **Monotributistas.** Quien además es socio, director o administrador de una sociedad declara Ganancias por esas rentas, e informa como exento lo que ganó en el monotributo ([ARCA, consulta 7197610](https://servicioscf.afip.gob.ar/publico/abc/ABCpaso2.aspx?cat=1499); RG 4309/18, art. 74). Los honorarios de director y de socio gerente no integran el monotributo (consultas 26145462 y 26146174). Las deducciones personales no se prorratean (consulta 568489). La app deja lo facturado como exento, salvo la actividad a la que se le asigne categoría, y no deduce sus gastos.
-- **Sociedad simple** (arts. 53 inc. b y 54): el resultado se atribuye a los socios según su parte, aunque no se haya retirado, y es de tercera categoría.
+- **Sociedad simple** (arts. 53 inc. b y 54): el resultado se atribuye a los socios según su parte, aunque no se haya retirado, y es de tercera categoría. Si la sociedad es cliente del estudio, también bajan retenciones, percepciones, impuesto a los débitos, donaciones y rentas del exterior: ver [ganancias-sociedades.md](ganancias-sociedades.md).
 - **Director, síndico y socio administrador** (arts. 24 inc. b, 82 inc. f y 91 inc. i): cuarta categoría, en el año en que se aprueba la asignación. El excedente del límite deducible para la sociedad puede ser no computable: se carga como exento.
 - **Sueldos y jubilaciones** (art. 30 inc. c, ap. 2; decreto, art. 98): si superan el tope del apartado 1, se computan hasta el del apartado 2 y se suma la doceava parte de las deducciones personales. Si no lo superan, se suman con el trabajo propio hasta el tope del apartado 1. Los descuentos del recibo son deducciones generales. Cuando el sueldo no supera el tope del apartado 1, la app no agrega la doceava parte: es el criterio prudente ante un texto que no lo aclara.
 - **Jubilados:** deducción específica de ocho veces los haberes mínimos del año, en lugar de la ganancia no imponible y la especial, si es mayor. No corresponde con otros ingresos por encima de la ganancia no imponible ni a quien paga Bienes Personales por algo más que su única vivienda. Totales de ARCA: [2025](https://www.arca.gob.ar/gananciasYBienes/ganancias/personas-humanas-sucesiones-indivisas/deducciones/documentos/Deducciones-art-30-2025-Jubilados-HMG-2025.pdf) y [2026](https://www.arca.gob.ar/gananciasYBienes/ganancias/personas-humanas-sucesiones-indivisas/deducciones/documentos/Deducciones-art-30-2025-Jubilados-HMG-2026.pdf). En 2025 el haber de septiembre está mal copiado en el PDF, pero su importe y el total son coherentes.
@@ -44,6 +44,15 @@ Se cargan a mano, porque no salen de las facturas de la app.
 - **Pérdidas de los cinco años anteriores** (art. 25; decreto, art. 75): después de las deducciones generales y antes de las personales, primero la más vieja. Las de ejercicios iniciados desde 2025 se actualizan por IPC entre los meses de cierre. Se usa el índice FACPCE que ya guarda la app, que desde 2017 sigue al IPC nacional.
 - **10 % del alquiler** (art. 85 inc. k): se suma al 40 %, sin tope, con contrato registrado en RELI. El decreto 406/2026, art. 3, dice que la deducción no se aplica «cuando el locador o condómino […] revista la condición de persona humana», y puede leerse como referido sólo al dueño. ARCA la sigue informando para el inquilino en [deducciones generales](https://www.arca.gob.ar/gananciasYBienes/ganancias/personas-humanas-sucesiones-indivisas/deducciones/deducciones-generales.asp) (consultado el 24/12/2026). El titular decidió computarla ese mismo día.
 
+## Rentas del exterior
+
+Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de una sociedad simple.
+
+- Se determinan aparte. Una pérdida del exterior no baja la ganancia argentina; queda cinco años contra ganancias del exterior. La pérdida argentina sí baja la del exterior, primero la del año y después las anteriores.
+- De las deducciones personales, sólo la ganancia no imponible y las cargas de familia, en lo que superan a la ganancia argentina, bajan la del exterior. La deducción especial, no (art. 128). La app compara con la ganancia argentina que queda después de deducciones generales y pérdidas anteriores.
+- Lo que queda se suma a la escala. El impuesto pagado afuera se computa hasta la diferencia entre la escala con y sin esa ganancia; el sobrante, cinco años.
+- **No incluye** ventas de acciones, títulos, monedas digitales ni inmuebles del exterior, que pagan 15 % aparte (art. 94), ni la conversión de moneda.
+
 ## Lo que no hace todavía
 
-Rentas del exterior, arrastre de pérdidas de inversiones, patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»).
+Ventas de bienes del exterior al 15 %, arrastre de pérdidas de inversiones, patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»).

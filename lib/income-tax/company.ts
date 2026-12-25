@@ -110,7 +110,8 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     const scale = COMPANY_SCALE[Number(input.startDate.slice(0, 4))];
     const determine = (feesAllowed: Dec) => {
         const net = beforeFees.minus(feesAllowed);
-        const donationsAllowed = min(donations, roundMoney(max(net, ZERO).times("0.05")));
+        // La sociedad simple no las deduce: las computan los socios (decreto, art. 202).
+        const donationsAllowed = simple ? ZERO : min(donations, roundMoney(max(net, ZERO).times("0.05")));
         const result = net.minus(donationsAllowed);
         const afterLosses = result.minus(sum(losses.map((l) => l.current))), local = max(afterLosses, ZERO);
         // La pérdida del exterior no baja la ganancia argentina; al revés sí, después de usar las del exterior (art. 131).
@@ -144,28 +145,27 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         add(4, "Ajuste por inflación impositivo: dinámico", dynamic);
     }
     if (!fees.isZero()) add(4, "Honorarios de directores o socios administradores", (data.directors.booked ? fees : ZERO).minus(feesAllowed), `Deducibles: ${money(feesAllowed)} de ${money(fees)}. Tope: 25 % de la utilidad contable antes de los honorarios y después del impuesto, o $ 12.500 por persona`);
-    if (!donations.isZero()) add(4, "Donaciones", donations.minus(t.donationsAllowed), `Deducibles: ${money(t.donationsAllowed)} de ${money(donations)}. Tope: 5 % de la ganancia neta`);
+    if (!donations.isZero()) add(4, "Donaciones", donations.minus(t.donationsAllowed), simple ? "Las computan los socios, según su parte" : `Deducibles: ${money(t.donationsAllowed)} de ${money(donations)}. Tope: 5 % de la ganancia neta`);
     add(4, "Resultado impositivo", t.result, data.foreign.items.length > 0 ? "De fuente argentina" : undefined, true);
     for (const f of data.foreign.items) add(4, `Exterior: ${f.note || "sin detalle"}`, D(f.income).minus(f.expenses));
     if (data.foreign.items.length > 0) add(4, "Resultado del exterior", foreignResult, undefined, true);
 
     const lossesLeft: Record<string, string> = {}, foreignLossesLeft: Record<string, string> = {}, foreignCreditsLeft: Record<string, string> = {};
-    let shares: { cuit: string; name: string; percent: string; amount: string; withdrawals: string; total: string }[] | null = null;
+    let shares: { cuit: string; name: string; percent: string; amount: string; withdrawals: string; total: string; foreign: string; foreignTax: string; withholding: string; perception: string; bankTax: string; donations: string }[] | null = null;
     let balance: Dec | null = null, advanceBase: Dec | null = null, bankTaxCarried = ZERO;
     if (simple) {
         // Art. 54: todo el resultado, ganancia o pérdida, va a los socios. No hay impuesto de la sociedad.
         const percent = sum(input.partners.map((p) => p.percent ?? 0));
         if (input.partners.length === 0 || !percent.equals(100)) notes.push(`Las participaciones de los socios suman ${percent.toString()} %: completalas en los datos de la entidad para repartir el resultado.`);
         else {
-            let rest = t.result;
+            // El último se lleva el redondeo.
+            const split = (total: Dec) => { let rest = total; return input.partners.map((p, i) => { const part = i === input.partners.length - 1 ? rest : roundMoney(total.times(p.percent!).div(100)); rest = rest.minus(part); return part.toFixed(2); }); };
+            const [amount, foreign, foreignTax, withholding, perception, bankTax, gifts] = [t.result, foreignResult, sum(data.foreign.items.map((f) => f.tax)), data.credits.WITHHOLDING, data.credits.PERCEPTION, data.credits.BANK_TAX, donations].map((v) => split(D(v ?? 0)));
             shares = input.partners.map((p, i) => {
-                const amount = i === input.partners.length - 1 ? rest : roundMoney(t.result.times(p.percent!).div(100));
-                rest = rest.minus(amount);
                 const own = D(data.withdrawals[p.cuit] ?? 0);
-                return { cuit: p.cuit, name: p.name, percent: p.percent!, amount: amount.toFixed(2), withdrawals: own.toFixed(2), total: amount.plus(own).toFixed(2) };
+                return { cuit: p.cuit, name: p.name, percent: p.percent!, amount: amount[i], withdrawals: own.toFixed(2), total: own.plus(amount[i]).toFixed(2), foreign: foreign[i], foreignTax: foreignTax[i], withholding: withholding[i], perception: perception[i], bankTax: bankTax[i], donations: gifts[i] };
             });
         }
-        if (!foreignResult.isZero()) notes.push(`El resultado del exterior, ${money(foreignResult)}, también es de los socios, pero la app no lo reparte ni lo pasa a su Ganancias: cargalo aparte (art. 147).`);
     } else {
         const absorb = (list: typeof losses, gain: Dec, left: Record<string, string>, label: string) => {
             let available = gain;
@@ -214,7 +214,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         if (feesAllowed.lessThan(fees)) notes.push("Hay honorarios por encima del tope. Esa parte puede ser no computable para quien los cobró (decreto, art. 223).");
     }
     // Lo tomado como pago a cuenta no se deduce (decreto 380/2001, art. 13; ley 27.264, art. 6): lo que el crédito supera al activo salió del gasto.
-    const bankTaxTwice = simple ? ZERO : max(min(D(data.credits.BANK_TAX ?? 0).plus(advancesTotal(data, "BANK_TAX")).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
+    const bankTaxTwice = max(min(D(data.credits.BANK_TAX ?? 0).plus(simple ? ZERO : advancesTotal(data, "BANK_TAX")).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
     return { simple, steps, notes, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft,
         inflation: { applies, accumulated: accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), accounts } };
 }

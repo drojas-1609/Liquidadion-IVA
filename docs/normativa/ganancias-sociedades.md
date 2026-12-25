@@ -10,7 +10,7 @@ Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.go
   - *Estático:* activo menos pasivo computables al cierre anterior, según la apertura histórica. Bienes de uso e intangibles no se computan. Tampoco, salvo que el estudio lo cambie: acciones y fondos comunes (inc. a, punto 7), pagos a cuenta de Ganancias, incluido el impuesto a los débitos y créditos (punto 16), y el propio impuesto a las ganancias, que no es una provisión admitida (inc. b). Se reconocen por el nombre de la cuenta. Quedan para revisar esas cuentas, las demás inversiones, las previsiones, los honorarios de directores y los saldos con partes relacionadas.
   - *Dinámico:* la app propone compras de bienes de uso y movimientos del patrimonio neto; el estudio los confirma.
 - **Honorarios de directores y socios administradores** (art. 91 inc. i; decreto, art. 222): hasta el 25 % de la utilidad contable después del impuesto determinado, o $ 12.500 por persona. Como el impuesto depende del tope, se repite el cálculo hasta que coinciden. No se aplica el aumento del 40 % o 60 % del monto fijo. La utilidad se toma del libro ajustado cuando la norma contable vigente exige presentar los estados así (criterio del titular y respuesta de AFIP en el Espacio de Diálogo del 2/5/2019), y **antes de restar los honorarios**: si ya figuran como gasto, se suman. La ley y el decreto no lo aclaran; lo resolvió la CNACAF, Sala I, en [«Papel Prensa»](https://mrconsultores.com.ar/wp-content/uploads/2024/12/11-Ganancias.-Honorarios-del-Directorio.-Tope.pdf) (27/05/2025, confirma al Tribunal Fiscal; antes, «Egon Zehnder» y «Eastel»), y así lo hacen los papeles del estudio. **Riesgo:** el Fisco sostuvo lo contrario en esos casos. No se encontró un fallo de la Corte sobre el punto ni se leyó el texto completo de la sentencia de Cámara.
-- **Donaciones** (art. 85 inc. c): hasta el 5 % de la ganancia neta.
+- **Donaciones** (art. 85 inc. c): hasta el 5 % de la ganancia neta. En sociedades simples no las deduce la sociedad (decreto, art. 202).
 - **Pérdidas** (art. 25): cinco años, primero la más vieja. Se actualizan por IPC las de ejercicios iniciados desde 2025; la app lo reconoce por el cierre (12/2025 en adelante), que puede fallar en ejercicios irregulares.
 - **Amortización** (arts. 87, 88 y 93): se propone la diferencia por IPC de los bienes de uso comprados desde 2018. Los autos quedan afuera: van con su tope.
 - **Autos** (art. 92 inc. l; decreto, art. 232; [RG 94/98](https://servicios.infoleg.gob.ar/infolegInternet/anexos/45000-49999/49475/norma.htm)): de cada uno se deduce la amortización, el alquiler o el leasing que corresponde a un costo de $ 20.000 dividido por la vida útil, y hasta $ 7.200 de gastos por año. Los topes son por unidad: no se compensan. Los importes son los nominales de la norma, que [ARCA mantiene en su consulta frecuente](https://www.afip.gob.ar/genericos/guiavirtual/consultas_detalle.aspx?id=666976); tampoco se actualiza la cuota de $ 20.000 por IPC. **Punto discutido:** la CNACAF, Sala IV, en [«Roemmers»](https://documento.errepar.com/actualidad/deben-actualizarse-los-topes-para-deducir-gastos-de-mantenimiento-de-automoviles-en-ganancias-20250804175100794) (10/07/2025), declaró inconstitucionales esos montos por no estar actualizados y admitió ajustarlos por IPIM. Se leyó por un comentario, no la sentencia, y no se encontró si quedó firme. No tienen tope las camionetas de carga ni los camiones, ni los autos cuya explotación es el objeto principal (alquiler, taxis, remises, viajantes). La app propone los bienes por el nombre; decide el estudio. No calcula la venta ni la pérdida por desuso de un auto con tope.
@@ -29,7 +29,7 @@ Ley, arts. 1, 25 (último párrafo), 106 (inc. a, punto 8), 124 a 133, 147, 155,
 - **Donaciones:** la ganancia del exterior no cuenta para el tope del 5 % (art. 160 inc. a, punto 1).
 - **Ajuste por inflación:** las inversiones en el exterior no son activo computable. La app no las reconoce por el nombre: se revisan en el ajuste estático.
 - **Anticipos:** el impuesto pagado afuera se resta de la base (RG 5211, art. 3 inc. a, punto v).
-- **Sociedades simples** (arts. 147 y 174): el resultado y el impuesto del exterior también son de los socios, pero la app no los reparte. Avisa en el papel de la sociedad y en la Ganancias personal del socio.
+- **Sociedades simples** (arts. 147 y 174): el resultado y el impuesto del exterior también son de los socios, según su parte.
 - **No calcula:** sucursales en el exterior (se determinan en su moneda), atribución de rentas de sociedades controladas ni de trusts (art. 130, incs. d a f), requisitos de participación para tomar el impuesto pagado por la sociedad del exterior (decreto, art. 306), pérdidas por venta de acciones y títulos, que sólo se compensan entre sí (art. 132), ni devoluciones del impuesto extranjero (arts. 173 y 176).
 
 ## Anticipos
@@ -47,6 +47,14 @@ Fuentes consultadas el 24/12/2026: [RG 5211/2022, texto actualizado](https://bib
 
 Sección IV de la LGS (arts. 53 inc. b y 54): no pagan el impuesto; todo el resultado, ganancia o pérdida, se reparte según la participación cargada. Los retiros y sueldos tomados como gasto se suman a la parte de quien los cobró (art. 92 inc. b). Si optaron por el art. 73 inc. a) punto 8, tributan como sociedad de capital.
 
+Con el resultado bajan a cada socio, en la misma proporción:
+
+- **Retenciones** ([RG 830, art. 9](https://servicios.infoleg.gob.ar/infolegInternet/anexos/60000-64999/62872/texact.htm)).
+- **Percepciones.** La [RG 5617](https://biblioteca.afip.gob.ar/search/query/norma.aspx?p=t:RAG|n:5617|o:9|a:2024|f:18/12/2024) y la [RG 2281](https://www.argentina.gob.ar/normativa/nacional/norma-130808/actualizacion) las tratan como impuesto ingresado, pero no dicen cómo pasan a los socios. **Criterio de la app, por analogía** con las retenciones: no se encontró una norma expresa.
+- **Impuesto a los débitos y créditos** ([decreto 380/2001, anexo, art. 13](https://servicios.infoleg.gob.ar/infolegInternet/anexos/65000-69999/66561/texact.htm)): cada socio lo usa hasta lo que aumenta su impuesto por sumar la ganancia de esa sociedad. La app compara el impuesto con y sin cada una, e informa lo que sobra. Tampoco se deduce en la sociedad.
+- **Donaciones** (decreto, art. 202): las deduce el socio, con su propio tope del 5 %.
+- **Rentas del exterior** e impuesto pagado afuera (ley, arts. 147 y 174).
+
 La parte de cada socio pasa a su Ganancias personal, por CUIT, desde el papel guardado y en el año del cierre. No se copia: se calcula al abrir. Quien no tiene acceso a la sociedad ve un aviso, sin nombre ni importe.
 
 ## Comparación con declaraciones presentadas
@@ -55,4 +63,4 @@ El 24/12/2026 se comparó el cálculo con dos F.713 presentados y una planilla d
 
 ## Lo que no hace todavía
 
-Sucursales y sociedades controladas en el exterior, reparto de rentas del exterior a los socios, promoción, quebrantos específicos, venta de autos con tope, retenciones de la sociedad simple a los socios, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.
+Sucursales y sociedades controladas en el exterior, promoción, quebrantos específicos, venta de autos con tope, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.

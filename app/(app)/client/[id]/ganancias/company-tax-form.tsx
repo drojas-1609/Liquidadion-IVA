@@ -95,10 +95,12 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
         bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
         draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
-        "No incluye regímenes de promoción, ventas de acciones con pérdida ni sucursales en el exterior.",
+        tax.simple ? "No incluye regímenes de promoción, ventas de acciones con pérdida ni sucursales en el exterior. Si hubo ventas de acciones, títulos o inmuebles del exterior, el socio paga 15 % aparte (art. 94): no las cargues acá." : "No incluye regímenes de promoción, ventas de acciones con pérdida ni sucursales en el exterior.",
         ...tax.notes,
         ...(view.advances?.notes ?? []),
     ].filter((a): a is string => typeof a === "string");
+
+    const extras = ([["foreign", "Resultado del exterior"], ["foreignTax", "Impuesto pagado afuera"], ["withholding", "Retenciones"], ["perception", "Percepciones"], ["bankTax", "Débitos y créditos"], ["donations", "Donaciones"]] as const).filter(([k]) => tax.shares?.some((s) => Number(s[k]) !== 0));
 
     return (
         <>
@@ -132,7 +134,13 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                                     <thead><tr><th>Socio</th><th className="num">Parte</th><th className="num">Resultado</th><th className="num">Retiros tomados como gasto</th><th className="num">Total a declarar</th></tr></thead>
                                     <tbody>{tax.shares.map((s) => <tr key={s.cuit}><td><strong>{s.name}</strong><br /><small>{s.cuit}</small></td><td className="num" data-label="Parte">{Number(s.percent).toLocaleString("es-AR")} %</td><td className="num" data-label="Resultado">{pesos(s.amount)}</td><td className="num" data-label="Retiros">{pesos(s.withdrawals)}</td><td className="num" data-label="Total a declarar"><strong>{pesos(s.total)}</strong></td></tr>)}</tbody>
                                 </table>
-                                <p>Si el socio es cliente del estudio, el total pasa solo a su Ganancias cuando guardás este papel.</p>
+                                {extras.length > 0 && (
+                                    <table className="table table-cards">
+                                        <thead><tr><th>También le toca a cada socio</th>{extras.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
+                                        <tbody>{tax.shares.map((s) => <tr key={s.cuit}><td><strong>{s.name}</strong></td>{extras.map(([k, l]) => <td key={k} className="num" data-label={l}>{pesos(s[k])}</td>)}</tr>)}</tbody>
+                                    </table>
+                                )}
+                                <p>Si el socio es cliente del estudio, todo esto pasa solo a su Ganancias cuando guardás este papel.</p>
                             </div>
                         )}
                     </>
@@ -314,13 +322,14 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                             {view.advances.next && <p>{view.advances.next.amount === "0.00" ? "Con este resultado, el ejercicio siguiente no tendría anticipos." : `Con este resultado, el ejercicio siguiente tendría ${view.advances.next.count} anticipos de ${pesos(view.advances.next.amount)}, desde ${monthName(view.advances.next.from)}.`}</p>}
                         </section>
                     )}
-                    <section className="card stack">
-                        <h2>Retenciones y pagos a cuenta</h2>
-                        <p>Tomalos de «Mis Retenciones» y del sistema de cuentas tributarias de ARCA.</p>
-                        <div style={grid}>{Object.entries(CREDIT_LABEL).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit || (k === "ADVANCE" && advancesPaid > 0)} value={k === "ADVANCE" && advancesPaid > 0 ? formatMoney(advancesPaid.toFixed(2)) : (draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} /></label>)}</div>
-                    </section>
                 </>
             )}
+
+            <section className="card stack">
+                <h2>Retenciones y pagos a cuenta</h2>
+                <p>Tomalos de «Mis Retenciones» y del sistema de cuentas tributarias de ARCA.{tax.simple && " La sociedad no los usa: se reparten entre los socios según su parte."}</p>
+                <div style={grid}>{Object.entries(CREDIT_LABEL).filter(([k]) => !tax.simple || !["ADVANCE", "PRIOR_BALANCE"].includes(k)).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit || (k === "ADVANCE" && advancesPaid > 0)} value={k === "ADVANCE" && advancesPaid > 0 ? formatMoney(advancesPaid.toFixed(2)) : (draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} /></label>)}</div>
+            </section>
 
             {error && <p role="alert">{error}</p>}
             {canEdit && <div style={row}><button type="button" className="btn btn-primary" disabled={busy || (!dirty && view.saved)} onClick={save}>{busy ? "Guardando…" : "Guardar y recalcular"}</button>{dirty && <span role="status">Hay cambios sin guardar: el cálculo de arriba todavía no los incluye.</span>}</div>}

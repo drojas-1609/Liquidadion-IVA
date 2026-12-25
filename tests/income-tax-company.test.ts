@@ -106,7 +106,7 @@ describe("Ganancias de sociedades", () => {
         expect(twice("0.00")).toBe("0.00");
         // El sobrante de otro ejercicio no puede sumar más que el gasto.
         expect(twice("900000.00")).toBe("67000.00");
-        expect(twice("100000.00", undefined, { simple: true })).toBe("0.00");
+        expect(twice("100000.00", undefined, { simple: true })).toBe(twice("100000.00"));
     });
     it("reconoce el impuesto a los débitos por el nombre", () => {
         for (const n of ["Impuesto a los débitos y créditos (no computable)", "Imp. Ley 25413", "Imp. Ley 25.412", "Imp. Déb. y Créd.", "Impuesto sobre los Créditos y Débitos", "IDCB"]) expect(isBankTax(n), n).toBe(true);
@@ -119,6 +119,14 @@ describe("Ganancias de sociedades", () => {
             expect(r.tax).toBeNull();
             expect(r.balance).toBeNull();
             expect(r.shares!.map((s) => s.total)).toEqual(["333433.00", "666667.00"]);
+        });
+        it("reparte retenciones, percepciones, impuesto a los débitos y donaciones; las donaciones no bajan su resultado", () => {
+            const base = run({ simple: true, partners }).result;
+            const r = run({ simple: true, partners }, { donations: "300.00", credits: { WITHHOLDING: "100.00", PERCEPTION: "10.00", BANK_TAX: "1.00", ADVANCE: "999.00" } });
+            expect(Number(r.result) - Number(base)).toBe(300);
+            const total = (k: "withholding" | "perception" | "bankTax" | "donations") => r.shares!.reduce((n, s) => n + Math.round(Number(s[k]) * 100), 0) / 100;
+            expect([total("withholding"), total("perception"), total("bankTax"), total("donations")]).toEqual([100, 10, 1, 300]);
+            expect(r.shares![0].withholding).toBe("33.33");
         });
         it("también reparte la pérdida", () => expect(run({ simple: true, partners, historic: { preTax: "-100.00" } }).shares!.map((s) => s.amount)).toEqual(["-33.33", "-66.67"]));
         it("sin el 100 % de las participaciones no reparte", () => expect(run({ simple: true, partners: partners.slice(1) }).shares).toBeNull());
@@ -165,10 +173,9 @@ describe("Ganancias de sociedades", () => {
         it("la pérdida argentina que no entra queda para los próximos", () => {
             expect(run(books("-500000.00"), foreign({ items: [{ ...item, booked: "0.00" }] })).notes.join()).toContain("pérdida impositiva de $ 100.000,00, después de compensar");
         });
-        it("la sociedad simple no lo reparte y avisa", () => {
-            const r = run({ ...books("1340000.00"), simple: true, partners: [{ cuit: "20-11111111-2", name: "Uno", percent: "100" }] }, foreign());
-            expect(r.shares![0].amount).toBe("1000000.00");
-            expect(r.notes.join()).toContain("la app no lo reparte");
+        it("la sociedad simple reparte el resultado y el impuesto del exterior, sin mezclarlo con el argentino", () => {
+            const r = run({ ...books("1340000.00"), simple: true, partners: [{ cuit: "20-11111111-2", name: "Uno", percent: "33.33" }, { cuit: "27-11111111-4", name: "Dos", percent: "66.67" }] }, foreign());
+            expect(r.shares).toMatchObject([{ amount: "333300.00", foreign: "133320.00", foreignTax: "19998.00" }, { amount: "666700.00", foreign: "266680.00", foreignTax: "40002.00" }]);
         });
         it("valida y acepta papeles viejos", () => {
             expect(parseCompanyData({ ...EMPTY_COMPANY, foreign: undefined })).toEqual({ ok: true, value: EMPTY_COMPANY });

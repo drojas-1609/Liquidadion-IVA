@@ -26,7 +26,7 @@ export interface Relative { kind: keyof typeof RELATIVE_LABEL; months: number; s
 
 /**
  * Rentas que no salen de las facturas de la app. scale: categoría que va a la escala; flat: alícuota propia
- * (arts. 95 a 99); ninguna de las dos: exenta, sólo se informa.
+ * (arts. 95 a 99); foreign: fuente extranjera, se determina aparte (título VIII); ninguna: exenta, sólo se informa.
  */
 export const INCOME_KINDS = {
     RENT: { label: "1ª · Alquileres gravados", scale: 1 },
@@ -43,15 +43,16 @@ export const INCOME_KINDS = {
     INVESTMENT_15: { label: "2ª · Inversiones en moneda extranjera o con ajuste, y monedas digitales (15 %)", flat: 15 },
     SHARES: { label: "2ª · Venta de acciones o cuotas sociales sin exención (15 %)", flat: 15 },
     PROPERTY: { label: "2ª · Venta de inmuebles comprados desde 2018 (15 %)", flat: 15 },
+    FOREIGN: { label: "Exterior · Dividendos, intereses, alquileres y otras (sin ventas de acciones, títulos ni inmuebles)", foreign: true },
     MONOTRIBUTO: { label: "Exenta · Ingresos del monotributo sin factura en la app" },
     EXEMPT: { label: "Exenta o no computable · Otra" },
-} as const satisfies Record<string, { label: string; scale?: Category; flat?: number }>;
+} as const satisfies Record<string, { label: string; scale?: Category; flat?: number; foreign?: true }>;
 export type IncomeKind = keyof typeof INCOME_KINDS;
 /** Art. 82 incs. a) a c): tienen su propia deducción especial. Sus descuentos son deducciones generales, no gastos. */
 export const WAGES: readonly IncomeKind[] = ["SALARY", "PENSION"];
 /** expenses: gastos, pérdida o, en sueldos y jubilaciones, los descuentos del recibo. */
 export interface OtherIncome { kind: IncomeKind; amount: string; expenses: string; note: string }
-export const kindInfo = (k: IncomeKind): { label: string; scale?: Category; flat?: number } => INCOME_KINDS[k];
+export const kindInfo = (k: IncomeKind): { label: string; scale?: Category; flat?: number; foreign?: true } => INCOME_KINDS[k];
 
 /** Arts. 85 y afines: lo que se pagó en el año. El tope lo aplica el cálculo. */
 export const DEDUCTION_LABEL = {
@@ -80,6 +81,9 @@ export const CREDIT_LABEL = {
     PRIOR_BALANCE: "Saldo a favor del año anterior",
 } as const;
 export type CreditKey = keyof typeof CREDIT_LABEL;
+/** En sociedades, el impuesto de afuera se carga con cada renta del exterior. */
+export const PERSON_CREDIT_LABEL = { FOREIGN_TAX: "Impuesto a la renta pagado en el exterior", ...CREDIT_LABEL } as const;
+export type PersonCreditKey = keyof typeof PERSON_CREDIT_LABEL;
 
 export interface YearData {
     modality: Modality | null;
@@ -87,12 +91,14 @@ export interface YearData {
     /** Deducción especial, art. 30 inc. c) ap. 1. La cuarta categoría no necesita personalWork. */
     special: { personalWork: boolean; newProfessional: boolean; contributionsPaid: boolean };
     deductions: Partial<Record<DeductionKey, string>>;
-    credits: Partial<Record<CreditKey, string>>;
+    credits: Partial<Record<PersonCreditKey, string>>;
     /** Jubilado que no paga Bienes Personales, o sólo por su única vivienda (art. 30, anteúltimos párrafos). */
     pensioner: boolean;
     incomes: OtherIncome[];
     /** Año → pérdida impositiva que todavía queda, en pesos de ese año. */
     losses: Record<string, string>;
+    /** Igual que losses, para el exterior: pérdidas e impuesto pagado afuera que quedaron sin usar. */
+    foreign: { losses: Record<string, string>; credits: Record<string, string> };
     /** Código de actividad → categoría. NONE: ventas sin actividad. */
     activities: Record<string, Category>;
     /** Categoría de los gastos sin decisión propia. */
@@ -102,7 +108,7 @@ export interface YearData {
     adjustments: Adjustment[];
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [] };
+export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [] };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -129,7 +135,7 @@ export function parseYearData(body: unknown): Result {
         if (typeof a.note !== "string" || a.note.length > 300) return bad("La nota del ajuste admite hasta 300 caracteres.");
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
-    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {} } = body;
+    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, foreign = EMPTY_YEAR.foreign } = body;
     if (modality !== null && !(typeof modality === "string" && Object.hasOwn(MODALITY_LABEL, modality))) return bad("Elegí la forma de presentación.");
     if (!Array.isArray(family) || family.length > 30) return bad("Revisá las cargas de familia.");
     const relatives: Relative[] = [];
@@ -141,7 +147,7 @@ export function parseYearData(body: unknown): Result {
     if (relatives.reduce((n, r) => n + (r.kind === "SPOUSE" ? r.months : 0), 0) > 12) return bad("El cónyuge no puede sumar más de 12 meses en el año.");
     if (!isObject(special) || ![special.personalWork, special.newProfessional, special.contributionsPaid].every((v) => typeof v === "boolean")) return bad("Revisá los datos de la deducción especial.");
     if (!amounts(deductions, DEDUCTION_LABEL)) return bad("Cada deducción lleva un importe mayor que cero.");
-    if (!amounts(credits, CREDIT_LABEL)) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
+    if (!amounts(credits, PERSON_CREDIT_LABEL)) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (typeof pensioner !== "boolean") return bad("Revisá los datos de la jubilación.");
     if (!Array.isArray(incomes) || incomes.length > 100) return bad("Revisá las otras rentas.");
     const others: OtherIncome[] = [];
@@ -151,9 +157,11 @@ export function parseYearData(body: unknown): Result {
         if (typeof r.note !== "string" || r.note.length > 300) return bad("El detalle de la renta admite hasta 300 caracteres.");
         others.push({ kind: r.kind as IncomeKind, amount: r.amount, expenses: r.expenses, note: r.note.trim() });
     }
-    if (!isObject(losses) || !Object.entries(losses).every(([y, a]) => /^20\d\d$/.test(y) && typeof a === "string" && AMOUNT.test(a) && Number(a) > 0)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
+    const byYear = (v: unknown) => isObject(v) && Object.entries(v).every(([y, a]) => /^20\d\d$/.test(y) && typeof a === "string" && AMOUNT.test(a) && Number(a) > 0);
+    if (!isObject(foreign) || !byYear(foreign.losses) || !byYear(foreign.credits)) return bad("Revisá las pérdidas y los impuestos del exterior de años anteriores.");
+    if (!byYear(losses)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
     return { ok: true, value: {
-        pensioner, incomes: others, losses: { ...losses as YearData["losses"] },
+        pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },
         modality: modality as Modality | null, family: relatives,
         special: { personalWork: special.personalWork as boolean, newProfessional: special.newProfessional as boolean, contributionsPaid: special.contributionsPaid as boolean },
         deductions: { ...deductions as YearData["deductions"] }, credits: { ...credits as YearData["credits"] }, activities: Object.fromEntries(activities) as YearData["activities"], defaultExpense: body.defaultExpense as Category | null, suppliers: Object.fromEntries(suppliers) as YearData["suppliers"], adjustments } };

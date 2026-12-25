@@ -123,27 +123,30 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
     });
     it("la parte del socio pasa a su Ganancias personal, sólo si quien consulta ve la sociedad", async () => {
         const shares = (visible: object) => db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, visible));
-        expect(await shares({ organizationId: ORG })).toMatchObject({ incomes: [], alerts: [expect.stringContaining("falta completar y guardar")] });
+        expect(await shares({ organizationId: ORG })).toMatchObject({ shares: [], alerts: [expect.stringContaining("falta completar y guardar")] });
         expect(await save(SIMPLE, { ...EMPTY_COMPANY, withdrawals: { [CUIT]: "100.00" } })).toBe(200);
         expect((await load(SIMPLE)).tax).toMatchObject({ simple: true, tax: null, result: "7000.00" });
-        const { incomes, alerts } = await shares({ organizationId: ORG });
+        const { shares: mine, alerts } = await shares({ organizationId: ORG });
         expect(alerts).toEqual([]);
-        expect(incomes).toMatchObject([{ kind: "COMPANY_SHARE", amount: "2900.00", expenses: "0.00" }]);
-        const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, incomes);
+        expect(mine).toMatchObject([{ amount: "2900.00", withholding: "0.00" }]);
+        const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, mine);
         expect(person).toMatchObject({ data: { incomes: [] }, tax: { result: "2900.00" } });
         const hidden = await shares({ organizationId: ORG, id: PERSON });
-        expect(hidden.incomes).toEqual([]);
+        expect(hidden.shares).toEqual([]);
         expect(hidden.alerts.join()).not.toContain("Sintético");
     });
-    it("rentas del exterior: se guardan, y el socio de una sociedad simple recibe el aviso", async () => {
+    it("al socio le llegan también exterior, retenciones, percepciones, impuesto a los débitos y donaciones", async () => {
         const foreign = { items: [{ note: "Dividendos", income: "400.00", expenses: "0.00", tax: "60.00", booked: "-1.00" }], losses: { "2024-12": "10.00" }, credits: { "2024-12": "5.00" } };
-        expect(await save(SIMPLE, { ...EMPTY_COMPANY, foreign })).toBe(200);
+        expect(await save(SIMPLE, { ...EMPTY_COMPANY, foreign, donations: "9.00", credits: { WITHHOLDING: "100.00", PERCEPTION: "50.00", BANK_TAX: "10.00" } })).toBe(200);
         const v = await load(SIMPLE);
         expect(v.data.foreign).toEqual(foreign);
-        expect(v.tax.result).toBe("7001.00");
-        const { incomes, alerts } = await db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, { organizationId: ORG }));
-        expect(incomes).toMatchObject([{ amount: "2800.40" }]);
-        expect(alerts).toEqual([expect.stringContaining("no está sumada")]);
+        expect(v.tax.result).toBe("7010.00");
+        const { shares, alerts } = await db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, { organizationId: ORG }));
+        expect(alerts).toEqual([]);
+        expect(shares).toEqual([expect.objectContaining({ amount: "2804.00", foreign: "160.00", foreignTax: "24.00", withholding: "40.00", perception: "20.00", bankTax: "4.00", donations: "3.60" })]);
+        const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, shares);
+        // No llega a pagar impuesto: las retenciones vuelven como saldo a favor y el impuesto a los débitos no se usa.
+        expect(person).toMatchObject({ data: { credits: {} }, shareBankTax: [{ used: "0.00", excess: "4.00" }], tax: { balance: "-60.00", foreignCreditsLeft: { 2026: "24.00" } } });
         expect(await save(SIMPLE, EMPTY_COMPANY)).toBe(200);
     });
     it("los anticipos toman la base y el saldo a favor del papel guardado del ejercicio anterior", async () => {
