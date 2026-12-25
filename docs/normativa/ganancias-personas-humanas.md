@@ -61,8 +61,9 @@ Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de un
   - El impuesto pagado afuera se computa hasta lo que pagan la escala por el exterior y estas ventas, en conjunto (arts. 1, 165 y 175).
   - Lo que la ganancia argentina no alcanza a absorber baja estas ventas: la pérdida argentina del año, las anteriores, y la ganancia no imponible y las cargas de familia. La deducción especial, no (arts. 128 y 131). Es el bloque «Acciones de fuente extranjera» de la determinación del F.2711, visto el 25/12/2026 en una declaración presentada; su manual (versión 2.09/26, módulo 4) lo nombra como cálculo aparte. Reemplaza al criterio anterior de la app, que no les restaba nada.
   - *Criterios de la app:* si hay otras rentas del exterior, lo que sobra baja primero ésas y después las ventas, en el orden del formulario. Los inmuebles siguen la misma regla que los valores porque están en el mismo párrafo del art. 94, aunque el título del bloque no los nombra.
-  - La app no tiene un lugar para cargar deducciones generales de fuente extranjera (arts. 159 y 160), que el formulario también resta.
   - La pérdida por un inmueble del exterior no figura en el art. 132. La app avisa y no la usa.
+- **Deducciones generales del exterior** (ley, arts. 159 y 160; decreto, art. 303; Módulo 3 del F.2711): aportes obligatorios a la jubilación y la seguridad social de otros países, intereses de deudas usadas para esas rentas y otras. No entran las donaciones ni la cuota de la prepaga (art. 160 inc. a) punto 1), y las rentas del exterior no cuentan para el tope del 5 %. Los gastos compartidos con rentas argentinas se reparten según los ingresos brutos. En sociedades se cargan con cada renta del exterior.
+  - *Criterios confirmados por el titular el 25/12/2026:* el estudio carga sólo la parte del exterior y la app muestra el porcentaje; bajan primero las rentas de la escala y después las ventas al 15 %, antes que las pérdidas de años anteriores; lo que sobra es pérdida del exterior, cinco años (art. 131).
 - **No incluye** la conversión de moneda.
 
 ## Ajuste por inflación de la empresa unipersonal
