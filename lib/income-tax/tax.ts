@@ -3,7 +3,7 @@ import { D, roundMoney, sum, ZERO } from "../decimal";
 import { formatMoney } from "../format";
 import type { IncomeTaxSummary } from "./summary";
 import { TABLES, type YearTable } from "./tables";
-import { CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, kindInfo, MARKET, PERSON_CREDIT_LABEL, RELATIVE_LABEL, SUBTRACTS, WAGES, type AdjustmentReason, type Category, type CreditKey, type DeductionKey, type IncomeKind, type YearData } from "./types";
+import { CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, kindInfo, MARKET, PERSON_CREDIT_LABEL, RELATIVE_LABEL, SUBTRACTS, WAGES, type AdjustmentReason, type Category, type DeductionKey, type IncomeKind, type YearData } from "./types";
 
 type Dec = Prisma.Decimal;
 const min = (a: Dec, b: Dec) => (a.lessThan(b) ? a : b);
@@ -35,7 +35,7 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
 
     // Módulo 1: comprobantes por fecha de emisión y ajustes. La amortización va en el módulo 2.
     const adjusted = (side: "INCOME" | "EXPENSE", reasons: readonly AdjustmentReason[]) => sum(data.adjustments.filter((a) => a.side === side && reasons.includes(a.reason)).map((a) => D(a.amount).times(SUBTRACTS.includes(a.reason) ? -1 : 1)));
-    for (const [side, name, base] of [["INCOME", "Ingresos", sum(summary.activities.map((a) => a.amount)).minus(summary.monotributoIncome)], ["EXPENSE", "Egresos computables", sum(summary.categories.map((c) => c.expense)).plus(summary.expensePending)]] as const) {
+    for (const [side, name, base] of [["INCOME", "Ingresos", sum(summary.activities.map((a) => a.amount)).minus(summary.monotributoIncome).plus(summary.regimeIncome)], ["EXPENSE", "Egresos computables", sum(summary.categories.map((c) => c.expense)).plus(summary.expensePending)]] as const) {
         const timing = adjusted(side, ["PRIOR_YEAR", "OTHER_YEAR"]), other = adjusted(side, ["UNBILLED", "DISCOUNT"]);
         add(1, `${name} por fecha de factura`, base);
         if (!timing.isZero()) add(1, `${name}: ajuste por criterio de imputación`, timing);
@@ -141,7 +141,7 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     });
     const twelfth = byWages ? roundMoney(sum([D(table.exempt), special, ...family.map((r) => r.amount)]).div(12)) : ZERO;
     // Jubilados: la deducción específica reemplaza a la ganancia no imponible y a la especial, si conviene y no tiene otros ingresos por encima del límite.
-    const otherGross = sum([...summary.activities.map((a) => a.amount), ...data.incomes.filter((r) => r.kind !== "PENSION").map((r) => r.amount)]);
+    const otherGross = sum([summary.regimeIncome, ...summary.activities.map((a) => a.amount), ...data.incomes.filter((r) => r.kind !== "PENSION").map((r) => r.amount)]);
     const specific = data.pensioner && !of(["PENSION"], "amount").isZero() && !otherGross.greaterThan(table.exempt) && D(table.pensioner).greaterThan(sum([D(table.exempt), special, twelfth]));
     let personal = D(specific ? table.pensioner : table.exempt);
     if (specific) special = ZERO;
@@ -200,13 +200,15 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     const abroadUsed = foreignLimit.minus(room), abroadTotal = sum(paidAbroad.map(([, a]) => a));
     if (!abroadTotal.isZero()) add(4, PERSON_CREDIT_LABEL.FOREIGN_TAX, abroadUsed.negated(), abroadUsed.lessThan(abroadTotal) ? `Hasta lo que aumenta el impuesto por la ganancia del exterior: $ ${formatMoney(foreignLimit.toFixed(2))}` : undefined);
     let balance = tax.minus(abroadUsed), bankTaxCarried = ZERO;
-    for (const k of Object.keys(CREDIT_LABEL) as CreditKey[]) {
+    // El impuesto integrado posterior a la exclusión es pago a cuenta (Ley 24.977, art. 21). Va antes que lo que genera saldo a favor.
+    const { BANK_TAX, ...others } = CREDIT_LABEL, credits = { BANK_TAX, MONOTRIBUTO: PERSON_CREDIT_LABEL.MONOTRIBUTO, ...others };
+    for (const k of Object.keys(credits) as (keyof typeof credits)[]) {
         const credit = D(data.credits[k] ?? 0);
         if (credit.isZero()) continue;
         // Decreto 380/2001, art. 13: el remanente pasa a otros años, no genera saldo a favor.
-        const used = k === "BANK_TAX" ? min(credit, balance) : credit;
+        const used = k === "BANK_TAX" || k === "MONOTRIBUTO" ? min(credit, balance) : credit;
         if (k === "BANK_TAX") bankTaxCarried = credit.minus(used);
-        add(4, CREDIT_LABEL[k], used.negated(), used.lessThan(credit) ? "Hasta el impuesto determinado" : undefined);
+        add(4, credits[k], used.negated(), used.lessThan(credit) ? "Hasta el impuesto determinado" : undefined);
         balance = balance.minus(used);
     }
     add(4, balance.isNegative() ? "Saldo a favor" : "Saldo a pagar", balance.abs(), undefined, true);

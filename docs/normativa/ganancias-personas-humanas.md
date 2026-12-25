@@ -86,9 +86,24 @@ Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de un
 - **Aumento sin justificar:** se considera ganancia (decreto, art. 70). La app avisa si el consumo da cero o negativo; no lo suma al impuesto.
 - **Paso de un año a otro:** el cierre se copia como inicio y el cierre nuevo queda vacío, que significa «falta el dato» y no cero. Si el inicio no coincide con el cierre anterior, avisa.
 - *Criterios confirmados por el titular el 25/12/2026:* resultado antes de deducciones personales; valor de compra; usar el consumo como retiros del ajuste por inflación con un botón y no solo; en la simplificada, sin avisos si no se carga.
-- *Criterio de la app, a confirmar:* los gastos del monotributo cargados en la app se restan de lo facturado.
+- *Confirmado por el titular el 25/12/2026:* los gastos del monotributo cargados en la app se restan de lo facturado.
 - **Comprobación:** la cuenta dio al centavo el monto consumido de dos declaraciones presentadas, leídas fuera del repositorio.
+
+## Año con cambio de régimen
+
+Ley 24.977, anexo ([texto](https://biblioteca.arca.gob.ar/dcp/LEY_C_024977_1998_06_03)); [decreto 1/2010](https://biblioteca.arca.gob.ar/dcp/DEC_C_000001_2010_01_04). La ficha del cliente guarda sólo la condición de hoy: el régimen de cada año se elige en Ganancias.
+
+- **Desde cuándo:** la renuncia, desde el primer día del mes siguiente (art. 19); la exclusión, desde la hora cero del día de la causa (art. 21); el alta en el monotributo, después del último día del mes de la opción (decreto, art. 41).
+- **Monotributo:** operaciones exentas (art. 6). La app separa por fecha de factura. Propone la fecha por la letra de las ventas (C, A o B); la confirma el estudio.
+- **Amortizaciones:** en proporción a los meses del régimen general (decreto, art. 42). Se cargan a mano; la app recuerda cuántos meses.
+- **Compras de los 12 meses anteriores** (primer artículo sin número a continuación del 21, desde 2022; [ARCA](https://www.arca.gob.ar/monotributo/ayuda/pasaje-al-regimen-general.asp)): gasto sin IVA, por única vez, en el primer período que termina después del cambio. Si la renuncia es de diciembre, ese período es el año siguiente entero. El estudio confirma el tope de ingresos y que no se usó antes. Quedan afuera bienes de uso, proveedores no computables y facturas B, que no discriminan el IVA.
+- **Impuesto integrado** pagado después de la exclusión: pago a cuenta (art. 21). La app lo computa hasta el impuesto determinado, porque la ley no dice que genere saldo a favor.
+- **Patrimonio:** lo comprado el año anterior y deducido éste justifica consumos, porque el dinero salió antes.
+- *Criterios confirmados por el titular el 25/12/2026:*
+  - Facturado en el monotributo y cobrado después, en cuarta categoría: exento, con aviso. El art. 6 exime la operación; el art. 42 del decreto habla de lo percibido en el período. No se encontró aclaración de ARCA.
+  - Deducciones personales completas, sin prorratear (consulta 568489).
+  - Ajuste por inflación: no se calcula en el año del cambio, porque no se encontró regla. Por eso, el costo de un bien de uso vendido ese año se actualiza hasta la venta.
 
 ## Lo que no hace todavía
 
-Separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.
+Sepelio (tope de $ 996,23, va en «Otras»), y el tope de compras a monotributistas (decreto 1/2010, art. 43). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.

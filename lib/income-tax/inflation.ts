@@ -34,8 +34,8 @@ export function inflationAdjustment(indexes: Indexes, prior: string, close: stri
 /** ¿Tiene empresa propia? La profesión no lleva el ajuste; la sociedad simple hace el suyo (arts. 53 y 105). */
 const hasBusiness = (d: YearData) => Object.values(d.activities).includes(3) || d.defaultExpense === 3 || d.incomes.some((r) => r.kind === "BUSINESS") || d.adjustments.some((a) => a.category === 3) || d.sales.some((s) => s.category === 3);
 
-/** Empresa unipersonal, sin balance en la app. startValue: valor al inicio de los bienes de uso vendidos en el año (art. 106 inc. a), anteúltimo párrafo). */
-export function personInflation(data: YearData, year: number, indexes: Indexes, startValue: string) {
+/** Empresa unipersonal, sin balance en la app. split: cambió de régimen en el año, no se calcula porque no hay regla específica. startValue: valor al inicio de los bienes de uso vendidos en el año (art. 106 inc. a), anteúltimo párrafo). */
+export function personInflation(data: YearData, year: number, indexes: Indexes, startValue: string, split = false) {
     const { opening, vatComputed, drawings, movements } = data.inflation, close = `${year}-12`, business = hasBusiness(data);
     const total = (labels: object) => sum((Object.keys(labels) as OpeningKey[]).filter((k) => k !== "VAT" || vatComputed).map((k) => opening[k] ?? 0));
     const loaded = Object.keys(opening).length > 0 || !D(drawings).isZero() || movements.length > 0;
@@ -50,7 +50,7 @@ export function personInflation(data: YearData, year: number, indexes: Indexes, 
         if (months.every(Boolean)) dynamic = dynamic.plus(roundMoney(D(drawings).div(12).times(sum(months.map((m) => D(indexes[close]).div(m).minus(1))))));
         else r.notes.push("Falta el índice de algún mes del año: los retiros quedaron fuera del ajuste dinámico.");
     }
-    const counts = business && r.applies === true;
-    return { business, loaded, applies: r.applies, accumulated: r.accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), startValue, fixed: (counts ? r.fixed : ZERO).toFixed(2), dynamic: (counts ? dynamic : ZERO).toFixed(2), notes: r.notes };
+    const counts = business && r.applies === true && !split;
+    return { business, loaded, split, applies: r.applies, accumulated: r.accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), startValue, fixed: (counts ? r.fixed : ZERO).toFixed(2), dynamic: (counts ? dynamic : ZERO).toFixed(2), notes: r.notes };
 }
 export type PersonInflation = ReturnType<typeof personInflation>;

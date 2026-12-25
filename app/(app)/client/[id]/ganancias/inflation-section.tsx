@@ -24,11 +24,11 @@ export function InflationSection({ year, value, result, disabled, onChange }: { 
     return (
         <section className="card stack">
             <h2>Ajuste por inflación de la empresa</h2>
-            {!result.business ? <p>Sólo alcanza a la tercera categoría. No hay ninguna actividad asignada a esa categoría: lo cargado acá no se computa.</p>
+            {result.split ? <p>En {year} cambió de régimen: la app no calcula el ajuste, porque la norma no dice cómo hacerlo en un año partido. Si corresponde, cargalo en «Ajustes» y, para el patrimonio, en «Otros conceptos». Lo cargado acá no se computa.</p> : !result.business ? <p>Sólo alcanza a la tercera categoría. No hay ninguna actividad asignada a esa categoría: lo cargado acá no se computa.</p>
                 : result.applies === null ? <p>Todavía no se puede calcular: falta un índice. Podés cargar los datos ahora.</p>
                     : !result.applies ? <p>No corresponde: el índice acumuló {result.accumulated?.replace(".", ",")} % en 36 meses y la ley pide más del 100 %. Lo cargado acá no se computa.</p>
                         : <p>Corresponde: el índice acumuló {result.accumulated?.replace(".", ",")} % en 36 meses. El estático {signed(result.fixed)} y el dinámico {signed(result.dynamic)}, según lo último guardado. No lo repitas en «Ajustes».</p>}
-            {result.notes.length > 0 && result.applies && <ul>{result.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+            {result.notes.length > 0 && result.applies && !result.split && <ul>{result.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
             <h3>Lo que la empresa tenía al 31/12/{year - 1}</h3>
             <p>No cargues rodados, inmuebles, máquinas, acciones ni inversiones en el exterior. Tampoco anticipos, retenciones ni saldos a favor de Ganancias: la ley los deja afuera.</p>
             <AmountFields labels={assets} values={value.opening} disabled={disabled} onChange={opening} />

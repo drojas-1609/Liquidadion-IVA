@@ -93,6 +93,26 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect((await load(2027)).data.inflation).toEqual(EMPTY_YEAR.inflation);
         expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
     });
+    it("año con cambio de régimen: separa por fecha, suma las compras de 12 meses y no pasa al año siguiente", async () => {
+        const old = await db.period.create({ data: { ...scope, year: 2025, month: 12 } });
+        const none = { directComputableVatCreditAmount: 0, reportedComputableVatCreditAmount: 0 };
+        const extra = [await invoice(old.id, "PURCHASES", 1, "2025-12-02", 400, none), await invoice(old.id, "PURCHASES", 1, "2025-11-30", 9, none), await invoice(old.id, "SALES", 1, "2025-12-03", 8)];
+        const { version } = await load();
+        const regime: YearData["regime"] = { kind: "TO_GENERAL", from: "2026-12-02", priorPurchases: true };
+        const bad = await put({ year: 2026, version, data: { ...DATA, regime: { ...regime, from: "2025-12-02" } } });
+        expect(bad.status).toBe(422);
+        const saved = await put({ year: 2026, version, data: { ...DATA, regime } });
+        expect(saved.status).toBe(200);
+        // Venta de 1.000 del 01/12, exenta; queda la nota de crédito. Compras: 400 de 2025 y 300 de noviembre, sin IVA.
+        const now = await load();
+        expect(now).toMatchObject({ monotributo: false, regime: { split: true, transitionFrom: "2025-12-02" }, summary: { regimeIncome: "1000.00", activities: [{ amount: "-100.00" }], categories: [{ category: 4, income: "-100.00", expense: "700.00" }], transition: { amount: "700.00", priorYear: "400.00" }, monotributoExpenses: "0.00" } });
+        expect(now.regime.notes.join()).toContain("letra no coincide");
+        expect((await load(2027)).data.regime).toEqual(EMPTY_YEAR.regime);
+        expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
+        await db.invoice.deleteMany({ where: { id: { in: extra.map((i) => i.id) } } });
+        await db.period.delete({ where: { id: old.id } });
+        expect((await load()).summary.categories[0]).toMatchObject({ income: "900.00", expense: "300.00" });
+    });
     it("guarda el patrimonio, calcula el consumo y pasa el cierre como inicio del año siguiente", async () => {
         const { version, wealth: before } = await load();
         expect(before).toMatchObject({ loaded: false, consumed: null, notes: [] });

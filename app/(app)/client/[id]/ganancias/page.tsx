@@ -70,7 +70,7 @@ export default async function IncomeTaxPage({ params, searchParams }: { params: 
                     {[thisYear, thisYear - 1, thisYear - 2].map((y) => <Link key={y} href={`/client/${id}/ganancias?anio=${y}`} className={`btn btn-sm ${y === year ? "btn-primary" : "btn-secondary"}`} aria-current={y === year ? "page" : undefined}>{y}</Link>)}
                 </nav>
             </header>
-            <IncomeTaxForm key={`${year}-${loaded.version}`} clientId={id} year={year} canEdit={canEdit} monotributo={monotributo} yearClosed={year < thisYear} descriptions={Object.fromEntries(client.activities.map((a) => [a.code, a.description]))} shares={shares} {...loaded} />
+            <IncomeTaxForm key={`${year}-${loaded.version}`} clientId={id} year={year} canEdit={canEdit} currentMonotributo={monotributo} yearClosed={year < thisYear} descriptions={Object.fromEntries(client.activities.map((a) => [a.code, a.description]))} shares={shares} {...loaded} />
         </div>
     );
 }

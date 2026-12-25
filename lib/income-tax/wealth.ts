@@ -36,6 +36,7 @@ export function settleWealth(data: YearData, summary: IncomeTaxSummary, tax: Inc
             ["Amortizaciones", sum(data.adjustments.filter((a) => a.reason === "AMORTIZATION").map((a) => a.amount))],
             ["Ajuste por inflación de la empresa", D(summary.inflation.fixed).plus(summary.inflation.dynamic).negated()],
             ["Venta de bienes de uso, diferencia entre el costo impositivo y el de compra", D(salesGap)],
+            ["Compras del año anterior deducidas por dejar el monotributo", D(summary.transition.priorYear)],
             ...concepts.map((c): [string, Dec] => [c.note || CONCEPTS[c.kind].label.split(" · ")[1], D(c.amount).times(CONCEPTS[c.kind].justifies ? 1 : -1)]),
             ...(exempt.isNegative() ? [["Pérdida en rentas exentas", exempt] as [string, Dec]] : []),
         ];
