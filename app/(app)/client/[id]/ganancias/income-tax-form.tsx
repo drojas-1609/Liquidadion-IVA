@@ -53,7 +53,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
     clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales;
 }) {
     const router = useRouter();
-    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
+    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -76,7 +76,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
             const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
@@ -107,6 +107,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         has(1) && year >= 2026 && "Desde 2026 están exentos los alquileres de viviendas (casa-habitación de quien alquila). Dejá en primera categoría sólo los que siguen gravados.",
         data.incomes.some((r) => r.kind === "DIVIDENDS") && "Dividendos: cargá el importe bruto, con lo retenido en «Retenciones de Ganancias». El 7 % vale para utilidades de ejercicios iniciados desde 2018.",
         Number(tax.investmentLoss) !== 0 && `Las inversiones dan pérdida de ${pesos(tax.investmentLoss)}: no baja las demás ganancias. Cargala en ${year + 1} como pérdida de inversiones de ${year}: vale cinco años.`,
+        Number(tax.derivativeLoss) !== 0 && `Los derivados dan pérdida de ${pesos(tax.derivativeLoss)}: no baja las demás ganancias. Cargala en ${year + 1} como pérdida de derivados de ${year}: vale cinco años.`,
         data.incomes.some((r) => MARKET.includes(r.kind) && Number(r.expenses) > Number(r.amount)) && "Una inversión dio pérdida. No la cargues si la venta estaba exenta, ni si compró lo mismo, o algo muy parecido, dentro de las 72 horas anteriores o posteriores: en ese caso la pérdida se suma al costo de lo comprado.",
         year < 2026 && data.incomes.some((r) => r.kind === "PROPERTY" && Number(r.expenses) > Number(r.amount)) && "La venta de un inmueble dio pérdida: no baja las demás ganancias, y desde 2026 esas ventas están exentas.",
         data.incomes.some((r) => r.kind === "DIRECTOR" || r.kind === "MANAGING_PARTNER") && "Honorarios de director o socio administrador: van en el año en que la asamblea o la reunión de socios los aprobó. La parte que la sociedad no pudo deducir puede ser no computable: cargala como exenta.",
@@ -118,7 +119,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         Number(tax.yearLoss) !== 0 && `El año da pérdida de ${pesos(tax.yearLoss)}. Cargala en ${year + 1} como pérdida de ${year}: se puede usar durante cinco años.`,
         Number(tax.bankTaxCarried) !== 0 && `Quedan ${pesos(tax.bankTaxCarried)} del impuesto a los débitos y créditos para usar en otros años.`,
         Number(tax.foreignLoss) !== 0 && `El exterior da pérdida de ${pesos(tax.foreignLoss)}: no baja la ganancia argentina. Cargala en ${year + 1} como pérdida del exterior de ${year}: vale cinco años.`,
-        ...([["foreignLossesLeft", "Quedan pérdidas del exterior"], ["foreignCreditsLeft", "Queda impuesto pagado en el exterior"], ["investmentLossesLeft", "Quedan pérdidas de inversiones"]] as const).map(([k, text]) => { const rest = Object.entries(tax[k]).filter(([y]) => Number(y) > year - 5); return rest.length > 0 && `${text} para ${year + 1}, en pesos de su año: ${rest.map(([y, a]) => `${y}, ${pesos(a)}`).join("; ")}.`; }),
+        ...([["foreignLossesLeft", "Quedan pérdidas del exterior"], ["foreignCreditsLeft", "Queda impuesto pagado en el exterior"], ["investmentLossesLeft", "Quedan pérdidas de inversiones"], ["derivativeLossesLeft", "Quedan pérdidas de derivados"]] as const).map(([k, text]) => { const rest = Object.entries(tax[k]).filter(([y]) => Number(y) > year - 5); return rest.length > 0 && `${text} para ${year + 1}, en pesos de su año: ${rest.map(([y, a]) => `${y}, ${pesos(a)}`).join("; ")}.`; }),
         ...shareBankTax.map((b) => Number(b.excess) !== 0 && `${b.note}: el impuesto a los débitos y créditos se computa hasta lo que aumenta el impuesto por esa sociedad (${pesos(b.used)}). Quedan ${pesos(b.excess)} sin usar.`),
         "Del exterior no incluye ventas de acciones, títulos ni inmuebles, que pagan 15 % aparte (art. 94).",
     ].filter((a): a is string => typeof a === "string") : [];
@@ -223,6 +224,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 ))}
                 {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ incomes: [...draft.incomes, { kind: "SALARY", amount: "", expenses: "", note: "" }] })}>Agregar renta</button></div>}
                 <p>Los sueldos y jubilaciones salen del F.1357 que entrega quien paga. Desde 2026 están exentos los plazos fijos, también en moneda extranjera, y la venta de inmuebles.</p>
+                {draft.incomes.some((r) => r.kind === "DERIVATIVES") && <p>Derivados: cargá las ganancias en «Ingreso del año» y las pérdidas en «Costo y gastos». Los contratos hechos en el exterior también van acá: para quien vive en el país son de fuente argentina. Los de cobertura de su actividad no van acá, porque su pérdida sí baja otras ganancias.</p>}
                 {draft.incomes.some((r) => r.kind === "FOREIGN") && <p>Exterior: cargá todo en pesos, al tipo de cambio del Banco Nación del día de cada operación. El ingreso va antes del impuesto de allá, y ese impuesto, en «Retenciones y pagos a cuenta».</p>}
             </section>
 
@@ -230,13 +232,15 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
             <section className="card stack">
                 <h2>Pérdidas de años anteriores</h2>
-                <p>Cargá lo que queda de cada año, en pesos de ese año. Las de 2025 en adelante se actualizan por IPC. Las de inversiones van aparte.</p>
+                <p>Cargá lo que queda de cada año, en pesos de ese año. Las de 2025 en adelante se actualizan por IPC. Las de inversiones y derivados van aparte.</p>
                 <AmountFields labels={Object.fromEntries([5, 4, 3, 2, 1].map((n) => [`${year - n}`, `Pérdida de ${year - n}`]))} values={draft.losses} disabled={!canEdit} onChange={(k, v) => change({ losses: { ...draft.losses, [k]: v } })} />
-                <details open={Object.keys(data.investmentLosses).length > 0}>
-                    <summary>De inversiones</summary>
-                    <p>Ventas de acciones y cuotas, títulos, fondos comunes y monedas digitales. Se compensan entre sí, aunque paguen 5 % o 15 %, y no bajan otras ganancias. No incluyas inmuebles ni ventas exentas.</p>
-                    <AmountFields labels={Object.fromEntries([5, 4, 3, 2, 1].map((n) => [`${year - n}`, `Pérdida de inversiones de ${year - n}`]))} values={draft.investmentLosses} disabled={!canEdit} onChange={(k, v) => change({ investmentLosses: { ...draft.investmentLosses, [k]: v } })} />
-                </details>
+                {([["investmentLosses", "De inversiones", "Pérdida de inversiones", "Ventas de acciones y cuotas, títulos, fondos comunes y monedas digitales. Se compensan entre sí, aunque paguen 5 % o 15 %, y no bajan otras ganancias. No incluyas inmuebles ni ventas exentas."], ["derivativeLosses", "De derivados", "Pérdida de derivados", "Futuros, opciones y otros que no son de cobertura. Sólo bajan ganancias de derivados."]] as const).map(([key, title, label, help]) => (
+                    <details key={key} open={Object.keys(data[key]).length > 0}>
+                        <summary>{title}</summary>
+                        <p>{help}</p>
+                        <AmountFields labels={Object.fromEntries([5, 4, 3, 2, 1].map((n) => [`${year - n}`, `${label} de ${year - n}`]))} values={draft[key]} disabled={!canEdit} onChange={(k, v) => change({ [key]: { ...draft[key], [k]: v } })} />
+                    </details>
+                ))}
                 <details open={Object.keys({ ...data.foreign.losses, ...data.foreign.credits }).length > 0}>
                     <summary>Del exterior</summary>
                     <p>Pérdidas e impuesto pagado afuera que quedaron sin usar. Sólo sirven contra ganancias del exterior y valen cinco años. El impuesto no se actualiza.</p>

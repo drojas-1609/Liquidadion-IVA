@@ -13,7 +13,7 @@ type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVat
 const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, foreign: EMPTY_YEAR.foreign, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreign: EMPTY_YEAR.foreign, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
 export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false, shares: PartnerShare[] = []) {

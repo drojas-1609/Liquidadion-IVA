@@ -118,6 +118,31 @@ describe("impuesto", () => {
         expect([r.at("2ª · Dividendos"), r.at("2ª · Inversiones en pesos"), r.at("2ª · Inversiones en moneda"), r.at("2ª · Venta de acciones")]).toEqual(["70000.00", "149488.22", "448464.65", "0.00"]);
         expect(r).toMatchObject({ result: "1000.00", tax: "667952.87" });
     });
+    describe("derivados que no son de cobertura (arts. 25 y 48 inc. j)", () => {
+        it("la ganancia va a la escala, en segunda categoría", () => {
+            expect(run({ 4: 20000000 }, { incomes: [other("DERIVATIVES", "9000000", "4000000")] }).tax).toBe(run({ 4: 20000000 }, { incomes: [other("CAPITAL", "5000000")] }).tax);
+        });
+        it("la pérdida del año no baja nada, ni inversiones ni otras rentas de segunda, y queda para el siguiente", () => {
+            const incomes = [other("CAPITAL", "3000000"), other("SHARES", "1000")], alone = run({ 4: 20000000 }, { incomes });
+            const r = run({ 4: 20000000 }, { incomes: [...incomes, other("DERIVATIVES", "100", "900")] });
+            expect(r).toMatchObject({ tax: alone.tax, result: alone.result, yearLoss: "0.00", investmentLoss: "0.00", derivativeLoss: "800.00", derivativeLossesLeft: {} });
+        });
+        it("las anteriores bajan sólo la ganancia de derivados, aunque el resto dé pérdida", () => {
+            const r = run({ 4: 1000 }, { incomes: [other("CAPITAL", "0", "300"), other("DERIVATIVES", "500")], derivativeLosses: { 2020: "9", 2023: "400", 2024: "700" } });
+            // Se usan 500: 400 de 2023 y 100 de 2024. La pérdida de 300 de segunda queda entera y baja la cuarta.
+            expect([r.at("Pérdida de derivados de 2020"), r.at("Pérdida de derivados de 2023"), r.at("Pérdida de derivados de 2024"), r.at("Resultado neto · Segunda")]).toEqual([undefined, "-400.00", "-100.00", "-300.00"]);
+            expect(r).toMatchObject({ result: "700.00", derivativeLossesLeft: { 2024: "600.00" }, lossesLeft: {} });
+        });
+        it("si la ganancia y otra pérdida de segunda se anulan, la pérdida anterior igual cuenta", () => {
+            expect(run({ 4: 1000 }, { incomes: [other("CAPITAL", "0", "300"), other("DERIVATIVES", "300")], derivativeLosses: { 2024: "300" } })).toMatchObject({ result: "700.00", derivativeLossesLeft: {} });
+        });
+        it("IPC desde 2025, y rechaza datos inválidos", () => {
+            const d = data({ incomes: [other("DERIVATIVES", "1000")], derivativeLosses: { 2025: "1000" } });
+            expect(computeTax(summarize([], [], d, 12), d, 2026, { 2025: "100", 2026: "125" })).toMatchObject({ result: "0.00", derivativeLossesLeft: { 2025: "200.00" } });
+            expect(parseYearData({ ...EMPTY_YEAR, derivativeLosses: undefined })).toEqual({ ok: true, value: EMPTY_YEAR });
+            expect(parseYearData({ ...EMPTY_YEAR, derivativeLosses: { 2024: "0" } }).ok).toBe(false);
+        });
+    });
     describe("pérdidas de inversiones (arts. 25 y 98)", () => {
         it("la del año no baja la escala ni los dividendos, y queda para el siguiente", () => {
             const r = run({ 4: 20000000 }, { incomes: [other("DIVIDENDS", "1000"), other("SHARES", "100", "900")] }), alone = run({ 4: 20000000 }, { incomes: [other("DIVIDENDS", "1000")] });
