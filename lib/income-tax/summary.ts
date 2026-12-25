@@ -1,12 +1,13 @@
 import type { Prisma } from "@prisma/client";
 import { D, sum, ZERO } from "../decimal";
 import type { SaleLine } from "./asset-sales";
+import { settleCap, type CapRow } from "./monotributo-cap";
 import { CATEGORIES, kindInfo, NONE, SUBTRACTS, WAGES, type Category, type YearData } from "./types";
 
 type Dec = Prisma.Decimal;
 /** simplified: del monotributo, en un año con cambio de régimen. */
 export interface IncomeRow { month: number; activity: string; amount: Dec; simplified?: boolean }
-export interface ExpenseRow { month: number; supplier: string; name: string; amount: Dec; capitalGoods: boolean; proratedVat: Dec; simplified?: boolean; priorYear?: boolean;
+export interface ExpenseRow extends CapRow { month: number; proratedVat: Dec; simplified?: boolean; priorYear?: boolean;
     /** Compra de los 12 meses anteriores al pase al régimen general, sin IVA. null: el IVA no está discriminado. */
     transition?: Dec | null }
 
@@ -22,6 +23,9 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
     const months = new Map(Array.from({ length: 12 }, (_, i) => [i + 1, { sales: 0, purchases: 0 }]));
     let incomePending = ZERO, expensePending = ZERO, notDeductible = ZERO, capitalGoods = ZERO, proratedVat = ZERO, exempt = ZERO, monotributoExpenses = ZERO, regimeIncome = ZERO, transition = ZERO, transitionWithVat = ZERO;
     const fromPriorYear = new Map<string, Dec>();
+    // Los gastos personales y los del monotributo no son compras de la actividad gravada.
+    const computable = (supplier: string) => { const c = data.suppliers[supplier] ?? defaultExpense; return c !== 0 && !(monotributo && c === null); };
+    const purchases: CapRow[] = [];
 
     for (const r of income) {
         months.get(r.month)!.sales++;
@@ -43,7 +47,7 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
     for (const r of expenses) {
         if (!r.priorYear) { months.get(r.month)!.purchases++; if (!r.simplified) proratedVat = proratedVat.plus(r.proratedVat); }
         // Se amortiza (arts. 87 y 88): no es gasto del año por su total.
-        if (r.capitalGoods) { if (!r.priorYear) capitalGoods = capitalGoods.plus(r.amount); continue; }
+        if (r.capitalGoods) { if (!r.priorYear) { capitalGoods = capitalGoods.plus(r.amount); if (!r.simplified) purchases.push(r); } continue; }
         let amount = r.amount;
         if (r.simplified) {
             if (r.transition === null) transitionWithVat = transitionWithVat.plus(r.amount);
@@ -55,6 +59,7 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
             amount = deducted;
             if (r.priorYear) fromPriorYear.set(r.supplier, (fromPriorYear.get(r.supplier) ?? ZERO).plus(deducted));
         }
+        purchases.push({ ...r, amount });
         const s = bySupplier.get(r.supplier);
         bySupplier.set(r.supplier, { name: s?.name || r.name, amount: (s?.amount ?? ZERO).plus(amount) });
     }
@@ -64,6 +69,14 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
         else if (c) totals.get(c)!.expense = totals.get(c)!.expense.plus(amount);
         else if (monotributo) monotributoExpenses = monotributoExpenses.plus(amount);
         else expensePending = expensePending.plus(amount);
+    }
+    const cap = settleCap(purchases.filter((p) => computable(p.supplier)), data.monotributistas);
+    let capApplied = ZERO;
+    for (const s of cap.suppliers) {
+        const c = data.suppliers[s.key] ?? defaultExpense;
+        if (!c) continue; // Falta la categoría: tampoco está sumado el gasto.
+        capApplied = capApplied.plus(s.excess);
+        totals.get(c)!.expenseAdjustments = totals.get(c)!.expenseAdjustments.minus(s.excess);
     }
     for (const a of data.adjustments) {
         const t = totals.get(a.category)!, key = a.side === "INCOME" ? "incomeAdjustments" : "expenseAdjustments";
@@ -98,6 +111,8 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
         regimeIncome: money(regimeIncome),
         /** Compras de los 12 meses anteriores al cambio; withVat no se suma. priorYear: lo deducido que se compró el año anterior. */
         transition: { amount: money(transition), withVat: money(transitionWithVat), priorYear: money(sum([...fromPriorYear].filter(([k]) => data.suppliers[k] || (data.suppliers[k] === undefined && defaultExpense)).map(([, a]) => a))) },
+        /** Tope de compras a monotributistas. applied: lo que ya se sacó del gasto, como ajuste. */
+        cap: { ...cap, applied: money(capApplied) },
         monthsWithoutSales: [...months].filter(([m, n]) => m <= monthsElapsed && n.sales === 0).map(([m]) => m),
         monthsWithoutPurchases: [...months].filter(([m, n]) => m <= monthsElapsed && n.purchases === 0).map(([m]) => m),
     };

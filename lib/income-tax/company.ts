@@ -5,6 +5,7 @@ import { formatMoney } from "../format";
 import { settleSales, type SalePeriod } from "./asset-sales";
 import { CAR_COST, parseSales } from "./asset-sales-types";
 import { advancesTotal } from "./company-advances";
+import { isCapChoices } from "./monotributo-cap-types";
 import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, SPECIFIC_KIND, type Car, type CompanyAdjustment, type CompanyData, type ForeignIncome, type Movement, type SpecificKind, type SpecificResult } from "./company-types";
 import { inflationAdjustment } from "./inflation";
 import { CREDIT_LABEL, type CreditKey } from "./types";
@@ -242,7 +243,8 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation, monotributistas = {} } = body;
+    if (!isCapChoices(monotributistas)) return bad("Revisá qué venden los proveedores monotributistas.");
     if (typeof opted !== "boolean" || !Array.isArray(adjustments) || !isObject(directors) || !isObject(exposed) || !Array.isArray(movements) || !isObject(losses) || !isObject(credits) || !isObject(withdrawals)) return bad("Datos inválidos.");
     if (adjustments.length > 200 || movements.length > 1000 || Object.keys(exposed).length > 5000 || Object.keys(losses).length > 20 || Object.keys(withdrawals).length > 200) return bad("Hay demasiados datos.");
     if (!adjustments.every((a) => isObject(a) && typeof a.kind === "string" && Object.hasOwn(COMPANY_ADJUSTMENT_LABEL, a.kind) && (a.sign === "ADD" || a.sign === "SUBTRACT") && isPositive(a.amount) && isNote(a.note))) return bad("Cada ajuste lleva un importe mayor que cero: elegí si suma o resta.");
@@ -269,6 +271,7 @@ export function parseCompanyData(body: unknown): Result {
         specific: { items: (specific.items as SpecificResult[]).map(({ kind, note, result, booked }) => ({ kind, note: note.trim(), result, booked })), losses: { SECURITIES: { ...(classes.SECURITIES as object) }, DERIVATIVES: { ...(classes.DERIVATIVES as object) } } },
         cars: (cars as Car[]).map(({ assetId, name, depreciation, years, expenses }) => ({ assetId, name: name.trim(), depreciation, years, expenses })),
         sales: sold.value,
+        monotributistas: { ...monotributistas },
         representation: { amount: representation.amount, wages: representation.wages },
         advances: { base: advances.base as string, paid: Object.fromEntries(Object.entries(paid).map(([n, p]) => [n, { ...(p as object) }])) },
         opted, donations, soldAssets, exposed: { ...exposed } as CompanyData["exposed"], losses: { ...losses } as CompanyData["losses"], credits: { ...credits } as CompanyData["credits"], withdrawals: { ...withdrawals } as CompanyData["withdrawals"],

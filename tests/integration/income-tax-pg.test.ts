@@ -113,6 +113,25 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         await db.period.delete({ where: { id: old.id } });
         expect((await load()).summary.categories[0]).toMatchObject({ income: "900.00", expense: "300.00" });
     });
+    it("tope de compras a monotributistas: factura C, condición de la ficha y elección guardada", async () => {
+        const period = await db.period.findFirstOrThrow({ where: { ...scope, year: 2026 } });
+        const c = { voucherVariant: null, counterpartyDocNumber: "20999999991", counterpartyName: "Monotributista Sintético", vatAmount: 0, totalAmount: 1000, taxedNetAmount: 0, totalVatAmount: 0, netWithoutVatBreakdownAmount: 1000, directComputableVatCreditAmount: 0, reportedComputableVatCreditAmount: 0, voucherTotalAmount: 1000, vatLines: undefined };
+        const bought = await invoice(period.id, "PURCHASES", 11, "2026-12-05", 1000, c);
+        const { version } = await load();
+        expect((await put({ year: 2026, version, data: DATA })).status).toBe(200);
+        const now = await load(), cap = now.summary.cap;
+        expect(cap.suppliers).toMatchObject([{ key: "80|20999999991", operations: 1, status: "CAPPED", amount: "1000.00" }]);
+        expect(Number(cap.excess)).toBeCloseTo(1000 - Number(cap.base) * 0.02, 2);
+        const card = await db.clientCounterparty.create({ data: { ...scope, docType: 80, docNumber: "20999999991", name: "Monotributista Sintético", vatConditionCode: 13 } });
+        expect((await load()).summary.cap).toMatchObject({ excess: "0.00", suppliers: [{ status: "SOCIAL" }] });
+        const saved = await put({ year: 2026, version: now.version, data: { ...DATA, monotributistas: { "80|20999999991": "GOODS" } } });
+        expect(saved.status).toBe(200);
+        expect((await load()).summary.cap.excess).toBe(cap.excess);
+        expect((await load(2027)).data.monotributistas).toEqual({ "80|20999999991": "GOODS" });
+        await db.clientCounterparty.delete({ where: { id: card.id } });
+        await db.invoice.delete({ where: { id: bought.id } });
+        expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
+    });
     it("guarda el patrimonio, calcula el consumo y pasa el cierre como inicio del año siguiente", async () => {
         const { version, wealth: before } = await load();
         expect(before).toMatchObject({ loaded: false, consumed: null, notes: [] });

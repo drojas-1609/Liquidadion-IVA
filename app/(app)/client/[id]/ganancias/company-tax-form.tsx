@@ -9,6 +9,8 @@ import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT,
 import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
+import { CAP_NOTE } from "@/lib/income-tax/monotributo-cap-types";
+import { MonotributoCapSection } from "./monotributo-cap-section";
 import { AssetSalesSection } from "./asset-sales-section";
 
 const MODULES = { 1: "Módulo 1 · Balance", 3: "Módulo 3 · Atribución del resultado contable", 4: "Módulo 4 · Ajustes al resultado contable", 5: "Módulo 5 · Determinación del impuesto", 6: "Módulo 6 · Determinación del saldo" } as const;
@@ -63,6 +65,9 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     const bankTaxLeft = Number(tax.bankTaxTwice) - draft.adjustments.filter((a) => a.sign === "ADD" && isBankTax(a.note)).reduce((s, a) => s + Number(amount(a.amount)), 0);
     const bankTaxMissing = bankTaxLeft >= 0.01 ? bankTaxLeft.toFixed(2) : null;
 
+    const capAdded = draft.adjustments.filter((a) => a.sign === "ADD" && a.note.startsWith(CAP_NOTE)).reduce((s, a) => s + Number(amount(a.amount)), 0);
+    const capLeft = Number(view.cap.excess) - capAdded, capMissing = capLeft >= 0.01 ? capLeft.toFixed(2) : null;
+
     const cancelled = (n: number) => Object.values(draft.advances.paid[n] ?? {}).reduce((s, v) => s + (Number(amount(v)) || 0), 0);
     const advancesPaid = Object.keys(draft.advances.paid).reduce((s, n) => s + cancelled(Number(n)), 0);
     const setPaid = (n: number, k: AdvanceKind, v: string) => change({ advances: { ...draft.advances, paid: { ...draft.advances.paid, [n]: { ...draft.advances.paid[n], [k]: v } } } });
@@ -99,6 +104,8 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         (draft.cars.length > 0 || !blank(draft.representation.amount)) && draft.adjustments.some((a) => a.kind === "LIMIT") && "Hay un ajuste «Gasto con tope» cargado a mano: revisá que no repita los autos ni la representación.",
         Number(depreciationUpdate) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
         missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
+        capMissing && `Hay compras a monotributistas por encima del tope: faltaría sumar ${pesos(capMissing)} a la ganancia.`,
+        capLeft <= -0.01 && `El ajuste por compras a monotributistas supera en ${pesos((-capLeft).toFixed(2))} lo que da el tope: corregilo.`,
         bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
         securities.length > 0 && "Hay cuentas de acciones, títulos o derivados en los resultados: si hubo ventas o rescates, cargalos en «Acciones, títulos y derivados».",
         draft.specific.items.some((x) => !blank(x.result) && blank(x.booked)) && "Hay una venta de acciones o títulos sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
@@ -155,6 +162,13 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 )}
                 <p><Link href={`/client/${clientId}/eecc`}>Datos de la entidad y balance</Link></p>
             </section>
+
+            <MonotributoCapSection cap={view.cap} choices={draft.monotributistas} disabled={!canEdit} onChange={(next) => change({ monotributistas: next })}>
+                {canEdit && capMissing && (
+                    <p>Se calcula con las compras cargadas en la app, y el gasto sale de los libros: si parte quedó en existencias o es de otro ejercicio, corregí el importe.{" "}
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "NOT_DEDUCTIBLE", sign: "ADD", amount: formatMoney(capMissing), note: CAP_NOTE }] })}>Agregar ajuste de {pesos(capMissing)}</button></p>
+                )}
+            </MonotributoCapSection>
 
             <section className="card stack">
                 <h2>Ajustes al resultado contable</h2>
