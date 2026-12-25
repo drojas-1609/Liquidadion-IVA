@@ -9,6 +9,8 @@ import { hasHolidayCalendar, isBusinessDay, isoDate } from "./holidays";
  *    6-7 día 21; 8-9 día 22 del mes siguiente al período.
  *  - Seguridad social, empleadores, F.931 (punto XVII a): 0-3 día 9; 4-6 día 10;
  *    7-9 día 11 del mes siguiente al período.
+ *  - Anticipos de Ganancias (RG 5211/2022, art. 5): 0-3 día 13; 4-6 día 14;
+ *    7-9 día 15.
  *
  * Corrimiento: cuando un vencimiento cae en día inhábil pasa al día hábil
  * siguiente y los posteriores del mismo grupo se corren en orden (nunca dos
@@ -18,7 +20,7 @@ import { hasHolidayCalendar, isBusinessDay, isoDate } from "./holidays";
  * cada mes es el que manda.
  */
 
-export type DueObligation = "IVA" | "SUSS";
+export type DueObligation = "IVA" | "SUSS" | "INCOME_TAX_ADVANCE";
 
 interface Schedule {
     label: string;
@@ -46,6 +48,15 @@ export const SCHEDULES: Record<DueObligation, Schedule> = {
             { digits: [0, 1, 2, 3], day: 9 },
             { digits: [4, 5, 6], day: 10 },
             { digits: [7, 8, 9], day: 11 },
+        ],
+    },
+    INCOME_TAX_ADVANCE: {
+        label: "Anticipo de Ganancias",
+        detail: "Pago del anticipo",
+        groups: [
+            { digits: [0, 1, 2, 3], day: 13 },
+            { digits: [4, 5, 6], day: 14 },
+            { digits: [7, 8, 9], day: 15 },
         ],
     },
 };

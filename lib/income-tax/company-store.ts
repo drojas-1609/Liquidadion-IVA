@@ -6,6 +6,7 @@ import { axiSourceKey } from "../eecc/axi-service";
 import { ASSET_GROUPS, isEquityGroup, LIABILITY_GROUPS, type EspGroup } from "../eecc/catalog";
 import type { FaPaper } from "../eecc/fixed-assets";
 import { computeCompany, defaultExposure, parseCompanyData } from "./company";
+import { planAdvances, type PriorYear } from "./company-advances";
 import { addMonths, EMPTY_COMPANY, isBankTax, type CompanyData, type Movement } from "./company-types";
 import type { OtherIncome } from "./types";
 
@@ -17,13 +18,23 @@ export const isClosed = (status: string) => status === "CLOSED" || status === "I
 /** En la fila del año de cierre, un papel por ejercicio: dos cierres en el mismo año no se pisan. */
 export const companyPapers = (json: unknown) => ((json as { company?: Record<string, unknown> } | null)?.company ?? {});
 
+/** La base de los anticipos y el saldo a favor salen del papel guardado del ejercicio anterior, si duró un año (RG 5211, anexo). */
+async function loadPriorYear(db: Db, scope: Scope, start: Date): Promise<PriorYear | null> {
+    const fy = await db.fiscalYear.findFirst({ where: { ...scope, endDate: new Date(start.getTime() - 86_400_000) }, select: { id: true } });
+    const view = fy && await loadCompanyTax(db, scope, fy.id, false);
+    if (!view?.saved || view.unclassified.length > 0 || view.tax.advanceBase === null || view.tax.balance === null) return null;
+    const { name, startDate, endDate, closed } = view.fiscalYear;
+    if (addMonths(startDate.slice(0, 7), 11) !== endDate.slice(0, 7)) return null;
+    return { name, closed, base: view.tax.advanceBase, favor: view.tax.balance.startsWith("-") ? view.tax.balance.slice(1) : "0.00" };
+}
+
 /** Papel de trabajo de Ganancias de un ejercicio, a partir de los libros contables. */
-export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string) {
+export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string, withPrior = true) {
     const fy = await db.fiscalYear.findFirst({ where: { id: fiscalYearId, ...scope }, select: { id: true, name: true, startDate: true, endDate: true, status: true } });
     if (!fy) return null;
     const close = iso(fy.endDate).slice(0, 7);
     const movements = { ...scope, ledger: "HISTORIC", kind: { not: "OPENING" }, date: { gte: fy.startDate, lte: fy.endDate } } satisfies Prisma.JournalEntryWhereInput;
-    const [saved, plan, totals, special, indexRows, corporate, partners, run] = await Promise.all([
+    const [saved, plan, totals, special, indexRows, corporate, partners, run, client] = await Promise.all([
         db.clientIncomeTaxYear.findFirst({ where: { ...scope, year: fy.endDate.getUTCFullYear() }, select: { data: true, updatedAt: true } }),
         db.chartAccount.findMany({ where: scope, select: { id: true, code: true, name: true, eeccEspGroup: true, eeccErGroup: true, eeccRelatedParty: true, eeccPartnerId: true } }),
         db.journalLine.groupBy({ by: ["accountId"], where: { entry: movements }, _sum: { debit: true, credit: true } }),
@@ -32,6 +43,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string)
         db.clientCorporate.findFirst({ where: scope, select: { legalForm: true, nonProfit: true, incomeTaxExempt: true } }),
         db.clientPartner.findMany({ where: scope, select: { cuit: true, fullName: true, sharePercent: true }, orderBy: { fullName: "asc" } }),
         db.eeccFixedAssetRun.findFirst({ where: { fiscalYearId: fy.id, organizationId: scope.organizationId, status: "POSTED" }, select: { paper: true } }),
+        db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } }),
     ]);
     const byId = new Map(plan.map((a) => [a.id, a])), group = (id: string) => (byId.get(id)?.eeccEspGroup ?? null) as EspGroup | null;
     const net = (l: { debit: Prisma.Decimal | null; credit: Prisma.Decimal | null }) => D(l.debit ?? 0).minus(l.credit ?? 0);
@@ -73,18 +85,23 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string)
     const raw = companyPapers(saved?.data)[fy.id];
     let data: CompanyData = EMPTY_COMPANY;
     if (raw) { const r = parseCompanyData(raw); if (!r.ok) throw new Error("Papel de Ganancias de sociedades inválido"); data = r.value; }
+    // Del activo, sólo los débitos: los créditos son lo ya usado.
+    const bankTaxBooked = { expense: sum(bankTax("RESULT").map((t) => net(t._sum))).toFixed(2), asset: sum(bankTax("TAX_CREDITS").map((t) => D(t._sum.debit ?? 0))).toFixed(2) };
     const tax = computeCompany({
         startDate: iso(fy.startDate), endDate: iso(fy.endDate), simple: corporate?.legalForm === "SECTION_IV",
         adjusted: resultOf([...historicLines, ...axiLines]), historic: resultOf(historicLines), opening,
         indexes: Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()])),
         partners: partners.map((p) => ({ cuit: p.cuit, name: p.fullName, percent: p.sharePercent?.toString() ?? null })),
-        // Del activo, sólo los débitos: los créditos son lo ya usado.
-        bankTax: { expense: sum(bankTax("RESULT").map((t) => net(t._sum))).toFixed(2), asset: sum(bankTax("TAX_CREDITS").map((t) => D(t._sum.debit ?? 0))).toFixed(2) },
+        bankTax: bankTaxBooked,
+    }, data);
+    const advances = tax.simple ? null : planAdvances({
+        startDate: iso(fy.startDate), endDate: iso(fy.endDate), cuit: client?.cuit ?? "", bankTax: bankTaxBooked, nextBase: tax.advanceBase,
+        prior: withPrior ? await loadPriorYear(db, scope, fy.startDate) : null,
     }, data);
     return {
         fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },
         legalForm: corporate?.legalForm ?? null, exempt: !!corporate?.nonProfit && corporate.incomeTaxExempt,
-        data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, unclassified, axiPosted: axiLines.length > 0,
+        data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, advances, unclassified, axiPosted: axiLines.length > 0,
         suggested: { movements: suggested, depreciation: depreciation.toFixed(2) },
     };
 }
@@ -104,7 +121,7 @@ export async function loadPartnerShares(db: Db, organizationId: string, cuit: st
         const years = await db.fiscalYear.findMany({ where: { organizationId, clientId: c.clientId, endDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } }, select: { id: true } });
         if (years.length === 0) alerts.push(`${c.client.name}: no tiene un ejercicio que cierre en ${year}.`);
         for (const { id } of years) {
-            const view = (await loadCompanyTax(db, { organizationId, clientId: c.clientId }, id))!;
+            const view = (await loadCompanyTax(db, { organizationId, clientId: c.clientId }, id, false))!;
             if (view.saved && !view.tax.simple) continue; // Optó por tributar como sociedad: la persona no declara su parte.
             const share = view.tax.shares?.find((s) => s.cuit === cuit);
             if (!view.saved || !share || view.unclassified.length > 0) { alerts.push(`${c.client.name}: falta completar y guardar su Ganancias del ejercicio «${view.fiscalYear.name}» para sumar la participación.`); continue; }

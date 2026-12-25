@@ -121,4 +121,22 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(hidden.incomes).toEqual([]);
         expect(hidden.alerts.join()).not.toContain("Sintético");
     });
+    it("los anticipos toman la base y el saldo a favor del papel guardado del ejercicio anterior", async () => {
+        await db.fiscalYear.create({ data: { id: "fy_ganso_prev", organizationId: ORG, clientId: SAS, name: "2025", startDate: day("2025-01-01"), endDate: day("2025-12-31"), status: "CLOSED" } });
+        expect((await load(SAS)).advances).toMatchObject({ prior: null });
+        const data: CompanyData = { ...EMPTY_COMPANY, adjustments: [{ kind: "OTHER", sign: "ADD", amount: "1000000.00", note: "" }], credits: { WITHHOLDING: "50000.00", ADVANCE: "210000.00" } };
+        expect(await put({ fiscalYearId: "fy_ganso_prev", version: null, data }, SAS)).toBe(200);
+        // Impuesto 250.000 − retenciones 50.000; el saldo a favor de 10.000 no baja la base.
+        const { advances } = await load(SAS);
+        expect(advances!.prior).toEqual({ name: "2025", closed: true, base: "200000.00", favor: "10000.00" });
+        expect(advances!.rows).toHaveLength(9);
+        // CUIT terminado en 5: 14/06 es domingo, 15/06 feriado y el 16 es del primer grupo.
+        expect(advances!.rows![0]).toMatchObject({ amount: "22220.00", dueDate: "2026-06-17" });
+        const used = { ...EMPTY_COMPANY, advances: { base: "", paid: { 1: { PRIOR_BALANCE: "10000.00", PAID: "12220.00" } } }, credits: { PRIOR_BALANCE: "10000.00" } };
+        expect(await save(SAS, used)).toBe(200);
+        const v = await load(SAS);
+        expect(v.data.advances).toEqual(used.advances);
+        expect(v.tax.steps.find((s) => s.label === "Anticipos pagados")!.amount).toBe("-22220.00");
+        expect(v.advances!.notes).toEqual([expect.stringContaining("sobran $ 10.000,00")]);
+    });
 });
