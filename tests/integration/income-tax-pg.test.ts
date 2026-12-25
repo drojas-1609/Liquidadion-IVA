@@ -83,6 +83,16 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect((await load(2027)).data.sales).toEqual([]);
         expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
     });
+    it("propone las compras de bienes de uso y guarda el ajuste por inflación sin pasarlo al año siguiente", async () => {
+        const { version, inflation: before } = await load();
+        expect(before).toMatchObject({ business: false, loaded: false, purchases: [{ month: "2026-12", amount: "5000.00", note: "Contraparte Sintética SA" }] });
+        const inflation: YearData["inflation"] = { opening: { CASH: "1000.00", TRADE: "400.00" }, vatComputed: false, drawings: "120.00", movements: [{ kind: "PURCHASE", month: "2026-12", amount: "5000.00", note: "Contraparte Sintética SA" }] };
+        const saved = await put({ year: 2026, version, data: { ...DATA, activities: { "691001": 3 }, adjustments: [], inflation } });
+        expect(saved.status).toBe(200);
+        expect(await load()).toMatchObject({ data: { inflation }, inflation: { business: true, loaded: true, exposed: "600.00" } });
+        expect((await load(2027)).data.inflation).toEqual(EMPTY_YEAR.inflation);
+        expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
+    });
     it("monotributista: exento lo facturado, y se guardan otras rentas y pérdidas sin pasarlas al año siguiente", async () => {
         const { version } = await load();
         const incomes: YearData["incomes"] = [{ kind: "DIRECTOR", amount: "700.00", expenses: "0.00", note: "Acta" }];

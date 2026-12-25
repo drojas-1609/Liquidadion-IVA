@@ -6,6 +6,7 @@ import { settleSales, type SalePeriod } from "./asset-sales";
 import { CAR_COST, parseSales } from "./asset-sales-types";
 import { advancesTotal } from "./company-advances";
 import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, SPECIFIC_KIND, type Car, type CompanyAdjustment, type CompanyData, type ForeignIncome, type Movement, type SpecificKind, type SpecificResult } from "./company-types";
+import { inflationAdjustment } from "./inflation";
 import { CREDIT_LABEL, type CreditKey } from "./types";
 
 /**
@@ -70,26 +71,12 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     const notes: string[] = [];
     const money = (d: Dec) => `$ ${formatMoney(d.toFixed(2))}`;
 
-    // Ajuste por inflación impositivo: sólo si el índice acumuló más del 100 % en 36 meses (art. 106).
-    const at = (m: string) => (input.indexes[m] ? D(input.indexes[m]) : null);
-    const closeIndex = at(close), base36 = at(addMonths(close, -36)), prior = at(addMonths(input.startDate.slice(0, 7), -1));
-    const accumulated = closeIndex && base36 ? closeIndex.div(base36).minus(1).times(100) : null;
-    const applies = accumulated ? accumulated.greaterThan(100) : null;
+    const at = (m: string) => (input.indexes[m] ? D(input.indexes[m]) : null), closeIndex = at(close);
     const accounts = (input.opening ?? []).map((a) => { const d = defaultExposure(a); return { ...a, review: d.review, exposed: data.exposed[a.id] ?? d.exposed }; });
     const exposed = sum(accounts.filter((a) => a.exposed).map((a) => a.amount)).plus(data.soldAssets);
-    let fixed = ZERO, dynamic = ZERO;
-    if (applies === null) notes.push(`Falta el índice de ${close} o de ${addMonths(close, -36)}: no se puede saber si corresponde el ajuste por inflación impositivo.`);
-    if (applies) {
-        if (!input.opening) notes.push("El ejercicio no tiene apertura histórica: falta el ajuste estático, que sale de los saldos del cierre anterior. Si es el primer ejercicio, no corresponde.");
-        else if (!prior) notes.push("Falta el índice del cierre anterior: el ajuste estático quedó sin calcular.");
-        // Más activo que pasivo expuesto: la inflación da pérdida.
-        else fixed = roundMoney(exposed.times(closeIndex!.div(prior).minus(1))).negated();
-        for (const m of data.movements) {
-            const index = at(m.month);
-            if (!index) { notes.push(`Falta el índice de ${m.month}: ese movimiento quedó fuera del ajuste dinámico.`); continue; }
-            dynamic = dynamic.plus(roundMoney(D(m.amount).times(closeIndex!.div(index).minus(1))).times(MOVEMENT[m.kind].positive ? 1 : -1));
-        }
-    }
+    const { applies, accumulated, fixed, dynamic, notes: inflationNotes } = inflationAdjustment(input.indexes, addMonths(input.startDate.slice(0, 7), -1), close, input.opening ? exposed : null, data.movements);
+    if (applies && !input.opening) notes.push("El ejercicio no tiene apertura histórica: falta el ajuste estático, que sale de los saldos del cierre anterior. Si es el primer ejercicio, no corresponde.");
+    notes.push(...inflationNotes);
 
     const preTax = D(input.adjusted.preTax), accountingInflation = D(input.historic.preTax).minus(preTax);
     const manual = sum(data.adjustments.map((a) => D(a.amount).times(a.sign === "ADD" ? 1 : -1)));
