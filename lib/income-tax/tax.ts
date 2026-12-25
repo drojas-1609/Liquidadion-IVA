@@ -111,9 +111,22 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     // Exterior (arts. 128 y 131): primero sus pérdidas; después la pérdida argentina del año y, si sobra ganancia, las anteriores.
     let abroad = positive(foreignNet);
     const foreignLossesLeft = applyLosses(data.foreign.losses, "Pérdida del exterior", () => abroad, (d) => { abroad = abroad.minus(d); });
-    const yearLoss = positive(positive(result.negated()).minus(abroad));
-    abroad = positive(abroad.plus(min(result, ZERO)));
-    const lossesLeft = applyLosses(data.losses, "Pérdida", () => sum(left.values()).plus(abroad), (d) => { const local = min(d, sum(left.values())); absorb(local); abroad = abroad.minus(d.minus(local)); });
+    // Ventas del exterior al 15 % (art. 94, tercer párrafo): primero sus pérdidas (art. 132). Lo argentino las baja después que a las demás rentas del exterior, en el orden del F.2711.
+    const abroadSales = of(["FOREIGN_SALES"], "amount").minus(of(["FOREIGN_SALES"], "expenses"));
+    const flatForeign = { FOREIGN_SALES: positive(abroadSales), FOREIGN_PROPERTY: positive(of(["FOREIGN_PROPERTY"], "amount").minus(of(["FOREIGN_PROPERTY"], "expenses"))) };
+    const foreignSalesLossesLeft = applyLosses(data.foreignSalesLosses, "Pérdida de ventas del exterior", () => flatForeign.FOREIGN_SALES, (d) => { flatForeign.FOREIGN_SALES = flatForeign.FOREIGN_SALES.minus(d); });
+    const flatForeignLeft = () => flatForeign.FOREIGN_SALES.plus(flatForeign.FOREIGN_PROPERTY);
+    /** Resta de las rentas del exterior de la escala y después de las ventas. Devuelve lo restado de cada una. */
+    const takeAbroad = (amount: Dec) => {
+        const scale = min(amount, abroad), sales = min(amount.minus(scale), flatForeignLeft()), values = min(sales, flatForeign.FOREIGN_SALES);
+        abroad = abroad.minus(scale);
+        flatForeign.FOREIGN_SALES = flatForeign.FOREIGN_SALES.minus(values);
+        flatForeign.FOREIGN_PROPERTY = flatForeign.FOREIGN_PROPERTY.minus(sales.minus(values));
+        return { scale, sales };
+    };
+    const shortfall = positive(result.negated()), offset = takeAbroad(shortfall), yearLoss = shortfall.minus(offset.scale).minus(offset.sales);
+    if (!offset.sales.isZero()) add(3, "Pérdida argentina del año contra las ventas del exterior", offset.sales.negated());
+    const lossesLeft = applyLosses(data.losses, "Pérdida", () => sum(left.values()).plus(abroad).plus(flatForeignLeft()), (d) => { const local = min(d, sum(left.values())); absorb(local); takeAbroad(d.minus(local)); });
     const available = sum(left.values());
 
     // Deducciones personales (art. 30). La especial no supera lo que queda de las rentas que la habilitan (decreto, art. 98).
@@ -142,15 +155,14 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     add(3, "Deducciones personales computables", personalUsed.negated(), personalUsed.lessThan(personal.plus(special)) ? "Hasta agotar la ganancia" : undefined, true);
 
     // La ganancia no imponible y las cargas de familia que superan a la ganancia argentina bajan la del exterior; la especial, no (art. 128).
-    const exceeding = min(abroad, positive((specific ? personal.minus(table.pensioner).plus(table.exempt) : personal).minus(available)));
-    if (!exceeding.isZero()) add(3, "Deducciones personales contra la ganancia del exterior", exceeding.negated(), "Lo que supera a la ganancia argentina, sin la deducción especial");
-    abroad = abroad.minus(exceeding);
+    const exceeding = takeAbroad(positive((specific ? personal.minus(table.pensioner).plus(table.exempt) : personal).minus(available)));
+    for (const [label, amount] of [["la ganancia", exceeding.scale], ["las ventas", exceeding.sales]] as const) if (!amount.isZero()) add(3, `Deducciones personales contra ${label} del exterior`, amount.negated(), "Lo que supera a la ganancia argentina, sin la deducción especial");
 
     // Módulo 4: impuesto y saldo.
     const local = available.minus(personalUsed), taxable = local.plus(abroad), { tax: scaled, from, fixed, rate } = scaleTax(taxable, table);
     add(4, "Ganancia neta sujeta a impuesto", taxable, abroad.isZero() ? undefined : `Incluye $ ${formatMoney(abroad.toFixed(2))} del exterior`, true);
     add(4, "Impuesto determinado", scaled, `$ ${formatMoney(D(fixed).toFixed(2))} más el ${rate} % de lo que supera $ ${formatMoney(D(from).toFixed(2))}`, true);
-    // Impuesto cedular (arts. 95 a 100): alícuota propia, sin deducciones generales ni personales ni pérdidas de la escala.
+    // Impuesto cedular (arts. 95 a 100): alícuota propia, sin deducciones generales ni personales ni pérdidas de la escala. Las ventas del exterior ya llegan netas del módulo 3.
     const flats = (Object.keys(INCOME_KINDS) as IncomeKind[]).flatMap((kind) => {
         const rate = kindInfo(kind).flat, exempt = kind === "PROPERTY" && year >= 2026;
         return rate && data.incomes.some((r) => r.kind === kind) ? [{ kind, rate, exempt, net: exempt ? ZERO : of([kind], "amount").minus(of([kind], "expenses")) }] : [];
@@ -160,13 +172,9 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     if (!gained.isZero() && !marketNet.equals(gained)) add(4, "Pérdida del año en otras inversiones", min(gained, gained.minus(marketNet)).negated(), "Baja las demás ganancias por inversiones, en proporción");
     let pool = positive(marketNet);
     const investmentLossesLeft = applyLosses(data.investmentLosses, "Pérdida de inversiones", () => pool, (d) => { pool = pool.minus(d); }, 4);
-    // Ventas del exterior (arts. 94, tercer párrafo, y 132): sus pérdidas no se cruzan con las inversiones argentinas ni con los inmuebles.
-    const abroadSales = of(["FOREIGN_SALES"], "amount").minus(of(["FOREIGN_SALES"], "expenses"));
-    let abroadPool = positive(abroadSales);
-    const foreignSalesLossesLeft = applyLosses(data.foreignSalesLosses, "Pérdida de ventas del exterior", () => abroadPool, (d) => { abroadPool = abroadPool.minus(d); }, 4);
     let undistributed = pool;
     const flat = flats.map((f) => {
-        if (f.kind === "FOREIGN_SALES") return { ...f, net: abroadPool };
+        if (f.kind === "FOREIGN_SALES" || f.kind === "FOREIGN_PROPERTY") return { ...f, net: flatForeign[f.kind] };
         if (!MARKET.includes(f.kind)) return { ...f, net: positive(f.net) };
         if (!gains.includes(f)) return { ...f, net: ZERO };
         const net = f === gains.at(-1) ? undistributed : roundMoney(pool.times(f.net).div(gained));
