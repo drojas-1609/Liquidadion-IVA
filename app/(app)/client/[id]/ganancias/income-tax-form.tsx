@@ -10,7 +10,10 @@ import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
 import type { PartnerShare } from "@/lib/income-tax/shares";
 import type { IncomeTax } from "@/lib/income-tax/tax";
 import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, MARKET, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
+import type { PersonInflation } from "@/lib/income-tax/inflation";
+import { AmountFields } from "./amount-fields";
 import { AssetSalesSection } from "./asset-sales-section";
+import { InflationSection } from "./inflation-section";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -34,14 +37,6 @@ const toNumber = <T extends object>(map: T) => mapAmounts(Object.fromEntries(Obj
 /** Vacío: cero. Un texto inválido viaja tal cual para que el servidor lo rechace. */
 const incomeAmount = (v: string) => /^[\s0.,]*$/.test(v) ? "0.00" : parseAmountInput(v) ? parseAmountInput(v).toFixed(2) : v;
 
-function AmountFields({ labels, values, disabled, onChange }: { labels: Record<string, string>; values: Record<string, string>; disabled: boolean; onChange: (key: string, v: string) => void }) {
-    return (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))", gap: "0.75rem", alignItems: "end" }}>
-            {Object.entries(labels).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={disabled} value={values[k] ?? ""} onChange={(e) => onChange(k, e.target.value)} /></label>)}
-        </div>
-    );
-}
-
 /** Lo que baja de una sociedad simple además del resultado. */
 const SHARE_EXTRA = { foreignTax: "impuesto pagado en el exterior", withholding: "retenciones", perception: "percepciones", bankTax: "impuesto a los débitos y créditos", donations: "donaciones" } as const;
 const signed = (v: string) => (Number(v) < 0 ? `pérdida de ${pesos(v.replace("-", ""))}` : pesos(v));
@@ -49,11 +44,11 @@ const shareText = (s: PartnerShare) => [`${s.note}: ${signed(s.amount)}`, Number
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax, sales }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales;
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax, sales, inflation }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] };
 }) {
     const router = useRouter();
-    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreignSalesLosses: mapAmounts(data.foreignSalesLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
+    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), inflation: { ...data.inflation, opening: mapAmounts(data.inflation.opening, formatMoney), drawings: Number(data.inflation.drawings) === 0 ? "" : formatMoney(data.inflation.drawings), movements: data.inflation.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })) }, deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreignSalesLosses: mapAmounts(data.foreignSalesLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -76,7 +71,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
             const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreignSalesLosses: toNumber(draft.foreignSalesLosses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), inflation: { ...draft.inflation, opening: toNumber(draft.inflation.opening), drawings: incomeAmount(draft.inflation.drawings), movements: draft.inflation.movements.map((m) => ({ ...m, amount: incomeAmount(m.amount) })) }, losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreignSalesLosses: toNumber(draft.foreignSalesLosses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
@@ -94,6 +89,8 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         Number(s.incomePending) !== 0 && `Falta asignar categoría a ${pesos(s.incomePending)} de ingresos.`,
         Number(s.expensePending) !== 0 && `Falta asignar categoría a ${pesos(s.expensePending)} de gastos.`,
         Number(s.capitalGoods) !== 0 && `Hay ${pesos(s.capitalGoods)} en compras de bienes de uso. No se suman como gasto: cargá la amortización del año como ajuste. Si vendió alguno, cargalo en «Venta de bienes de uso».`,
+        inflation.business && inflation.applies && !inflation.loaded && "Corresponde el ajuste por inflación de la empresa y no hay datos cargados: el resultado puede cambiar mucho. Cargalos en «Ajuste por inflación de la empresa».",
+        inflation.business && inflation.applies === null && yearClosed && `Falta el índice de diciembre de ${year}: no se sabe si corresponde el ajuste por inflación de la empresa.`,
         Number(s.proratedVat) !== 0 && `Hay ${pesos(s.proratedVat)} de IVA de compras con prorrateo. La parte que no se computó en IVA es gasto: cargala como ajuste.`,
         !onlyOther && s.categories.some((c) => isCashBasis(c.category)) && "La segunda y la cuarta categoría van por lo cobrado y lo pagado. La app usa la fecha de la factura: ajustá lo que se cobró o pagó en otro año.",
     ].filter((a): a is string => typeof a === "string");
@@ -231,6 +228,8 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
             </section>
 
             <AssetSalesSection person sales={draft.sales} settled={sales} disabled={!canEdit} start={`${year}-01-01`} end={`${year}-12-31`} onChange={(next) => change({ sales: next })} />
+
+            <InflationSection year={year} value={draft.inflation} result={inflation} disabled={!canEdit} onChange={(next) => change({ inflation: next })} />
 
             <section className="card stack">
                 <h2>Pérdidas de años anteriores</h2>

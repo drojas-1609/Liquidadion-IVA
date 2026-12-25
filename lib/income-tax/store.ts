@@ -5,6 +5,7 @@ import { D, sum, ZERO } from "../decimal";
 import { isModeled, voucherSign } from "../invoice-model";
 import { settleSales } from "./asset-sales";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
+import { personInflation } from "./inflation";
 import { computeTax } from "./tax";
 import { applyShares, type PartnerShare } from "./shares";
 import { EMPTY_YEAR, NONE, parseYearData, type YearData } from "./types";
@@ -13,7 +14,7 @@ type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVat
 const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: EMPTY_YEAR.foreign, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: EMPTY_YEAR.foreign, inflation: EMPTY_YEAR.inflation, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
 export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false, shares: PartnerShare[] = []) {
@@ -59,10 +60,14 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
         expenses.push({ month, supplier: doc, name: doc === NONE ? "Proveedores sin documento" : i.counterpartyName ?? "", amount, capitalGoods: i.purchaseCreditConcept === "CAPITAL_GOODS", proratedVat: globalVat.times(sign) });
     }
     const [ty, tm] = today.split("-").map(Number);
+    const monthly = Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()]));
     const indexes = Object.fromEntries(indexRows.filter((r) => r.month.endsWith("-12")).map((r) => [r.month.slice(0, 4), r.value.toString()]));
     // El ajuste por inflación alcanza a la empresa unipersonal, no a la profesión (arts. 53 y 105).
-    const sales = settleSales([...saved.filter((r) => r.year < year).map((r) => ({ year: r.year, sales: read(r.data).sales })), { year, sales: data.sales }].map((p) => ({ start: `${p.year}-01-01`, end: `${p.year}-12-31`, sales: p.sales })), Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()])), { adjusts: (s) => s.category === 3, books: false });
-    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, monotributo, sales.lines); return { summary, tax: computeTax(summary, d, year, indexes) }; };
+    const sales = settleSales([...saved.filter((r) => r.year < year).map((r) => ({ year: r.year, sales: read(r.data).sales })), { year, sales: data.sales }].map((p) => ({ start: `${p.year}-01-01`, end: `${p.year}-12-31`, sales: p.sales })), monthly, { adjusts: (s) => s.category === 3, books: false });
+    const inflation = personInflation(data, year, monthly, sales.startValue);
+    // Compras de bienes de uso por mes y proveedor, para proponerlas en el ajuste dinámico (art. 106 inc. d) I 5).
+    const purchases = [...Map.groupBy(expenses.filter((e) => e.capitalGoods), (e) => `${year}-${String(e.month).padStart(2, "0")}|${e.supplier}`)].map(([key, rows]) => ({ month: key.slice(0, 7), note: rows[0].name.trim().slice(0, 300), amount: sum(rows.map((e) => e.amount)) })).filter((p) => p.amount.greaterThan(0)).map((p) => ({ ...p, amount: p.amount.toFixed(2) })).sort((a, b) => a.month.localeCompare(b.month));
+    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
     const { full, bankTax } = applyShares(data, shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
-    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...calculate(full), sales, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
+    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...calculate(full), sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
 }

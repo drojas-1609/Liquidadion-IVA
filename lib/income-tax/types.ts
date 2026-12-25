@@ -1,4 +1,5 @@
 import { parseSales, type AssetSale } from "./asset-sales-types";
+import type { Movement, MovementKind } from "./company-types";
 
 /** Ganancias de personas humanas: categorías de la ley (t.o. 2019) y lo que decide el estudio para cada año. */
 export const CATEGORY_LABEL = { 1: "Primera · alquileres", 2: "Segunda · capitales", 3: "Tercera · comercio o empresa", 4: "Cuarta · profesión u oficio" } as const;
@@ -92,6 +93,32 @@ export type CreditKey = keyof typeof CREDIT_LABEL;
 export const PERSON_CREDIT_LABEL = { FOREIGN_TAX: "Impuesto a la renta pagado en el exterior", ...CREDIT_LABEL } as const;
 export type PersonCreditKey = keyof typeof PERSON_CREDIT_LABEL;
 
+/** Ajuste estático de la empresa unipersonal: lo que se computa al cierre anterior (art. 106 incs. a) y b)). */
+export const OPENING_ASSETS = {
+    CASH: "Caja, bancos y billeteras",
+    RECEIVABLES: "Créditos por ventas y otros créditos",
+    INVENTORY: "Mercadería y materiales",
+    OTHER_ASSETS: "Otros activos que se computan",
+    VAT: "Saldo de IVA a favor",
+} as const;
+export const OPENING_LIABILITIES = {
+    TRADE: "Deudas con proveedores",
+    BANK: "Deudas con bancos",
+    TAX_SOCIAL: "Deudas fiscales y de sueldos, sin Ganancias",
+    OTHER_LIABILITIES: "Otras deudas",
+} as const;
+export type OpeningKey = keyof typeof OPENING_ASSETS | keyof typeof OPENING_LIABILITIES;
+/** Movimientos del ajuste dinámico que puede tener una empresa unipersonal. */
+export const PERSON_MOVEMENTS = ["WITHDRAWAL", "PURCHASE", "CONTRIBUTION", "DISPOSAL"] as const satisfies readonly MovementKind[];
+export interface YearInflation {
+    opening: Partial<Record<OpeningKey, string>>;
+    /** El saldo de IVA a favor se computa sólo si el estudio lo marca: la ley no lo nombra. */
+    vatComputed: boolean;
+    /** Retiros del titular en todo el año: van en doce partes iguales. */
+    drawings: string;
+    movements: Movement[];
+}
+
 export interface YearData {
     modality: Modality | null;
     family: Relative[];
@@ -121,9 +148,11 @@ export interface YearData {
     adjustments: Adjustment[];
     /** Bienes de uso muebles vendidos en el año, con o sin reemplazo. */
     sales: AssetSale[];
+    /** Ajuste por inflación impositivo de la empresa unipersonal (arts. 105 a 108). */
+    inflation: YearInflation;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [] };
+export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] } };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -150,7 +179,7 @@ export function parseYearData(body: unknown): Result {
         if (typeof a.note !== "string" || a.note.length > 300) return bad("La nota del ajuste admite hasta 300 caracteres.");
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
-    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [] } = body;
+    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation } = body;
     if (modality !== null && !(typeof modality === "string" && Object.hasOwn(MODALITY_LABEL, modality))) return bad("Elegí la forma de presentación.");
     if (!Array.isArray(family) || family.length > 30) return bad("Revisá las cargas de familia.");
     const relatives: Relative[] = [];
@@ -177,7 +206,14 @@ export function parseYearData(body: unknown): Result {
     const sold = parseSales(sales);
     if (!sold.ok) return sold;
     if (!byYear(losses) || !byYear(investmentLosses) || !byYear(derivativeLosses) || !byYear(foreignSalesLosses)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
+    if (!isObject(inflation) || !amounts(inflation.opening, { ...OPENING_ASSETS, ...OPENING_LIABILITIES }) || typeof inflation.vatComputed !== "boolean" || typeof inflation.drawings !== "string" || !AMOUNT.test(inflation.drawings) || !Array.isArray(inflation.movements) || inflation.movements.length > 300) return bad("Revisá los datos del ajuste por inflación.");
+    const movements: Movement[] = [];
+    for (const m of inflation.movements as unknown[]) {
+        if (!isObject(m) || !PERSON_MOVEMENTS.includes(m.kind as never) || typeof m.month !== "string" || !/^20\d\d-(0[1-9]|1[0-2])$/.test(m.month) || typeof m.amount !== "string" || !AMOUNT.test(m.amount) || Number(m.amount) === 0 || typeof m.note !== "string" || m.note.length > 300) return bad("Cada movimiento del ajuste por inflación lleva tipo, mes e importe mayor que cero.");
+        movements.push({ kind: m.kind as MovementKind, month: m.month, amount: m.amount, note: m.note.trim() });
+    }
     return { ok: true, value: {
+        inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements },
         pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreignSalesLosses: { ...foreignSalesLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },
         modality: modality as Modality | null, family: relatives,
         special: { personalWork: special.personalWork as boolean, newProfessional: special.newProfessional as boolean, contributionsPaid: special.contributionsPaid as boolean },

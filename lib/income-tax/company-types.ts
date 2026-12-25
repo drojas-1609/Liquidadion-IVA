@@ -21,7 +21,7 @@ export interface CompanyAdjustment { kind: CompanyAdjustmentKind; sign: "ADD" | 
 /** Ajuste dinámico (art. 106 inc. d): positive suma a la ganancia. */
 export const MOVEMENT = {
     PURCHASE: { label: "Compra de bienes que no se computan", positive: true },
-    WITHDRAWAL: { label: "Retiro de socios o fondos a terceros", positive: true },
+    WITHDRAWAL: { label: "Retiro del titular o de socios, o fondos a terceros", positive: true },
     DIVIDEND: { label: "Dividendos pagados", positive: true },
     REDUCTION: { label: "Reducción de capital", positive: true },
     FEES: { label: "Honorarios pagados por encima del tope", positive: true },

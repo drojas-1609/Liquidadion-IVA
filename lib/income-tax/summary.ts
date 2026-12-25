@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { D, ZERO } from "../decimal";
+import { D, sum, ZERO } from "../decimal";
 import type { SaleLine } from "./asset-sales";
 import { CATEGORIES, kindInfo, NONE, SUBTRACTS, WAGES, type Category, type YearData } from "./types";
 
@@ -12,7 +12,7 @@ export interface ExpenseRow { month: number; supplier: string; name: string; amo
  * Módulo 1 de la declaración de ARCA; lo que corresponde a otro año entra como ajuste. Con monotributo, lo facturado
  * es renta exenta (RG 4309/18, art. 74) salvo la actividad a la que el estudio le asigne categoría.
  */
-export function summarize(income: readonly IncomeRow[], expenses: readonly ExpenseRow[], data: YearData, monthsElapsed: number, monotributo = false, sales: readonly SaleLine[] = []) {
+export function summarize(income: readonly IncomeRow[], expenses: readonly ExpenseRow[], data: YearData, monthsElapsed: number, monotributo = false, sales: readonly SaleLine[] = [], inflation: { fixed: string; dynamic: string } = { fixed: "0.00", dynamic: "0.00" }) {
     const totals = new Map(CATEGORIES.map((c) => [c, { income: ZERO, incomeAdjustments: ZERO, expense: ZERO, expenseAdjustments: ZERO, other: ZERO }]));
     const byActivity = new Map<string, Dec>();
     const bySupplier = new Map<string, { name: string; amount: Dec }>();
@@ -53,6 +53,7 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
         const t = totals.get(a.category)!, key = a.side === "INCOME" ? "incomeAdjustments" : "expenseAdjustments";
         t[key] = t[key].plus(D(a.amount).times(SUBTRACTS.includes(a.reason) ? -1 : 1));
     }
+    totals.get(3)!.incomeAdjustments = sum([totals.get(3)!.incomeAdjustments, inflation.fixed, inflation.dynamic]);
     const monotributoIncome = exempt;
     let derivatives = ZERO;
     for (const r of data.incomes) {
@@ -74,6 +75,7 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
         }),
         activities: [...byActivity].map(([code, amount]) => ({ code, amount: money(amount) })).sort((a, b) => Number(b.amount) - Number(a.amount)),
         suppliers: [...bySupplier].map(([key, s]) => ({ key, name: s.name, amount: money(s.amount) })).sort((a, b) => Number(b.amount) - Number(a.amount)),
+        inflation: { fixed: inflation.fixed, dynamic: inflation.dynamic },
         defaultExpense, exempt: money(exempt), monotributoIncome: money(monotributoIncome), monotributoExpenses: money(monotributoExpenses),
         incomePending: money(incomePending), expensePending: money(expensePending), notDeductible: money(notDeductible), capitalGoods: money(capitalGoods), proratedVat: money(proratedVat),
         monthsWithoutSales: [...months].filter(([m, n]) => m <= monthsElapsed && n.sales === 0).map(([m]) => m),

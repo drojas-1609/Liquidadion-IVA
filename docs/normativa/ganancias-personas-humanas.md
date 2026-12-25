@@ -65,6 +65,17 @@ Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de un
   - La pérdida por un inmueble del exterior no figura en el art. 132. La app avisa y no la usa.
 - **No incluye** la conversión de moneda.
 
+## Ajuste por inflación de la empresa unipersonal
+
+- **A quién** (ley, arts. 53 inc. d, 105 y 106): a la empresa propia, no a la profesión. La sociedad simple hace el suyo y pasa el resultado. Sólo si el índice acumuló más del 100 % en 36 meses. Es la misma cuenta que en sociedades (`lib/income-tax/inflation.ts`).
+- **Estático:** activo menos pasivo computable al cierre anterior, por la variación del IPC entre los dos cierres. Más activo que pasivo da pérdida. No entran inmuebles, bienes de uso, intangibles, acciones ni inversiones en el exterior (art. 106 inc. a). El valor al inicio de los bienes de uso vendidos en el año sí entra, y la app lo suma sola.
+- **Dinámico:** desde el mes de cada movimiento hasta el cierre. Retiros y compras de bienes no computables suman; aportes restan (art. 106 inc. d). La app propone las compras marcadas como bienes de uso.
+- *Criterios confirmados por el titular el 25/12/2026:*
+  - Saldo de IVA a favor: afuera, salvo que el estudio lo marque. La ley no lo nombra.
+  - Saldo a favor, anticipos y retenciones de Ganancias: afuera (art. 106 inc. a, punto 16, que nombra anticipos, retenciones y pagos a cuenta).
+  - Retiros: total del año en doce partes iguales, o cargados mes por mes.
+- **Comprobación:** la cuenta dio al centavo los importes de dos papeles de trabajo reales de 2025.
+
 ## Lo que no hace todavía
 
-Patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Ajuste por inflación impositivo de las empresas unipersonales (arts. 53 inc. d y 105).
+Patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.

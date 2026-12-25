@@ -73,6 +73,7 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     if (!summary.categories.some((c) => c.category === 2)) loss = derivativeUsed;
     for (const c of summary.categories) {
         const amortization = sum(data.adjustments.filter((a) => a.reason === "AMORTIZATION" && a.category === c.category).map((a) => a.amount));
+        if (c.category === 3) for (const [name, amount] of [["estático", summary.inflation.fixed], ["dinámico", summary.inflation.dynamic]] as const) if (!D(amount).isZero()) add(2, `Ajuste por inflación de la empresa: ${name}`, D(amount), "Ya incluido en el resultado de la tercera categoría");
         const own = c.category === 2 ? D(c.net).minus(derivativeUsed) : D(c.net);
         add(2, `Resultado neto · ${CATEGORY_LABEL[c.category]}`, own, [!D(c.other).isZero() && `Incluye otras rentas por $ ${formatMoney(c.other)}`, !amortization.isZero() && `Incluye amortizaciones por $ ${formatMoney(amortization.toFixed(2))}`, c.category === 2 && !derivativeUsed.isZero() && `Después de $ ${formatMoney(derivativeUsed.toFixed(2))} de pérdidas anteriores de derivados`].filter(Boolean).join(". ") || undefined);
         if (own.isNegative()) loss = loss.minus(own); else left.set(c.category, own);
