@@ -75,7 +75,7 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect(await load(2027)).toMatchObject({ copiedFromPrior: true, version: null, data: { activities: { "691001": 4 }, adjustments: [], modality: "SIMPLIFIED", family: [{ kind: "CHILD", months: 12, share: 50 }], special: { personalWork: true, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {} }, tax: null });
     });
     it("la venta de un bien de uso suma en su categoría y no pasa al año siguiente", async () => {
-        const { version } = await load(), sales: YearData["sales"] = [{ id: "v1", name: "Notebook", acquired: "2017-03-01", cost: "1000.00", years: 10, sold: "2026-05-04", price: "400.00", booked: "50.00", category: 4, from: "", replace: false, replacement: null }];
+        const { version } = await load(), sales: YearData["sales"] = [{ id: "v1", name: "Notebook", acquired: "2017-03-01", cost: "1000.00", years: 10, sold: "2026-05-04", price: "400.00", booked: "50.00", category: 4, from: "", replace: false, replacement: null, property: null }];
         const saved = await put({ year: 2026, version, data: { ...DATA, sales } });
         expect(saved.status).toBe(200);
         // 400 − 1/10 de 1.000 − 50 ya facturados.
