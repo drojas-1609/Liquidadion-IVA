@@ -1,5 +1,6 @@
 import { parseSales, type AssetSale } from "./asset-sales-types";
 import type { Movement, MovementKind } from "./company-types";
+import { EMPTY_WEALTH, parseWealth, type YearWealth } from "./wealth-types";
 
 /** Ganancias de personas humanas: categorías de la ley (t.o. 2019) y lo que decide el estudio para cada año. */
 export const CATEGORY_LABEL = { 1: "Primera · alquileres", 2: "Segunda · capitales", 3: "Tercera · comercio o empresa", 4: "Cuarta · profesión u oficio" } as const;
@@ -150,9 +151,11 @@ export interface YearData {
     sales: AssetSale[];
     /** Ajuste por inflación impositivo de la empresa unipersonal (arts. 105 a 108). */
     inflation: YearInflation;
+    /** Bienes, deudas y lo que explica su variación, para el monto consumido. */
+    wealth: YearWealth;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] } };
+export const EMPTY_YEAR: YearData = { modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -179,7 +182,7 @@ export function parseYearData(body: unknown): Result {
         if (typeof a.note !== "string" || a.note.length > 300) return bad("La nota del ajuste admite hasta 300 caracteres.");
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
-    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation } = body;
+    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH } = body;
     if (modality !== null && !(typeof modality === "string" && Object.hasOwn(MODALITY_LABEL, modality))) return bad("Elegí la forma de presentación.");
     if (!Array.isArray(family) || family.length > 30) return bad("Revisá las cargas de familia.");
     const relatives: Relative[] = [];
@@ -205,6 +208,8 @@ export function parseYearData(body: unknown): Result {
     if (!isObject(foreign) || !byYear(foreign.losses) || !byYear(foreign.credits)) return bad("Revisá las pérdidas y los impuestos del exterior de años anteriores.");
     const sold = parseSales(sales);
     if (!sold.ok) return sold;
+    const assets = parseWealth(wealth);
+    if (!assets.ok) return assets;
     if (!byYear(losses) || !byYear(investmentLosses) || !byYear(derivativeLosses) || !byYear(foreignSalesLosses)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
     if (!isObject(inflation) || !amounts(inflation.opening, { ...OPENING_ASSETS, ...OPENING_LIABILITIES }) || typeof inflation.vatComputed !== "boolean" || typeof inflation.drawings !== "string" || !AMOUNT.test(inflation.drawings) || !Array.isArray(inflation.movements) || inflation.movements.length > 300) return bad("Revisá los datos del ajuste por inflación.");
     const movements: Movement[] = [];
@@ -217,5 +222,5 @@ export function parseYearData(body: unknown): Result {
         pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreignSalesLosses: { ...foreignSalesLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },
         modality: modality as Modality | null, family: relatives,
         special: { personalWork: special.personalWork as boolean, newProfessional: special.newProfessional as boolean, contributionsPaid: special.contributionsPaid as boolean },
-        deductions: { ...deductions as YearData["deductions"] }, credits: { ...credits as YearData["credits"] }, activities: Object.fromEntries(activities) as YearData["activities"], defaultExpense: body.defaultExpense as Category | null, suppliers: Object.fromEntries(suppliers) as YearData["suppliers"], adjustments, sales: sold.value } };
+        deductions: { ...deductions as YearData["deductions"] }, credits: { ...credits as YearData["credits"] }, activities: Object.fromEntries(activities) as YearData["activities"], defaultExpense: body.defaultExpense as Category | null, suppliers: Object.fromEntries(suppliers) as YearData["suppliers"], adjustments, sales: sold.value, wealth: assets.value } };
 }

@@ -77,7 +77,7 @@ export function settleSales(periods: readonly SalePeriod[], indexes: Readonly<Re
         if (used.greaterThan(0)) affected.set(sale.id, used);
         const residual = sale.property ? sum(parts(sale).map((x) => x.cost.minus(x.from ? accumulatedAfter(x.cost, sale.years, years(x.from, period)) : 0))) : whole.minus(accumulatedAfter(whole, sale.years, n));
         const booked = sale.booked !== "" ? D(sale.booked) : books ? D(sale.price).minus(residual) : ZERO;
-        return { period, sale, computable, gain, deferred, used, excess: gain.minus(used), booked, ratio: plan?.ratio, atStart: toPrior ? roundMoney(sum(values.filter((v) => years(v.date, period) > 0).map((v) => v.value))) : ZERO, deadline: building ? plusYear(building.started, 4) : plusYear(r && r.acquired < sale.sold ? r.acquired : sale.sold) };
+        return { period, sale, computable, gain, deferred, used, excess: gain.minus(used), booked, ratio: plan?.ratio, whole, atStart: toPrior ? roundMoney(sum(values.filter((v) => years(v.date, period) > 0).map((v) => v.value))) : ZERO, deadline: building ? plusYear(building.started, 4) : plusYear(r && r.acquired < sale.sold ? r.acquired : sale.sold) };
     });
 
     const lines: SaleLine[] = [];
@@ -129,6 +129,8 @@ export function settleSales(periods: readonly SalePeriod[], indexes: Readonly<Re
         lines, notes: [...notes], total: sum(lines.map((l) => l.amount)).toFixed(2),
         /** Valor al inicio de lo vendido, para el ajuste estático (art. 106 inc. a), anteúltimo párrafo). */
         startValue: sum(own.map((r) => r.atStart)).toFixed(2),
+        /** Lo que la venta cambió de patrimonio a valor de compra y no está en lines: justifica consumos. */
+        wealthGap: sum(own.map((r) => D(r.sale.price).minus(r.whole).minus(r.booked))).minus(sum(lines.map((l) => l.amount))).toFixed(2),
         results: own.map((r) => ({ id: r.sale.id, computable: r.computable.toFixed(2), gain: r.gain.toFixed(2) })),
         /** Bienes que reemplazaron a otros, para elegirlos cuando se vendan. */
         replacements: records.filter((r) => r.used.greaterThan(0)).map((r) => ({ id: r.sale.id, name: `${r.sale.replacement!.name} (reemplazó a ${r.sale.name})` })),

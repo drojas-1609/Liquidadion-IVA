@@ -210,6 +210,9 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         balance = balance.minus(used);
     }
     add(4, balance.isNegative() ? "Saldo a favor" : "Saldo a pagar", balance.abs(), undefined, true);
-    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft, derivativeLoss: positive(derivatives.negated()).toFixed(2), derivativeLossesLeft, foreignSalesLoss: positive(abroadSales.negated()).toFixed(2), foreignSalesLossesLeft };
+    // Lo que el período movió de patrimonio: todas las rentas con su signo, sin pérdidas de otros años ni deducciones personales.
+    const flatNet = sum(flats.filter((f) => !f.exempt).map((f) => of([f.kind], "amount").minus(of([f.kind], "expenses"))));
+    const periodResult = sum([result, derivativeUsed, min(derivatives, ZERO), foreignNet, flatNet]);
+    return { steps, result: result.toFixed(2), periodResult: periodResult.toFixed(2), deducted: deductions.minus(withheld).toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft, derivativeLoss: positive(derivatives.negated()).toFixed(2), derivativeLossesLeft, foreignSalesLoss: positive(abroadSales.negated()).toFixed(2), foreignSalesLossesLeft };
 }
 export type IncomeTax = NonNullable<ReturnType<typeof computeTax>>;

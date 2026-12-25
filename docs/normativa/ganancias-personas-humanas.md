@@ -76,6 +76,19 @@ Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de un
   - Retiros: total del año en doce partes iguales, o cargados mes por mes.
 - **Comprobación:** la cuenta dio al centavo los importes de dos papeles de trabajo reales de 2025.
 
+## Patrimonio y monto consumido
+
+- **Cuenta** ([Consejo de CABA, 05/05/2026](https://z0723.cponline.org.ar/ofercap/bajarMaterial?idreunion=5770), «Repaso de la determinación y del monto consumido»; cuadro «Justificación patrimonial» del F.711): patrimonio al inicio + resultado del período + rentas exentas y del monotributo + lo que justifica − lo que no justifica − patrimonio al cierre. Las dos columnas suman igual y el consumo sale por diferencia. El F.2711 no lo pide: en la simplificada es un control interno.
+- **Resultado del período:** después de deducciones generales y antes de pérdidas anteriores y deducciones personales, más el cedular y el del exterior. Las pérdidas del año que no bajan otras rentas (inversiones, derivados, exterior) también restan: el dinero salió.
+- **Bienes y deudas:** a valor de compra, sin actualizar ni amortizar (RG DGI 2527, citada por el Consejo; no se consiguió su texto).
+- **Lo que la app pone sola:** amortizaciones cargadas como ajuste (justifican), ajuste por inflación (se saca, porque no mueve dinero) y, en la venta de bienes de uso, la diferencia entre el costo impositivo y el de compra. En las ventas de «Otras rentas» no conoce el valor de compra: lo avisa y se carga a mano. Tampoco separa las amortizaciones ni el ajuste que trae la parte de una sociedad simple.
+- **Quedan dentro del consumo:** impuestos pagados, gastos personales y lo que se pagó y no se dedujo por un tope. Por eso el aviso de consumo bajo compara con lo pagado que no se dedujo, no con todo lo pagado.
+- **Aumento sin justificar:** se considera ganancia (decreto, art. 70). La app avisa si el consumo da cero o negativo; no lo suma al impuesto.
+- **Paso de un año a otro:** el cierre se copia como inicio y el cierre nuevo queda vacío, que significa «falta el dato» y no cero. Si el inicio no coincide con el cierre anterior, avisa.
+- *Criterios confirmados por el titular el 25/12/2026:* resultado antes de deducciones personales; valor de compra; usar el consumo como retiros del ajuste por inflación con un botón y no solo; en la simplificada, sin avisos si no se carga.
+- *Criterio de la app, a confirmar:* los gastos del monotributo cargados en la app se restan de lo facturado.
+- **Comprobación:** la cuenta dio al centavo el monto consumido de dos declaraciones presentadas, leídas fuera del repositorio.
+
 ## Lo que no hace todavía
 
-Patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.
+Separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.
