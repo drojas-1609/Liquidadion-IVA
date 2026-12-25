@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { purchaseExpense } from "../accounting/journal-books";
 import { D, sum, ZERO } from "../decimal";
 import { isModeled, voucherSign } from "../invoice-model";
+import { settleSales } from "./asset-sales";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
 import { computeTax } from "./tax";
 import { applyShares, type PartnerShare } from "./shares";
@@ -12,11 +13,11 @@ type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVat
 const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], incomes: [], losses: {}, foreign: EMPTY_YEAR.foreign, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, foreign: EMPTY_YEAR.foreign, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
 export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false, shares: PartnerShare[] = []) {
-    const saved = await db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { in: [year, year - 1] } }, select: { year: true, data: true, updatedAt: true } });
+    const saved = await db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { lte: year } }, select: { year: true, data: true, updatedAt: true }, orderBy: { year: "asc" } });
     const own = saved.find((r) => r.year === year), prior = saved.find((r) => r.year === year - 1);
     const read = (json: unknown): YearData => { const r = parseYearData(json); if (!r.ok) throw new Error("ClientIncomeTaxYear.data inválido"); return r.value; };
     const data = own ? read(own.data) : prior ? fromPrior(read(prior.data)) : EMPTY_YEAR;
@@ -35,7 +36,7 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     db.invoiceItem.findMany({ where: { invoice: { ...where, category: "SALES" } }, select: { invoiceId: true, activityCode: true, netAmount: true, exemptAmount: true, nonTaxedAmount: true } }),
     db.invoiceVatLine.findMany({ where: { creditAllocation: "GLOBAL_PRORATION", invoice: { ...where, category: "PURCHASES" } }, select: { invoiceId: true, vatAmount: true } }),
     // La serie de FACPCE sigue al IPC nacional desde 2017: la variación entre diciembres es la misma.
-    db.facpceIndex.findMany({ where: { month: { in: Array.from({ length: 6 }, (_, i) => `${year - i}-12`) } }, select: { month: true, value: true } }),
+    db.facpceIndex.findMany({ where: { month: { gte: "2017-12", lte: `${year}-12` } }, select: { month: true, value: true } }),
     ]);
     const itemsOf = Map.groupBy(itemRows, (r) => r.invoiceId), globalOf = Map.groupBy(globalRows, (r) => r.invoiceId);
     const income: IncomeRow[] = [], expenses: ExpenseRow[] = [];
@@ -58,8 +59,10 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
         expenses.push({ month, supplier: doc, name: doc === NONE ? "Proveedores sin documento" : i.counterpartyName ?? "", amount, capitalGoods: i.purchaseCreditConcept === "CAPITAL_GOODS", proratedVat: globalVat.times(sign) });
     }
     const [ty, tm] = today.split("-").map(Number);
-    const indexes = Object.fromEntries(indexRows.map((r) => [r.month.slice(0, 4), r.value.toString()]));
-    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, monotributo); return { summary, tax: computeTax(summary, d, year, indexes) }; };
+    const indexes = Object.fromEntries(indexRows.filter((r) => r.month.endsWith("-12")).map((r) => [r.month.slice(0, 4), r.value.toString()]));
+    // El ajuste por inflación alcanza a la empresa unipersonal, no a la profesión (arts. 53 y 105).
+    const sales = settleSales([...saved.filter((r) => r.year < year).map((r) => ({ year: r.year, sales: read(r.data).sales })), { year, sales: data.sales }].map((p) => ({ start: `${p.year}-01-01`, end: `${p.year}-12-31`, sales: p.sales })), Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()])), { adjusts: (s) => s.category === 3, books: false });
+    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, monotributo, sales.lines); return { summary, tax: computeTax(summary, d, year, indexes) }; };
     const { full, bankTax } = applyShares(data, shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
-    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...calculate(full), shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
+    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...calculate(full), sales, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
 }

@@ -4,10 +4,13 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
+import type { SettledSales } from "@/lib/income-tax/asset-sales";
+import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
 import type { PartnerShare } from "@/lib/income-tax/shares";
 import type { IncomeTax } from "@/lib/income-tax/tax";
 import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, kindInfo, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
+import { AssetSalesSection } from "./asset-sales-section";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -46,11 +49,11 @@ const shareText = (s: PartnerShare) => [`${s.note}: ${signed(s.amount)}`, Number
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[];
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax, sales }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales;
 }) {
     const router = useRouter();
-    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
+    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -73,7 +76,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
             const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, losses: toNumber(draft.losses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), losses: toNumber(draft.losses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
@@ -81,7 +84,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
     const s = summary;
     /** Sólo tiene rentas cargadas a mano: los avisos sobre facturas no le sirven. */
-    const onlyOther = data.incomes.length + shares.shares.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
+    const onlyOther = data.incomes.length + data.sales.length + shares.shares.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
     const missingMonths = !onlyOther && s.monthsWithoutSales.length + s.monthsWithoutPurchases.length > 0;
     const alerts = [
         monotributo && `Es monotributista: lo facturado en el régimen (${pesos(s.monotributoIncome)}) es renta exenta y sólo se informa; sus gastos (${pesos(s.monotributoExpenses)}) no se deducen. Los honorarios de director o socio administrador y la participación en una sociedad simple van aparte, en «Otras rentas».`,
@@ -90,7 +93,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         !onlyOther && s.monthsWithoutPurchases.length > 0 && `Sin compras cargadas en ${monthList(s.monthsWithoutPurchases)}.`,
         Number(s.incomePending) !== 0 && `Falta asignar categoría a ${pesos(s.incomePending)} de ingresos.`,
         Number(s.expensePending) !== 0 && `Falta asignar categoría a ${pesos(s.expensePending)} de gastos.`,
-        Number(s.capitalGoods) !== 0 && `Hay ${pesos(s.capitalGoods)} en compras de bienes de uso. No se suman como gasto: cargá la amortización del año como ajuste.`,
+        Number(s.capitalGoods) !== 0 && `Hay ${pesos(s.capitalGoods)} en compras de bienes de uso. No se suman como gasto: cargá la amortización del año como ajuste. Si vendió alguno, cargalo en «Venta de bienes de uso».`,
         Number(s.proratedVat) !== 0 && `Hay ${pesos(s.proratedVat)} de IVA de compras con prorrateo. La parte que no se computó en IVA es gasto: cargala como ajuste.`,
         !onlyOther && s.categories.some((c) => isCashBasis(c.category)) && "La segunda y la cuarta categoría van por lo cobrado y lo pagado. La app usa la fecha de la factura: ajustá lo que se cobró o pagó en otro año.",
     ].filter((a): a is string => typeof a === "string");
@@ -220,6 +223,8 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 <p>Los sueldos y jubilaciones salen del F.1357 que entrega quien paga. Desde 2026 están exentos los plazos fijos, también en moneda extranjera, y la venta de inmuebles.</p>
                 {draft.incomes.some((r) => r.kind === "FOREIGN") && <p>Exterior: cargá todo en pesos, al tipo de cambio del Banco Nación del día de cada operación. El ingreso va antes del impuesto de allá, y ese impuesto, en «Retenciones y pagos a cuenta».</p>}
             </section>
+
+            <AssetSalesSection person sales={draft.sales} settled={sales} disabled={!canEdit} start={`${year}-01-01`} end={`${year}-12-31`} onChange={(next) => change({ sales: next })} />
 
             <section className="card stack">
                 <h2>Pérdidas de años anteriores</h2>

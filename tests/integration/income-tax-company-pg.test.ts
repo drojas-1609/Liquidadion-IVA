@@ -116,6 +116,22 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         await db.eeccFixedAssetRun.deleteMany({ where: { organizationId: ORG } });
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Gastos" } });
     });
+    it("venta y reemplazo: propone las bajas y sigue la opción en el ejercicio siguiente", async () => {
+        const before = Number((await load(SAS)).tax.result);
+        await db.fixedAsset.create({ data: { id: "fa3", organizationId: ORG, clientId: SAS, annex: "I", category: "Rodados", description: "Camión sintético", acquisitionDate: day("2024-05-02"), cost: 1000, usefulLifeYears: 5, assetAccountId: `${SAS}_${CAR}`, accumulatedAccountId: `${SAS}_${CAR}`, expenseAccountId: `${SAS}_${COSTS}`, disposalDate: day("2026-06-20") } });
+        expect((await load(SAS)).suggested.disposed).toEqual([{ id: "fa3", name: "Camión sintético", acquired: "2024-05-02", cost: "1000.00", years: 5, sold: "2026-06-20", residual: "600.00" }]);
+        // El año pasado vendió con ganancia de 30.000 (50.000 − 2/10 de 100.000) y este año compró el reemplazo.
+        const sales: CompanyData["sales"] = [{ id: "v1", name: "Camión viejo", acquired: "2017-05-01", cost: "100000.00", years: 10, sold: "2025-07-01", price: "50000.00", booked: "", category: 3, from: "", replace: true, replacement: { name: "Camión nuevo", acquired: "2026-06-12", cost: "200000.00", years: 5, car: false } }];
+        await db.fiscalYear.create({ data: { id: "fy25_ganso", organizationId: ORG, clientId: SAS, name: "2025", startDate: day("2025-01-01"), endDate: day("2025-12-31"), status: "CLOSED" } });
+        expect(await put({ fiscalYearId: "fy25_ganso", version: null, data: { ...EMPTY_COMPANY, sales } }, SAS)).toBe(200);
+        const v = await load(SAS);
+        expect(v.data.sales).toEqual([]);
+        // 30.000 / 5, por 200/160.
+        expect(Number(v.tax.result) - before).toBe(7500);
+        await db.fixedAsset.deleteMany({ where: { organizationId: ORG } });
+        await db.clientIncomeTaxYear.deleteMany({ where: { clientId: SAS, year: 2025 } });
+        await db.fiscalYear.delete({ where: { id: "fy25_ganso" } });
+    });
     it("cuentas sin rubro: las informa", async () => {
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { eeccEspGroup: null, eeccErGroup: null } });
         expect((await load(SAS)).unclassified).toEqual([`${COSTS} Gastos`]);

@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
 import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type ForeignIncome, type MovementKind } from "@/lib/income-tax/company-types";
+import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
+import { AssetSalesSection } from "./asset-sales-section";
 
 const MODULES = { 1: "Módulo 1 · Balance", 3: "Módulo 3 · Atribución del resultado contable", 4: "Módulo 4 · Ajustes al resultado contable", 5: "Módulo 5 · Determinación del impuesto", 6: "Módulo 6 · Determinación del saldo" } as const;
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -23,7 +25,7 @@ const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "en
 export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; canEdit: boolean; view: CompanyTaxView }) {
     const { data, tax, fiscalYear, suggested } = view;
     const router = useRouter();
-    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), foreign: { items: data.foreign.items.map((f) => ({ note: f.note, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
+    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), sales: mapSales(data.sales, formatMoney), foreign: { items: data.foreign.items.map((f) => ({ note: f.note, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -75,7 +77,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     async function save() {
         setBusy(true); setError(null);
         try {
-            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), foreign: { items: draft.foreign.items.map((f) => ({ note: f.note, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), credits: filled(draft.foreign.credits) }, representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
+            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), sales: mapSales(draft.sales, amount), foreign: { items: draft.foreign.items.map((f) => ({ note: f.note, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), credits: filled(draft.foreign.credits) }, representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
             const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fiscalYearId: fiscalYear.id, version: view.version, data: body }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
@@ -89,6 +91,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         !view.axiPosted && "El ajuste por inflación contable no está registrado: se parte del resultado histórico.",
         simpleForm && !data.opted && "Es una sociedad simple: no paga el impuesto. El resultado se reparte entre los socios, y cada uno lo declara.",
         possibleCars.length > 0 && draft.cars.length === 0 && "Hay rodados entre los bienes de uso: si alguno es un auto, agregalo en «Autos y gastos de representación».",
+        suggested.disposed.some((a) => !draft.sales.some((s) => s.id === a.id)) && "Hay bienes de uso dados de baja en el ejercicio: si se vendieron, cargalos en «Venta de bienes de uso».",
         depreciationWithCars && `El ajuste de amortización incluye los autos, que van con tope: sin ellos sería ${pesos(depreciationUpdate.replace("-", ""))}.`,
         (draft.cars.length > 0 || !blank(draft.representation.amount)) && draft.adjustments.some((a) => a.kind === "LIMIT") && "Hay un ajuste «Gasto con tope» cargado a mano: revisá que no repita los autos ni la representación.",
         Number(depreciationUpdate) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
@@ -207,6 +210,8 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                     </div>
                 ))}</div>
             </section>
+
+            <AssetSalesSection sales={draft.sales} settled={tax.sales} disposed={suggested.disposed} disabled={!canEdit} start={fiscalYear.startDate} end={fiscalYear.endDate} onChange={(sales) => change({ sales })} />
 
             <section className="card stack">
                 <h2>Rentas del exterior</h2>
