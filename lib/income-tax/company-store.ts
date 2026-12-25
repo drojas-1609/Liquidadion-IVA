@@ -4,7 +4,8 @@ import { openingSourceKey } from "../accounting/opening";
 import { D, sum, ZERO } from "../decimal";
 import { axiSourceKey } from "../eecc/axi-service";
 import { ASSET_GROUPS, isEquityGroup, LIABILITY_GROUPS, type EspGroup } from "../eecc/catalog";
-import type { FaPaper } from "../eecc/fixed-assets";
+import { accumulatedAfter, fiscalYearsBetween, type FaPaper } from "../eecc/fixed-assets";
+import type { SalePeriod } from "./asset-sales";
 import { computeCompany, defaultExposure, parseCompanyData } from "./company";
 import { planAdvances, type PriorYear } from "./company-advances";
 import { addMonths, EMPTY_COMPANY, isBankTax, looksLikeCar, type CompanyData, type Movement } from "./company-types";
@@ -17,6 +18,21 @@ export const isClosed = (status: string) => status === "CLOSED" || status === "I
 
 /** En la fila del año de cierre, un papel por ejercicio: dos cierres en el mismo año no se pisan. */
 export const companyPapers = (json: unknown) => ((json as { company?: Record<string, unknown> } | null)?.company ?? {});
+
+/** Ventas de bienes de uso de los ejercicios anteriores, del más viejo al más nuevo: un reemplazo sigue teniendo efecto. */
+async function loadPriorSales(db: Db, scope: Scope, start: Date): Promise<SalePeriod[]> {
+    const [years, papers] = await Promise.all([
+        db.fiscalYear.findMany({ where: { ...scope, endDate: { lt: start } }, select: { id: true, startDate: true, endDate: true }, orderBy: { endDate: "asc" } }),
+        db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { lte: start.getUTCFullYear() } }, select: { data: true } }),
+    ]);
+    const byId: Record<string, unknown> = Object.assign({}, ...papers.map((p) => companyPapers(p.data)));
+    return years.flatMap((y) => {
+        if (!byId[y.id]) return [];
+        const r = parseCompanyData(byId[y.id]);
+        if (!r.ok) throw new Error("Papel de Ganancias de sociedades inválido");
+        return r.value.sales.length > 0 ? [{ start: iso(y.startDate), end: iso(y.endDate), sales: r.value.sales }] : [];
+    });
+}
 
 /** La base de los anticipos y el saldo a favor salen del papel guardado del ejercicio anterior, si duró un año (RG 5211, anexo). */
 async function loadPriorYear(db: Db, scope: Scope, start: Date): Promise<PriorYear | null> {
@@ -34,16 +50,18 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
     if (!fy) return null;
     const close = iso(fy.endDate).slice(0, 7);
     const movements = { ...scope, ledger: "HISTORIC", kind: { not: "OPENING" }, date: { gte: fy.startDate, lte: fy.endDate } } satisfies Prisma.JournalEntryWhereInput;
-    const [saved, plan, totals, special, indexRows, corporate, partners, run, client] = await Promise.all([
+    const [saved, plan, totals, special, indexRows, corporate, partners, run, client, disposed, priorSales] = await Promise.all([
         db.clientIncomeTaxYear.findFirst({ where: { ...scope, year: fy.endDate.getUTCFullYear() }, select: { data: true, updatedAt: true } }),
         db.chartAccount.findMany({ where: scope, select: { id: true, code: true, name: true, eeccEspGroup: true, eeccErGroup: true, eeccRelatedParty: true, eeccPartnerId: true } }),
         db.journalLine.groupBy({ by: ["accountId"], where: { entry: movements }, _sum: { debit: true, credit: true } }),
         db.journalEntry.findMany({ where: { ...scope, sourceKey: { in: [openingSourceKey(fy.id, "HISTORIC"), axiSourceKey(fy.id)] } }, select: { sourceKey: true, lines: { select: { accountId: true, debit: true, credit: true } } } }),
-        db.facpceIndex.findMany({ where: { month: { gte: addMonths(close, -72), lte: close } }, select: { month: true, value: true } }),
+        db.facpceIndex.findMany({ where: { month: { gte: "2017-12", lte: close } }, select: { month: true, value: true } }),
         db.clientCorporate.findFirst({ where: scope, select: { legalForm: true, nonProfit: true, incomeTaxExempt: true } }),
         db.clientPartner.findMany({ where: scope, select: { cuit: true, fullName: true, sharePercent: true }, orderBy: { fullName: "asc" } }),
         db.eeccFixedAssetRun.findFirst({ where: { fiscalYearId: fy.id, organizationId: scope.organizationId, status: "POSTED" }, select: { paper: true } }),
         db.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } }),
+        db.fixedAsset.findMany({ where: { ...scope, annex: "I", usefulLifeYears: { gt: 0 }, disposalDate: { gte: fy.startDate, lte: fy.endDate } }, select: { id: true, category: true, description: true, acquisitionDate: true, cost: true, usefulLifeYears: true, disposalDate: true } }),
+        loadPriorSales(db, scope, fy.startDate),
     ]);
     const byId = new Map(plan.map((a) => [a.id, a])), group = (id: string) => (byId.get(id)?.eeccEspGroup ?? null) as EspGroup | null;
     const net = (l: { debit: Prisma.Decimal | null; credit: Prisma.Decimal | null }) => D(l.debit ?? 0).minus(l.credit ?? 0);
@@ -96,7 +114,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
         adjusted: resultOf([...historicLines, ...axiLines]), historic: resultOf(historicLines), opening,
         indexes: Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()])),
         partners: partners.map((p) => ({ cuit: p.cuit, name: p.fullName, percent: p.sharePercent?.toString() ?? null })),
-        bankTax: bankTaxBooked,
+        bankTax: bankTaxBooked, priorSales,
     }, data);
     const advances = tax.simple ? null : planAdvances({
         startDate: iso(fy.startDate), endDate: iso(fy.endDate), cuit: client?.cuit ?? "", bankTax: bankTaxBooked, nextBase: tax.advanceBase,
@@ -106,7 +124,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
         fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },
         legalForm: corporate?.legalForm ?? null, exempt: !!corporate?.nonProfit && corporate.incomeTaxExempt,
         data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, advances, unclassified, axiPosted: axiLines.length > 0,
-        suggested: { movements: suggested, assets, representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
+        suggested: { movements: suggested, assets, disposed: disposed.map((a) => ({ id: a.id, name: a.description, acquired: iso(a.acquisitionDate), cost: a.cost.toFixed(2), years: a.usefulLifeYears, sold: iso(a.disposalDate!), residual: a.cost.minus(accumulatedAfter(a.cost, a.usefulLifeYears, Math.max(fiscalYearsBetween(iso(a.acquisitionDate), iso(fy.startDate)), 0))).toFixed(2) })), representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
     };
 }
 export type CompanyTaxView = NonNullable<Awaited<ReturnType<typeof loadCompanyTax>>>;

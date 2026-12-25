@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { D, ZERO } from "../decimal";
+import type { SaleLine } from "./asset-sales";
 import { CATEGORIES, kindInfo, NONE, SUBTRACTS, WAGES, type Category, type YearData } from "./types";
 
 type Dec = Prisma.Decimal;
@@ -11,7 +12,7 @@ export interface ExpenseRow { month: number; supplier: string; name: string; amo
  * Módulo 1 de la declaración de ARCA; lo que corresponde a otro año entra como ajuste. Con monotributo, lo facturado
  * es renta exenta (RG 4309/18, art. 74) salvo la actividad a la que el estudio le asigne categoría.
  */
-export function summarize(income: readonly IncomeRow[], expenses: readonly ExpenseRow[], data: YearData, monthsElapsed: number, monotributo = false) {
+export function summarize(income: readonly IncomeRow[], expenses: readonly ExpenseRow[], data: YearData, monthsElapsed: number, monotributo = false, sales: readonly SaleLine[] = []) {
     const totals = new Map(CATEGORIES.map((c) => [c, { income: ZERO, incomeAdjustments: ZERO, expense: ZERO, expenseAdjustments: ZERO, other: ZERO }]));
     const byActivity = new Map<string, Dec>();
     const bySupplier = new Map<string, { name: string; amount: Dec }>();
@@ -58,6 +59,7 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
         if (scale) totals.get(scale)!.other = totals.get(scale)!.other.plus(r.amount).minus(WAGES.includes(r.kind) ? 0 : r.expenses);
         else if (!flat && !foreign) exempt = exempt.plus(r.amount);
     }
+    for (const l of sales) totals.get(l.category)!.other = totals.get(l.category)!.other.plus(l.amount);
     const money = (d: Dec) => d.toFixed(2);
     return {
         categories: CATEGORIES.flatMap((category) => {

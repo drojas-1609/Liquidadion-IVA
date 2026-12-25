@@ -1,3 +1,4 @@
+import type { AssetSale } from "./asset-sales-types";
 import type { CreditKey } from "./types";
 
 /** Datos de Ganancias de sociedades que carga el estudio. Sin cálculo: también los usa la pantalla. */
@@ -50,6 +51,8 @@ export interface CompanyData {
     /** Honorarios a directores o socios administradores. booked: ya están como gasto en el balance. */
     directors: { amount: string; people: number; booked: boolean };
     cars: Car[];
+    /** Bienes de uso muebles vendidos en el ejercicio, con o sin reemplazo. */
+    sales: AssetSale[];
     /** Título VIII. losses y credits: mes de cierre → pérdida del exterior e impuesto pagado afuera que quedaron sin usar. */
     foreign: { items: ForeignIncome[]; losses: Record<string, string>; credits: Record<string, string> };
     /** Gastos de representación registrados y sueldos pagados en el ejercicio, base del tope (art. 91 inc. h). */
@@ -69,4 +72,4 @@ export interface CompanyData {
     /** Sociedad simple: CUIT del socio → retiros y sueldos que el balance tomó como gasto (art. 92 inc. b). */
     withdrawals: Record<string, string>;
 }
-export const EMPTY_COMPANY: CompanyData = { opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], foreign: { items: [], losses: {}, credits: {} }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };
+export const EMPTY_COMPANY: CompanyData = { opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, credits: {} }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };

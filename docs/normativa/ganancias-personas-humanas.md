@@ -36,6 +36,7 @@ Leyes 27.799 y 27.826, [RG 5820](https://biblioteca.arca.gob.ar/search/query/nor
 Se cargan a mano, porque no salen de las facturas de la app.
 
 - **Monotributistas.** Quien además es socio, director o administrador de una sociedad declara Ganancias por esas rentas, e informa como exento lo que ganó en el monotributo ([ARCA, consulta 7197610](https://servicioscf.afip.gob.ar/publico/abc/ABCpaso2.aspx?cat=1499); RG 4309/18, art. 74). Los honorarios de director y de socio gerente no integran el monotributo (consultas 26145462 y 26146174). Las deducciones personales no se prorratean (consulta 568489). La app deja lo facturado como exento, salvo la actividad a la que se le asigne categoría, y no deduce sus gastos.
+- **Venta de bienes de uso y venta y reemplazo:** ver [venta-bienes-de-uso.md](venta-bienes-de-uso.md).
 - **Sociedad simple** (arts. 53 inc. b y 54): el resultado se atribuye a los socios según su parte, aunque no se haya retirado, y es de tercera categoría. Si la sociedad es cliente del estudio, también bajan retenciones, percepciones, impuesto a los débitos, donaciones y rentas del exterior: ver [ganancias-sociedades.md](ganancias-sociedades.md).
 - **Director, síndico y socio administrador** (arts. 24 inc. b, 82 inc. f y 91 inc. i): cuarta categoría, en el año en que se aprueba la asignación. El excedente del límite deducible para la sociedad puede ser no computable: se carga como exento.
 - **Sueldos y jubilaciones** (art. 30 inc. c, ap. 2; decreto, art. 98): si superan el tope del apartado 1, se computan hasta el del apartado 2 y se suma la doceava parte de las deducciones personales. Si no lo superan, se suman con el trabajo propio hasta el tope del apartado 1. Los descuentos del recibo son deducciones generales. Cuando el sueldo no supera el tope del apartado 1, la app no agrega la doceava parte: es el criterio prudente ante un texto que no lo aclara.
@@ -55,4 +56,4 @@ Ley, arts. 1, 94, 128, 131 y 165 a 175. Se cargan como otra renta o llegan de un
 
 ## Lo que no hace todavía
 
-Ventas de bienes del exterior al 15 %, arrastre de pérdidas de inversiones, patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»).
+Ventas de bienes del exterior al 15 %, arrastre de pérdidas de inversiones, patrimonio del régimen general, separar los meses de quien cambió de régimen durante el año y sepelio (tope de $ 996,23, va en «Otras»). Ajuste por inflación impositivo de las empresas unipersonales (arts. 53 inc. d y 105).

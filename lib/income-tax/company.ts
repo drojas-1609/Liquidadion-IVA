@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { D, roundMoney, sum, ZERO } from "../decimal";
 import type { EspGroup } from "../eecc/catalog";
 import { formatMoney } from "../format";
+import { settleSales, type SalePeriod } from "./asset-sales";
+import { CAR_COST, parseSales } from "./asset-sales-types";
 import { advancesTotal } from "./company-advances";
 import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, EMPTY_COMPANY, type Car, type CompanyAdjustment, type CompanyData, type ForeignIncome, type Movement } from "./company-types";
 import { CREDIT_LABEL, type CreditKey } from "./types";
@@ -23,8 +25,8 @@ export const COMPANY_SCALE: Readonly<Record<number, readonly (readonly [from: st
 };
 /** Art. 91 inc. i): monto fijo por persona. */
 const PER_DIRECTOR = 12_500;
-/** Art. 92 inc. l): costo máximo amortizable por auto; RG (AFIP) 94/98: gastos por auto y por año. Importes nominales, sin actualizar. */
-const CAR_COST = 20_000, CAR_EXPENSES = 7_200;
+/** RG (AFIP) 94/98: gastos por auto y por año. Importe nominal, sin actualizar. */
+const CAR_EXPENSES = 7_200;
 /** Art. 91 inc. h): porcentaje de los sueldos pagados. */
 const REPRESENTATION_PERCENT = "1.5";
 
@@ -58,6 +60,8 @@ export interface CompanyInput {
     partners: { cuit: string; name: string; percent: string | null }[];
     /** Impuesto a los débitos y créditos del ejercicio, según el libro histórico: lo que quedó como gasto y lo que fue al activo. */
     bankTax: { expense: string; asset: string };
+    /** Ejercicios anteriores con bienes de uso vendidos: el reemplazo sigue teniendo efecto. */
+    priorSales?: readonly SalePeriod[];
 }
 export interface CompanyStep { module: 1 | 3 | 4 | 5 | 6; label: string; amount: string; note?: string; total?: true }
 
@@ -93,10 +97,13 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     const over = (spent: string, cap: Dec) => max(D(spent).minus(cap), ZERO);
     const carDepreciation = sum(data.cars.map((c) => over(c.depreciation, roundMoney(D(CAR_COST).div(c.years))))), carExpenses = sum(data.cars.map((c) => over(c.expenses, D(CAR_EXPENSES))));
     const representationCap = roundMoney(D(data.representation.wages).times(REPRESENTATION_PERCENT).div(100)), representation = over(data.representation.amount, representationCap);
+    const sales = settleSales([...input.priorSales ?? [], { start: input.startDate, end: input.endDate, sales: data.sales }], input.indexes, { adjusts: () => true, books: true });
+    notes.push(...sales.notes);
+    if (applies && D(sales.startValue).greaterThan(data.soldAssets)) notes.push(`Los bienes de uso vendidos valían ${money(D(sales.startValue))} al inicio: ese importe se computa en el ajuste estático (art. 106 inc. a). Cargalo abajo, en «Valor al inicio de los bienes no computados que se vendieron».`);
     const donations = D(data.donations), fees = simple ? ZERO : D(data.directors.amount);
     // Título VIII: lo del exterior sale del resultado argentino y se determina aparte.
     const foreignBooked = sum(data.foreign.items.map((f) => f.booked)), foreignResult = sum(data.foreign.items.map((f) => D(f.income).minus(f.expenses)));
-    const beforeFees = D(input.historic.preTax).minus(foreignBooked).plus(manual).plus(carDepreciation).plus(carExpenses).plus(representation).plus(fixed).plus(dynamic).plus(donations).plus(data.directors.booked ? fees : ZERO);
+    const beforeFees = D(input.historic.preTax).minus(foreignBooked).plus(manual).plus(carDepreciation).plus(carExpenses).plus(sales.total).plus(representation).plus(fixed).plus(dynamic).plus(donations).plus(data.directors.booked ? fees : ZERO);
 
     // Pérdidas anteriores: cinco años; las de ejercicios iniciados desde 2025 se actualizan por IPC (art. 25).
     const inFiveYears = (map: Record<string, string>) => Object.entries(map).sort(([a], [b]) => a.localeCompare(b)).filter(([m]) => m < close && addMonths(m, 60) >= close);
@@ -139,6 +146,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     for (const a of data.adjustments) add(4, COMPANY_ADJUSTMENT_LABEL[a.kind], D(a.amount).times(a.sign === "ADD" ? 1 : -1), a.note || undefined);
     if (!carDepreciation.isZero()) add(4, "Autos: amortización y alquiler por encima del tope", carDepreciation, `Se deduce lo que corresponde a un auto de ${money(D(CAR_COST))}`);
     if (!carExpenses.isZero()) add(4, "Autos: gastos por encima del tope", carExpenses, `Tope: ${money(D(CAR_EXPENSES))} por auto`);
+    for (const l of sales.lines) add(4, l.label, D(l.amount), l.note);
     if (!representation.isZero()) add(4, "Gastos de representación por encima del tope", representation, `Deducibles: ${money(representationCap)}, el 1,5 % de los sueldos pagados`);
     if (applies) {
         add(4, "Ajuste por inflación impositivo: estático", fixed, `Capital expuesto al inicio: ${money(exposed)}`);
@@ -215,7 +223,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     }
     // Lo tomado como pago a cuenta no se deduce (decreto 380/2001, art. 13; ley 27.264, art. 6): lo que el crédito supera al activo salió del gasto.
     const bankTaxTwice = max(min(D(data.credits.BANK_TAX ?? 0).plus(simple ? ZERO : advancesTotal(data, "BANK_TAX")).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
-    return { simple, steps, notes, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft,
+    return { simple, steps, notes, sales, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft,
         inflation: { applies, accumulated: accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), accounts } };
 }
 export type CompanyTax = ReturnType<typeof computeCompany>;
@@ -230,7 +238,7 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, representation = EMPTY_COMPANY.representation } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation } = body;
     if (typeof opted !== "boolean" || !Array.isArray(adjustments) || !isObject(directors) || !isObject(exposed) || !Array.isArray(movements) || !isObject(losses) || !isObject(credits) || !isObject(withdrawals)) return bad("Datos inválidos.");
     if (adjustments.length > 200 || movements.length > 1000 || Object.keys(exposed).length > 5000 || Object.keys(losses).length > 20 || Object.keys(withdrawals).length > 200) return bad("Hay demasiados datos.");
     if (!adjustments.every((a) => isObject(a) && typeof a.kind === "string" && Object.hasOwn(COMPANY_ADJUSTMENT_LABEL, a.kind) && (a.sign === "ADD" || a.sign === "SUBTRACT") && isPositive(a.amount) && isNote(a.note))) return bad("Cada ajuste lleva un importe mayor que cero: elegí si suma o resta.");
@@ -242,6 +250,8 @@ export function parseCompanyData(body: unknown): Result {
     if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && isPositive(a))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (!Object.entries(withdrawals).every(([k, a]) => /^\d{2}-\d{8}-\d$/.test(k) && isPositive(a))) return bad("Revisá los retiros de los socios.");
     if (!Array.isArray(cars) || cars.length > 500 || !cars.every((c) => isObject(c) && typeof c.assetId === "string" && /^\w{0,40}$/.test(c.assetId) && isNote(c.name) && isAmount(c.depreciation) && isAmount(c.expenses) && Number.isInteger(c.years) && Number(c.years) >= 1 && Number(c.years) <= 50)) return bad("Revisá los autos: cada uno lleva sus importes y una vida útil de 1 a 50 años.");
+    const sold = parseSales(sales);
+    if (!sold.ok) return sold;
     if (!isObject(representation) || !isAmount(representation.amount) || !isAmount(representation.wages)) return bad("Revisá los gastos de representación.");
     if (!isObject(foreign) || !Array.isArray(foreign.items) || foreign.items.length > 200 || !foreign.items.every((f) => isObject(f) && isNote(f.note) && isAmount(f.income) && isAmount(f.expenses) && isAmount(f.tax) && typeof f.booked === "string" && isAmount(f.booked.replace(/^-/, "")))
         || ![foreign.losses, foreign.credits].every((map) => isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)))) return bad("Revisá las rentas del exterior: los importes van en pesos y sólo el registrado en el balance puede ser negativo.");
@@ -250,6 +260,7 @@ export function parseCompanyData(body: unknown): Result {
     return { ok: true, value: {
         foreign: { items: (foreign.items as ForeignIncome[]).map(({ note, income, expenses, tax, booked }) => ({ note: note.trim(), income, expenses, tax, booked })), losses: { ...(foreign.losses as object) }, credits: { ...(foreign.credits as object) } },
         cars: (cars as Car[]).map(({ assetId, name, depreciation, years, expenses }) => ({ assetId, name: name.trim(), depreciation, years, expenses })),
+        sales: sold.value,
         representation: { amount: representation.amount, wages: representation.wages },
         advances: { base: advances.base as string, paid: Object.fromEntries(Object.entries(paid).map(([n, p]) => [n, { ...(p as object) }])) },
         opted, donations, soldAssets, exposed: { ...exposed } as CompanyData["exposed"], losses: { ...losses } as CompanyData["losses"], credits: { ...credits } as CompanyData["credits"], withdrawals: { ...withdrawals } as CompanyData["withdrawals"],
