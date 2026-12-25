@@ -7,6 +7,8 @@ import { settleSales } from "./asset-sales";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
 import { personInflation } from "./inflation";
 import { computeTax } from "./tax";
+import { settleWealth } from "./wealth";
+import { carryWealth } from "./wealth-types";
 import { applyShares, type PartnerShare } from "./shares";
 import { EMPTY_YEAR, NONE, parseYearData, type YearData } from "./types";
 
@@ -14,14 +16,14 @@ type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVat
 const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: EMPTY_YEAR.foreign, inflation: EMPTY_YEAR.inflation, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: EMPTY_YEAR.foreign, inflation: EMPTY_YEAR.inflation, wealth: carryWealth(d.wealth), deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
 export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false, shares: PartnerShare[] = []) {
     const saved = await db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { lte: year } }, select: { year: true, data: true, updatedAt: true }, orderBy: { year: "asc" } });
     const own = saved.find((r) => r.year === year), prior = saved.find((r) => r.year === year - 1);
     const read = (json: unknown): YearData => { const r = parseYearData(json); if (!r.ok) throw new Error("ClientIncomeTaxYear.data inválido"); return r.value; };
-    const data = own ? read(own.data) : prior ? fromPrior(read(prior.data)) : EMPTY_YEAR;
+    const priorData = prior ? read(prior.data) : null, data = own ? read(own.data) : priorData ? fromPrior(priorData) : EMPTY_YEAR;
 
     const where = { organizationId: scope.organizationId, period: { clientId: scope.clientId }, voucherDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } } satisfies Prisma.InvoiceWhereInput;
     // Renglones y prorrateo aparte y no anidados: con miles de facturas, PostgreSQL rechaza la consulta anidada (stack depth).
@@ -69,5 +71,7 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     const purchases = [...Map.groupBy(expenses.filter((e) => e.capitalGoods), (e) => `${year}-${String(e.month).padStart(2, "0")}|${e.supplier}`)].map(([key, rows]) => ({ month: key.slice(0, 7), note: rows[0].name.trim().slice(0, 300), amount: sum(rows.map((e) => e.amount)) })).filter((p) => p.amount.greaterThan(0)).map((p) => ({ ...p, amount: p.amount.toFixed(2) })).sort((a, b) => a.month.localeCompare(b.month));
     const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
     const { full, bankTax } = applyShares(data, shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
-    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...calculate(full), sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
+    const result = calculate(full);
+    const wealth = { ...settleWealth(full, result.summary, result.tax, year, sales.wealthGap, priorData?.wealth ?? null), carried: priorData ? carryWealth(priorData.wealth).items : [] };
+    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
 }

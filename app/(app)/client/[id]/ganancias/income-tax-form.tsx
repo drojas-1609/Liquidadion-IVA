@@ -11,9 +11,12 @@ import type { PartnerShare } from "@/lib/income-tax/shares";
 import type { IncomeTax } from "@/lib/income-tax/tax";
 import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, MARKET, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
 import type { PersonInflation } from "@/lib/income-tax/inflation";
+import type { SettledWealth } from "@/lib/income-tax/wealth";
+import { mapWealth, type WealthItem } from "@/lib/income-tax/wealth-types";
 import { AmountFields } from "./amount-fields";
 import { AssetSalesSection } from "./asset-sales-section";
 import { InflationSection } from "./inflation-section";
+import { WealthSection } from "./wealth-section";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -37,6 +40,9 @@ const toNumber = <T extends object>(map: T) => mapAmounts(Object.fromEntries(Obj
 /** Vacío: cero. Un texto inválido viaja tal cual para que el servidor lo rechace. */
 const incomeAmount = (v: string) => /^[\s0.,]*$/.test(v) ? "0.00" : parseAmountInput(v) ? parseAmountInput(v).toFixed(2) : v;
 
+/** En bienes y deudas, vacío es «falta el dato» y cero es cero. */
+const balance = (v: string) => (v.trim() === "" ? "" : incomeAmount(v)), showBalance = (v: string) => (v === "" ? "" : formatMoney(v));
+
 /** Lo que baja de una sociedad simple además del resultado. */
 const SHARE_EXTRA = { foreignTax: "impuesto pagado en el exterior", withholding: "retenciones", perception: "percepciones", bankTax: "impuesto a los débitos y créditos", donations: "donaciones" } as const;
 const signed = (v: string) => (Number(v) < 0 ? `pérdida de ${pesos(v.replace("-", ""))}` : pesos(v));
@@ -44,11 +50,11 @@ const shareText = (s: PartnerShare) => [`${s.note}: ${signed(s.amount)}`, Number
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax, sales, inflation }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] };
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax, sales, inflation, wealth }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] }; wealth: SettledWealth & { carried: WealthItem[] };
 }) {
     const router = useRouter();
-    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), inflation: { ...data.inflation, opening: mapAmounts(data.inflation.opening, formatMoney), drawings: Number(data.inflation.drawings) === 0 ? "" : formatMoney(data.inflation.drawings), movements: data.inflation.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })) }, deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreignSalesLosses: mapAmounts(data.foreignSalesLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
+    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), wealth: mapWealth(data.wealth, showBalance, formatMoney), inflation: { ...data.inflation, opening: mapAmounts(data.inflation.opening, formatMoney), drawings: Number(data.inflation.drawings) === 0 ? "" : formatMoney(data.inflation.drawings), movements: data.inflation.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })) }, deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreignSalesLosses: mapAmounts(data.foreignSalesLosses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -71,7 +77,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
             const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), inflation: { ...draft.inflation, opening: toNumber(draft.inflation.opening), drawings: incomeAmount(draft.inflation.drawings), movements: draft.inflation.movements.map((m) => ({ ...m, amount: incomeAmount(m.amount) })) }, losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreignSalesLosses: toNumber(draft.foreignSalesLosses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), wealth: mapWealth(draft.wealth, balance, incomeAmount), inflation: { ...draft.inflation, opening: toNumber(draft.inflation.opening), drawings: incomeAmount(draft.inflation.drawings), movements: draft.inflation.movements.map((m) => ({ ...m, amount: incomeAmount(m.amount) })) }, losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreignSalesLosses: toNumber(draft.foreignSalesLosses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
@@ -100,7 +106,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         (!yearClosed || missingMonths || Number(s.incomePending) !== 0 || Number(s.expensePending) !== 0) && "Es un cálculo provisorio: el año no terminó, o faltan meses o categorías.",
         data.modality === null && "Elegí abajo si presenta por el régimen general o por la declaración simplificada.",
         data.modality === "SIMPLIFIED" && "Simplificada: ARCA pide adhesión y ratificación todos los años en «Sistema Registral», y presentar y pagar en término para tener los beneficios. Los importes siguen el orden de sus cuatro módulos.",
-        data.modality === "GENERAL" && "En el régimen general también se declara el patrimonio al inicio y al cierre del año y el consumo. La app todavía no lo arma.",
+        data.modality === "GENERAL" && data.wealth.items.length === 0 && "En el régimen general también se declara el patrimonio al inicio y al cierre del año y el consumo. Cargalo en «Patrimonio y monto consumido».",
         has(1) && year >= 2026 && "Desde 2026 están exentos los alquileres de viviendas (casa-habitación de quien alquila). Dejá en primera categoría sólo los que siguen gravados.",
         data.incomes.some((r) => r.kind === "DIVIDENDS") && "Dividendos: cargá el importe bruto, con lo retenido en «Retenciones de Ganancias». El 7 % vale para utilidades de ejercicios iniciados desde 2018.",
         Number(tax.investmentLoss) !== 0 && `Las inversiones dan pérdida de ${pesos(tax.investmentLoss)}: no baja las demás ganancias. Cargala en ${year + 1} como pérdida de inversiones de ${year}: vale cinco años.`,
@@ -124,7 +130,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
     return (
         <>
-            {copiedFromPrior && <p role="status">Las categorías, la forma de presentación y la familia vienen de {year - 1}. Revisalas y guardá para confirmarlas en {year}.</p>}
+            {copiedFromPrior && <p role="status">Las categorías, la forma de presentación, la familia y los bienes y deudas al inicio vienen de {year - 1}. Revisalas y guardá para confirmarlas en {year}.</p>}
             <section className="card stack">
                 <h2>Resultado por categoría</h2>
                 {s.categories.length === 0 ? <p>Todavía no hay importes con categoría. Asignala abajo a cada actividad.</p> : (
@@ -230,6 +236,9 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
             <AssetSalesSection person sales={draft.sales} settled={sales} disabled={!canEdit} start={`${year}-01-01`} end={`${year}-12-31`} onChange={(next) => change({ sales: next })} />
 
             <InflationSection year={year} value={draft.inflation} result={inflation} disabled={!canEdit} onChange={(next) => change({ inflation: next })} />
+
+            <WealthSection year={year} simplified={draft.modality === "SIMPLIFIED"} value={draft.wealth} result={wealth} disabled={!canEdit} onChange={(next) => change({ wealth: next })}
+                drawings={inflation.business && inflation.applies ? { monthly: draft.inflation.movements.some((m) => m.kind === "WITHDRAWAL"), current: draft.inflation.drawings, set: (v) => change({ inflation: { ...draft.inflation, drawings: v } }) } : null} dirty={dirty} />
 
             <section className="card stack">
                 <h2>Pérdidas de años anteriores</h2>

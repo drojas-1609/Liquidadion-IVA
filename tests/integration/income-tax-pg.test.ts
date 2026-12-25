@@ -93,6 +93,19 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect((await load(2027)).data.inflation).toEqual(EMPTY_YEAR.inflation);
         expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
     });
+    it("guarda el patrimonio, calcula el consumo y pasa el cierre como inicio del año siguiente", async () => {
+        const { version, wealth: before } = await load();
+        expect(before).toMatchObject({ loaded: false, consumed: null, notes: [] });
+        const wealth: YearData["wealth"] = { items: [{ kind: "BANK", name: "Banco", opening: "100.00", closing: "300.00" }, { kind: "VEHICLE", name: "Vendido", opening: "50.00", closing: "0.00" }], concepts: [{ kind: "OTHER_IN", amount: "5000.00", note: "" }] };
+        const saved = await put({ year: 2026, version, data: { ...DATA, wealth } });
+        expect(saved.status).toBe(200);
+        const now = await load(), next = await load(2027);
+        expect(now).toMatchObject({ data: { wealth }, wealth: { opening: "150.00", closing: "300.00" } });
+        expect(Number(now.wealth.consumed)).toBeCloseTo(150 + Number(now.tax!.periodResult) + 5000 - 300, 2);
+        expect(next.data.wealth).toEqual({ items: [{ kind: "BANK", name: "Banco", opening: "300.00", closing: "" }], concepts: [] });
+        expect(next.wealth.carried).toEqual(next.data.wealth.items);
+        expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
+    });
     it("monotributista: exento lo facturado, y se guardan otras rentas y pérdidas sin pasarlas al año siguiente", async () => {
         const { version } = await load();
         const incomes: YearData["incomes"] = [{ kind: "DIRECTOR", amount: "700.00", expenses: "0.00", note: "Acta" }];
