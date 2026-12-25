@@ -119,19 +119,38 @@ describe("impuesto", () => {
         expect(r).toMatchObject({ result: "1000.00", tax: "667952.87" });
     });
     describe("ventas del exterior al 15 % (arts. 94, 132 y 165)", () => {
-        it("pagan 15 % aparte de la escala, sin deducciones personales ni pérdidas argentinas", () => {
+        it("pagan 15 % aparte de la escala; si la ganancia argentina absorbe todo, no se les resta nada", () => {
             const alone = run({ 4: 20000000 }), r = run({ 4: 20000000 }, { incomes: [other("FOREIGN_SALES", "3000000", "1000000"), other("FOREIGN_PROPERTY", "1000000")] });
             expect(D(r.tax).minus(alone.tax).toFixed(2)).toBe("450000.00");
-            expect(run({ 4: -500 }, { incomes: [other("FOREIGN_SALES", "1000")], losses: { 2024: "900" } })).toMatchObject({ tax: "150.00", yearLoss: "500.00", lossesLeft: { 2024: "900.00" } });
+        });
+        it("bloque «Acciones de fuente extranjera» del F.2711: resta la ganancia no imponible y la familia que sobran, no la especial", () => {
+            // (10.000.000 − 6.019.671,36) × 15 %
+            const r = run({}, { incomes: [other("FOREIGN_SALES", "10000000")], special: { personalWork: true, newProfessional: false, contributionsPaid: true } });
+            expect([r.at("Deducciones personales contra las ventas"), r.tax]).toEqual(["-6019671.36", "597049.30"]);
+            // La ganancia argentina absorbe 2.000.000 y sólo pasa el resto.
+            expect(run({ 4: 2000000 }, { incomes: [other("FOREIGN_SALES", "10000000")] }).tax).toBe("897049.30");
+            const spouse = { family: [{ kind: "SPOUSE" as const, months: 12, share: 100 as const }] };
+            expect(D(run({}, { ...spouse, incomes: [other("FOREIGN_SALES", "20000000")] }).tax).toFixed(2)).toBe(D("20000000").minus(TABLES[2026].exempt).minus(TABLES[2026].spouse).times("0.15").toFixed(2));
+        });
+        it("resta la pérdida argentina del año y las anteriores, y lo usado no queda para otros años", () => {
+            const r = run({ 4: -3000000 }, { incomes: [other("FOREIGN_SALES", "9000000"), other("FOREIGN_PROPERTY", "5000000")], losses: { 2024: "1000000", 2025: "20000000" } });
+            // 2025 no tiene índice en la prueba: va sin actualizar y usa los 10.000.000 que quedan.
+            expect([r.at("Pérdida argentina del año"), r.at("Pérdida de 2024"), r.at("Pérdida de 2025")]).toEqual(["-3000000.00", "-1000000.00", "-10000000.00"]);
+            expect(r).toMatchObject({ tax: "0.00", yearLoss: "0.00", lossesLeft: { 2025: "10000000.00" } });
+        });
+        it("si hay otras rentas del exterior, bajan primero ésas", () => {
+            const r = run({ 4: -3000000 }, { incomes: [other("FOREIGN", "2000000"), other("FOREIGN_SALES", "10000000")] });
+            // Las rentas absorben 2.000.000 y las ventas, 1.000.000 más 6.019.671,36.
+            expect([r.at("Pérdida argentina del año"), r.at("Ganancia neta sujeta"), r.tax, r.yearLoss]).toEqual(["-1000000.00", "0.00", "447049.30", "0.00"]);
         });
         it("la pérdida de valores no baja inmuebles, otras rentas del exterior ni inversiones argentinas", () => {
             const incomes = [other("FOREIGN_PROPERTY", "1000"), other("FOREIGN", "20000000"), other("SHARES", "1000")], alone = run({}, { incomes });
             expect(run({}, { incomes: [...incomes, other("FOREIGN_SALES", "100", "900")] })).toMatchObject({ tax: alone.tax, foreignSalesLoss: "800.00", foreignLoss: "0.00", investmentLoss: "0.00", foreignSalesLossesLeft: {} });
         });
-        it("las anteriores bajan sólo esas ventas; las argentinas no las bajan", () => {
-            const r = run({}, { incomes: [other("FOREIGN_SALES", "1000")], foreignSalesLosses: { 2020: "9", 2023: "400", 2024: "700" }, investmentLosses: { 2024: "50" } });
-            expect(r).toMatchObject({ tax: "0.00", foreignSalesLossesLeft: { 2024: "100.00" }, investmentLossesLeft: { 2024: "50.00" } });
-            expect(run({}, { incomes: [other("FOREIGN_SALES", "1000")], investmentLosses: { 2024: "50" } }).tax).toBe("150.00");
+        it("las anteriores bajan sólo esas ventas; las de inversiones argentinas no las bajan", () => {
+            const alone = run({ 4: 20000000 }), r = run({ 4: 20000000 }, { incomes: [other("FOREIGN_SALES", "1000")], foreignSalesLosses: { 2020: "9", 2023: "400", 2024: "700" }, investmentLosses: { 2024: "50" } });
+            expect(r).toMatchObject({ tax: alone.tax, foreignSalesLossesLeft: { 2024: "100.00" }, investmentLossesLeft: { 2024: "50.00" } });
+            expect(D(run({ 4: 20000000 }, { incomes: [other("FOREIGN_SALES", "1000")], investmentLosses: { 2024: "50" } }).tax).minus(alone.tax).toFixed(2)).toBe("150.00");
         });
         it("el impuesto de afuera se computa hasta el 15 %, y el resto queda para otros años", () => {
             const r = run({ 4: 20000000 }, { incomes: [other("FOREIGN_SALES", "1000000")], credits: { FOREIGN_TAX: "200000.00" } });
