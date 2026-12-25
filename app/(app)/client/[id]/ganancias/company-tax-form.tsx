@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
-import { addMonths, COMPANY_ADJUSTMENT_LABEL, MOVEMENT, type CompanyAdjustmentKind, type CompanyData, type MovementKind } from "@/lib/income-tax/company-types";
+import { addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type CompanyAdjustmentKind, type CompanyData, type MovementKind } from "@/lib/income-tax/company-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
 
@@ -46,6 +46,10 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     const missing = suggested.movements.filter((s) => !draft.movements.some((m) => m.month === s.month && m.note === s.note.trim() && amount(m.amount) === s.amount));
     const hasDepreciation = draft.adjustments.some((a) => a.kind === "DEPRECIATION");
 
+    // Lo que falta sumar, según lo que ya está cargado en pantalla.
+    const bankTaxLeft = Number(tax.bankTaxTwice) - draft.adjustments.filter((a) => a.sign === "ADD" && isBankTax(a.note)).reduce((s, a) => s + Number(amount(a.amount)), 0);
+    const bankTaxMissing = bankTaxLeft >= 0.01 ? bankTaxLeft.toFixed(2) : null;
+
     async function save() {
         setBusy(true); setError(null);
         try {
@@ -64,6 +68,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         simpleForm && !data.opted && "Es una sociedad simple: no paga el impuesto. El resultado se reparte entre los socios, y cada uno lo declara.",
         Number(suggested.depreciation) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
         missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
+        bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
         "No incluye rentas del exterior, regímenes de promoción ni ventas de acciones con pérdida.",
         ...tax.notes,
     ].filter((a): a is string => typeof a === "string");
@@ -115,6 +120,10 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 {canEdit && Number(suggested.depreciation) !== 0 && !hasDepreciation && (
                     <p>Amortización de bienes comprados desde 2018, actualizada por IPC: {Number(suggested.depreciation) > 0 ? "resta" : "suma"} {pesos(suggested.depreciation.replace("-", ""))} más que la histórica. Los autos tienen un tope aparte.{" "}
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "DEPRECIATION", sign: Number(suggested.depreciation) > 0 ? "SUBTRACT" : "ADD", amount: formatMoney(suggested.depreciation.replace("-", "")), note: "Actualización por IPC" }] })}>Agregar</button></p>
+                )}
+                {canEdit && bankTaxMissing && (
+                    <p>Impuesto a los débitos y créditos tomado como pago a cuenta, que sigue como gasto: suma {pesos(bankTaxMissing)}. Si parte del crédito viene de otro ejercicio, corregí el importe.{" "}
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "NOT_DEDUCTIBLE", sign: "ADD", amount: formatMoney(bankTaxMissing), note: "Impuesto a los débitos y créditos tomado como pago a cuenta" }] })}>Agregar</button></p>
                 )}
                 {draft.adjustments.map((a, i) => (
                     <fieldset key={i} disabled={!canEdit} style={row}>

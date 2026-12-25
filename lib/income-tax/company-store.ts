@@ -6,7 +6,7 @@ import { axiSourceKey } from "../eecc/axi-service";
 import { ASSET_GROUPS, isEquityGroup, LIABILITY_GROUPS, type EspGroup } from "../eecc/catalog";
 import type { FaPaper } from "../eecc/fixed-assets";
 import { computeCompany, defaultExposure, parseCompanyData } from "./company";
-import { addMonths, EMPTY_COMPANY, type CompanyData, type Movement } from "./company-types";
+import { addMonths, EMPTY_COMPANY, isBankTax, type CompanyData, type Movement } from "./company-types";
 import type { OtherIncome } from "./types";
 
 type Db = Prisma.TransactionClient;
@@ -44,6 +44,8 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string)
         return { preTax: sum(own.filter((l) => !isTax(l)).map((l) => l.amount)).negated().toFixed(2), tax: sum(own.filter(isTax).map((l) => l.amount)).toFixed(2) };
     };
 
+    const bankTax = (g: EspGroup) => totals.filter((t) => group(t.accountId) === g && isBankTax(byId.get(t.accountId)!.name));
+
     const openingTotals = new Map<string, Prisma.Decimal>();
     for (const l of lines(openingSourceKey(fy.id, "HISTORIC")) ?? []) openingTotals.set(l.accountId, (openingTotals.get(l.accountId) ?? ZERO).plus(net(l)));
     const opening = lines(openingSourceKey(fy.id, "HISTORIC")) ? [...openingTotals].flatMap(([id, amount]) => {
@@ -76,6 +78,8 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string)
         adjusted: resultOf([...historicLines, ...axiLines]), historic: resultOf(historicLines), opening,
         indexes: Object.fromEntries(indexRows.map((r) => [r.month, r.value.toString()])),
         partners: partners.map((p) => ({ cuit: p.cuit, name: p.fullName, percent: p.sharePercent?.toString() ?? null })),
+        // Del activo, sólo los débitos: los créditos son lo ya usado.
+        bankTax: { expense: sum(bankTax("RESULT").map((t) => net(t._sum))).toFixed(2), asset: sum(bankTax("TAX_CREDITS").map((t) => D(t._sum.debit ?? 0))).toFixed(2) },
     }, data);
     return {
         fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },

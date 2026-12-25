@@ -3,6 +3,9 @@ import type { CreditKey } from "./types";
 /** Datos de Ganancias de sociedades que carga el estudio. Sin cálculo: también los usa la pantalla. */
 export const addMonths = (month: string, n: number) => { const [y, m] = month.split("-").map(Number), t = y * 12 + m - 1 + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`; };
 
+/** ¿La cuenta o el detalle es del impuesto a los débitos y créditos? «25.412» es un error frecuente en planes importados. */
+export const isBankTax = (name: string) => /25\.?41[23]|\bidcb\b|d[eé]b(?:itos|\.)? y (?:los )?cr[eé]d|cr[eé]d(?:itos|\.)? y (?:los )?d[eé]b/i.test(name);
+
 /** Renglones de «Ajustes – Fuente argentina» del F.713 que carga el estudio. */
 export const COMPANY_ADJUSTMENT_LABEL = {
     DEPRECIATION: "Amortización de bienes",

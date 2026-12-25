@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { D, roundMoney, sum, ZERO } from "../decimal";
 import type { EspGroup } from "../eecc/catalog";
 import { formatMoney } from "../format";
-import { addMonths, COMPANY_ADJUSTMENT_LABEL, MOVEMENT, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
+import { addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
 import { CREDIT_LABEL, type CreditKey } from "./types";
 
 /**
@@ -30,7 +30,7 @@ export function defaultExposure(a: Pick<OpeningAccount, "group" | "name" | "rela
     if (a.group === "FIXED_ASSETS" || a.group === "INTANGIBLES" || a.group === "INVESTMENT_PROPERTY") return { exposed: false, review: false };
     if (a.group === "PROVISIONS") return { exposed: false, review: true };
     // Anticipos, retenciones y pagos a cuenta de Ganancias (inc. a) 16), y el propio impuesto, que no es una provisión admitida (inc. b) I 1).
-    if ((a.group === "TAX_CREDITS" || a.group === "TAX_PAYABLES") && /ganancias|iigg|25\.?413|d[eé]bitos y cr[eé]ditos/i.test(a.name)) return { exposed: false, review: true };
+    if ((a.group === "TAX_CREDITS" || a.group === "TAX_PAYABLES") && (/ganancias|iigg/i.test(a.name) || isBankTax(a.name))) return { exposed: false, review: true };
     // Acciones, cuotas y fondos comunes de inversión (inc. a) 7).
     if (a.group === "INVESTMENTS" && /acci[oó]n|cuota|participaci|fondos? com[uú]n|\bfci\b/i.test(a.name)) return { exposed: false, review: true };
     // Los honorarios de directores son pasivo sólo si se dedujeron (inc. b) I 3).
@@ -51,6 +51,8 @@ export interface CompanyInput {
     /** Índice por mes (AAAA-MM). La serie de FACPCE sigue al IPC nacional desde 2017. */
     indexes: Readonly<Record<string, string>>;
     partners: { cuit: string; name: string; percent: string | null }[];
+    /** Impuesto a los débitos y créditos del ejercicio, según el libro histórico: lo que quedó como gasto y lo que fue al activo. */
+    bankTax: { expense: string; asset: string };
 }
 export interface CompanyStep { module: 1 | 4 | 5 | 6; label: string; amount: string; note?: string; total?: true }
 
@@ -167,7 +169,9 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         if (!bankTaxCarried.isZero()) notes.push(`Quedan ${money(bankTaxCarried)} del impuesto a los débitos y créditos para usar en otros ejercicios.`);
         if (feesAllowed.lessThan(fees)) notes.push("Hay honorarios por encima del tope. Esa parte puede ser no computable para quien los cobró (decreto, art. 223).");
     }
-    return { simple, steps, notes, shares, result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, lossesLeft,
+    // Lo tomado como pago a cuenta no se deduce (decreto 380/2001, art. 13; ley 27.264, art. 6): lo que el crédito supera al activo salió del gasto.
+    const bankTaxTwice = simple ? ZERO : max(min(D(data.credits.BANK_TAX ?? 0).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
+    return { simple, steps, notes, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, lossesLeft,
         inflation: { applies, accumulated: accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), accounts } };
 }
 export type CompanyTax = ReturnType<typeof computeCompany>;

@@ -13,7 +13,7 @@ Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.go
 - **Donaciones** (art. 85 inc. c): hasta el 5 % de la ganancia neta.
 - **Pérdidas** (art. 25): cinco años, primero la más vieja. Se actualizan por IPC las de ejercicios iniciados desde 2025; la app lo reconoce por el cierre (12/2025 en adelante), que puede fallar en ejercicios irregulares.
 - **Amortización** (arts. 87, 88 y 93): se propone la diferencia por IPC de los bienes de uso comprados desde 2018. No aplica el tope de autos (art. 92 inc. l).
-- **Impuesto a los débitos y créditos:** no genera saldo a favor.
+- **Impuesto a los débitos y créditos:** no genera saldo a favor; el sobrante pasa a otros períodos. Lo que se toma como pago a cuenta no se deduce ([decreto 380/2001, anexo, art. 13](https://servicios.infoleg.gob.ar/infolegInternet/anexos/65000-69999/66561/texact.htm), y [ley 27.264, art. 6](https://servicios.infoleg.gob.ar/infolegInternet/anexos/260000-264999/263953/texact.htm), para MiPyMEs). Si el crédito cargado supera lo que los libros llevaron al activo en el ejercicio, la app avisa y propone sumar la diferencia, hasta el gasto registrado. No sabe si una parte viene de otro ejercicio: lo decide el estudio. Reconoce las cuentas por el nombre.
 
 ## Sociedades simples
 
