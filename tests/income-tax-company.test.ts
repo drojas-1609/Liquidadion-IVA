@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { COMPANY_SCALE, computeCompany, defaultExposure, parseCompanyData, type CompanyInput } from "@/lib/income-tax/company";
 import { planAdvances } from "@/lib/income-tax/company-advances";
-import { addMonths, EMPTY_COMPANY, isBankTax, type CompanyData } from "@/lib/income-tax/company-types";
+import { addMonths, EMPTY_COMPANY, isBankTax, looksLikeCar, type CompanyData } from "@/lib/income-tax/company-types";
 
 /** Datos sintéticos. Índices: 100 % en 36 meses y 25 % en el año, para controlar a mano. */
 const input = (over: Partial<CompanyInput> = {}): CompanyInput => ({
@@ -127,6 +127,34 @@ describe("Ganancias de sociedades", () => {
     it("valida lo que llega", () => {
         expect(parseCompanyData(EMPTY_COMPANY).ok).toBe(true);
         for (const bad of [null, {}, { ...EMPTY_COMPANY, donations: "-1" }, { ...EMPTY_COMPANY, losses: { "2025-13": "1.00" } }, { ...EMPTY_COMPANY, credits: { toString: "1.00" } }, { ...EMPTY_COMPANY, adjustments: [{ kind: "OTHER", sign: "ADD", amount: "0.00", note: "" }] }, { ...EMPTY_COMPANY, movements: [{ kind: "PURCHASE", month: "2026-00", amount: "1.00", note: "" }] }]) expect(parseCompanyData(bad).ok).toBe(false);
+    });
+    describe("autos y representación", () => {
+        const car = { assetId: "", name: "Auto", depreciation: "6000000.00", years: 5, expenses: "1000000.00" };
+        it("de cada auto deduce la cuota de uno de $ 20.000 y $ 7.200 de gastos", () => {
+            const r = run({}, { cars: [car] });
+            expect(step(r, "Autos: amortización")).toBe("5996000.00");
+            expect(step(r, "Autos: gastos")).toBe("992800.00");
+            expect(r.result).toBe("7988800.00");
+        });
+        it("lo que le sobra a un auto no cubre a otro, y por debajo del tope no ajusta", () => {
+            const small = { ...car, depreciation: "1000.00", expenses: "200.00" };
+            expect(run({}, { cars: [small] }).result).toBe("1000000.00");
+            expect(run({}, { cars: [small, { ...car, depreciation: "4001.00", expenses: "7201.00" }] }).result).toBe("1000002.00");
+        });
+        it("representación: hasta el 1,5 % de los sueldos", () => {
+            expect(step(run({}, { representation: { amount: "20000.00", wages: "1000000.00" } }), "Gastos de representación")).toBe("5000.00");
+            expect(run({}, { representation: { amount: "15000.00", wages: "1000000.00" } }).result).toBe("1000000.00");
+            expect(run({}, { representation: { amount: "20000.00", wages: "0.00" } }).result).toBe("1020000.00");
+        });
+        it("también en la sociedad simple", () => expect(run({ simple: true, partners: [] }, { cars: [car] }).result).toBe("7988800.00"));
+        it("propone por el nombre", () => {
+            for (const n of ["Rodados", "Auto Sintético", "Automóvil", "Vehículos"]) expect(looksLikeCar(n), n).toBe(true);
+            for (const n of ["Autoelevador", "Muebles y útiles", "Sistema automático"]) expect(looksLikeCar(n), n).toBe(false);
+        });
+        it("acepta papeles viejos y rechaza datos inválidos", () => {
+            expect(parseCompanyData({ ...EMPTY_COMPANY, cars: undefined, representation: undefined })).toEqual({ ok: true, value: EMPTY_COMPANY });
+            for (const bad of [{ cars: [{ ...car, years: 0 }] }, { cars: [{ ...car, expenses: "-1" }] }, { cars: {} }, { representation: { amount: "1.00" } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, ...bad }).ok).toBe(false);
+        });
     });
     describe("anticipos", () => {
         const prior = { name: "2025", closed: true, base: "1000000.00", favor: "100000.00" };

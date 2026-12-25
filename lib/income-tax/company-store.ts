@@ -7,7 +7,7 @@ import { ASSET_GROUPS, isEquityGroup, LIABILITY_GROUPS, type EspGroup } from "..
 import type { FaPaper } from "../eecc/fixed-assets";
 import { computeCompany, defaultExposure, parseCompanyData } from "./company";
 import { planAdvances, type PriorYear } from "./company-advances";
-import { addMonths, EMPTY_COMPANY, isBankTax, type CompanyData, type Movement } from "./company-types";
+import { addMonths, EMPTY_COMPANY, isBankTax, looksLikeCar, type CompanyData, type Movement } from "./company-types";
 import type { OtherIncome } from "./types";
 
 type Db = Prisma.TransactionClient;
@@ -80,7 +80,11 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
 
     // Amortización impositiva: costo actualizado por IPC en los bienes comprados desde 2018 (arts. 87, 88 y 93).
     const details = (run?.paper as unknown as FaPaper | undefined)?.details ?? [];
-    const depreciation = sum(details.filter((d) => d.annex === "I" && d.acquisitionDate >= "2018-01-01" && d.restated).map((d) => D(d.restated!.depreciation).minus(d.historic.depreciation)));
+    const assets = details.filter((d) => d.annex === "I").map((d) => ({
+        id: d.assetId, name: d.description, car: looksLikeCar(`${d.category} ${d.description}`), years: d.usefulLifeYears, depreciation: D(d.historic.depreciation).toFixed(2),
+        update: (d.acquisitionDate >= "2018-01-01" && d.restated ? D(d.restated.depreciation).minus(d.historic.depreciation) : ZERO).toFixed(2),
+    })).filter((a) => Number(a.depreciation) > 0);
+    const booked = (pattern: RegExp) => sum(totals.filter((t) => group(t.accountId) === "RESULT" && pattern.test(byId.get(t.accountId)!.name)).map((t) => net(t._sum))).toFixed(2);
 
     const raw = companyPapers(saved?.data)[fy.id];
     let data: CompanyData = EMPTY_COMPANY;
@@ -102,7 +106,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
         fiscalYear: { id: fy.id, name: fy.name, startDate: iso(fy.startDate), endDate: iso(fy.endDate), closed: isClosed(fy.status) },
         legalForm: corporate?.legalForm ?? null, exempt: !!corporate?.nonProfit && corporate.incomeTaxExempt,
         data, saved: !!raw, version: saved?.updatedAt.toISOString() ?? null, tax, advances, unclassified, axiPosted: axiLines.length > 0,
-        suggested: { movements: suggested, depreciation: depreciation.toFixed(2) },
+        suggested: { movements: suggested, assets, representation: booked(/representaci[oó]n/i), wages: booked(/sueldos|jornales|remuneraciones/i) },
     };
 }
 export type CompanyTaxView = NonNullable<Awaited<ReturnType<typeof loadCompanyTax>>>;
