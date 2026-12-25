@@ -128,6 +128,54 @@ describe("Ganancias de sociedades", () => {
         expect(parseCompanyData(EMPTY_COMPANY).ok).toBe(true);
         for (const bad of [null, {}, { ...EMPTY_COMPANY, donations: "-1" }, { ...EMPTY_COMPANY, losses: { "2025-13": "1.00" } }, { ...EMPTY_COMPANY, credits: { toString: "1.00" } }, { ...EMPTY_COMPANY, adjustments: [{ kind: "OTHER", sign: "ADD", amount: "0.00", note: "" }] }, { ...EMPTY_COMPANY, movements: [{ kind: "PURCHASE", month: "2026-00", amount: "1.00", note: "" }] }]) expect(parseCompanyData(bad).ok).toBe(false);
     });
+    describe("rentas del exterior", () => {
+        const item = { note: "Dividendos", income: "400000.00", expenses: "0.00", tax: "60000.00", booked: "340000.00" };
+        const foreign = (o: Partial<CompanyData["foreign"]> = {}) => ({ foreign: { items: [item], losses: {}, credits: {}, ...o } });
+        const books = (preTax: string) => ({ adjusted: { preTax, tax: "0.00" }, historic: { preTax } });
+        it("separa lo registrado, suma la ganancia antes del impuesto de allá y descuenta ese impuesto", () => {
+            const r = run(books("1340000.00"), foreign());
+            expect(step(r, "Se separa")).toBe("-340000.00");
+            expect(r.result).toBe("1000000.00");
+            expect(step(r, "Resultado del exterior")).toBe("400000.00");
+            expect(r.tax).toBe("350000.00");
+            expect(step(r, "Impuesto análogo")).toBe("-60000.00");
+            expect(r).toMatchObject({ balance: "290000.00", advanceBase: "290000.00" });
+        });
+        it("el crédito llega hasta lo que aumenta el impuesto y el resto queda para cinco años", () => {
+            const r = run(books("1340000.00"), foreign({ items: [{ ...item, tax: "150000.00" }], credits: { "2020-12": "9.00", "2021-12": "30000.00" } }));
+            expect(step(r, "Impuesto análogo")).toBe("-100000.00");
+            expect(r.notes).toContain("Queda impuesto pagado en el exterior para usar en los próximos ejercicios: 12/2026, $ 80.000,00.");
+        });
+        it("en el tramo alto, el límite usa el impuesto marginal", () => {
+            const r = run(books("300000000.00"), foreign({ items: [{ ...item, income: "1000000.00", tax: "999999.00", booked: "0.00" }] }));
+            expect(step(r, "Impuesto análogo")).toBe("-300000.00");
+        });
+        it("la pérdida del exterior no baja la ganancia argentina", () => {
+            const r = run(books("900000.00"), foreign({ items: [{ ...item, income: "0.00", expenses: "100000.00", tax: "0.00", booked: "-100000.00" }] }));
+            expect(r).toMatchObject({ result: "1000000.00", tax: "250000.00", balance: "250000.00" });
+            expect(r.notes.join()).toContain("El exterior da pérdida de $ 100.000,00");
+        });
+        it("la pérdida argentina del año y las anteriores bajan la ganancia del exterior, después de las del exterior", () => {
+            const r = run(books("-100000.00"), { ...foreign({ items: [{ ...item, booked: "0.00" }], losses: { "2024-12": "50000.00" } }), losses: { "2023-12": "300000.00" } });
+            // 400.000 − 50.000 − 100.000 = 250.000, que absorbe parte de los 300.000.
+            expect(r).toMatchObject({ tax: "0.00", lossesLeft: { "2023-12": "50000.00" } });
+            expect(r.notes.join()).not.toContain("da pérdida impositiva");
+            expect(r.notes).toContain("Queda impuesto pagado en el exterior para usar en los próximos ejercicios: 12/2026, $ 60.000,00.");
+        });
+        it("la pérdida argentina que no entra queda para los próximos", () => {
+            expect(run(books("-500000.00"), foreign({ items: [{ ...item, booked: "0.00" }] })).notes.join()).toContain("pérdida impositiva de $ 100.000,00, después de compensar");
+        });
+        it("la sociedad simple no lo reparte y avisa", () => {
+            const r = run({ ...books("1340000.00"), simple: true, partners: [{ cuit: "20-11111111-2", name: "Uno", percent: "100" }] }, foreign());
+            expect(r.shares![0].amount).toBe("1000000.00");
+            expect(r.notes.join()).toContain("la app no lo reparte");
+        });
+        it("valida y acepta papeles viejos", () => {
+            expect(parseCompanyData({ ...EMPTY_COMPANY, foreign: undefined })).toEqual({ ok: true, value: EMPTY_COMPANY });
+            expect(parseCompanyData({ ...EMPTY_COMPANY, ...foreign({ items: [{ ...item, booked: "-1.00" }] }) }).ok).toBe(true);
+            for (const f of [{ items: [{ ...item, income: "-1" }] }, { items: [{ ...item, booked: "--1" }] }, { losses: { x: "1.00" } }, { credits: { "2025-12": "0.00" } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, ...foreign(f) }).ok).toBe(false);
+        });
+    });
     describe("autos y representación", () => {
         const car = { assetId: "", name: "Auto", depreciation: "6000000.00", years: 5, expenses: "1000000.00" };
         it("de cada auto deduce la cuota de uno de $ 20.000 y $ 7.200 de gastos", () => {
