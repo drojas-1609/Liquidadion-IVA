@@ -104,6 +104,22 @@ Ley 24.977, anexo ([texto](https://biblioteca.arca.gob.ar/dcp/LEY_C_024977_1998_
   - Deducciones personales completas, sin prorratear (consulta 568489).
   - Ajuste por inflación: no se calcula en el año del cambio, porque no se encontró regla. Por eso, el costo de un bien de uso vendido ese año se actualiza hasta la venta.
 
+## Compras a monotributistas
+
+Vale para personas humanas y sociedades. Ley 24.977, anexo, [art. 29](https://biblioteca.arca.gob.ar/dcp/LEY_C_024977_1998_06_03); [decreto 1/2010](https://biblioteca.arca.gob.ar/dcp/DEC_C_000001_2010_01_04), art. 43; consulta 664999 de ARCA.
+
+- **Tope:** 2 % por proveedor y 8 % entre todos, sobre el total de compras, locaciones o prestaciones del ejercicio. El excedente no pasa a otros años. Si entre todos superan el 8 %, la app reparte el recorte en proporción.
+- **Recurrentes, sin tope:** más de 23 operaciones de compra, o más de 9 de locaciones o prestaciones, en el ejercicio (RG 4309, art. 72, leído citado por FACPCE; la consulta de ARCA cita el art. 36 de la RG 2746 con los mismos números). Entre 10 y 23, el estudio indica qué vende; mientras tanto va con tope.
+- **Cómo los reconoce:** por el comprobante C. Con ficha «IVA Sujeto Exento» no hay tope.
+- **Personas humanas:** el excedente se resta del gasto como ajuste, en la categoría del proveedor. En el patrimonio va como erogación no deducida.
+- **Sociedades:** el gasto sale de los libros, así que la app propone el ajuste y lo agrega el estudio.
+- *Criterios confirmados por el titular el 25/12/2026:*
+  - Cada factura es una operación; las notas no cuentan. En un caso citado por FACPCE, el Tribunal Fiscal no aceptó contar por separado los trabajos de una factura global.
+  - El total de compras va sin el IVA que se computa, con bienes de uso y recurrentes, y sin gastos personales.
+  - Bienes de uso comprados a monotributistas: aviso, sin recortar la amortización. No se encontró regla.
+  - Monotributo social: sin tope automático, con aviso. El art. 29 remite al 32, que no se pudo leer. Según el titular, sólo tiene categorías A y B y después pasa al general: la app pide actualizar la ficha.
+- *Criterio de la app:* si se deducen las compras de los 12 meses anteriores por dejar el monotributo, entran en el mismo tope y en el mismo total.
+
 ## Lo que no hace todavía
 
-Sepelio (tope de $ 996,23, va en «Otras»), y el tope de compras a monotributistas (decreto 1/2010, art. 43). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.
+Sepelio (tope de $ 996,23, va en «Otras»). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.

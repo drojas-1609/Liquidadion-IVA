@@ -1,3 +1,4 @@
+import { isCapChoices, type CapChoices } from "./monotributo-cap-types";
 import { isDate, parseSales, type AssetSale } from "./asset-sales-types";
 import type { Movement, MovementKind } from "./company-types";
 import { EMPTY_WEALTH, parseWealth, type YearWealth } from "./wealth-types";
@@ -156,6 +157,8 @@ export interface YearData {
     defaultExpense: Category | null;
     /** Proveedor → categoría; 0: no computable. */
     suppliers: Record<string, Category | 0>;
+    /** Proveedor con factura C → qué vende, para el tope de compras a monotributistas. */
+    monotributistas: CapChoices;
     adjustments: Adjustment[];
     /** Bienes de uso muebles vendidos en el año, con o sin reemplazo. */
     sales: AssetSale[];
@@ -165,7 +168,7 @@ export interface YearData {
     wealth: YearWealth;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
+export const EMPTY_YEAR: YearData = { monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreign: { losses: {}, credits: {} }, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -192,7 +195,8 @@ export function parseYearData(body: unknown): Result {
         if (typeof a.note !== "string" || a.note.length > 300) return bad("La nota del ajuste admite hasta 300 caracteres.");
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
-    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH, regime = EMPTY_YEAR.regime } = body;
+    const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreign = EMPTY_YEAR.foreign, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH, regime = EMPTY_YEAR.regime, monotributistas = {} } = body;
+    if (!isCapChoices(monotributistas)) return bad("Revisá qué venden los proveedores monotributistas.");
     if (!isObject(regime) || !(regime.kind === "" || (typeof regime.kind === "string" && Object.hasOwn(REGIME_LABEL, regime.kind))) || typeof regime.from !== "string" || typeof regime.priorPurchases !== "boolean") return bad("Revisá el régimen del año.");
     const changed = regime.kind === "TO_GENERAL" || regime.kind === "TO_MONOTRIBUTO";
     if (changed && !isDate(regime.from)) return bad("Completá desde qué día rige el cambio de régimen.");
@@ -231,6 +235,7 @@ export function parseYearData(body: unknown): Result {
         movements.push({ kind: m.kind as MovementKind, month: m.month, amount: m.amount, note: m.note.trim() });
     }
     return { ok: true, value: {
+        monotributistas: { ...monotributistas },
         regime: { kind: regime.kind as YearRegime["kind"], from: changed ? regime.from : "", priorPurchases: regime.kind === "TO_GENERAL" && regime.priorPurchases },
         inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements },
         pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreignSalesLosses: { ...foreignSalesLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } },

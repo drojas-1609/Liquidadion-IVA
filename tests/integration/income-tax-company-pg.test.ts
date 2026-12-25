@@ -154,6 +154,16 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(await save(SAS, data)).toBe(200);
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Gastos" } });
     });
+    it("propone el tope de compras a monotributistas del ejercicio, sin cambiar el resultado", async () => {
+        const before = await load(SAS), scope = { organizationId: ORG, clientId: SAS }, period = await db.period.create({ data: { ...scope, year: 2026, month: 12 } });
+        const zero = { vatAmount: 0, taxedNetAmount: 0, totalVatAmount: 0, directComputableVatCreditAmount: 0, reportedComputableVatCreditAmount: 0, nonTaxedAmount: 0, exemptAmount: 0, vatPerceptionAmount: 0, nationalPerceptionAmount: 0, iibbPerceptionAmount: 0, municipalPerceptionAmount: 0, internalTaxesAmount: 0, otherTaxesAmount: 0 };
+        for (const [number, date] of [[1, before.fiscalYear.endDate], [2, `${Number(before.fiscalYear.endDate.slice(0, 4)) + 1}-12-31`]] as const) await db.invoice.create({ data: { ...scope, ...zero, periodId: period.id, category: "PURCHASES", source: "MANUAL", pointOfSale: 1, number, voucherCode: 11, voucherDate: day(date), counterpartyDocType: 80, counterpartyDocNumber: "20999999991", counterpartyName: "Monotributista Sintético", currencyCode: "PES", exchangeRate: 1, netAmount: 1000, totalAmount: 1000, netWithoutVatBreakdownAmount: 1000, voucherTotalAmount: 1000 } });
+        const now = await load(SAS);
+        expect(now.cap).toMatchObject({ base: "1000.00", one: "20.00", excess: "980.00", suppliers: [{ operations: 1 }] });
+        expect(now.tax.result).toBe(before.tax.result);
+        await db.invoice.deleteMany({ where: scope });
+        await db.period.delete({ where: { id: period.id } });
+    });
     it("cuentas sin rubro: las informa", async () => {
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { eeccEspGroup: null, eeccErGroup: null } });
         expect((await load(SAS)).unclassified).toEqual([`${COSTS} Gastos`]);

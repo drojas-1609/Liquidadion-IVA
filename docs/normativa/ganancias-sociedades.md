@@ -66,6 +66,10 @@ La parte de cada socio pasa a su Ganancias personal, por CUIT, desde el papel gu
 
 El 24/12/2026 se comparó el cálculo con dos F.713 presentados y una planilla del estudio, de dos sociedades, a partir de los ajustes ya hechos por el estudio. Coinciden al centavo el resultado impositivo, el impuesto con el tramo del 35 %, el orden de los pagos a cuenta y el saldo de las dos declaraciones. Los datos no se guardan en el repositorio.
 
+## Compras a monotributistas
+
+La app calcula el tope del 2 % y del 8 % con las compras del ejercicio y propone el ajuste. Norma y criterios: [personas humanas](ganancias-personas-humanas.md#compras-a-monotributistas).
+
 ## Lo que no hace todavía
 
 Sucursales y sociedades controladas en el exterior, promoción, solicitud de reducción de anticipos, régimen de anticipos anterior a 12/2025 y presentación en ARCA.

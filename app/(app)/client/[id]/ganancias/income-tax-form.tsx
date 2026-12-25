@@ -16,6 +16,7 @@ import { mapWealth, type WealthItem } from "@/lib/income-tax/wealth-types";
 import { AmountFields } from "./amount-fields";
 import { AssetSalesSection } from "./asset-sales-section";
 import { InflationSection } from "./inflation-section";
+import { MonotributoCapSection } from "./monotributo-cap-section";
 import { RegimeSection } from "./regime-section";
 import { WealthSection } from "./wealth-section";
 
@@ -98,6 +99,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         Number(s.capitalGoods) !== 0 && `Hay ${pesos(s.capitalGoods)} en compras de bienes de uso. No se suman como gasto: cargá la amortización del año como ajuste. Si vendió alguno, cargalo en «Venta de bienes de uso».`,
         inflation.business && inflation.applies && !inflation.split && !inflation.loaded && "Corresponde el ajuste por inflación de la empresa y no hay datos cargados: el resultado puede cambiar mucho. Cargalos en «Ajuste por inflación de la empresa».",
         inflation.business && !inflation.split && inflation.applies === null && yearClosed && `Falta el índice de diciembre de ${year}: no se sabe si corresponde el ajuste por inflación de la empresa.`,
+        Number(s.cap.applied) !== 0 && `Las compras a monotributistas tienen tope: ${pesos(s.cap.applied)} no se deducen y ya están restados, como ajuste. El detalle está en «Compras a monotributistas».`,
         Number(s.proratedVat) !== 0 && `Hay ${pesos(s.proratedVat)} de IVA de compras con prorrateo. La parte que no se computó en IVA es gasto: cargala como ajuste.`,
         !onlyOther && s.categories.some((c) => isCashBasis(c.category)) && "La segunda y la cuarta categoría van por lo cobrado y lo pagado. La app usa la fecha de la factura: ajustá lo que se cobró o pagó en otro año.",
     ].filter((a): a is string => typeof a === "string");
@@ -317,6 +319,8 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                     </table>
                 </div>
             </section>
+
+            <MonotributoCapSection cap={s.cap} choices={draft.monotributistas} disabled={!canEdit} onChange={(next) => change({ monotributistas: next })} />
 
             <section className="card stack">
                 <h2>Ajustes</h2>
