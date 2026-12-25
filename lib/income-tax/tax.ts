@@ -3,7 +3,7 @@ import { D, roundMoney, sum, ZERO } from "../decimal";
 import { formatMoney } from "../format";
 import type { IncomeTaxSummary } from "./summary";
 import { TABLES, type YearTable } from "./tables";
-import { CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, kindInfo, RELATIVE_LABEL, SUBTRACTS, WAGES, type AdjustmentReason, type Category, type CreditKey, type DeductionKey, type IncomeKind, type YearData } from "./types";
+import { CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, kindInfo, PERSON_CREDIT_LABEL, RELATIVE_LABEL, SUBTRACTS, WAGES, type AdjustmentReason, type Category, type CreditKey, type DeductionKey, type IncomeKind, type YearData } from "./types";
 
 type Dec = Prisma.Decimal;
 const min = (a: Dec, b: Dec) => (a.lessThan(b) ? a : b);
@@ -59,6 +59,8 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     absorb(loss);
     const net = sum(summary.categories.map((c) => c.net));
     add(2, "Resultado neto del año", net, undefined, true);
+    const foreignNet = of(["FOREIGN"], "amount").minus(of(["FOREIGN"], "expenses"));
+    if (data.incomes.some((r) => r.kind === "FOREIGN")) add(2, "Resultado neto del exterior", foreignNet, foreignNet.isNegative() ? "No baja la ganancia argentina" : undefined, true);
 
     // Módulo 3: deducciones generales. El 5 % se calcula antes de restar las tres que lo usan (art. 85, último párrafo).
     const paid = (k: DeductionKey) => D(data.deductions[k] ?? 0);
@@ -83,18 +85,27 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     add(3, "Resultado después de deducciones generales", result, undefined, true);
 
     // Pérdidas de los cinco años anteriores, primero la más vieja (ley, art. 25; decreto, art. 75).
-    const lossesLeft: Record<string, string> = {}, lossesNotIndexed: string[] = [];
-    for (let y = year - 5; y < year; y++) {
-        if (!data.losses[y]) continue;
-        const [from, to] = [indexes[y], indexes[year]], indexed = y >= 2025 && from && to;
-        if (y >= 2025 && !indexed) lossesNotIndexed.push(String(y));
-        const coefficient = indexed ? D(to).div(from) : D(1), current = roundMoney(D(data.losses[y]).times(coefficient));
-        const used = min(current, sum(left.values()));
-        add(3, `Pérdida de ${y}`, used.negated(), [indexed && `Actualizada por IPC: $ ${formatMoney(current.toFixed(2))}`, used.lessThan(current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
-        absorb(used);
-        // Lo que queda vuelve a pesos del año de origen: así se carga el año siguiente.
-        if (used.lessThan(current)) lossesLeft[y] = roundMoney(current.minus(used).div(coefficient)).toFixed(2);
-    }
+    const lossesNotIndexed = new Set<string>();
+    const applyLosses = (map: Record<string, string>, label: string, room: () => Dec, consume: (d: Dec) => void) => {
+        const rest: Record<string, string> = {};
+        for (let y = year - 5; y < year; y++) {
+            if (!map[y]) continue;
+            const [from, to] = [indexes[y], indexes[year]], indexed = y >= 2025 && from && to;
+            if (y >= 2025 && !indexed) lossesNotIndexed.add(String(y));
+            const coefficient = indexed ? D(to).div(from) : D(1), current = roundMoney(D(map[y]).times(coefficient)), used = min(current, room());
+            add(3, `${label} de ${y}`, used.negated(), [indexed && `Actualizada por IPC: $ ${formatMoney(current.toFixed(2))}`, used.lessThan(current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
+            consume(used);
+            // Lo que queda vuelve a pesos del año de origen: así se carga el año siguiente.
+            if (used.lessThan(current)) rest[y] = roundMoney(current.minus(used).div(coefficient)).toFixed(2);
+        }
+        return rest;
+    };
+    // Exterior (arts. 128 y 131): primero sus pérdidas; después la pérdida argentina del año y, si sobra ganancia, las anteriores.
+    let abroad = positive(foreignNet);
+    const foreignLossesLeft = applyLosses(data.foreign.losses, "Pérdida del exterior", () => abroad, (d) => { abroad = abroad.minus(d); });
+    const yearLoss = positive(positive(result.negated()).minus(abroad));
+    abroad = positive(abroad.plus(min(result, ZERO)));
+    const lossesLeft = applyLosses(data.losses, "Pérdida", () => sum(left.values()).plus(abroad), (d) => { const local = min(d, sum(left.values())); absorb(local); abroad = abroad.minus(d.minus(local)); });
     const available = sum(left.values());
 
     // Deducciones personales (art. 30). La especial no supera lo que queda de las rentas que la habilitan (decreto, art. 98).
@@ -122,9 +133,14 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     const personalUsed = min(personal.plus(special), available);
     add(3, "Deducciones personales computables", personalUsed.negated(), personalUsed.lessThan(personal.plus(special)) ? "Hasta agotar la ganancia" : undefined, true);
 
+    // La ganancia no imponible y las cargas de familia que superan a la ganancia argentina bajan la del exterior; la especial, no (art. 128).
+    const exceeding = min(abroad, positive((specific ? personal.minus(table.pensioner).plus(table.exempt) : personal).minus(available)));
+    if (!exceeding.isZero()) add(3, "Deducciones personales contra la ganancia del exterior", exceeding.negated(), "Lo que supera a la ganancia argentina, sin la deducción especial");
+    abroad = abroad.minus(exceeding);
+
     // Módulo 4: impuesto y saldo.
-    const taxable = available.minus(personalUsed), { tax: scaled, from, fixed, rate } = scaleTax(taxable, table);
-    add(4, "Ganancia neta sujeta a impuesto", taxable, undefined, true);
+    const local = available.minus(personalUsed), taxable = local.plus(abroad), { tax: scaled, from, fixed, rate } = scaleTax(taxable, table);
+    add(4, "Ganancia neta sujeta a impuesto", taxable, abroad.isZero() ? undefined : `Incluye $ ${formatMoney(abroad.toFixed(2))} del exterior`, true);
     add(4, "Impuesto determinado", scaled, `$ ${formatMoney(D(fixed).toFixed(2))} más el ${rate} % de lo que supera $ ${formatMoney(D(from).toFixed(2))}`, true);
     // Impuesto cedular (arts. 95 a 100): alícuota propia, sin deducciones generales ni personales ni pérdidas de la escala.
     const flat = (Object.keys(INCOME_KINDS) as IncomeKind[]).flatMap((kind) => {
@@ -140,7 +156,14 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         tax = tax.plus(amount);
     }
     if (flat.length > 0) add(4, "Impuesto total", tax, undefined, true);
-    let balance = tax, bankTaxCarried = ZERO;
+    // Impuesto de afuera: hasta lo que aumenta el argentino por esa ganancia (art. 1). El resto, cinco años, primero lo más viejo (art. 175).
+    const foreignCreditsLeft: Record<string, string> = {}, foreignLimit = scaled.minus(scaleTax(local, table).tax);
+    const paidAbroad = [...Array.from({ length: 5 }, (_, i) => year - 5 + i).map((y) => [y, data.foreign.credits[y] ?? "0"] as const), [year, data.credits.FOREIGN_TAX ?? "0"] as const];
+    let room = foreignLimit;
+    for (const [y, a] of paidAbroad) { const used = min(D(a), room); room = room.minus(used); if (used.lessThan(a)) foreignCreditsLeft[y] = D(a).minus(used).toFixed(2); }
+    const abroadUsed = foreignLimit.minus(room), abroadTotal = sum(paidAbroad.map(([, a]) => a));
+    if (!abroadTotal.isZero()) add(4, PERSON_CREDIT_LABEL.FOREIGN_TAX, abroadUsed.negated(), abroadUsed.lessThan(abroadTotal) ? `Hasta lo que aumenta el impuesto por la ganancia del exterior: $ ${formatMoney(foreignLimit.toFixed(2))}` : undefined);
+    let balance = tax.minus(abroadUsed), bankTaxCarried = ZERO;
     for (const k of Object.keys(CREDIT_LABEL) as CreditKey[]) {
         const credit = D(data.credits[k] ?? 0);
         if (credit.isZero()) continue;
@@ -151,6 +174,6 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         balance = balance.minus(used);
     }
     add(4, balance.isNegative() ? "Saldo a favor" : "Saldo a pagar", balance.abs(), undefined, true);
-    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed };
+    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft };
 }
 export type IncomeTax = NonNullable<ReturnType<typeof computeTax>>;

@@ -8,7 +8,7 @@ import type { FaPaper } from "../eecc/fixed-assets";
 import { computeCompany, defaultExposure, parseCompanyData } from "./company";
 import { planAdvances, type PriorYear } from "./company-advances";
 import { addMonths, EMPTY_COMPANY, isBankTax, looksLikeCar, type CompanyData, type Movement } from "./company-types";
-import type { OtherIncome } from "./types";
+import type { PartnerShare } from "./shares";
 
 type Db = Prisma.TransactionClient;
 interface Scope { organizationId: string; clientId: string }
@@ -117,9 +117,9 @@ export type CompanyTaxView = NonNullable<Awaited<ReturnType<typeof loadCompanyTa
  */
 export async function loadPartnerShares(db: Db, organizationId: string, cuit: string, year: number, visible: Prisma.ClientWhereInput) {
     const companies = await db.clientPartner.findMany({ where: { organizationId, cuit, client: { corporate: { legalForm: "SECTION_IV" } } }, select: { clientId: true, client: { select: { name: true } } } });
-    if (companies.length === 0) return { incomes: [] as OtherIncome[], alerts: [] as string[] };
+    if (companies.length === 0) return { shares: [] as PartnerShare[], alerts: [] as string[] };
     const seen = new Set((await db.client.findMany({ where: { AND: [visible, { id: { in: companies.map((c) => c.clientId) } }] }, select: { id: true } })).map((c) => c.id));
-    const incomes: OtherIncome[] = [], alerts: string[] = [];
+    const shares: PartnerShare[] = [], alerts: string[] = [];
     if (companies.some((c) => !seen.has(c.clientId))) alerts.push("Es parte de una sociedad simple a la que no tenés acceso: el resultado de esa participación no está sumado.");
     for (const c of companies.filter((c) => seen.has(c.clientId))) {
         const years = await db.fiscalYear.findMany({ where: { organizationId, clientId: c.clientId, endDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } }, select: { id: true } });
@@ -130,10 +130,8 @@ export async function loadPartnerShares(db: Db, organizationId: string, cuit: st
             const share = view.tax.shares?.find((s) => s.cuit === cuit);
             if (!view.saved || !share || view.unclassified.length > 0) { alerts.push(`${c.client.name}: falta completar y guardar su Ganancias del ejercicio «${view.fiscalYear.name}» para sumar la participación.`); continue; }
             if (!view.fiscalYear.closed) alerts.push(`${c.client.name}: el ejercicio «${view.fiscalYear.name}» no está cerrado; la participación es provisoria.`);
-            if (view.data.foreign.items.length > 0) alerts.push(`${c.client.name}: tuvo rentas del exterior en «${view.fiscalYear.name}». La parte que corresponde a esta persona no está sumada.`);
-            const loss = share.total.startsWith("-");
-            if (Number(share.total) !== 0) incomes.push({ kind: "COMPANY_SHARE", amount: loss ? "0.00" : share.total, expenses: loss ? share.total.slice(1) : "0.00", note: `${c.client.name} · ${view.fiscalYear.name}`.slice(0, 300) });
+            shares.push({ note: `${c.client.name} · ${view.fiscalYear.name}`.slice(0, 300), amount: share.total, foreign: share.foreign, foreignTax: share.foreignTax, withholding: share.withholding, perception: share.perception, bankTax: share.bankTax, donations: share.donations });
         }
     }
-    return { incomes, alerts };
+    return { shares, alerts };
 }

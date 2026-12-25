@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
 import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
+import type { PartnerShare } from "@/lib/income-tax/shares";
 import type { IncomeTax } from "@/lib/income-tax/tax";
-import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, kindInfo, MODALITY_LABEL, NONE, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type OtherIncome, type Relative, type YearData } from "@/lib/income-tax/types";
+import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, kindInfo, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData } from "@/lib/income-tax/types";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
@@ -38,13 +39,18 @@ function AmountFields({ labels, values, disabled, onChange }: { labels: Record<s
     );
 }
 
+/** Lo que baja de una sociedad simple además del resultado. */
+const SHARE_EXTRA = { foreignTax: "impuesto pagado en el exterior", withholding: "retenciones", perception: "percepciones", bankTax: "impuesto a los débitos y créditos", donations: "donaciones" } as const;
+const signed = (v: string) => (Number(v) < 0 ? `pérdida de ${pesos(v.replace("-", ""))}` : pesos(v));
+const shareText = (s: PartnerShare) => [`${s.note}: ${signed(s.amount)}`, Number(s.foreign) !== 0 && `exterior, ${signed(s.foreign)}`, ...(Object.keys(SHARE_EXTRA) as (keyof typeof SHARE_EXTRA)[]).map((k) => Number(s[k]) !== 0 && `${SHARE_EXTRA[k]}, ${pesos(s[k])}`)].filter(Boolean).join("; ");
+
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares }: {
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { incomes: OtherIncome[]; alerts: string[] };
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, monotributo, shares, shareBankTax }: {
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; monotributo: boolean; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[];
 }) {
     const router = useRouter();
-    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
+    const [initial] = useState(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -67,7 +73,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
             const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, losses: toNumber(draft.losses), deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, adjustments, incomes, losses: toNumber(draft.losses), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: toNumber(draft.deductions), credits: toNumber(draft.credits) } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
@@ -75,7 +81,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
     const s = summary;
     /** Sólo tiene rentas cargadas a mano: los avisos sobre facturas no le sirven. */
-    const onlyOther = data.incomes.length + shares.incomes.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
+    const onlyOther = data.incomes.length + shares.shares.length > 0 && s.activities.length === 0 && s.suppliers.length === 0;
     const missingMonths = !onlyOther && s.monthsWithoutSales.length + s.monthsWithoutPurchases.length > 0;
     const alerts = [
         monotributo && `Es monotributista: lo facturado en el régimen (${pesos(s.monotributoIncome)}) es renta exenta y sólo se informa; sus gastos (${pesos(s.monotributoExpenses)}) no se deducen. Los honorarios de director o socio administrador y la participación en una sociedad simple van aparte, en «Otras rentas».`,
@@ -104,9 +110,12 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         tax.lossesNotIndexed.length > 0 && `La pérdida de ${tax.lossesNotIndexed.join(" y ")} va sin actualizar: falta el índice de diciembre de ${year} o el del año de origen.`,
         Object.entries(tax.lossesLeft).some(([y]) => Number(y) > year - 5) && `Quedan pérdidas para ${year + 1}, en pesos de su año: ${Object.entries(tax.lossesLeft).filter(([y]) => Number(y) > year - 5).map(([y, a]) => `${y}, ${pesos(a)}`).join("; ")}.`,
         has(3) && !data.special.personalWork && "Hay tercera categoría. Si trabaja personalmente en la actividad, marcalo abajo: habilita la deducción especial.",
-        Number(tax.result) < 0 && `El año da pérdida. Cargala en ${year + 1} como pérdida de ${year}: se puede usar durante cinco años.`,
+        Number(tax.yearLoss) !== 0 && `El año da pérdida de ${pesos(tax.yearLoss)}. Cargala en ${year + 1} como pérdida de ${year}: se puede usar durante cinco años.`,
         Number(tax.bankTaxCarried) !== 0 && `Quedan ${pesos(tax.bankTaxCarried)} del impuesto a los débitos y créditos para usar en otros años.`,
-        "No incluye rentas del exterior.",
+        Number(tax.foreignLoss) !== 0 && `El exterior da pérdida de ${pesos(tax.foreignLoss)}: no baja la ganancia argentina. Cargala en ${year + 1} como pérdida del exterior de ${year}: vale cinco años.`,
+        ...([["foreignLossesLeft", "Quedan pérdidas del exterior"], ["foreignCreditsLeft", "Queda impuesto pagado en el exterior"]] as const).map(([k, text]) => { const rest = Object.entries(tax[k]).filter(([y]) => Number(y) > year - 5); return rest.length > 0 && `${text} para ${year + 1}, en pesos de su año: ${rest.map(([y, a]) => `${y}, ${pesos(a)}`).join("; ")}.`; }),
+        ...shareBankTax.map((b) => Number(b.excess) !== 0 && `${b.note}: el impuesto a los débitos y créditos se computa hasta lo que aumenta el impuesto por esa sociedad (${pesos(b.used)}). Quedan ${pesos(b.excess)} sin usar.`),
+        "Del exterior no incluye ventas de acciones, títulos ni inmuebles, que pagan 15 % aparte (art. 94).",
     ].filter((a): a is string => typeof a === "string") : [];
 
     return (
@@ -193,10 +202,10 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
             <section className="card stack">
                 <h2>Otras rentas</h2>
-                <p>Lo que no está facturado en la app: alquileres, inversiones, sociedades, honorarios de director, sueldos y jubilaciones. No repitas una factura ya cargada.</p>
-                {shares.incomes.length > 0 && <><p>Participaciones en sociedades simples, según los papeles de cada sociedad. Ya están sumadas: no las repitas abajo.</p><ul>{shares.incomes.map((r) => <li key={r.note}>{r.note}: {Number(r.expenses) > 0 ? `pérdida de ${pesos(r.expenses)}` : pesos(r.amount)}</li>)}</ul></>}
+                <p>Lo que no está facturado en la app: alquileres, inversiones, sociedades, honorarios de director, sueldos, jubilaciones y rentas del exterior. No repitas una factura ya cargada.</p>
+                {shares.shares.length > 0 && <><p>Participaciones en sociedades simples, según los papeles de cada sociedad. El resultado, las retenciones y lo demás ya están sumados: no los repitas en esta pantalla.</p><ul>{shares.shares.map((s) => <li key={s.note}>{shareText(s)}</li>)}</ul></>}
                 {shares.alerts.length > 0 && <ul>{shares.alerts.map((a) => <li key={a}>{a}</li>)}</ul>}
-                {shares.incomes.length > 0 && draft.incomes.some((r) => r.kind === "COMPANY_SHARE") && <p role="status">También hay una participación en sociedad simple cargada a mano. Si es la misma, quitala: se está sumando dos veces.</p>}
+                {shares.shares.length > 0 && draft.incomes.some((r) => r.kind === "COMPANY_SHARE") && <p role="status">También hay una participación en sociedad simple cargada a mano. Si es la misma, quitala: se está sumando dos veces.</p>}
                 {draft.incomes.map((r, i) => (
                     <fieldset key={i} disabled={!canEdit} style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" }}>
                         <legend>Renta {i + 1}</legend>
@@ -209,12 +218,18 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 ))}
                 {canEdit && <div><button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ incomes: [...draft.incomes, { kind: "SALARY", amount: "", expenses: "", note: "" }] })}>Agregar renta</button></div>}
                 <p>Los sueldos y jubilaciones salen del F.1357 que entrega quien paga. Desde 2026 están exentos los plazos fijos, también en moneda extranjera, y la venta de inmuebles.</p>
+                {draft.incomes.some((r) => r.kind === "FOREIGN") && <p>Exterior: cargá todo en pesos, al tipo de cambio del Banco Nación del día de cada operación. El ingreso va antes del impuesto de allá, y ese impuesto, en «Retenciones y pagos a cuenta».</p>}
             </section>
 
             <section className="card stack">
                 <h2>Pérdidas de años anteriores</h2>
                 <p>Cargá lo que queda de cada año, en pesos de ese año. Las de 2025 en adelante se actualizan por IPC. No incluyas pérdidas de inversiones.</p>
                 <AmountFields labels={Object.fromEntries([5, 4, 3, 2, 1].map((n) => [`${year - n}`, `Pérdida de ${year - n}`]))} values={draft.losses} disabled={!canEdit} onChange={(k, v) => change({ losses: { ...draft.losses, [k]: v } })} />
+                <details open={Object.keys({ ...data.foreign.losses, ...data.foreign.credits }).length > 0}>
+                    <summary>Del exterior</summary>
+                    <p>Pérdidas e impuesto pagado afuera que quedaron sin usar. Sólo sirven contra ganancias del exterior y valen cinco años. El impuesto no se actualiza.</p>
+                    {(["losses", "credits"] as const).map((m) => <AmountFields key={m} labels={Object.fromEntries([5, 4, 3, 2, 1].map((n) => [`${year - n}`, `${m === "losses" ? "Pérdida del exterior" : "Impuesto pagado afuera"} de ${year - n}`]))} values={draft.foreign[m]} disabled={!canEdit} onChange={(k, v) => change({ foreign: { ...draft.foreign, [m]: { ...draft.foreign[m], [k]: v } } })} />)}
+                </details>
             </section>
 
             <section className="card stack">
@@ -226,7 +241,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
             <section className="card stack">
                 <h2>Retenciones y pagos a cuenta</h2>
                 <p>Tomalos de «Mis Retenciones» (códigos 217 y 787) y de la cuenta del contribuyente en ARCA.{Number(nationalPerceptions) !== 0 && ` En las compras hay ${pesos(nationalPerceptions)} de percepciones nacionales: revisá si son de Ganancias.`}</p>
-                <AmountFields labels={CREDIT_LABEL} values={draft.credits} disabled={!canEdit} onChange={(k, v) => change({ credits: { ...draft.credits, [k]: v } })} />
+                <AmountFields labels={PERSON_CREDIT_LABEL} values={draft.credits} disabled={!canEdit} onChange={(k, v) => change({ credits: { ...draft.credits, [k]: v } })} />
             </section>
 
             <section className="card stack">

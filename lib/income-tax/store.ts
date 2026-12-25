@@ -5,16 +5,17 @@ import { D, sum, ZERO } from "../decimal";
 import { isModeled, voucherSign } from "../invoice-model";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
 import { computeTax } from "./tax";
-import { EMPTY_YEAR, NONE, parseYearData, type OtherIncome, type YearData } from "./types";
+import { applyShares, type PartnerShare } from "./shares";
+import { EMPTY_YEAR, NONE, parseYearData, type YearData } from "./types";
 
 type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVatLine" | "clientIncomeTaxYear" | "facpceIndex">;
 const z = (v: Prisma.Decimal | null | undefined) => (v ? D(v) : ZERO);
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], incomes: [], losses: {}, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, adjustments: [], incomes: [], losses: {}, foreign: EMPTY_YEAR.foreign, deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
-export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false, shares: OtherIncome[] = []) {
+export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, monotributo = false, shares: PartnerShare[] = []) {
     const saved = await db.clientIncomeTaxYear.findMany({ where: { ...scope, year: { in: [year, year - 1] } }, select: { year: true, data: true, updatedAt: true } });
     const own = saved.find((r) => r.year === year), prior = saved.find((r) => r.year === year - 1);
     const read = (json: unknown): YearData => { const r = parseYearData(json); if (!r.ok) throw new Error("ClientIncomeTaxYear.data inválido"); return r.value; };
@@ -57,7 +58,8 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
         expenses.push({ month, supplier: doc, name: doc === NONE ? "Proveedores sin documento" : i.counterpartyName ?? "", amount, capitalGoods: i.purchaseCreditConcept === "CAPITAL_GOODS", proratedVat: globalVat.times(sign) });
     }
     const [ty, tm] = today.split("-").map(Number);
-    const full = { ...data, incomes: [...data.incomes, ...shares] };
-    const summary = summarize(income, expenses, full, year < ty ? 12 : year > ty ? 0 : tm, monotributo);
-    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, summary, tax: computeTax(summary, full, year, Object.fromEntries(indexRows.map((r) => [r.month.slice(0, 4), r.value.toString()]))), nationalPerceptions: nationalPerceptions.toFixed(2) };
+    const indexes = Object.fromEntries(indexRows.map((r) => [r.month.slice(0, 4), r.value.toString()]));
+    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, monotributo); return { summary, tax: computeTax(summary, d, year, indexes) }; };
+    const { full, bankTax } = applyShares(data, shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
+    return { data, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...calculate(full), shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
 }

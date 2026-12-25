@@ -54,9 +54,9 @@ export function summarize(income: readonly IncomeRow[], expenses: readonly Expen
     }
     const monotributoIncome = exempt;
     for (const r of data.incomes) {
-        const { scale, flat } = kindInfo(r.kind);
+        const { scale, flat, foreign } = kindInfo(r.kind);
         if (scale) totals.get(scale)!.other = totals.get(scale)!.other.plus(r.amount).minus(WAGES.includes(r.kind) ? 0 : r.expenses);
-        else if (!flat) exempt = exempt.plus(r.amount);
+        else if (!flat && !foreign) exempt = exempt.plus(r.amount);
     }
     const money = (d: Dec) => d.toFixed(2);
     return {

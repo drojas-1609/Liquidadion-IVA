@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { D, ZERO } from "../lib/decimal";
+import { D, sum, ZERO } from "../lib/decimal";
 import { summarize, type ExpenseRow, type IncomeRow } from "../lib/income-tax/summary";
 import { TABLES } from "../lib/income-tax/tables";
+import { applyShares, type PartnerShare } from "../lib/income-tax/shares";
 import { computeTax, scaleTax } from "../lib/income-tax/tax";
 import { EMPTY_YEAR, isHumanCuit, parseYearData, type IncomeKind, type YearData } from "../lib/income-tax/types";
 
@@ -145,6 +146,55 @@ describe("impuesto", () => {
         const r = computeTax(s, d, 2026)!;
         expect(r.steps[0]).toMatchObject({ label: "Ingresos por fecha de factura", amount: "500.00" });
         expect(r.result).toBe("30000500.00");
+    });
+    describe("exterior", () => {
+        const abroad = (amount: string, expenses = "0.00") => ({ kind: "FOREIGN" as const, amount, expenses, note: "" });
+        const EXEMPT = Number(TABLES[2026].exempt);
+        it("suma a la escala y el impuesto de afuera baja hasta lo que aumenta el argentino", () => {
+            const alone = run({ 3: 20000000 }), r = run({ 3: 20000000 }, { incomes: [abroad("1000000.00")], credits: { FOREIGN_TAX: "900000.00" }, foreign: { losses: {}, credits: { 2020: "5.00", 2024: "100000.00" } } });
+            const extra = Number(r.tax) - Number(alone.tax);
+            expect(extra).toBeGreaterThan(0);
+            expect(Number(r.balance)).toBeCloseTo(Number(alone.tax), 2);
+            expect(Number(r.at("Impuesto a la renta pagado en el exterior"))).toBeCloseTo(-extra, 2);
+            expect(r.foreignCreditsLeft[2020]).toBeUndefined();
+            expect(Number(r.foreignCreditsLeft[2026]) + Number(r.foreignCreditsLeft[2024] ?? 0)).toBeCloseTo(1000000 - extra, 2);
+        });
+        it("una pérdida del exterior no baja la ganancia argentina", () => {
+            const r = run({ 3: 20000000 }, { incomes: [abroad("0.00", "500000.00")] });
+            expect(r).toMatchObject({ tax: run({ 3: 20000000 }).tax, foreignLoss: "500000.00", yearLoss: "0.00" });
+        });
+        it("usa primero sus pérdidas, después la argentina del año y las anteriores", () => {
+            const r = run({ 3: -1000000 }, { incomes: [abroad(String(EXEMPT + 5000000))], losses: { 2023: "1000000.00" }, foreign: { losses: { 2024: "500000.00" }, credits: {} } });
+            expect(r).toMatchObject({ yearLoss: "0.00", lossesLeft: {}, foreignLossesLeft: {} });
+            // 5.000.000 − 500.000 − 1.000.000 − 1.000.000, después de la ganancia no imponible.
+            expect(Number(r.at("Ganancia neta sujeta"))).toBeCloseTo(2500000, 1);
+        });
+        it("la especial no baja la ganancia del exterior; la no imponible, sólo en lo que supera a la argentina", () => {
+            const r = run({ 4: 1000000 }, { special: PAID, incomes: [abroad(String(EXEMPT))] });
+            expect(Number(r.at("Ganancia neta sujeta"))).toBeCloseTo(1000000, 2);
+        });
+        it("la pérdida argentina que no entra queda para el año siguiente", () => expect(run({ 3: -3000000 }, { incomes: [abroad("1000000.00")] }).yearLoss).toBe("2000000.00"));
+        it("valida y acepta años guardados antes", () => {
+            expect(parseYearData({ ...EMPTY_YEAR, foreign: undefined })).toEqual({ ok: true, value: EMPTY_YEAR });
+            for (const foreign of [null, { losses: {} }, { losses: { x: "1.00" }, credits: {} }, { losses: {}, credits: { 2025: "0.00" } }]) expect(parseYearData({ ...EMPTY_YEAR, foreign }).ok).toBe(false);
+        });
+    });
+    describe("participaciones en sociedades simples", () => {
+        const share = (over: Partial<PartnerShare> = {}): PartnerShare => ({ note: "Uno", amount: "1000.00", foreign: "0.00", foreignTax: "0.00", withholding: "0.00", perception: "0.00", bankTax: "0.00", donations: "0.00", ...over });
+        /** Impuesto del 10 % de las participaciones. */
+        const taxOf = (d: YearData) => sum(d.incomes.map((r) => D(r.amount).minus(r.expenses))).times("0.1");
+        it("suma cada concepto a lo propio, con la pérdida como gasto", () => {
+            const { full } = applyShares(data({ credits: { WITHHOLDING: "1.00" }, deductions: { DONATIONS: "2.00" } }), [share({ amount: "-50.00", foreign: "70.00", foreignTax: "7.00", withholding: "10.00", perception: "3.00", donations: "4.00" })], taxOf);
+            expect(full.incomes).toEqual([{ kind: "COMPANY_SHARE", note: "Uno", amount: "0.00", expenses: "50.00" }, { kind: "FOREIGN", note: "Uno", amount: "70.00", expenses: "0.00" }]);
+            expect(full.credits).toEqual({ WITHHOLDING: "11.00", PERCEPTION: "3.00", FOREIGN_TAX: "7.00" });
+            expect(full.deductions).toEqual({ DONATIONS: "6.00" });
+        });
+        it("el impuesto a los débitos llega hasta lo que aumenta el impuesto por esa sociedad, sin cruzarse con otra", () => {
+            const { full, bankTax } = applyShares(data({ credits: { BANK_TAX: "5.00" } }), [share({ bankTax: "150.00" }), share({ note: "Dos", bankTax: "60.00" }), share({ note: "Tres", amount: "-10.00", bankTax: "9.00" })], taxOf);
+            expect(bankTax).toEqual([{ note: "Uno", used: "100.00", excess: "50.00" }, { note: "Dos", used: "60.00", excess: "0.00" }, { note: "Tres", used: "0.00", excess: "9.00" }]);
+            expect(full.credits.BANK_TAX).toBe("165.00");
+        });
+        it("sin participaciones no cambia nada", () => expect(applyShares(data({}), [], taxOf).full).toEqual(data({})));
     });
     it("sin montos de ARCA para el año no inventa el impuesto", () => expect(computeTax(summarize([], [], EMPTY_YEAR, 12), EMPTY_YEAR, 2024)).toBeNull());
 });

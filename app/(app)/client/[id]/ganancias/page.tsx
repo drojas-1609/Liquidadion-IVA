@@ -34,7 +34,7 @@ export default async function IncomeTaxPage({ params, searchParams }: { params: 
         }
         const monotributo = client.condition === "Monotributo";
         const shares = await prisma.$transaction((tx) => loadPartnerShares(tx, organizationId, client.cuit, year, clientScopeWhere(access)));
-        return { kind: "person" as const, monotributo, client, canEdit, shares, loaded: await loadIncomeTaxYear(prisma, { organizationId, clientId: id }, year, today, monotributo, shares.incomes) };
+        return { kind: "person" as const, monotributo, client, canEdit, shares, loaded: await loadIncomeTaxYear(prisma, { organizationId, clientId: id }, year, today, monotributo, shares.shares) };
     });
     if (!guard.ok) return <AccessNotice notice={guard.notice} />;
     if (guard.data.kind === "company") {
