@@ -3,7 +3,7 @@ import { D, roundMoney, sum, ZERO } from "../decimal";
 import { formatMoney } from "../format";
 import type { IncomeTaxSummary } from "./summary";
 import { TABLES, type YearTable } from "./tables";
-import { CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, kindInfo, PERSON_CREDIT_LABEL, RELATIVE_LABEL, SUBTRACTS, WAGES, type AdjustmentReason, type Category, type CreditKey, type DeductionKey, type IncomeKind, type YearData } from "./types";
+import { CATEGORY_LABEL, CREDIT_LABEL, DEDUCTION_LABEL, INCOME_KINDS, kindInfo, MARKET, PERSON_CREDIT_LABEL, RELATIVE_LABEL, SUBTRACTS, WAGES, type AdjustmentReason, type Category, type CreditKey, type DeductionKey, type IncomeKind, type YearData } from "./types";
 
 type Dec = Prisma.Decimal;
 const min = (a: Dec, b: Dec) => (a.lessThan(b) ? a : b);
@@ -86,14 +86,14 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
 
     // Pérdidas de los cinco años anteriores, primero la más vieja (ley, art. 25; decreto, art. 75).
     const lossesNotIndexed = new Set<string>();
-    const applyLosses = (map: Record<string, string>, label: string, room: () => Dec, consume: (d: Dec) => void) => {
+    const applyLosses = (map: Record<string, string>, label: string, room: () => Dec, consume: (d: Dec) => void, module: TaxStep["module"] = 3) => {
         const rest: Record<string, string> = {};
         for (let y = year - 5; y < year; y++) {
             if (!map[y]) continue;
             const [from, to] = [indexes[y], indexes[year]], indexed = y >= 2025 && from && to;
             if (y >= 2025 && !indexed) lossesNotIndexed.add(String(y));
             const coefficient = indexed ? D(to).div(from) : D(1), current = roundMoney(D(map[y]).times(coefficient)), used = min(current, room());
-            add(3, `${label} de ${y}`, used.negated(), [indexed && `Actualizada por IPC: $ ${formatMoney(current.toFixed(2))}`, used.lessThan(current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
+            add(module, `${label} de ${y}`, used.negated(), [indexed && `Actualizada por IPC: $ ${formatMoney(current.toFixed(2))}`, used.lessThan(current) && "Hasta agotar la ganancia"].filter(Boolean).join(". ") || undefined);
             consume(used);
             // Lo que queda vuelve a pesos del año de origen: así se carga el año siguiente.
             if (used.lessThan(current)) rest[y] = roundMoney(current.minus(used).div(coefficient)).toFixed(2);
@@ -143,9 +143,22 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
     add(4, "Ganancia neta sujeta a impuesto", taxable, abroad.isZero() ? undefined : `Incluye $ ${formatMoney(abroad.toFixed(2))} del exterior`, true);
     add(4, "Impuesto determinado", scaled, `$ ${formatMoney(D(fixed).toFixed(2))} más el ${rate} % de lo que supera $ ${formatMoney(D(from).toFixed(2))}`, true);
     // Impuesto cedular (arts. 95 a 100): alícuota propia, sin deducciones generales ni personales ni pérdidas de la escala.
-    const flat = (Object.keys(INCOME_KINDS) as IncomeKind[]).flatMap((kind) => {
+    const flats = (Object.keys(INCOME_KINDS) as IncomeKind[]).flatMap((kind) => {
         const rate = kindInfo(kind).flat, exempt = kind === "PROPERTY" && year >= 2026;
-        return rate && data.incomes.some((r) => r.kind === kind) ? [{ kind, rate, exempt, net: exempt ? ZERO : positive(of([kind], "amount").minus(of([kind], "expenses"))) }] : [];
+        return rate && data.incomes.some((r) => r.kind === kind) ? [{ kind, rate, exempt, net: exempt ? ZERO : of([kind], "amount").minus(of([kind], "expenses")) }] : [];
+    });
+    // Art. 98: las pérdidas del año y las de los cinco anteriores bajan las ganancias de la clase, en proporción si hay varias alícuotas.
+    const market = flats.filter((f) => MARKET.includes(f.kind)), gains = market.filter((f) => f.net.isPositive() && !f.net.isZero()), gained = sum(gains.map((f) => f.net)), marketNet = sum(market.map((f) => f.net));
+    if (!gained.isZero() && !marketNet.equals(gained)) add(4, "Pérdida del año en otras inversiones", min(gained, gained.minus(marketNet)).negated(), "Baja las demás ganancias por inversiones, en proporción");
+    let pool = positive(marketNet);
+    const investmentLossesLeft = applyLosses(data.investmentLosses, "Pérdida de inversiones", () => pool, (d) => { pool = pool.minus(d); }, 4);
+    let undistributed = pool;
+    const flat = flats.map((f) => {
+        if (!MARKET.includes(f.kind)) return { ...f, net: positive(f.net) };
+        if (!gains.includes(f)) return { ...f, net: ZERO };
+        const net = f === gains.at(-1) ? undistributed : roundMoney(pool.times(f.net).div(gained));
+        undistributed = undistributed.minus(net);
+        return { ...f, net };
     });
     const investments = sum(flat.filter((f) => f.kind.startsWith("INVESTMENT")).map((f) => f.net)), relief = min(investments, D(table.exempt));
     let tax = scaled;
@@ -174,6 +187,6 @@ export function computeTax(summary: IncomeTaxSummary, data: YearData, year: numb
         balance = balance.minus(used);
     }
     add(4, balance.isNegative() ? "Saldo a favor" : "Saldo a pagar", balance.abs(), undefined, true);
-    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft };
+    return { steps, result: result.toFixed(2), tax: tax.toFixed(2), balance: balance.toFixed(2), bankTaxCarried: bankTaxCarried.toFixed(2), lossesLeft, lossesNotIndexed: [...lossesNotIndexed], yearLoss: yearLoss.toFixed(2), foreignLoss: positive(foreignNet.negated()).toFixed(2), foreignLossesLeft, foreignCreditsLeft, investmentLoss: positive(marketNet.negated()).toFixed(2), investmentLossesLeft };
 }
 export type IncomeTax = NonNullable<ReturnType<typeof computeTax>>;
