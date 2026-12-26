@@ -154,7 +154,7 @@ export async function loadPartnerShares(db: Db, organizationId: string, cuit: st
             const share = view.tax.shares?.find((s) => s.cuit === cuit);
             if (!view.saved || !share || view.unclassified.length > 0) { alerts.push(`${c.client.name}: falta completar y guardar su Ganancias del ejercicio «${view.fiscalYear.name}» para sumar la participación.`); continue; }
             if (!view.fiscalYear.closed) alerts.push(`${c.client.name}: el ejercicio «${view.fiscalYear.name}» no está cerrado; la participación es provisoria.`);
-            shares.push({ note: `${c.client.name} · ${view.fiscalYear.name}`.slice(0, 300), amount: share.total, foreign: share.foreign, foreignTax: share.foreignTax, withholding: share.withholding, perception: share.perception, bankTax: share.bankTax, donations: share.donations });
+            shares.push({ note: `${c.client.name} · ${view.fiscalYear.name}`.slice(0, 300), amount: share.total, foreign: share.foreign, foreignSales: share.foreignSales, foreignTax: share.foreignTax, withholding: share.withholding, perception: share.perception, bankTax: share.bankTax, donations: share.donations });
         }
     }
     return { shares, alerts };
