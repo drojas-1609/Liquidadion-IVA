@@ -124,6 +124,18 @@ Vale para personas humanas y sociedades. Ley 24.977, anexo, [art. 29](https://bi
   - **Monotributo social** (condición 13): tope del 2 % y 8 %, y sin tope si es recurrente. Es una interpretación: está dentro del régimen común y no se encontró una norma que lo saque del tope.
 - *Criterio de la app:* si se deducen las compras de los 12 meses anteriores por dejar el monotributo, entran en el mismo tope y en el mismo total.
 
+## Lo que se toma solo de la contabilidad
+
+*Pedido y criterios del titular del 26/12/2026:* lo que está en la app entra directo al cálculo y el estudio sólo corrige. Un importe corregido manda aunque después cambie la contabilidad, y se avisa. Las compras personales se siguen marcando por proveedor.
+
+- **Gastos:** saldo del año de las cuentas de resultados, del libro histórico. Quedan afuera los asientos de compras, ventas, facturas de contado, apertura, ajuste por inflación, amortización, existencias e inversiones, y el que cierra las cuentas contra resultados acumulados. Van a la categoría general de los gastos.
+- **Sueldos brutos:** del asiento de sueldos. Si hay cargas sociales y no hay sueldos, se pide un total anual. Más adelante saldrán del módulo de sueldos.
+- **Amortizaciones:** de «Bienes de uso», actualizadas por IPC si se compraron desde 2018 (arts. 87, 88 y 93). Año completo en el alta y nada en la baja; los edificios, por trimestre. Si hay bienes cargados, no se usa la amortización del balance. Con cambio de régimen, sólo la parte del régimen general.
+- **Automóviles:** no se suman hasta indicar si llevan el tope de $ 20.000 (art. 92 inc. l). El tope de gastos, $ 7.200, sigue a mano.
+- **Impuesto a los débitos y créditos computable:** a pagos a cuenta. **Autónomos:** a deducciones generales (art. 85). Un campo cargado manda; un cero los descarta.
+- **No se deducen solos:** Ganancias (art. 92), multas y punitorios (decreto 862/2019, art. 227, que sí admite los intereses resarcitorios). *Criterio de la app, por el nombre de la cuenta:* tampoco Bienes Personales ni monotributo. El estudio puede cambiarlo.
+- **Sólo se avisa:** ingresos sin factura, movimientos de banco sin confirmar, meses con ventas sin asiento de Ingresos Brutos, bienes de uso sin dar de alta y ajuste de existencias.
+
 ## Lo que no hace todavía
 
 Sepelio (tope de $ 996,23, va en «Otras»). Tampoco los saldos de ajustes por inflación de años anteriores que quedaron diferidos.

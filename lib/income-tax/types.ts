@@ -140,7 +140,12 @@ export interface YearRegime {
     priorPurchases: boolean;
 }
 
+/** Decisión del estudio sobre lo que la app toma de la contabilidad y de los bienes de uso. Sin dato: automático. */
+export interface BookChoice { category?: Category | 0; amount?: string; car?: "FULL" | "CAPPED" }
+
 export interface YearData {
+    /** A:cuenta, F:bien de uso o WAGES → lo que el estudio cambió. */
+    books: Record<string, BookChoice>;
     regime: YearRegime;
     modality: Modality | null;
     family: Relative[];
@@ -181,7 +186,7 @@ export interface YearData {
     wealth: YearWealth;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: { losses: {}, credits: {} }, foreignDeductions: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
+export const EMPTY_YEAR: YearData = { books: {}, monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: { losses: {}, credits: {} }, foreignDeductions: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -191,6 +196,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isCategory = (v: unknown): v is Category => CATEGORIES.includes(v as Category);
 const AMOUNT = /^\d{1,16}(\.\d{1,2})?$/;
 const amounts = (v: unknown, labels: object) => isObject(v) && Object.entries(v).every(([k, a]) => Object.hasOwn(labels, k) && typeof a === "string" && AMOUNT.test(a) && Number(a) > 0);
+
+/** En cero: el estudio descarta lo que la app toma de la contabilidad. */
+const AUTOMATIC = ["SELF_EMPLOYED", "BANK_TAX"];
+const amountsOrZero = (v: unknown, labels: object) => amounts(isObject(v) ? Object.fromEntries(Object.entries(v).filter(([k, a]) => !(AUTOMATIC.includes(k) && a === "0.00"))) : v, labels);
 
 /** Los años guardados en etapas anteriores no traen todos los campos. */
 export function parseYearData(body: unknown): Result {
@@ -209,6 +218,17 @@ export function parseYearData(body: unknown): Result {
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
     const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreignPropertyLosses = {}, foreign = EMPTY_YEAR.foreign, foreignDeductions = {}, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH, regime = EMPTY_YEAR.regime, monotributistas = {} } = body;
+    const { books = {} } = body;
+    if (!isObject(books) || Object.keys(books).length > 2000) return bad("Revisá lo tomado de la contabilidad.");
+    const choices: Record<string, BookChoice> = {};
+    for (const [k, c] of Object.entries(books)) {
+        if (!/^([AF]:\w{1,40}|WAGES)$/.test(k) || !isObject(c)) return bad("Revisá lo tomado de la contabilidad.");
+        if (c.category !== undefined && c.category !== 0 && !isCategory(c.category)) return bad("Revisá la categoría de lo tomado de la contabilidad.");
+        if (c.amount !== undefined && !(typeof c.amount === "string" && AMOUNT.test(c.amount))) return bad("Revisá los importes corregidos de la contabilidad.");
+        if (c.car !== undefined && c.car !== "FULL" && c.car !== "CAPPED") return bad("Indicá si el auto lleva tope.");
+        const next: BookChoice = { ...(c.category !== undefined && { category: c.category as Category | 0 }), ...(c.amount !== undefined && { amount: c.amount as string }), ...(c.car !== undefined && { car: c.car as BookChoice["car"] }) };
+        if (Object.keys(next).length > 0) choices[k] = next;
+    }
     if (!isCapChoices(monotributistas)) return bad("Revisá qué venden los proveedores monotributistas.");
     if (!isObject(regime) || !(regime.kind === "" || (typeof regime.kind === "string" && Object.hasOwn(REGIME_LABEL, regime.kind))) || typeof regime.from !== "string" || typeof regime.priorPurchases !== "boolean") return bad("Revisá el régimen del año.");
     const changed = regime.kind === "TO_GENERAL" || regime.kind === "TO_MONOTRIBUTO";
@@ -223,9 +243,9 @@ export function parseYearData(body: unknown): Result {
     }
     if (relatives.reduce((n, r) => n + (r.kind === "SPOUSE" ? r.months : 0), 0) > 12) return bad("El cónyuge no puede sumar más de 12 meses en el año.");
     if (!isObject(special) || ![special.personalWork, special.newProfessional, special.contributionsPaid].every((v) => typeof v === "boolean")) return bad("Revisá los datos de la deducción especial.");
-    if (!amounts(deductions, DEDUCTION_LABEL)) return bad("Cada deducción lleva un importe mayor que cero.");
+    if (!amountsOrZero(deductions, DEDUCTION_LABEL)) return bad("Cada deducción lleva un importe mayor que cero.");
     if (!amounts(foreignDeductions, FOREIGN_DEDUCTION_LABEL)) return bad("Cada deducción del exterior lleva un importe mayor que cero.");
-    if (!amounts(credits, PERSON_CREDIT_LABEL)) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
+    if (!amountsOrZero(credits, PERSON_CREDIT_LABEL)) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (typeof pensioner !== "boolean") return bad("Revisá los datos de la jubilación.");
     if (!Array.isArray(incomes) || incomes.length > 100) return bad("Revisá las otras rentas.");
     const others: OtherIncome[] = [];
@@ -250,6 +270,7 @@ export function parseYearData(body: unknown): Result {
         movements.push({ kind: m.kind as MovementKind, month: m.month, amount: m.amount, note: m.note.trim() });
     }
     return { ok: true, value: {
+        books: choices,
         monotributistas: { ...monotributistas },
         regime: { kind: regime.kind as YearRegime["kind"], from: changed ? regime.from : "", priorPurchases: regime.kind === "TO_GENERAL" && regime.priorPurchases },
         inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements },
