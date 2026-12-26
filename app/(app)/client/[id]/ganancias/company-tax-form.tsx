@@ -11,6 +11,7 @@ import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
 import { CAP_NOTE } from "@/lib/income-tax/monotributo-cap-types";
 import { MonotributoCapSection } from "./monotributo-cap-section";
+import { CountryField } from "./country-field";
 import { AssetSalesSection } from "./asset-sales-section";
 
 const MODULES = { 1: "Módulo 1 · Balance", 3: "Módulo 3 · Atribución del resultado contable", 4: "Módulo 4 · Ajustes al resultado contable", 5: "Módulo 5 · Determinación del impuesto", 6: "Módulo 6 · Determinación del saldo" } as const;
@@ -111,6 +112,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
         draft.specific.items.some((x) => !blank(x.result) && blank(x.booked)) && "Hay una venta de acciones o títulos sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
         draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
         draft.foreign.items.some((x) => !x.securities && /acci[oó]n|cuotaparte|fondo|t[ií]tulo|bono|cripto|bitcoin|moneda digital|\betf\b/i.test(x.note) && !/dividendo|inter[eé]s|renta/i.test(x.note)) && "Hay una renta del exterior que parece una venta de acciones, títulos o fondos y no está marcada: si lo es, marcala, porque su pérdida no baja otras ganancias.",
+        draft.foreign.items.some((x) => !x.country) && "Elegí el país de cada renta del exterior: un convenio puede cambiar cómo se paga.",
         tax.simple && draft.foreign.items.some((x) => x.securities) && "La ganancia por vender acciones y títulos del exterior pasa a los socios aparte, al 15 % (art. 94). La ley no aclara el caso de las sociedades simples: es la lectura del texto, sin respuesta de ARCA.",
         tax.simple ? "No incluye regímenes de promoción ni sucursales en el exterior. Las ventas de inmuebles del exterior no las cargues acá: van en la Ganancias de cada socio." : "No incluye regímenes de promoción ni sucursales en el exterior.",
         ...tax.notes,
@@ -269,7 +271,8 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 {draft.foreign.items.map((x, i) => (
                     <fieldset key={i} disabled={!canEdit} style={row}>
                         <legend>Renta del exterior {i + 1}</legend>
-                        <label className="field"><span>País y concepto</span><input maxLength={300} value={x.note} onChange={(e) => setForeign(i, { note: e.target.value })} /></label>
+                        <label className="field"><span>Concepto</span><input maxLength={300} value={x.note} onChange={(e) => setForeign(i, { note: e.target.value })} /></label>
+                        <CountryField value={x.country} onChange={(country) => setForeign(i, { country })} />
                         <label className="field"><span>Ganancia antes del impuesto de allá</span><input inputMode="decimal" placeholder="0,00" value={x.income} onChange={(e) => setForeign(i, { income: e.target.value })} /></label>
                         <label className="field"><span>Gastos deducibles, sin ese impuesto</span><input inputMode="decimal" placeholder="0,00" value={x.expenses} onChange={(e) => setForeign(i, { expenses: e.target.value })} /></label>
                         <label className="field"><span>Impuesto a la renta pagado allá</span><input inputMode="decimal" placeholder="0,00" value={x.tax} onChange={(e) => setForeign(i, { tax: e.target.value })} /></label>

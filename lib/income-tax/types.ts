@@ -1,3 +1,4 @@
+import { isCountry } from "./treaties";
 import { isCapChoices, type CapChoices } from "./monotributo-cap-types";
 import { isDate, parseSales, type AssetSale } from "./asset-sales-types";
 import type { Movement, MovementKind } from "./company-types";
@@ -58,8 +59,9 @@ export const INCOME_KINDS = {
 export type IncomeKind = keyof typeof INCOME_KINDS;
 /** Art. 82 incs. a) a c): tienen su propia deducción especial. Sus descuentos son deducciones generales, no gastos. */
 export const WAGES: readonly IncomeKind[] = ["SALARY", "PENSION"];
-/** expenses: gastos, pérdida o, en sueldos y jubilaciones, los descuentos del recibo. */
-export interface OtherIncome { kind: IncomeKind; amount: string; expenses: string; note: string }
+/** expenses: gastos, pérdida o, en sueldos y jubilaciones, los descuentos del recibo. country: sólo en rentas del exterior. */
+export interface OtherIncome { kind: IncomeKind; amount: string; expenses: string; note: string; country?: string }
+export const isForeignKind = (k: IncomeKind) => k.startsWith("FOREIGN");
 /** Art. 98: una sola clase para compensar pérdidas, aunque tengan alícuotas distintas (art. 25, segundo párrafo). */
 export const MARKET: readonly IncomeKind[] = ["INVESTMENT_5", "INVESTMENT_15", "SHARES"];
 export const kindInfo = (k: IncomeKind): { label: string; scale?: Category; flat?: number; foreign?: true } => INCOME_KINDS[k];
@@ -231,7 +233,8 @@ export function parseYearData(body: unknown): Result {
         if (!isObject(r) || typeof r.kind !== "string" || !Object.hasOwn(INCOME_KINDS, r.kind)) return bad("Elegí el tipo de cada renta.");
         if (typeof r.amount !== "string" || !AMOUNT.test(r.amount) || typeof r.expenses !== "string" || !AMOUNT.test(r.expenses) || (Number(r.amount) === 0 && Number(r.expenses) === 0)) return bad("Cada renta lleva un importe, o su pérdida.");
         if (typeof r.note !== "string" || r.note.length > 300) return bad("El detalle de la renta admite hasta 300 caracteres.");
-        others.push({ kind: r.kind as IncomeKind, amount: r.amount, expenses: r.expenses, note: r.note.trim() });
+        if (!isCountry(r.country)) return bad("Revisá el país de la renta del exterior.");
+        others.push({ kind: r.kind as IncomeKind, amount: r.amount, expenses: r.expenses, note: r.note.trim(), ...(r.country && isForeignKind(r.kind as IncomeKind) && { country: r.country }) });
     }
     const byYear = (v: unknown) => isObject(v) && Object.entries(v).every(([y, a]) => /^20\d\d$/.test(y) && typeof a === "string" && AMOUNT.test(a) && Number(a) > 0);
     if (!isObject(foreign) || !byYear(foreign.losses) || !byYear(foreign.credits)) return bad("Revisá las pérdidas y los impuestos del exterior de años anteriores.");

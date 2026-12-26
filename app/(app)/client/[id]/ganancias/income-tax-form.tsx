@@ -9,12 +9,14 @@ import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { IncomeTaxSummary } from "@/lib/income-tax/summary";
 import type { PartnerShare } from "@/lib/income-tax/shares";
 import type { IncomeTax } from "@/lib/income-tax/tax";
-import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, FOREIGN_DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, MARKET, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData, type YearRegime } from "@/lib/income-tax/types";
+import { ADJUSTMENT_LABEL, CATEGORIES, CATEGORY_LABEL, DEDUCTION_LABEL, FOREIGN_DEDUCTION_LABEL, INCOME_KINDS, isCashBasis, isForeignKind, MARKET, MODALITY_LABEL, NONE, PERSON_CREDIT_LABEL, RELATIVE_LABEL, WAGES, type AdjustmentReason, type Category, type IncomeKind, type Modality, type Relative, type YearData, type YearRegime } from "@/lib/income-tax/types";
+import { onlyTaxedAbroad } from "@/lib/income-tax/treaties";
 import type { PersonInflation } from "@/lib/income-tax/inflation";
 import type { SettledWealth } from "@/lib/income-tax/wealth";
 import { mapWealth, type WealthItem } from "@/lib/income-tax/wealth-types";
 import { AmountFields } from "./amount-fields";
 import { AssetSalesSection } from "./asset-sales-section";
+import { CountryField } from "./country-field";
 import { InflationSection } from "./inflation-section";
 import { MonotributoCapSection } from "./monotributo-cap-section";
 import { RegimeSection } from "./regime-section";
@@ -111,6 +113,8 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         data.modality === "SIMPLIFIED" && "Simplificada: ARCA pide adhesión y ratificación todos los años en «Sistema Registral», y presentar y pagar en término para tener los beneficios. Los importes siguen el orden de sus cuatro módulos.",
         data.modality === "GENERAL" && data.wealth.items.length === 0 && "En el régimen general también se declara el patrimonio al inicio y al cierre del año y el consumo. Cargalo en «Patrimonio y monto consumido».",
         has(1) && year >= 2026 && "Desde 2026 están exentos los alquileres de viviendas (casa-habitación de quien alquila). Dejá en primera categoría sólo los que siguen gravados.",
+        data.incomes.some((r) => onlyTaxedAbroad(r.country)) && "Hay rentas del exterior que por convenio sólo pagan en el otro país: están como exentas. No cargues ese impuesto en «Retenciones y pagos a cuenta».",
+        data.incomes.some((r) => isForeignKind(r.kind) && !r.country) && "Elegí el país de cada renta del exterior: un convenio puede cambiar cómo se paga.",
         data.incomes.some((r) => r.kind === "DIVIDENDS") && "Dividendos: cargá el importe bruto, con lo retenido en «Retenciones de Ganancias». El 7 % vale para utilidades de ejercicios iniciados desde 2018.",
         Number(tax.investmentLoss) !== 0 && `Las inversiones dan pérdida de ${pesos(tax.investmentLoss)}: no baja las demás ganancias. Cargala en ${year + 1} como pérdida de inversiones de ${year}: vale cinco años.`,
         Number(tax.derivativeLoss) !== 0 && `Los derivados dan pérdida de ${pesos(tax.derivativeLoss)}: no baja las demás ganancias. Cargala en ${year + 1} como pérdida de derivados de ${year}: vale cinco años.`,
@@ -228,6 +232,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                         <label className="field"><span>{WAGES.includes(r.kind) ? "Total bruto del año" : r.kind === "COMPANY_SHARE" ? "Ganancia según su parte" : "Ingreso del año"}</span><input inputMode="decimal" placeholder="0,00" value={r.amount} onChange={(e) => setIncome(i, { amount: e.target.value })} /></label>
                         <label className="field"><span>{WAGES.includes(r.kind) ? "Aportes y descuentos" : r.kind === "COMPANY_SHARE" ? "Pérdida según su parte" : "Costo y gastos"}</span><input inputMode="decimal" placeholder="0,00" value={r.expenses} onChange={(e) => setIncome(i, { expenses: e.target.value })} /></label>
                         <label className="field"><span>Detalle</span><input maxLength={300} value={r.note} onChange={(e) => setIncome(i, { note: e.target.value })} /></label>
+                        {isForeignKind(r.kind) && <CountryField value={r.country} onChange={(country) => setIncome(i, { country })} />}
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ incomes: draft.incomes.filter((_, j) => j !== i) })}>Quitar</button>
                     </fieldset>
                 ))}

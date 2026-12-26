@@ -43,7 +43,7 @@ export const looksLikeCar = (name: string) => /\bautos?\b|autom[oó]vil|automoto
 export interface Car { assetId: string; name: string; depreciation: string; years: number; expenses: string }
 
 /** Renta del exterior, en pesos. income: antes del impuesto de allá. booked: lo que el balance ya tiene, con signo. securities: venta de acciones, cuotas, fondos, títulos o monedas digitales (art. 132). */
-export interface ForeignIncome { note: string; income: string; expenses: string; tax: string; booked: string; securities: boolean }
+export interface ForeignIncome { note: string; income: string; expenses: string; tax: string; booked: string; securities: boolean; country?: string }
 
 /** Clases cuyas pérdidas sólo bajan ganancias del mismo tipo (art. 25). */
 export const SPECIFIC_KIND = {
