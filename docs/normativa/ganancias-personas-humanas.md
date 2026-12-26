@@ -110,7 +110,7 @@ Ley 24.977, anexo ([texto](https://biblioteca.arca.gob.ar/dcp/LEY_C_024977_1998_
 Vale para personas humanas y sociedades. Ley 24.977, anexo, [art. 29](https://biblioteca.arca.gob.ar/dcp/LEY_C_024977_1998_06_03); [decreto 1/2010](https://biblioteca.arca.gob.ar/dcp/DEC_C_000001_2010_01_04), art. 43; consulta 664999 de ARCA.
 
 - **Tope:** 2 % por proveedor y 8 % entre todos, sobre el total de compras, locaciones o prestaciones del ejercicio. El excedente no pasa a otros años. Si entre todos superan el 8 %, la app reparte el recorte en proporción.
-- **Recurrentes, sin tope:** más de 23 operaciones de compra, o más de 9 de locaciones o prestaciones, en el ejercicio (RG 4309, art. 72, leído citado por FACPCE; la consulta de ARCA cita el art. 36 de la RG 2746 con los mismos números). Entre 10 y 23, el estudio indica qué vende; mientras tanto va con tope.
+- **Recurrentes, sin tope:** más de 23 operaciones de compra, o más de 9 de locaciones o prestaciones, en el ejercicio (RG 4309, art. 72; la consulta de ARCA cita el art. 36 de la RG 2746, con los mismos números, que la RG 4309 derogó en su art. 103). Entre 10 y 23, el estudio indica qué vende; mientras tanto va con tope.
 - **Cómo los reconoce:** por el comprobante C. Con ficha «IVA Sujeto Exento» no hay tope.
 - **Personas humanas:** el excedente se resta del gasto como ajuste, en la categoría del proveedor. En el patrimonio va como erogación no deducida.
 - **Sociedades:** el gasto sale de los libros, así que la app propone el ajuste y lo agrega el estudio.
@@ -120,7 +120,7 @@ Vale para personas humanas y sociedades. Ley 24.977, anexo, [art. 29](https://bi
   - Bienes de uso comprados a monotributistas: aviso, sin recortar la amortización. No se encontró regla.
   - *(reemplazado el 26/12/2026)* El monotributo social no tenía tope automático.
 - *Criterios confirmados por el titular el 26/12/2026*, después de leer el [art. 32](https://www.argentina.gob.ar/normativa/nacional/ley-24977-51609/actualizacion):
-  - **Trabajador independiente promovido** (Título IV, condición 16): lo que se le compra no se deduce, aunque sea recurrente. El art. 29, último párrafo, remite al 32, que no admite computarlo «en ningún caso», salvo lo que determine ARCA. No se pudieron leer las RG 4309 y 2746 para saber si hay excepciones. Sus bienes de uso llevan aviso, sin recorte.
+  - **Trabajador independiente promovido** (Título IV, condición 16): lo que se le compra no se deduce, aunque sea recurrente. El art. 29, último párrafo, remite al 32, que no admite computarlo «en ningún caso», salvo lo que determine ARCA. La RG 4309, leída completa el 26/12/2026, no fija excepciones para deducirlo; sus arts. 76 a 79 sólo regulan una retención para productos agropecuarios. Sus bienes de uso llevan aviso, sin recorte.
   - **Monotributo social** (condición 13): tope del 2 % y 8 %, y sin tope si es recurrente. Es una interpretación: está dentro del régimen común y no se encontró una norma que lo saque del tope.
 - *Criterio de la app:* si se deducen las compras de los 12 meses anteriores por dejar el monotributo, entran en el mismo tope y en el mismo total.
 

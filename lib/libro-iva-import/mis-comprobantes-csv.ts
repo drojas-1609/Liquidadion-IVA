@@ -12,7 +12,9 @@
  *    Portal IVA): el signo contable sale sólo del código, como en el TXT;
  *  - por alícuota, neto e IVA en columnas separadas; «Otros Tributos» agrupado
  *    (puede incluir percepciones: no se separan ni se computan);
- *  - sin código de operación, crédito computable ni percepciones de IVA.
+ *  - sin código de operación, crédito computable ni percepciones de IVA;
+ *  - en moneda extranjera los importes vienen en la moneda ORIGINAL, aunque el nombre del archivo diga
+ *    «montos expresados en pesos» (comprobado el 26/12/2026: por el tipo de cambio dan los de Portal IVA).
  * Si el encabezado no coincide EXACTAMENTE, el archivo se rechaza (nunca se
  * adivina una columna).
  *
@@ -20,6 +22,7 @@
  * Libro IVA Digital (format.ts), para reutilizar build.ts.
  */
 import { Prisma } from "@prisma/client";
+import { roundMoney } from "../decimal";
 import { amount, csvRows, extractSingleCsv, isZip } from "./portal-csv";
 import type { FieldValue, LidCategory, ParsedFile, ParsedRecord } from "./format";
 
@@ -53,6 +56,8 @@ const RATES: readonly { code: number; net: string; vat: string | null }[] = [
 
 /** Moneda de la consulta: "$" son pesos. */
 const PESOS_SYMBOL = "$";
+/** Un tipo de cambio 0 o 1 en moneda extranjera no sirve para convertir: la fila queda para revisar. */
+export const usableRate = (rate: Prisma.Decimal) => rate.greaterThan(0) && !rate.equals(1);
 
 export interface MisComprobantesParse {
     vouchers: ParsedFile;
@@ -132,7 +137,7 @@ export function parseMisComprobantes(input: Uint8Array, category: LidCategory, c
             date: date.replace(/-/g, ""),
             docNumber: get(counterpartNumber),
             name: get(category === "SALES" ? "Denominación Receptor" : "Denominación Emisor"),
-            // La consulta informa "$" para pesos; otro símbolo se conserva y queda para revisión.
+            // La consulta informa "$" para pesos; otro símbolo se conserva, con su tipo de cambio.
             currency: moneda === PESOS_SYMBOL ? "PES" : moneda || "?",
             operationCode: " ",
             customsDispatch: "",
@@ -153,6 +158,10 @@ export function parseMisComprobantes(input: Uint8Array, category: LidCategory, c
             rowNotes.set(line, [...(rowNotes.get(line) ?? []), "«Otros Tributos» informados: pueden incluir percepciones, que no se separan ni se computan; registrarlas como retención/percepción"]);
         }
 
+        const rate = values.exchangeRate as Prisma.Decimal, foreign = moneda !== "" && moneda !== PESOS_SYMBOL && usableRate(rate);
+        const pesos = (v: Prisma.Decimal) => (foreign ? roundMoney(v.times(rate)) : v);
+        for (const key of ["total", "nonTaxed", "exempt", "otherTaxes"]) values[key] = pesos(values[key] as Prisma.Decimal);
+
         const lines: ParsedRecord[] = [];
         let netSum = new Prisma.Decimal(0), vatSum = new Prisma.Decimal(0);
         for (const rt of RATES) {
@@ -165,12 +174,12 @@ export function parseMisComprobantes(input: Uint8Array, category: LidCategory, c
             lines.push({
                 line,
                 values: { voucherCode: ints.voucherCode, pointOfSale: ints.pointOfSale, number: ints.number, docType: ints.docType,
-                    docNumber: values.docNumber, net: n, rateCode: String(rt.code), vat: v },
+                    docNumber: values.docNumber, net: pesos(n), rateCode: String(rt.code), vat: pesos(v) },
             });
         }
         values.aliquotCount = String(lines.length);
         // Sin crédito computable en la consulta: build.ts lo exige igual al IVA sólo sin prorrateo.
-        if (category === "PURCHASES") values.computableCredit = vatSum;
+        if (category === "PURCHASES") values.computableCredit = lines.reduce((s, l) => s.plus(l.values.vat as Prisma.Decimal), new Prisma.Decimal(0));
         const totNet = amount(get("Imp. Neto Gravado Total")), totVat = amount(get("Total IVA"));
         const notes: string[] = [];
         if (totVat && !totVat.equals(vatSum)) notes.push(`«Total IVA» de la consulta ${totVat.toFixed(2)} difiere de la suma por alícuota ${vatSum.toFixed(2)}: se usa la suma por alícuota`);

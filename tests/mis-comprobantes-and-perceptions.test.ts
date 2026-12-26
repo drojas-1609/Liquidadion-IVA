@@ -85,6 +85,48 @@ describe("Mis Comprobantes: lector de la consulta exportada como CSV", () => {
         expect(pv.rows[0].messages.join()).toMatch(/no informa el crédito fiscal computable/);
     });
 
+    describe("moneda extranjera (importes del archivo en la moneda original)", () => {
+        const fx = (row: string, moneda: string, rate: string) => row.replace(";1,00;$;", `;${rate};${moneda};`);
+        const preview = (category: "SALES" | "PURCHASES", ...rows: string[]) => {
+            const p = parseMisComprobantes(utf8([category === "SALES" ? H_EMITIDOS : H_RECIBIDOS, ...rows]), category, CLIENT);
+            return buildImportPreview({ ...CTX, category }, p.vouchers, p.aliquots, { fileErrors: p.fileErrors, rowNotes: p.rowNotes }).rows;
+        };
+        const sale = emitido("2027-10-05", 1, 11, "121,00", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" });
+
+        it("pasa todo a pesos con el tipo de cambio del archivo y lo informa", () => {
+            const [usd, credit, eur] = preview("SALES", fx(sale, "USD", "1450,50"), fx(emitido("2027-10-06", 3, 12, "121,00", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }), "USD", "1450,50"),
+                fx(emitido("2027-10-07", 1, 13, "171,00", { r21: ["100,00", "21,00"] }, { exempt: "50,00", netTotal: "100,00", vat: "21,00" }), "EUR", "1650,1234"));
+            expect([usd, credit, eur].map((r) => r.status)).toEqual(["OK", "OK", "OK"]);
+            const of = (r: typeof usd) => { const m = r.model!; return [m.taxedNetAmount, m.totalVatAmount, m.exemptAmount, m.voucherTotalAmount].map((v) => v.toFixed(2)); };
+            expect(of(usd)).toEqual(["145050.00", "30460.50", "0.00", "175510.50"]);
+            expect(of(credit)).toEqual(of(usd));
+            expect(of(eur)).toEqual(["165012.34", "34652.59", "82506.17", "282171.10"]);
+            expect([usd.model!.currencyCode, usd.model!.exchangeRate.toFixed(2)]).toEqual(["PES", "1.00"]);
+            expect(usd.notes.join()).toMatch(/moneda original USD con tipo de cambio 1450\.5: .*se pasaron a pesos/);
+        });
+
+        it("el centavo de redondeo se mide en la moneda original; una diferencia mayor sigue para revisar", () => {
+            const [cent, more, total] = preview("SALES",
+                fx(emitido("2027-10-05", 1, 11, "61,65", { r21: ["50,95", "10,70"] }, { netTotal: "50,95", vat: "10,70" }), "USD", "1500,00"),
+                fx(emitido("2027-10-05", 1, 12, "61,75", { r21: ["50,95", "10,80"] }, { netTotal: "50,95", vat: "10,80" }), "USD", "1500,00"),
+                fx(emitido("2027-10-05", 1, 13, "125,00", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }), "USD", "1500,00"));
+            expect([cent, more, total].map((r) => r.status)).toEqual(["OK", "REVIEW", "REVIEW"]);
+            expect(cent.model!.totalVatAmount.toFixed(2)).toBe("16050.00");
+            expect(total.messages.join()).toMatch(/no coincide con la suma/);
+        });
+
+        it("compras: el crédito computable también va en pesos", () => {
+            const [r] = preview("PURCHASES", fx(recibido("2027-10-03", 1, 31, "121,00", { r21: ["100,00", "21,00"] }, { netTotal: "100,00", vat: "21,00" }), "USD", "1000,00"));
+            expect([r.status, r.model?.directComputableVatCreditAmount.toFixed(2), r.model?.voucherTotalAmount.toFixed(2)]).toEqual(["OK", "21000.00", "121000.00"]);
+        });
+
+        it("sin un tipo de cambio que sirva, no convierte y queda para revisar", () => {
+            const rows = preview("SALES", fx(sale, "USD", "1,00"), fx(sale, "USD", "0,00"), fx(sale, "", "1500,00"), fx(sale, "$", "1500,00"));
+            expect(rows.map((r) => r.status)).not.toContain("OK");
+            expect(rows[0].messages.join()).toMatch(/moneda USD: no trae un tipo de cambio/);
+        });
+    });
+
     it("encabezado: el otro libro se detecta; un encabezado distinto se rechaza; no-UTF-8 se rechaza", () => {
         expect(parseMisComprobantes(emitidos, "PURCHASES", CLIENT).fileErrors[0]).toMatch(/emitidos \(ventas\): elegí el libro correcto/);
         expect(parseMisComprobantes(utf8([H_EMITIDOS.replace("Moneda", "Divisa")]), "SALES", CLIENT).fileErrors[0]).toMatch(/encabezado no coincide/);

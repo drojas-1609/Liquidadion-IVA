@@ -22,6 +22,7 @@ import { DOC_TYPE_CUIL, normalizeImportedDocNumber } from "../arca/document-rule
 import { LEGEND_UNIDENTIFIED, UNIDENTIFIED_DOC_TYPE, unidentifiedExportProblem } from "../arca/unidentified-buyer";
 import { VOUCHER_INT_MAX } from "../api-input";
 import type { LidCategory, ParsedFile, ParsedRecord } from "./format";
+import { usableRate } from "./mis-comprobantes-csv";
 
 /**
  * Vista previa de una importación del Libro IVA Digital: vincula comprobantes y
@@ -229,9 +230,10 @@ export const MIS_COMPROBANTES_TOTAL_CAP = D("1.00");
 export const PORTAL_GROSS_AMOUNT = D("100.00");
 export const PORTAL_GROSS_RATIO = D("0.01");
 
-export function totalDifferenceNeedsReview(source: ImportSource | undefined, informed: Prisma.Decimal, computed: Prisma.Decimal) {
+/** rate: tipo de cambio ya aplicado (1 en pesos); un centavo de la moneda original son varios pesos. */
+export function totalDifferenceNeedsReview(source: ImportSource | undefined, informed: Prisma.Decimal, computed: Prisma.Decimal, rate = D(1)) {
     const diff = informed.minus(computed).abs();
-    if (source === "MIS_COMPROBANTES") return diff.greaterThan(MIS_COMPROBANTES_TOTAL_CAP);
+    if (source === "MIS_COMPROBANTES") return diff.greaterThan(Prisma.Decimal.max(MIS_COMPROBANTES_TOTAL_CAP, ROUNDING_TOLERANCE.times(rate)));
     if (source === "PORTAL_CSV") return diff.greaterThan(PORTAL_GROSS_AMOUNT) && diff.greaterThan(informed.abs().times(PORTAL_GROSS_RATIO));
     return false;
 }
@@ -479,8 +481,16 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         // La descarga de Portal IVA expresa todos los importes en pesos (lo dice su nombre de archivo):
         // la moneda original y el tipo de cambio sólo se informan (decisión del estudio, 27/11/2026).
         d.row.notes.push(`moneda original ${currency} con tipo de cambio ${rate.toFixed(6).replace(/\.?0+$/, "")}: la descarga de Portal IVA ya expresa los importes en pesos`);
+    } else if (currency !== CURRENCY_PESOS && currency !== "?" && ctx.source === "MIS_COMPROBANTES") {
+        // Mis Comprobantes informa la moneda original: el lector ya multiplicó por el tipo de cambio, si sirve.
+        if (usableRate(rate)) d.row.notes.push(`moneda original ${currency} con tipo de cambio ${rate.toFixed(6).replace(/\.?0+$/, "")}: los importes de Mis Comprobantes se pasaron a pesos`);
+        else d.raise("REVIEW", `moneda ${currency}: no trae un tipo de cambio para pasar los importes a pesos; cargá el comprobante a mano o importalo desde Portal IVA`);
     } else if (currency !== CURRENCY_PESOS) d.raise("REVIEW", `moneda ${currency || "vacía"}: confirmar que los importes estén en pesos`);
     else if (!rate.equals(1)) d.raise("REVIEW", "moneda PES con tipo de cambio distinto de 1");
+
+    // Redondeo: se mide en la moneda original, porque los importes en pesos salen de multiplicar centavos por el tipo de cambio.
+    const originRate = currency !== CURRENCY_PESOS && download && rate.greaterThan(1) ? rate : D(1);
+    const vatTolerance = VAT_TOLERANCE.times(originRate);
 
     // Código de operación.
     const opRaw = str(v.operationCode);
@@ -583,10 +593,10 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
         if (vat.abs().greaterThan(net.abs()) && operationCode !== "C") d.raise("ERROR", `el impuesto liquidado supera al neto gravado (línea ${a.line} de alícuotas)`);
         const computed = computeLineVat(net.abs(), code);
         const vatDiff = computed.minus(vat.abs()).abs();
-        if (vatDiff.greaterThan(VAT_TOLERANCE) && ctx.corrections?.acceptReportedVat && !vatDiff.greaterThan(REPORTED_VAT_TOLERANCE)) {
+        if (vatDiff.greaterThan(vatTolerance) && ctx.corrections?.acceptReportedVat && !vatDiff.greaterThan(REPORTED_VAT_TOLERANCE)) {
             d.row.notes.push(`IVA informado ${vat.abs().toFixed(2)} registrado; el calculado es ${computed.toFixed(2)} (diferencia ${vatDiff.toFixed(2)}, línea ${a.line} de alícuotas)`);
-        } else if (vatDiff.greaterThan(VAT_TOLERANCE)) {
-            d.raise("REVIEW", `IVA informado ${vat.abs().toFixed(2)} y calculado ${computed.toFixed(2)} difieren en más de 0,01 (línea ${a.line} de alícuotas)`);
+        } else if (vatDiff.greaterThan(vatTolerance)) {
+            d.raise("REVIEW", `IVA informado ${vat.abs().toFixed(2)} y calculado ${computed.toFixed(2)} difieren en más de ${vatTolerance.toFixed(2).replace(".", ",")} (línea ${a.line} de alícuotas)`);
         }
         if (code === 3 && operationCode === null && ctx.corrections?.zeroRateOperationCode) {
             operationCode = ctx.corrections.zeroRateOperationCode;
@@ -659,9 +669,9 @@ function buildRow(ctx: PreviewContext, turivaFile: boolean, rec: ParsedRecord, a
     // Decisión del estudio (18/12/2026): el comprobante se incorpora igual, con el
     // total igual a la suma de sus componentes, y la diferencia queda como observación,
     // salvo que supere el tope de su origen (ver totalDifferenceNeedsReview).
-    if (!totalDifference.isZero() && totalDifferenceNeedsReview(ctx.source, header.total.abs(), computedTotal)) {
+    if (!totalDifference.isZero() && totalDifferenceNeedsReview(ctx.source, header.total.abs(), computedTotal, originRate)) {
         const cap = ctx.source === "MIS_COMPROBANTES"
-            ? `supera el tope de ${MIS_COMPROBANTES_TOTAL_CAP.toFixed(2)} para Mis Comprobantes, que no detalla todos los tributos`
+            ? `supera el tope de ${Prisma.Decimal.max(MIS_COMPROBANTES_TOTAL_CAP, ROUNDING_TOLERANCE.times(originRate)).toFixed(2)} para Mis Comprobantes, que no detalla todos los tributos`
             : `es demasiado grande para atribuirla a redondeos de Portal IVA`;
         d.raise("REVIEW", `el total informado ${header.total.abs().toFixed(2)} no coincide con la suma de sus componentes ${computedTotal.toFixed(2)} (diferencia ${totalDifference.toFixed(2)}): ${cap}; corregí los importes de la línea o importala desde el Libro IVA Digital`);
     } else if (!totalDifference.isZero()) {
