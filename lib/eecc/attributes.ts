@@ -84,6 +84,7 @@ function espFromNames(chapter: Chapter, rubro: string, name: string): EspGroup |
         if (has(n, "ajuste") && has(n, "capital")) return "EQ_CAPITAL_ADJ";
         if (aporte) return "EQ_CONTRIBUTIONS";
         if (has(n, "capital")) return "EQ_CAPITAL";
+        if (has(n, "cuenta particular", "retiro")) return "EQ_CONTRIBUTIONS";
         if (has(n, "reserva legal")) return "EQ_LEGAL_RESERVE";
         if (has(n, "reserva")) return "EQ_OTHER_RESERVES";
         if (has(n, "resultado", "no asignado")) return "EQ_RETAINED";

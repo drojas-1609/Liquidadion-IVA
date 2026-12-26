@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
-import { chartModelAccounts, isImputableCode, type ChartModel } from "./chart-models";
+import { isHumanCuit } from "../income-tax/types";
+import { chartModelAccounts, isImputableCode, OWNER_ACCOUNT, type ChartModel } from "./chart-models";
 
 type Tx = Pick<Prisma.TransactionClient, "chartAccount" | "client">;
 
@@ -11,7 +12,8 @@ type Tx = Pick<Prisma.TransactionClient, "chartAccount" | "client">;
 export async function applyChartModel(tx: Tx, scope: { organizationId: string; clientId: string; profileId: string }, model: ChartModel): Promise<number> {
     const existing = await tx.chartAccount.count({ where: { clientId: scope.clientId, organizationId: scope.organizationId } });
     if (existing > 0) return 0;
-    const rows = chartModelAccounts(model).map((a) => ({
+    const client = await tx.client.findFirst({ where: { id: scope.clientId, organizationId: scope.organizationId }, select: { cuit: true } });
+    const rows = [...chartModelAccounts(model), ...(client && isHumanCuit(client.cuit) ? [OWNER_ACCOUNT] : [])].map((a) => ({
         organizationId: scope.organizationId, clientId: scope.clientId, code: a.code, name: a.name,
         imputable: isImputableCode(a.code), role: a.role ?? null, createdById: scope.profileId, updatedById: scope.profileId,
     }));

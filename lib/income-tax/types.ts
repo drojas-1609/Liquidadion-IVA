@@ -130,7 +130,11 @@ export interface YearInflation {
     /** Retiros del titular en todo el año: van en doce partes iguales. */
     drawings: string;
     movements: Movement[];
+    /** Importe corregido de lo que la app toma sola. M: movimiento de los libros; F: bien de uso. */
+    auto: Record<string, string>;
 }
+/** Fila que la app calcula sola, con la corrección del estudio. auto: lo que calcula; used: lo que se usa. */
+export interface AutoRow { key: string; name: string; note?: string; adds: boolean; auto: string; used: string; corrected: boolean }
 
 /** Vacío: según la condición actual del cliente. TO_*: cambió durante el año; from es el primer día del régimen nuevo. */
 export const REGIME_LABEL = { GENERAL: "Régimen general todo el año", MONOTRIBUTO: "Monotributo todo el año", TO_GENERAL: "Pasó del monotributo al régimen general", TO_MONOTRIBUTO: "Pasó del régimen general al monotributo" } as const;
@@ -189,7 +193,7 @@ export interface YearData {
     wealth: YearWealth;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { withholdings: [], books: {}, monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: { losses: {}, credits: {} }, foreignDeductions: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
+export const EMPTY_YEAR: YearData = { withholdings: [], books: {}, monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: { losses: {}, credits: {} }, foreignDeductions: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [], auto: {} }, wealth: EMPTY_WEALTH };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -267,7 +271,9 @@ export function parseYearData(body: unknown): Result {
     const assets = parseWealth(wealth);
     if (!assets.ok) return assets;
     if (!byYear(losses) || !byYear(investmentLosses) || !byYear(derivativeLosses) || !byYear(foreignSalesLosses) || !byYear(foreignPropertyLosses)) return bad("Cada pérdida anterior lleva un importe mayor que cero.");
-    if (!isObject(inflation) || !amounts(inflation.opening, { ...OPENING_ASSETS, ...OPENING_LIABILITIES }) || typeof inflation.vatComputed !== "boolean" || typeof inflation.drawings !== "string" || !AMOUNT.test(inflation.drawings) || !Array.isArray(inflation.movements) || inflation.movements.length > 300) return bad("Revisá los datos del ajuste por inflación.");
+    if (!isObject(inflation) || !isObject(inflation.opening) || !Object.entries(inflation.opening).every(([k, a]) => (Object.hasOwn(OPENING_ASSETS, k) || Object.hasOwn(OPENING_LIABILITIES, k)) && typeof a === "string" && AMOUNT.test(a)) || typeof inflation.vatComputed !== "boolean" || typeof inflation.drawings !== "string" || !AMOUNT.test(inflation.drawings) || !Array.isArray(inflation.movements) || inflation.movements.length > 300) return bad("Revisá los datos del ajuste por inflación.");
+    const { auto: own = {} } = inflation;
+    if (!isObject(own) || Object.keys(own).length > 2000 || !Object.entries(own).every(([k, a]) => /^[MF]:\w{1,40}$/.test(k) && typeof a === "string" && AMOUNT.test(a))) return bad("Revisá los importes corregidos del ajuste por inflación.");
     const movements: Movement[] = [];
     for (const m of inflation.movements as unknown[]) {
         if (!isObject(m) || !PERSON_MOVEMENTS.includes(m.kind as never) || typeof m.month !== "string" || !/^20\d\d-(0[1-9]|1[0-2])$/.test(m.month) || typeof m.amount !== "string" || !AMOUNT.test(m.amount) || Number(m.amount) === 0 || typeof m.note !== "string" || m.note.length > 300) return bad("Cada movimiento del ajuste por inflación lleva tipo, mes e importe mayor que cero.");
@@ -277,7 +283,7 @@ export function parseYearData(body: unknown): Result {
         books: choices, withholdings: cleanWithholdings(withholdings),
         monotributistas: { ...monotributistas },
         regime: { kind: regime.kind as YearRegime["kind"], from: changed ? regime.from : "", priorPurchases: regime.kind === "TO_GENERAL" && regime.priorPurchases },
-        inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements },
+        inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements, auto: { ...own as Record<string, string> } },
         pensioner, incomes: others, losses: { ...losses as YearData["losses"] }, investmentLosses: { ...investmentLosses as YearData["losses"] }, derivativeLosses: { ...derivativeLosses as YearData["losses"] }, foreignSalesLosses: { ...foreignSalesLosses as YearData["losses"] }, foreignPropertyLosses: { ...foreignPropertyLosses as YearData["losses"] }, foreign: { losses: { ...foreign.losses as object }, credits: { ...foreign.credits as object } }, foreignDeductions: { ...foreignDeductions as YearData["foreignDeductions"] },
         modality: modality as Modality | null, family: relatives,
         special: { personalWork: special.personalWork as boolean, newProfessional: special.newProfessional as boolean, contributionsPaid: special.contributionsPaid as boolean },
