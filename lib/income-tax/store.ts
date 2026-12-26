@@ -22,7 +22,7 @@ type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVat
 const keepChoices = (books: YearData["books"]) => Object.fromEntries(Object.entries(books).flatMap(([k, { category, car }]) => (category === undefined && !car ? [] : [[k, { ...(category !== undefined && { category }), ...(car && { car }) }]])));
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, books: keepChoices(d.books), regime: EMPTY_YEAR.regime, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: EMPTY_YEAR.foreign, foreignDeductions: {}, inflation: EMPTY_YEAR.inflation, wealth: carryWealth(d.wealth), deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, books: keepChoices(d.books), withholdings: [], regime: EMPTY_YEAR.regime, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: EMPTY_YEAR.foreign, foreignDeductions: {}, inflation: EMPTY_YEAR.inflation, wealth: carryWealth(d.wealth), deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
 export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, currentMonotributo = false, shares: PartnerShare[] = []) {
@@ -83,10 +83,11 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     const books = applyBooks(data, {
         ...await loadBooks(db, scope, year, { from: regime.split && data.regime.kind === "TO_GENERAL" ? data.regime.from : `${year}-01-01`, to: regime.split && data.regime.kind === "TO_MONOTRIBUTO" ? dayBefore(data.regime.from) : `${year}-12-31`, salesMonths: [...new Set(income.filter((r) => !r.simplified && (year < ty || r.month < tm)).map((r) => r.month))].sort((a, b) => a - b) }),
         capitalGoods: sum(expenses.filter((e) => e.capitalGoods && !e.priorYear && !e.simplified).map((e) => e.amount)),
+        nationalPerceptions,
     }, { year, indexes: monthly, defaultExpense: calculate(data).summary.defaultExpense, monotributo: regime.monotributo, generalMonths: regime.split ? regime.generalMonths : 12 });
     const { full, bankTax } = applyShares(applyTreaties(books.full), shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
     const result = calculate(full);
     const wealth = { ...settleWealth(full, result.summary, result.tax, year, sales.wealthGap, priorData?.wealth ?? null), carried: priorData ? carryWealth(priorData.wealth).items : [] };
     const suggested = suggestRegime(data.regime, year, regime, letters);
-    return { data, books: books.view, monotributo: regime.monotributo, regime: { split: regime.split, transitionFrom: regime.transitionFrom, suggestion: suggested.suggestion, notes: [...(suggested.note ? [suggested.note] : []), ...regimeNotes(data, year, regime)] }, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
+    return { data, books: books.view, monotributo: regime.monotributo, regime: { split: regime.split, transitionFrom: regime.transitionFrom, suggestion: suggested.suggestion, notes: [...(suggested.note ? [suggested.note] : []), ...regimeNotes(data, year, regime)] }, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax };
 }

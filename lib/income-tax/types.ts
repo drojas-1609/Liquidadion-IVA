@@ -1,3 +1,4 @@
+import { cleanWithholdings, isWithholdings, type Withholding } from "./withholdings";
 import { isCountry } from "./treaties";
 import { isCapChoices, type CapChoices } from "./monotributo-cap-types";
 import { isDate, parseSales, type AssetSale } from "./asset-sales-types";
@@ -144,6 +145,8 @@ export interface YearRegime {
 export interface BookChoice { category?: Category | 0; amount?: string; car?: "FULL" | "CAPPED" }
 
 export interface YearData {
+    /** Importadas de «Mis Retenciones». */
+    withholdings: Withholding[];
     /** A:cuenta, F:bien de uso o WAGES → lo que el estudio cambió. */
     books: Record<string, BookChoice>;
     regime: YearRegime;
@@ -186,7 +189,7 @@ export interface YearData {
     wealth: YearWealth;
 }
 export const NONE = "-";
-export const EMPTY_YEAR: YearData = { books: {}, monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: { losses: {}, credits: {} }, foreignDeductions: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
+export const EMPTY_YEAR: YearData = { withholdings: [], books: {}, monotributistas: {}, regime: { kind: "", from: "", priorPurchases: false }, modality: null, family: [], special: { personalWork: false, newProfessional: false, contributionsPaid: false }, deductions: {}, credits: {}, pensioner: false, incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: { losses: {}, credits: {} }, foreignDeductions: {}, activities: {}, defaultExpense: null, suppliers: {}, adjustments: [], sales: [], inflation: { opening: {}, vatComputed: false, drawings: "0.00", movements: [] }, wealth: EMPTY_WEALTH };
 
 export const isHumanCuit = (cuit: string) => /^2[0-7]\d{9}$/.test(cuit.replace(/\D/g, ""));
 
@@ -198,7 +201,7 @@ const AMOUNT = /^\d{1,16}(\.\d{1,2})?$/;
 const amounts = (v: unknown, labels: object) => isObject(v) && Object.entries(v).every(([k, a]) => Object.hasOwn(labels, k) && typeof a === "string" && AMOUNT.test(a) && Number(a) > 0);
 
 /** En cero: el estudio descarta lo que la app toma de la contabilidad. */
-const AUTOMATIC = ["SELF_EMPLOYED", "BANK_TAX"];
+const AUTOMATIC = ["SELF_EMPLOYED", "BANK_TAX", "WITHHOLDING", "PERCEPTION", "ADVANCE"];
 const amountsOrZero = (v: unknown, labels: object) => amounts(isObject(v) ? Object.fromEntries(Object.entries(v).filter(([k, a]) => !(AUTOMATIC.includes(k) && a === "0.00"))) : v, labels);
 
 /** Los años guardados en etapas anteriores no traen todos los campos. */
@@ -218,7 +221,8 @@ export function parseYearData(body: unknown): Result {
         adjustments.push({ side: a.side, category: a.category, reason: a.reason as AdjustmentReason, amount: a.amount, note: a.note.trim() });
     }
     const { modality = null, family = [], special = EMPTY_YEAR.special, deductions = {}, credits = {}, pensioner = false, incomes = [], losses = {}, investmentLosses = {}, derivativeLosses = {}, foreignSalesLosses = {}, foreignPropertyLosses = {}, foreign = EMPTY_YEAR.foreign, foreignDeductions = {}, sales = [], inflation = EMPTY_YEAR.inflation, wealth = EMPTY_WEALTH, regime = EMPTY_YEAR.regime, monotributistas = {} } = body;
-    const { books = {} } = body;
+    const { books = {}, withholdings = [] } = body;
+    if (!isWithholdings(withholdings)) return bad("Revisá las retenciones importadas.");
     if (!isObject(books) || Object.keys(books).length > 2000) return bad("Revisá lo tomado de la contabilidad.");
     const choices: Record<string, BookChoice> = {};
     for (const [k, c] of Object.entries(books)) {
@@ -270,7 +274,7 @@ export function parseYearData(body: unknown): Result {
         movements.push({ kind: m.kind as MovementKind, month: m.month, amount: m.amount, note: m.note.trim() });
     }
     return { ok: true, value: {
-        books: choices,
+        books: choices, withholdings: cleanWithholdings(withholdings),
         monotributistas: { ...monotributistas },
         regime: { kind: regime.kind as YearRegime["kind"], from: changed ? regime.from : "", priorPurchases: regime.kind === "TO_GENERAL" && regime.priorPurchases },
         inflation: { opening: { ...inflation.opening as YearInflation["opening"] }, vatComputed: inflation.vatComputed, drawings: inflation.drawings, movements },

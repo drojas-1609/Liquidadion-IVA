@@ -16,6 +16,7 @@ import type { PersonInflation } from "@/lib/income-tax/inflation";
 import type { SettledWealth } from "@/lib/income-tax/wealth";
 import { mapWealth, type WealthItem } from "@/lib/income-tax/wealth-types";
 import { AmountFields } from "./amount-fields";
+import { WithholdingsSection } from "./withholdings-section";
 import { AssetSalesSection } from "./asset-sales-section";
 import { BooksSection } from "./books-section";
 import { CountryField } from "./country-field";
@@ -60,9 +61,9 @@ const mapBooks = (books: YearData["books"], fn: (v: string) => string) => Object
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, nationalPerceptions, yearClosed, currentMonotributo, monotributo, regime, shares, shareBankTax, sales, inflation, wealth, books }: {
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, yearClosed, currentMonotributo, monotributo, regime, shares, shareBankTax, sales, inflation, wealth, books }: {
     books: BooksView;
-    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; nationalPerceptions: string; yearClosed: boolean; currentMonotributo: boolean; monotributo: boolean; regime: { split: boolean; transitionFrom: string | null; suggestion: Pick<YearRegime, "kind" | "from"> | null; notes: string[] }; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] }; wealth: SettledWealth & { carried: WealthItem[] };
+    clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; yearClosed: boolean; currentMonotributo: boolean; monotributo: boolean; regime: { split: boolean; transitionFrom: string | null; suggestion: Pick<YearRegime, "kind" | "from"> | null; notes: string[] }; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: PersonInflation & { purchases: { month: string; note: string; amount: string }[] }; wealth: SettledWealth & { carried: WealthItem[] };
 }) {
     const router = useRouter();
     const [initial] = useState(() => ({ ...data, books: mapBooks(data.books, formatMoney), adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), sales: mapSales(data.sales, formatMoney), wealth: mapWealth(data.wealth, showBalance, formatMoney), inflation: { ...data.inflation, opening: mapAmounts(data.inflation.opening, formatMoney), drawings: Number(data.inflation.drawings) === 0 ? "" : formatMoney(data.inflation.drawings), movements: data.inflation.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })) }, deductions: mapAmounts(data.deductions, formatMoney), credits: mapAmounts(data.credits, formatMoney), losses: mapAmounts(data.losses, formatMoney), investmentLosses: mapAmounts(data.investmentLosses, formatMoney), derivativeLosses: mapAmounts(data.derivativeLosses, formatMoney), foreignSalesLosses: mapAmounts(data.foreignSalesLosses, formatMoney), foreignPropertyLosses: mapAmounts(data.foreignPropertyLosses, formatMoney), foreignDeductions: mapAmounts(data.foreignDeductions, formatMoney), foreign: { losses: mapAmounts(data.foreign.losses, formatMoney), credits: mapAmounts(data.foreign.credits, formatMoney) }, incomes: data.incomes.map((r) => ({ ...r, amount: formatMoney(r.amount), expenses: formatMoney(r.expenses) })) }));
@@ -88,7 +89,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
         try {
             const adjustments = draft.adjustments.map((a) => ({ ...a, amount: parseAmountInput(a.amount).toFixed(2) }));
             const incomes = draft.incomes.map((r) => ({ ...r, amount: incomeAmount(r.amount), expenses: incomeAmount(r.expenses) }));
-            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, books: mapBooks(draft.books, incomeAmount), adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), wealth: mapWealth(draft.wealth, balance, incomeAmount), inflation: { ...draft.inflation, opening: toNumber(draft.inflation.opening), drawings: incomeAmount(draft.inflation.drawings), movements: draft.inflation.movements.map((m) => ({ ...m, amount: incomeAmount(m.amount) })) }, losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreignSalesLosses: toNumber(draft.foreignSalesLosses), foreignPropertyLosses: toNumber(draft.foreignPropertyLosses), foreignDeductions: toNumber(draft.foreignDeductions), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: { ...toNumber(draft.deductions), ...zero("SELF_EMPLOYED", draft.deductions) }, credits: { ...toNumber(draft.credits), ...zero("BANK_TAX", draft.credits) } } }) });
+            const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year, version, data: { ...draft, books: mapBooks(draft.books, incomeAmount), adjustments, incomes, sales: mapSales(draft.sales, incomeAmount), wealth: mapWealth(draft.wealth, balance, incomeAmount), inflation: { ...draft.inflation, opening: toNumber(draft.inflation.opening), drawings: incomeAmount(draft.inflation.drawings), movements: draft.inflation.movements.map((m) => ({ ...m, amount: incomeAmount(m.amount) })) }, losses: toNumber(draft.losses), investmentLosses: toNumber(draft.investmentLosses), derivativeLosses: toNumber(draft.derivativeLosses), foreignSalesLosses: toNumber(draft.foreignSalesLosses), foreignPropertyLosses: toNumber(draft.foreignPropertyLosses), foreignDeductions: toNumber(draft.foreignDeductions), foreign: { losses: toNumber(draft.foreign.losses), credits: toNumber(draft.foreign.credits) }, deductions: { ...toNumber(draft.deductions), ...zero("SELF_EMPLOYED", draft.deductions) }, credits: { ...toNumber(draft.credits), ...["BANK_TAX", "WITHHOLDING", "PERCEPTION", "ADVANCE"].map((k) => zero(k, draft.credits)).reduce((a, b) => ({ ...a, ...b })) } } }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
@@ -285,7 +286,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
             <section className="card stack">
                 <h2>Otras deducciones</h2>
                 <p>Cargá lo que pagó en el año, con comprobante. La app aplica los topes. No repitas lo que ya está como gasto de una categoría.</p>
-                <AmountFields labels={DEDUCTION_LABEL} auto={{ SELF_EMPLOYED: books.selfEmployed }} values={draft.deductions} disabled={!canEdit} onChange={(k, v) => change({ deductions: { ...draft.deductions, [k]: v } })} />
+                <AmountFields labels={DEDUCTION_LABEL} auto={{ SELF_EMPLOYED: { amount: books.selfEmployed, source: "la contabilidad" } }} values={draft.deductions} disabled={!canEdit} onChange={(k, v) => change({ deductions: { ...draft.deductions, [k]: v } })} />
                 <details open={Object.keys(data.foreignDeductions).length > 0}>
                     <summary>Deducciones generales del exterior</summary>
                     <p>Sólo lo que sirvió para obtener rentas del exterior, con comprobante y en pesos al tipo de cambio vendedor. Los gastos propios de una renta o de una venta van con ella, en «Otras rentas». La prepaga y las donaciones no se restan acá.</p>
@@ -296,8 +297,9 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
 
             <section className="card stack">
                 <h2>Retenciones y pagos a cuenta</h2>
-                <p>Tomalos de «Mis Retenciones» (códigos 217 y 787) y de la cuenta del contribuyente en ARCA.{Number(nationalPerceptions) !== 0 && ` En las compras hay ${pesos(nationalPerceptions)} de percepciones nacionales: revisá si son de Ganancias.`}</p>
-                <AmountFields labels={PERSON_CREDIT_LABEL} auto={monotributo ? {} : { BANK_TAX: books.bankTax }} values={draft.credits} disabled={!canEdit} onChange={(k, v) => change({ credits: { ...draft.credits, [k]: v } })} />
+                <p>Importá «Mis Retenciones» y se suman solas. Los anticipos y el impuesto al cheque salen de la contabilidad. Lo que escribas en un campo reemplaza al automático.</p>
+                <WithholdingsSection rows={draft.withholdings} from={`${year}-01-01`} to={`${year}-12-31`} person disabled={!canEdit} onChange={(withholdings) => change({ withholdings })} />
+                <AmountFields labels={PERSON_CREDIT_LABEL} auto={{ ...books.credits, ...(!monotributo && { BANK_TAX: { amount: books.bankTax, source: "la contabilidad" } }) }} values={draft.credits} disabled={!canEdit} onChange={(k, v) => change({ credits: { ...draft.credits, [k]: v } })} />
             </section>
 
             <section className="card stack">

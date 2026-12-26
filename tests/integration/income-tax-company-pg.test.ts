@@ -229,4 +229,16 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(v.tax.steps.find((s) => s.label === "Anticipos pagados")!.amount).toBe("-22220.00");
         expect(v.advances!.notes).toEqual([expect.stringContaining("sobran $ 10.000,00")]);
     });
+    it("los anticipos salen de los libros, desde el sexto mes, y el impuesto al cheque usado en ellos no se repite", async () => {
+        const [ADVANCES, CHEQUE] = ["1.04.03.02", "1.04.03.03"];
+        for (const [code, name, role] of [[ADVANCES, "Anticipos de Impuesto a las Ganancias", null], [CHEQUE, "Impuesto computable", "IDCB_COMPUTABLE"]]) await db.chartAccount.create({ data: { id: `${SAS}_${code}`, organizationId: ORG, clientId: SAS, code: code!, name: name!, role, imputable: true, eeccEspGroup: "TAX_CREDITS" } });
+        await entry(SAS, "2026-03-31", "BANK_STATEMENT", { [CHEQUE]: 90, [CASH]: -90 });
+        await entry(SAS, "2026-05-15", "TAX_PAYMENT", { [ADVANCES]: 11, [CASH]: -11 });
+        await entry(SAS, "2026-06-16", "TAX_PAYMENT", { [ADVANCES]: 100, [CASH]: -70, [CHEQUE]: -30 });
+        await entry(SAS, "2027-02-15", "TAX_PAYMENT", { [ADVANCES]: 60, [CASH]: -60 });
+        expect(await save(SAS, { ...EMPTY_COMPANY })).toBe(200);
+        const v = await load(SAS);
+        expect(v.auto).toMatchObject({ bankTax: "60.00", credits: { ADVANCE: { amount: "160.00", source: "la contabilidad, pagos del 01/06/2026 al 31/05/2027" } } });
+        expect(v.tax.steps.find((s) => s.label === "Anticipos pagados")!.amount).toBe("-160.00");
+    });
 });
