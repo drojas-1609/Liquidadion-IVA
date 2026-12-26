@@ -5,6 +5,7 @@ import { isModeled, voucherSign } from "../invoice-model";
 import { settleSales } from "./asset-sales";
 import { loadConditions, PURCHASE_SELECT, purchaseRow, VOUCHER, z } from "./purchases";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
+import { applyTreaties } from "./treaties";
 import { personInflation } from "./inflation";
 import { regimeNotes, settleRegime, suggestRegime } from "./regime";
 import { computeTax } from "./tax";
@@ -72,7 +73,7 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     // Compras de bienes de uso por mes y proveedor, para proponerlas en el ajuste dinámico (art. 106 inc. d) I 5).
     const purchases = [...Map.groupBy(expenses.filter((e) => e.capitalGoods && !e.priorYear), (e) => `${year}-${String(e.month).padStart(2, "0")}|${e.supplier}`)].map(([key, rows]) => ({ month: key.slice(0, 7), note: rows[0].name.trim().slice(0, 300), amount: sum(rows.map((e) => e.amount)) })).filter((p) => p.amount.greaterThan(0)).map((p) => ({ ...p, amount: p.amount.toFixed(2) })).sort((a, b) => a.month.localeCompare(b.month));
     const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, regime.monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
-    const { full, bankTax } = applyShares(data, shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
+    const { full, bankTax } = applyShares(applyTreaties(data), shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
     const result = calculate(full);
     const wealth = { ...settleWealth(full, result.summary, result.tax, year, sales.wealthGap, priorData?.wealth ?? null), carried: priorData ? carryWealth(priorData.wealth).items : [] };
     const suggested = suggestRegime(data.regime, year, regime, letters);
