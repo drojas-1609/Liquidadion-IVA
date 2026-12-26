@@ -118,7 +118,10 @@ Vale para personas humanas y sociedades. Ley 24.977, anexo, [art. 29](https://bi
   - Cada factura es una operación; las notas no cuentan. En un caso citado por FACPCE, el Tribunal Fiscal no aceptó contar por separado los trabajos de una factura global.
   - El total de compras va sin el IVA que se computa, con bienes de uso y recurrentes, y sin gastos personales.
   - Bienes de uso comprados a monotributistas: aviso, sin recortar la amortización. No se encontró regla.
-  - Monotributo social: sin tope automático, con aviso. El art. 29 remite al 32, que no se pudo leer. Según el titular, sólo tiene categorías A y B y después pasa al general: la app pide actualizar la ficha.
+  - *(reemplazado el 26/12/2026)* El monotributo social no tenía tope automático.
+- *Criterios confirmados por el titular el 26/12/2026*, después de leer el [art. 32](https://www.argentina.gob.ar/normativa/nacional/ley-24977-51609/actualizacion):
+  - **Trabajador independiente promovido** (Título IV, condición 16): lo que se le compra no se deduce, aunque sea recurrente. El art. 29, último párrafo, remite al 32, que no admite computarlo «en ningún caso», salvo lo que determine ARCA. No se pudieron leer las RG 4309 y 2746 para saber si hay excepciones. Sus bienes de uso llevan aviso, sin recorte.
+  - **Monotributo social** (condición 13): tope del 2 % y 8 %, y sin tope si es recurrente. Es una interpretación: está dentro del régimen común y no se encontró una norma que lo saque del tope.
 - *Criterio de la app:* si se deducen las compras de los 12 meses anteriores por dejar el monotributo, entran en el mismo tope y en el mismo total.
 
 ## Lo que no hace todavía

@@ -6,7 +6,7 @@ export const CAP_STATUS = {
     CAPPED: "Con tope",
     PENDING: "Con tope, falta indicar qué vende",
     RECURRENT: "Recurrente, sin tope",
-    SOCIAL: "Monotributo social, sin tope",
+    PROMOTED: "Promovido, no se deduce",
     EXEMPT: "Exento en IVA, sin tope",
     NONE: "Sin tope",
 } as const;
