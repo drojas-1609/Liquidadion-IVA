@@ -58,6 +58,10 @@ export interface CompanyData {
     /** Sociedad simple que optó por tributar como sociedad de capital (art. 73 inc. a) punto 8). */
     opted: boolean;
     adjustments: CompanyAdjustment[];
+    /** Importes que el estudio corrigió en lo que la app calcula sola. En cero: descartado. */
+    auto: Record<string, string>;
+    /** Bienes de uso que parecen autos y no llevan tope. */
+    uncapped: string[];
     /** Honorarios a directores o socios administradores. booked: ya están como gasto en el balance. */
     directors: { amount: string; people: number; booked: boolean };
     cars: Car[];
@@ -69,7 +73,7 @@ export interface CompanyData {
     foreign: { items: ForeignIncome[]; losses: Record<string, string>; securitiesLosses: Record<string, string>; credits: Record<string, string> };
     /** Resultados de naturaleza específica. losses: clase → mes de cierre → pérdida que queda, en pesos de ese cierre. */
     specific: { items: SpecificResult[]; losses: Record<SpecificKind, Record<string, string>> };
-    /** Gastos de representación registrados y sueldos pagados en el ejercicio, base del tope (art. 91 inc. h). */
+    /** Gastos de representación registrados y sueldos pagados en el ejercicio, base del tope (art. 91 inc. h). Vacío: lo que dicen los libros. */
     representation: { amount: string; wages: string };
     /** Donaciones a entidades reconocidas, registradas como gasto. */
     donations: string;
@@ -86,4 +90,4 @@ export interface CompanyData {
     /** Sociedad simple: CUIT del socio → retiros y sueldos que el balance tomó como gasto (art. 92 inc. b). */
     withdrawals: Record<string, string>;
 }
-export const EMPTY_COMPANY: CompanyData = { monotributistas: {}, opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, securitiesLosses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };
+export const EMPTY_COMPANY: CompanyData = { auto: {}, uncapped: [], monotributistas: {}, opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, securitiesLosses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "", wages: "" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };

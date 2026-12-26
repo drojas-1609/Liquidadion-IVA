@@ -171,7 +171,7 @@ describe("carga y conexión", () => {
         expect(parseYearData({ ...EMPTY_YEAR, sales: undefined })).toEqual({ ok: true, value: EMPTY_YEAR });
     });
     it("sociedades: entra en el módulo 4 y en el resultado", () => {
-        const r = computeCompany({ startDate: "2026-01-01", endDate: "2026-12-31", simple: false, adjusted: { preTax: "1000000.00", tax: "0" }, historic: { preTax: "1000000.00" }, opening: [], indexes: LOW, partners: [], bankTax: { expense: "0", asset: "0" } }, { ...EMPTY_COMPANY, sales: [sale({ booked: "10000.00" })] });
+        const r = computeCompany({ startDate: "2026-01-01", endDate: "2026-12-31", simple: false, adjusted: { preTax: "1000000.00", tax: "0" }, historic: { preTax: "1000000.00" }, opening: [], indexes: LOW, partners: [] }, { ...EMPTY_COMPANY, sales: [sale({ booked: "10000.00" })] });
         expect(r.result).toBe("1020000.00");
         expect(r.steps.find((s) => s.label === "Venta: Auto")).toMatchObject({ module: 4, amount: "20000.00" });
     });

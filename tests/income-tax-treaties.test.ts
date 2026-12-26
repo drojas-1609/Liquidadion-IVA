@@ -21,7 +21,7 @@ describe("convenios de doble imposición", () => {
         const base = run([LOCAL, rent("FOREIGN", "5000000.00")]).tax.tax;
         for (const [code] of COUNTRY_NAMES) if (code !== "BO") expect(run([LOCAL, rent("FOREIGN", "5000000.00", code)]).tax.tax, code).toBe(base);
     });
-    const input: CompanyInput = { startDate: "2026-01-01", endDate: "2026-12-31", simple: false, adjusted: { preTax: "1000000.00", tax: "0.00" }, historic: { preTax: "1000000.00" }, opening: [], indexes: {}, partners: [], bankTax: { expense: "0.00", asset: "0.00" } };
+    const input: CompanyInput = { startDate: "2026-01-01", endDate: "2026-12-31", simple: false, adjusted: { preTax: "1000000.00", tax: "0.00" }, historic: { preTax: "1000000.00" }, opening: [], indexes: {}, partners: [] };
     const item = (o: Partial<ForeignIncome> = {}): ForeignIncome => ({ note: "Dividendos", income: "400000.00", expenses: "0.00", tax: "50000.00", booked: "350000.00", securities: false, ...o });
     const company = (items: ForeignIncome[], over: Partial<CompanyInput> = {}) => computeCompany({ ...input, ...over }, { ...EMPTY_COMPANY, foreign: { ...EMPTY_COMPANY.foreign, items } });
     it("sociedades: sale del balance, no se grava y su impuesto no es crédito", () => {

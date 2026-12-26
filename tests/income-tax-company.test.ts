@@ -7,7 +7,7 @@ import { addMonths, EMPTY_COMPANY, isBankTax, looksLikeCar, type CompanyData } f
 const input = (over: Partial<CompanyInput> = {}): CompanyInput => ({
     startDate: "2026-01-01", endDate: "2026-12-31", simple: false,
     adjusted: { preTax: "1000000.00", tax: "0.00" }, historic: { preTax: "1000000.00" }, opening: [],
-    indexes: { "2023-12": "100", "2025-12": "160", "2026-06": "160", "2026-12": "200" }, partners: [], bankTax: { expense: "0.00", asset: "0.00" }, ...over,
+    indexes: { "2023-12": "100", "2025-12": "160", "2026-06": "160", "2026-12": "200" }, partners: [], ...over,
 });
 const run = (i: Partial<CompanyInput> = {}, d: Partial<CompanyData> = {}) => computeCompany(input(i), { ...EMPTY_COMPANY, ...d });
 const step = (r: ReturnType<typeof run>, label: string) => r.steps.find((s) => s.label.startsWith(label))?.amount;
@@ -97,16 +97,6 @@ describe("Ganancias de sociedades", () => {
     it("el impuesto a los débitos no genera saldo a favor; las retenciones sí", () => {
         expect(run({}, { credits: { BANK_TAX: "300000.00" } }).balance).toBe("0.00");
         expect(run({}, { credits: { BANK_TAX: "50000.00", WITHHOLDING: "250000.00" } }).balance).toBe("-50000.00");
-    });
-    it("avisa cuando el impuesto a los débitos quedó como gasto y como pago a cuenta", () => {
-        const twice = (BANK_TAX: string, bankTax = { expense: "67000.00", asset: "33000.00" }, over: Partial<CompanyInput> = {}) => run({ bankTax, ...over }, { credits: { BANK_TAX } }).bankTaxTwice;
-        expect(twice("100000.00")).toBe("67000.00");
-        expect(twice("60000.00")).toBe("27000.00");
-        expect(twice("33000.00")).toBe("0.00");
-        expect(twice("0.00")).toBe("0.00");
-        // El sobrante de otro ejercicio no puede sumar más que el gasto.
-        expect(twice("900000.00")).toBe("67000.00");
-        expect(twice("100000.00", undefined, { simple: true })).toBe(twice("100000.00"));
     });
     it("reconoce el impuesto a los débitos por el nombre", () => {
         for (const n of ["Impuesto a los débitos y créditos (no computable)", "Imp. Ley 25413", "Imp. Ley 25.412", "Imp. Déb. y Créd.", "Impuesto sobre los Créditos y Débitos", "IDCB"]) expect(isBankTax(n), n).toBe(true);
@@ -284,9 +274,6 @@ describe("Ganancias de sociedades", () => {
             const r = run({}, { credits: { WITHHOLDING: "30000.00", PERCEPTION: "20000.00", BANK_TAX: "7000.00", PRIOR_BALANCE: "5000.00", ADVANCE: "1.00" } });
             expect(r.advanceBase).toBe("200000.00");
             expect(plan({ nextBase: r.advanceBase }).next).toEqual({ amount: "22220.00", count: 9, from: "2027-06" });
-        });
-        it("el impuesto a los débitos usado en anticipos tampoco se deduce", () => {
-            expect(run({ bankTax: { expense: "8000.00", asset: "0.00" } }, { advances: { base: "", paid: { 1: { BANK_TAX: "5000.00" } } } }).bankTaxTwice).toBe("5000.00");
         });
         it("acepta papeles viejos y rechaza datos inválidos", () => {
             expect(parseCompanyData({ ...EMPTY_COMPANY, advances: undefined })).toMatchObject({ ok: true, value: { advances: { base: "", paid: {} } } });
