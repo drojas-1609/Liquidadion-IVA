@@ -28,7 +28,7 @@ export function unpack(data:Buffer,key:Buffer){
 }
 
 // Datos de negocio de esta instalación de un solo estudio. Nunca copiar otra organización.
-const tables="Organization Client ClientPosActivity ClientIibbProvider ClientIibbRateYear ClientGrossIncomeYear Period Invoice InvoiceVatLine PeriodVatSettings PeriodVatCreditAdjustment PeriodIibbCostAdjustment ImportPendingRow InvoiceIibbCostSplit PeriodIibbPosition TaxRecord InvoiceImportDeletion PeriodLiquidationVersion ChartAccount JournalEntry FiscalYear JournalLine PayrollF931 PayrollUnionSlip ClientJurisdiction ClientActivity ClientActivityRate SupplierPurchaseAccount SupplierOtherTaxesRule ArcaPeriodSetting ClientCounterparty ClientAccountRule FinancialAccount BankStatement BankMovement MovementRule ClientCorporate ClientPartner ClientOfficer ClientMinute ClientCapitalEvent ClientContribution ClientPartnerLoan StudioAuditor FacpceIndex FacpceIndexImport EeccAxiRun FixedAsset EeccFixedAssetRun EeccInventoryItem EeccInventoryRun EeccInvestmentItem EeccInvestmentRun CmSalesRule ClientCmPoint BillingDraft PaymentReceipt CmWorkpaper InvoicePayment ClientIncomeTaxYear".split(" ");
+const tables="Organization Client ClientPosActivity ClientIibbProvider ClientIibbRateYear ClientGrossIncomeYear Period Invoice InvoiceVatLine PeriodVatSettings PeriodVatCreditAdjustment PeriodIibbCostAdjustment ImportPendingRow InvoiceIibbCostSplit PeriodIibbPosition TaxRecord InvoiceImportDeletion PeriodLiquidationVersion ChartAccount JournalEntry FiscalYear JournalLine PayrollF931 PayrollUnionSlip ClientJurisdiction ClientActivity ClientActivityRate SupplierPurchaseAccount SupplierOtherTaxesRule ArcaPeriodSetting ClientCounterparty ClientAccountRule FinancialAccount BankStatement BankMovement MovementRule ClientCorporate ClientPartner ClientOfficer ClientMinute ClientCapitalEvent ClientContribution ClientPartnerLoan StudioAuditor FacpceIndex FacpceIndexImport EeccAxiRun FixedAsset FixedAssetInvoice EeccFixedAssetRun EeccInventoryItem EeccInventoryRun EeccInvestmentItem EeccInvestmentRun CmSalesRule ClientCmPoint BillingDraft PaymentReceipt CmWorkpaper InvoicePayment ClientIncomeTaxYear".split(" ");
 
 export async function weeklyBackup(db:PrismaClient,slot:string){
     const key=driveTokenKey(),cfg=driveOAuthConfig();
@@ -92,6 +92,7 @@ export async function weeklyBackup(db:PrismaClient,slot:string){
  UNION ALL SELECT 'FacpceIndexImport' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."FacpceIndexImport" r
  UNION ALL SELECT 'EeccAxiRun' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."EeccAxiRun" r
  UNION ALL SELECT 'FixedAsset' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."FixedAsset" r
+ UNION ALL SELECT 'FixedAssetInvoice' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."FixedAssetInvoice" r
  UNION ALL SELECT 'EeccFixedAssetRun' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."EeccFixedAssetRun" r
  UNION ALL SELECT 'EeccInventoryItem' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."EeccInventoryItem" r
  UNION ALL SELECT 'EeccInventoryRun' AS name,coalesce(json_agg(r)::text,'[]') AS rows FROM public."EeccInventoryRun" r

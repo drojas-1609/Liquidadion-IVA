@@ -71,6 +71,7 @@ const EXPECTED = {
   "app/api/clients/[id]/journal/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fiscal-years/[fyId]/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/route.ts": { models: [], serializer: null },
+  "app/api/clients/[id]/fixed-assets/invoices/route.ts": { models: [], serializer: null },
   "app/api/clients/[id]/fixed-assets/[assetId]/route.ts": { models: [], serializer: null },
   // Contadores que firman: nombre, título, matrícula, CUIT y estado (sin Decimal).
   "app/api/organization/auditors/route.ts": { models: [], serializer: null },

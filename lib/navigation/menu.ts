@@ -114,6 +114,7 @@ export function buildClientMenu(opts: { clientId: string; periodId: string | nul
                 { label: "Libro diario", href: `${c}/journal` },
                 { label: "Plan de cuentas", href: `${c}/accounts` },
                 { label: "Reglas de cuentas", href: `${c}/accounts/reglas` },
+                { label: "Bienes de uso", href: `${c}/bienes-de-uso` },
                 { label: "Ejercicios contables", href: `${c}/accounts/ejercicios` },
                 { label: "Estados contables", href: `${c}/eecc` },
             ],

@@ -8,7 +8,7 @@ import { EMPTY_YEAR, parseYearData, type YearData, type YearInflation } from "@/
 const account = (name: string, group: ClosingAccount["group"], amount: number, code = "1"): ClosingAccount => ({ code, name, group, amount: D(amount) });
 const data = (inflation: Partial<YearInflation> = {}, over: Partial<YearData> = {}): YearData => ({ ...EMPTY_YEAR, inflation: { ...EMPTY_YEAR.inflation, ...inflation }, ...over });
 const books = (over: Partial<InflationBooks> = {}): InflationBooks => ({ closing: [], stockPending: false, pendingPrior: 0, movements: [], ...over });
-const asset = (over: Partial<BookAsset> = {}): BookAsset => ({ id: "a1", name: "Horno", category: "Máquinas", acquired: "2025-03-10", disposed: null, cost: D(500), years: 10, ...over });
+const asset = (over: Partial<BookAsset> = {}): BookAsset => ({ id: "a1", name: "Horno", category: "Máquinas", acquired: "2025-03-10", disposed: null, linked: D(0), carCap: null, cost: D(500), years: 10, ...over });
 const withdrawal = { key: "M:e1", kind: "WITHDRAWAL" as const, month: "2025-04", amount: "100.00", note: "Banco", review: false };
 const run = (d: YearData, b = books(), assets: BookAsset[] = [], c: 3 | 4 | null = 3) => applyInflationBooks(d, b, assets, 2025, c);
 

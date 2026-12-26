@@ -6,8 +6,11 @@ import { recordAudit } from "@/lib/auth/audit";
 import { D, ZERO } from "../decimal";
 import { saveJournalEntry } from "../accounting/journal-service";
 import type { DraftEntry } from "../accounting/journal";
-import { computeFixedAssets, fixedAssetsCanonical, parseAssetFields, serializeFixedAssets, type FaAccount, type FaAnnex, type FaAsset, type FaAssetFields, type FaInput, type FaPaper } from "./fixed-assets";
+import { computeFixedAssets, fixedAssetsCanonical, parseAssetFields, serializeFixedAssets, type FaAccount, type FaAnnex, type FaInvoiceKind, type FaAsset, type FaAssetFields, type FaInput, type FaPaper } from "./fixed-assets";
 import type { EspGroup, ExpenseNature } from "./catalog";
+import { checkLinks, findAssetInvoices, linkedInvoices } from "./asset-invoices";
+import { assetSchedule, saleResult } from "./asset-schedule";
+import { isHumanCuit } from "../income-tax/types";
 
 /**
  * Bienes de uso e intangibles (etapa EECC E3a): registro de bienes del cliente,
@@ -28,13 +31,13 @@ const ASSET_SELECT = {
     id: true, annex: true, category: true, description: true, acquisitionDate: true, cost: true, usefulLifeYears: true,
     assetAccountId: true, accumulatedAccountId: true, expenseAccountId: true, disposalDate: true, disposalAccountId: true,
 } as const;
+const LIST_SELECT = { ...ASSET_SELECT, disposalPrice: true, carCap: true, invoices: { select: { invoiceId: true, kind: true, amount: true }, orderBy: { id: "asc" } } } as const satisfies Prisma.FixedAssetSelect;
 type AssetRow = Prisma.FixedAssetGetPayload<{ select: typeof ASSET_SELECT }>;
 const toAsset = (a: AssetRow): FaAsset => ({
     id: a.id, annex: a.annex as FaAnnex, category: a.category, description: a.description, acquisitionDate: iso(a.acquisitionDate), cost: D(a.cost),
     usefulLifeYears: a.usefulLifeYears, assetAccountId: a.assetAccountId, accumulatedAccountId: a.accumulatedAccountId, expenseAccountId: a.expenseAccountId,
     disposalDate: a.disposalDate ? iso(a.disposalDate) : null, disposalAccountId: a.disposalAccountId,
 });
-const assetView = (a: FaAsset) => ({ ...a, cost: a.cost.toFixed(2) });
 
 async function planAccounts(tx: Tx, s: Read): Promise<FaAccount[]> {
     const plan = await tx.chartAccount.findMany({
@@ -52,20 +55,38 @@ async function lockedUntil(tx: Tx, s: Read): Promise<string | null> {
 
 // ── Registro de bienes ────────────────────────────────────────────────────────
 
-export async function listFixedAssets(tx: Tx, s: Read) {
-    const [assets, accounts, locked] = await Promise.all([
-        tx.fixedAsset.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId }, select: ASSET_SELECT, orderBy: [{ annex: "asc" }, { acquisitionDate: "asc" }, { description: "asc" }] }),
+export async function listFixedAssets(tx: Tx, s: Read, today = iso(new Date())) {
+    const [assets, accounts, locked, client, indices] = await Promise.all([
+        tx.fixedAsset.findMany({ where: { organizationId: s.organizationId, clientId: s.clientId }, select: LIST_SELECT, orderBy: [{ annex: "asc" }, { acquisitionDate: "asc" }, { description: "asc" }] }),
         planAccounts(tx, s),
         lockedUntil(tx, s),
+        tx.client.findFirstOrThrow({ where: { id: s.clientId, organizationId: s.organizationId }, select: { cuit: true, corporate: { select: { fiscalCloseMonth: true } } } }),
+        tx.facpceIndex.findMany({ select: { month: true, value: true } }),
     ]);
+    const person = isHumanCuit(client.cuit), closeMonth = (!person && client.corporate?.fiscalCloseMonth) || 12, byMonth = new Map(indices.map((i) => [i.month, D(i.value)]));
     return {
-        lockedUntil: locked,
-        assets: assets.map((a) => assetView(toAsset(a))),
+        lockedUntil: locked, person,
+        assets: assets.map((row) => {
+            const a = toAsset(row);
+            return {
+                ...a, cost: a.cost.toFixed(2), disposalPrice: row.disposalPrice?.toFixed(2) ?? null, carCap: row.carCap,
+                invoices: row.invoices.map((i) => ({ invoiceId: i.invoiceId, kind: i.kind as FaInvoiceKind, amount: i.amount.toFixed(2) })),
+                schedule: assetSchedule({ ...a, carCap: row.carCap }, { closeMonth, today, person, indices: byMonth }),
+                saleResult: a.disposalDate && row.disposalPrice ? saleResult(a, row.disposalPrice, closeMonth).toFixed(2) : null,
+            };
+        }),
         accounts: accounts.filter((a) => a.imputable).map((a) => ({ id: a.id, label: `${a.code} ${a.name}`, espGroup: a.espGroup, expenseNature: a.expenseNature }))
             .sort((a, b) => a.label.localeCompare(b.label, "es", { numeric: true })),
     };
 }
 export type FixedAssetList = Awaited<ReturnType<typeof listFixedAssets>>;
+
+/** Registro de bienes del cliente con las facturas asociadas y las que faltan. */
+export async function loadAssetRegister(tx: Tx, s: Read) {
+    const [list, invoices, purchases, sales] = await Promise.all([listFixedAssets(tx, s), linkedInvoices(tx, s), findAssetInvoices(tx, s, "PURCHASE"), findAssetInvoices(tx, s, "SALE")]);
+    return { ...list, invoices, pending: { purchases, sales } };
+}
+export type AssetRegister = Awaited<ReturnType<typeof loadAssetRegister>>;
 
 async function validFields(tx: Tx, s: Read, raw: unknown): Promise<FaAssetFields> {
     const p = parseAssetFields(raw);
@@ -83,13 +104,17 @@ const fieldData = (v: FaAssetFields) => ({
     annex: v.annex, category: v.category, description: v.description, acquisitionDate: new Date(`${v.acquisitionDate}T00:00:00.000Z`), cost: v.cost,
     usefulLifeYears: v.usefulLifeYears, assetAccountId: v.assetAccountId, accumulatedAccountId: v.accumulatedAccountId, expenseAccountId: v.expenseAccountId,
     disposalDate: v.disposalDate ? new Date(`${v.disposalDate}T00:00:00.000Z`) : null, disposalAccountId: v.disposalAccountId,
+    disposalPrice: v.disposalPrice, carCap: v.carCap,
 });
+const linkData = (s: Read, v: FaAssetFields) => v.invoices.map((i) => ({ organizationId: s.organizationId, invoiceId: i.invoiceId, kind: i.kind, amount: i.amount }));
 
 export async function createFixedAsset(tx: Tx, s: FaScope, raw: unknown) {
     const v = await validFields(tx, s, raw);
     const locked = await lockedUntil(tx, s);
     if (locked && v.acquisitionDate <= locked) throw new ConflictError(`hay ejercicios cerrados hasta el ${locked}: no se pueden dar de alta bienes con fecha anterior`);
+    await checkLinks(tx, s, null, v.invoices);
     const created = await tx.fixedAsset.create({ data: { ...fieldData(v), organizationId: s.organizationId, clientId: s.clientId, createdById: s.profileId }, select: { id: true } });
+    await tx.fixedAssetInvoice.createMany({ data: linkData(s, v).map((l) => ({ ...l, assetId: created.id })) });
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.fixed_asset_create", targetType: "FixedAsset", targetId: created.id, metadata: { annex: v.annex } });
     return { id: created.id };
 }
@@ -115,7 +140,10 @@ export async function updateFixedAsset(tx: Tx, s: FaScope, assetId: string, raw:
         const disposalChanged = old.disposalDate !== v.disposalDate || old.disposalAccountId !== v.disposalAccountId;
         if (fixed || (disposalChanged && disposalLocked)) throw new ConflictError(`el bien figura en ejercicios cerrados hasta el ${locked}: sólo se pueden cambiar el rubro, la descripción o una baja posterior a ese cierre`);
     }
+    await checkLinks(tx, s, assetId, v.invoices);
     await tx.fixedAsset.update({ where: { id: assetId }, data: fieldData(v) });
+    await tx.fixedAssetInvoice.deleteMany({ where: { assetId, organizationId: s.organizationId } });
+    await tx.fixedAssetInvoice.createMany({ data: linkData(s, v).map((l) => ({ ...l, assetId })) });
     await recordAudit(tx, { organizationId: s.organizationId, actorProfileId: s.profileId, action: "eecc.fixed_asset_update", targetType: "FixedAsset", targetId: assetId, metadata: { annex: v.annex } });
     return { ok: true };
 }

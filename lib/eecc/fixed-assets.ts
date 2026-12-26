@@ -290,7 +290,16 @@ export interface FaAssetFields {
     annex: FaAnnex; category: string; description: string; acquisitionDate: string; cost: Dec; usefulLifeYears: number;
     assetAccountId: string; accumulatedAccountId: string | null; expenseAccountId: string | null;
     disposalDate: string | null; disposalAccountId: string | null;
+    /** Precio de venta sin IVA. null: no se vendió o falta. */
+    disposalPrice: Dec | null;
+    carCap: boolean | null;
+    invoices: FaInvoiceLink[];
 }
+export const FA_INVOICE_KINDS = ["PURCHASE", "SALE"] as const;
+export type FaInvoiceKind = (typeof FA_INVOICE_KINDS)[number];
+/** Parte de una factura que corresponde al bien. PURCHASE incluye los gastos de la compra: flete, patentamiento, instalación. */
+export interface FaInvoiceLink { invoiceId: string; kind: FaInvoiceKind; amount: Dec }
+const AMOUNT = /^\d{1,13}(\.\d{1,2})?$/;
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const validDate = (v: string) => DATE.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v;
 const idOf = (v: unknown) => (typeof v === "string" && v.length > 0 && v.length <= 40 ? v : null);
@@ -308,7 +317,7 @@ export function parseAssetFields(raw: unknown): { ok: true; value: FaAssetFields
     const acquisitionDate = typeof b.acquisitionDate === "string" ? b.acquisitionDate : "";
     if (!validDate(acquisitionDate)) return fail("acquisitionDate", "Fecha de alta inválida.");
     const costText = typeof b.cost === "number" ? String(b.cost) : typeof b.cost === "string" ? b.cost.trim() : "";
-    if (!/^\d{1,13}(\.\d{1,2})?$/.test(costText) || D(costText).lte(0)) return fail("cost", "Escribí el costo de origen (mayor que cero, hasta dos decimales).");
+    if (!AMOUNT.test(costText) || D(costText).lte(0)) return fail("cost", "Escribí el costo de origen (mayor que cero, hasta dos decimales).");
     const life = typeof b.usefulLifeYears === "number" ? b.usefulLifeYears : typeof b.usefulLifeYears === "string" && /^\d{1,3}$/.test(b.usefulLifeYears) ? Number(b.usefulLifeYears) : NaN;
     if (!Number.isInteger(life) || life < 0 || life > 100) return fail("usefulLifeYears", "Vida útil en años: entre 0 (no se amortiza) y 100.");
     const assetAccountId = idOf(b.assetAccountId);
@@ -323,12 +332,28 @@ export function parseAssetFields(raw: unknown): { ok: true; value: FaAssetFields
         disposalDate = b.disposalDate;
     }
     if (disposalDate && disposalDate < acquisitionDate) return fail("disposalDate", "La baja no puede ser anterior al alta.");
+    const priceText = typeof b.disposalPrice === "string" ? b.disposalPrice.trim() : "";
+    if (priceText && !disposalDate) return fail("disposalDate", "Para cargar el precio de venta, escribí la fecha de baja.");
+    if (priceText && !AMOUNT.test(priceText)) return fail("disposalPrice", "Revisá el precio de venta.");
+    if (b.carCap != null && typeof b.carCap !== "boolean") return fail("carCap", "Indicá si el auto lleva tope.");
+    const raws = b.invoices ?? [], invoices: FaInvoiceLink[] = [];
+    if (!Array.isArray(raws) || raws.length > 50) return fail("invoices", "Revisá las facturas asociadas.");
+    for (const r of raws as Record<string, unknown>[]) {
+        const invoiceId = idOf(r?.invoiceId), kind = FA_INVOICE_KINDS.find((k) => k === r?.kind);
+        if (!invoiceId || !kind || invoices.some((x) => x.invoiceId === invoiceId && x.kind === kind)) return fail("invoices", "Revisá las facturas asociadas.");
+        if (typeof r.amount !== "string" || !AMOUNT.test(r.amount) || D(r.amount).lte(0)) return fail("invoices", "Cada factura asociada lleva un importe mayor que cero.");
+        invoices.push({ invoiceId, kind, amount: D(r.amount) });
+    }
+    const linked = (kind: FaInvoiceKind) => sum(invoices.filter((x) => x.kind === kind).map((x) => x.amount));
+    if (linked("PURCHASE").gt(costText)) return fail("cost", "El costo no puede ser menor que la suma de sus facturas de compra.");
+    if (linked("SALE").gt(priceText || 0)) return fail("disposalPrice", "El precio de venta no puede ser menor que la suma de sus facturas de venta.");
     return {
         ok: true,
         value: {
             annex: b.annex, category, description, acquisitionDate, cost: D(costText), usefulLifeYears: life,
             assetAccountId, accumulatedAccountId, expenseAccountId,
             disposalDate, disposalAccountId: disposalDate ? optionalId(b.disposalAccountId) : null,
+            disposalPrice: priceText ? D(priceText) : null, carCap: b.carCap ?? null, invoices,
         },
     };
 }

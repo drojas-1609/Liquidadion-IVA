@@ -5,7 +5,7 @@ import { EMPTY_YEAR, parseYearData, type YearData } from "@/lib/income-tax/types
 
 /** Datos sintéticos. */
 const account = (id: string, name: string, balance: number, over: Partial<BookAccount> = {}): BookAccount => ({ id, code: `5.${id}`, name, income: false, nature: null, incomeTax: false, balance: D(balance), ...over });
-const asset = (over: Partial<BookAsset> = {}): BookAsset => ({ id: "f1", name: "Torno", category: "Maquinarias", acquired: "2017-05-10", disposed: null, cost: D(1000), years: 10, ...over });
+const asset = (over: Partial<BookAsset> = {}): BookAsset => ({ id: "f1", name: "Torno", category: "Maquinarias", acquired: "2017-05-10", disposed: null, linked: D(0), carCap: null, cost: D(1000), years: 10, ...over });
 const input = (over: Partial<BooksInput> = {}): BooksInput => ({ accounts: [], assets: [], bankTax: ZERO, credits: { withholding: "0.00", perception: "0.00", national: "0.00", advance: "0.00", bankTaxUsed: "0.00", from: "2025-08-01", to: "2026-07-31" }, nationalPerceptions: ZERO, employees: false, pendingMovements: 0, stock: false, monthsWithoutIibb: [], capitalGoods: ZERO, ...over });
 const run = (i: Partial<BooksInput>, data: Partial<YearData> = {}, over: object = {}) => applyBooks({ ...EMPTY_YEAR, ...data }, input(i), { year: 2025, indexes: { "2020-03": "100", "2025-12": "400" }, defaultExpense: 3, monotributo: false, generalMonths: 12, ...over });
 const used = (r: ReturnType<typeof run>) => r.full.adjustments.map((a) => [a.category, a.reason, a.amount]);

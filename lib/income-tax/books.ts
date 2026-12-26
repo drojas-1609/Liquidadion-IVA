@@ -10,7 +10,11 @@ import { autoCredits, type AutoCreditKey, type CreditBooks } from "./withholding
 type Dec = Prisma.Decimal;
 /** Cuenta de resultados con lo registrado en el año fuera de los libros de compras y ventas. balance: debe menos haber. */
 export interface BookAccount { id: string; code: string; name: string; income: boolean; nature: string | null; incomeTax: boolean; balance: Dec }
-export interface BookAsset { id: string; name: string; category: string; acquired: string; disposed: string | null; cost: Dec; years: number }
+export interface BookAsset { id: string; name: string; category: string; acquired: string; disposed: string | null; cost: Dec; years: number;
+    /** Parte del costo que ya tiene su factura de compra asociada. */
+    linked: Dec;
+    /** Tope de los autos indicado en el bien; null: se pregunta acá. */
+    carCap: boolean | null }
 export interface BooksInput {
     accounts: readonly BookAccount[]; assets: readonly BookAsset[];
     /** Impuesto a los débitos y créditos computable a cuenta, según los libros. */
@@ -19,7 +23,7 @@ export interface BooksInput {
     /** Percepciones nacionales de las compras: el comprobante no dice de qué impuesto son. */
     nationalPerceptions: Dec;
     employees: boolean; pendingMovements: number; stock: boolean; monthsWithoutIibb: readonly number[];
-    /** Compras de bienes de uso del año. */
+    /** Compras de bienes de uso del año que ningún bien tiene asociadas. */
     capitalGoods: Dec;
 }
 export const WAGES_KEY = "WAGES";
@@ -87,12 +91,12 @@ export function applyBooks(data: YearData, input: BooksInput, { year, indexes, d
         const r = yearDepreciation(asset, year, indexes), key = `F:${asset.id}`, choice = data.books[key];
         if (!r || r.amount.isZero()) continue;
         if (!r.indexed) noIndex.push(asset.name);
-        const car = looksLikeCar(`${asset.category} ${asset.name}`), share = D(generalMonths).div(12);
+        const car = asset.carCap === null && looksLikeCar(`${asset.category} ${asset.name}`), share = D(generalMonths).div(12), limit = choice?.car ?? (asset.carCap === null ? undefined : asset.carCap ? "CAPPED" : "FULL");
         // Tope de los automóviles: lo que corresponde a uno de $ 20.000 (art. 92 inc. l).
-        const cap = roundMoney(D(CAR_COST).div(asset.years)), full = choice?.car === "CAPPED" && r.amount.greaterThan(cap) ? cap : r.amount;
-        const undecided = car && !choice?.car && choice?.category !== 0 && choice?.amount === undefined;
+        const cap = roundMoney(D(CAR_COST).div(asset.years)), full = limit === "CAPPED" && r.amount.greaterThan(cap) ? cap : r.amount;
+        const undecided = car && !limit && choice?.category !== 0 && choice?.amount === undefined;
         if (undecided && !monotributo) missing.push(`${asset.name}: indicá si lleva el tope de los automóviles. Mientras tanto su amortización no está sumada.`);
-        take({ key, source: "ASSETS", name: `Amortización de ${asset.name}`, car, ...(choice?.car === "CAPPED" ? { note: "Con tope. Los gastos de ese auto también tienen uno, de $ 7.200 por año: si lo superan, restalos en «Ajustes»" } : {}) }, undecided ? ZERO : roundMoney(full.times(share)), "AMORTIZATION");
+        take({ key, source: "ASSETS", name: `Amortización de ${asset.name}`, car, ...(limit === "CAPPED" ? { note: "Con tope. Los gastos de ese auto también tienen uno, de $ 7.200 por año: si lo superan, restalos en «Ajustes»" } : {}) }, undecided ? ZERO : roundMoney(full.times(share)), "AMORTIZATION");
     }
 
     if (pending.length > 0) missing.unshift(`Elegí la categoría general de los gastos: hay ${pending.length} ${pending.length === 1 ? "concepto" : "conceptos"} de la contabilidad sin sumar, por $ ${formatMoney(sum(pending).toFixed(2))}.`);
@@ -107,7 +111,7 @@ export function applyBooks(data: YearData, input: BooksInput, { year, indexes, d
     if (!monotributo) {
         if (input.pendingMovements > 0) missing.push(`Hay ${input.pendingMovements} movimientos de banco o tarjeta sin confirmar: sus gastos no están sumados.`);
         if (input.monthsWithoutIibb.length > 0) missing.push(`No hay asiento de Ingresos Brutos en ${input.monthsWithoutIibb.map((m) => String(m).padStart(2, "0")).join(", ")}: si es contribuyente, cerrá esos meses para que se sumen.`);
-        const added = sum(input.assets.filter((a) => a.acquired.startsWith(`${year}-`)).map((a) => a.cost));
+        const added = sum(input.assets.filter((a) => a.acquired.startsWith(`${year}-`)).map((a) => a.cost.minus(a.linked)));
         if (input.capitalGoods.greaterThan(added)) missing.push("Hay compras de bienes de uso sin dar de alta en «Bienes de uso»: hasta entonces, su amortización no está sumada.");
         if (noIndex.length > 0) missing.push(`Falta un índice para actualizar la amortización de ${noIndex.join(", ")}: va a valor de compra.`);
         if (input.stock) missing.push("La contabilidad tiene un ajuste por existencias: la app no lo suma acá. Cargalo en «Ajustes».");

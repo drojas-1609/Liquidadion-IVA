@@ -56,7 +56,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     const addSpecific = (x: SpecificResult) => change({ specific: { ...draft.specific, items: [...draft.specific.items, x] } });
     const securities = suggested.securities.filter((x) => !draft.specific.items.some((y) => y.note.trim() === x.note));
     const isCar = (id: string) => draft.cars.some((c) => c.assetId === id);
-    const possibleCars = suggested.assets.filter((a) => a.car && !isCar(a.id) && !draft.uncapped.includes(a.id));
+    const possibleCars = suggested.assets.filter((a) => a.car && a.cap === null && !isCar(a.id) && !draft.uncapped.includes(a.id));
     const cancelled = (n: number) => Object.values(draft.advances.paid[n] ?? {}).reduce((s, v) => s + (Number(amount(v)) || 0), 0);
     const advancesPaid = Object.keys(draft.advances.paid).reduce((s, n) => s + cancelled(Number(n)), 0);
     const setPaid = (n: number, k: AdvanceKind, v: string) => change({ advances: { ...draft.advances, paid: { ...draft.advances.paid, [n]: { ...draft.advances.paid[n], [k]: v } } } });
@@ -83,7 +83,6 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
 
     const pending = [
         ...auto.missing,
-        suggested.disposed.some((a) => !draft.sales.some((s) => s.id === a.id)) && "Hay bienes de uso dados de baja en el ejercicio: si se vendieron, cargalos en «Venta de bienes de uso».",
         securities.length > 0 && "Hay cuentas de acciones, títulos o derivados en los resultados: si hubo ventas o rescates, cargalos en «Acciones, títulos y derivados».",
         draft.specific.items.some((x) => !blank(x.result) && blank(x.booked)) && "Hay una venta de acciones o títulos sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
         draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
@@ -196,6 +195,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 <p>De cada auto se deduce la amortización, el alquiler o el leasing que corresponde a uno de $ 20.000, y hasta $ 7.200 por año de combustible, patente, seguro y mantenimiento. El resto se suma solo a la ganancia.</p>
                 <p>No cargues camionetas de carga ni camiones, ni los autos cuando la actividad principal es alquilarlos, el taxi, el remis o los viajantes de comercio.</p>
                 {canEdit && possibleCars.length > 0 && <ul>{possibleCars.map((a) => <li key={a.id}>{a.name}: amortización {pesos(a.depreciation)}{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`Es un auto: ${a.name}`} onClick={() => change({ cars: [...draft.cars, { assetId: a.id, name: a.name.slice(0, 300), depreciation: formatMoney(a.depreciation), years: a.years, expenses: "" }] })}>Es un auto</button>{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`No lleva tope: ${a.name}`} onClick={() => change({ uncapped: [...draft.uncapped, a.id] })}>No lleva tope</button></li>)}</ul>}
+                {suggested.assets.some((a) => a.cap && !isCar(a.id) && !draft.uncapped.includes(a.id)) && <ul>{suggested.assets.filter((a) => a.cap && !isCar(a.id) && !draft.uncapped.includes(a.id)).map((a) => <li key={a.id}>{a.name}: el tope de la amortización ya está aplicado, según «Bienes de uso»{" "}{canEdit && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Cargar los gastos de ${a.name}`} onClick={() => change({ cars: [...draft.cars, { assetId: a.id, name: a.name.slice(0, 300), depreciation: formatMoney(a.depreciation), years: a.years, expenses: "" }] })}>Cargar sus gastos</button>}</li>)}</ul>}
                 {suggested.assets.some((x) => draft.uncapped.includes(x.id)) && <ul>{suggested.assets.filter((x) => draft.uncapped.includes(x.id)).map((x) => <li key={x.id}>{x.name}: no lleva tope{" "}{canEdit && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Cambiar: ${x.name}`} onClick={() => change({ uncapped: draft.uncapped.filter((id) => id !== x.id) })}>Cambiar</button>}</li>)}</ul>}
                 {draft.cars.map((c, i) => (
                     <fieldset key={i} disabled={!canEdit} style={row}>

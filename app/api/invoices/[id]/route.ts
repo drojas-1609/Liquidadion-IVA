@@ -275,6 +275,7 @@ export const DELETE = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if (locked.periodId !== periodId || locked.clientId !== clientId) throw new ConflictError(STALE_MESSAGE);
 
         await assertNotIssued(tx, id);
+        if (await tx.fixedAssetInvoice.count({ where: { invoiceId: id, organizationId } })) throw new ConflictError("el comprobante está asociado a un bien de uso: quitalo primero en Contabilidad › Bienes de uso");
         const lockedLines = await tx.invoiceVatLine.findMany({
             where: { invoiceId: id, organizationId },
             select: { vatRateCode: true },
