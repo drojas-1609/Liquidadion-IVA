@@ -35,9 +35,16 @@ describe("tope de compras a monotributistas", () => {
         expect(one([buy("80|9", 1000), ...many(9, "80|1", 100), c("80|1", -100, 6, false)])).toMatchObject({ operations: 9, amount: "800.00", status: "CAPPED" });
         expect(one([buy("80|9", 1000), c("80|1", -100, 6, false)]).excess).toBe("0.00");
     });
-    it("ficha exenta o social: sin tope, salvo que el estudio diga qué vende", () => {
-        expect([4, 13, null].map((k) => one([buy("80|9", 100), c("80|1", 100, k)]).status)).toEqual(["EXEMPT", "SOCIAL", "CAPPED"]);
-        expect(one([buy("80|9", 100), c("80|1", 100, 13)], { "80|1": "GOODS" }).status).toBe("CAPPED");
+    it("ficha exenta: sin tope, salvo que el estudio diga qué vende; la del monotributo social tiene tope", () => {
+        expect([4, 13, null].map((k) => one([buy("80|9", 100), c("80|1", 100, k)]).status)).toEqual(["EXEMPT", "CAPPED", "CAPPED"]);
+        expect(one([buy("80|9", 100), c("80|1", 100, 4)], { "80|1": "GOODS" }).status).toBe("CAPPED");
+        expect(one([buy("80|9", 1000), ...many(24, "80|1", 100, 13)]).status).toBe("RECURRENT");
+    });
+    it("promovido: no se deduce nada, aunque sea recurrente, y no gasta el 8 % de los demás", () => {
+        for (const choices of [{}, { "80|1": "SERVICES" }]) expect(one([buy("80|9", 97600), ...many(24, "80|1", 100, 16)], choices)).toMatchObject({ status: "PROMOTED", excess: "2400.00" });
+        expect(one([buy("80|9", 100), c("80|1", 100, 16)], { "80|1": "NONE" })).toMatchObject({ status: "NONE", excess: "0.00" });
+        const r = settleCap([buy("80|9", 82000), c("80|1", 10000, 16), ...["2", "3", "4", "5"].map((k) => c(`80|${k}`, 2000)), c("80|6", 500, 16, true, true)], {});
+        expect(r).toMatchObject({ base: "100500.00", all: "8040.00", excess: "10000.00", capitalGoods: "500.00" });
     });
     it("los bienes de uso cuentan en el total, sin recorte", () => expect(settleCap([c("80|1", 1000, 6, true, true)], {})).toMatchObject({ base: "1000.00", excess: "0.00", capitalGoods: "1000.00" }));
     it("sin documento no se puede saber si es recurrente", () => expect(one([buy("80|9", 100), ...many(30, "-", 10)]).status).toBe("CAPPED"));

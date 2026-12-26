@@ -123,10 +123,12 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect(cap.suppliers).toMatchObject([{ key: "80|20999999991", operations: 1, status: "CAPPED", amount: "1000.00" }]);
         expect(Number(cap.excess)).toBeCloseTo(1000 - Number(cap.base) * 0.02, 2);
         const card = await db.clientCounterparty.create({ data: { ...scope, docType: 80, docNumber: "20999999991", name: "Monotributista Sintético", vatConditionCode: 13 } });
-        expect((await load()).summary.cap).toMatchObject({ excess: "0.00", suppliers: [{ status: "SOCIAL" }] });
+        expect((await load()).summary.cap).toMatchObject({ excess: cap.excess, suppliers: [{ status: "CAPPED" }] });
+        await db.clientCounterparty.update({ where: { id: card.id }, data: { vatConditionCode: 16 } });
+        expect((await load()).summary.cap).toMatchObject({ excess: "1000.00", suppliers: [{ status: "PROMOTED" }] });
         const saved = await put({ year: 2026, version: now.version, data: { ...DATA, monotributistas: { "80|20999999991": "GOODS" } } });
         expect(saved.status).toBe(200);
-        expect((await load()).summary.cap.excess).toBe(cap.excess);
+        expect((await load()).summary.cap.excess).toBe("1000.00");
         expect((await load(2027)).data.monotributistas).toEqual({ "80|20999999991": "GOODS" });
         await db.clientCounterparty.delete({ where: { id: card.id } });
         await db.invoice.delete({ where: { id: bought.id } });

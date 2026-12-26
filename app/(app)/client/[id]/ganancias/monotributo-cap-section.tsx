@@ -27,7 +27,7 @@ export function MonotributoCapSection({ cap, choices, disabled, onChange, childr
             {Number(cap.excess) !== 0 && <p><strong>No se deducen {pesos(cap.excess)}.</strong></p>}
             <ul>
                 {has("PENDING") && <li>Hay proveedores con entre 10 y 23 facturas: indicá si venden bienes o servicios. Con servicios o alquileres no tienen tope.</li>}
-                {has("SOCIAL") && <li>Hay monotributistas sociales: no se les aplica el tope, porque la ley los trata aparte. Si alguno ya pasó al monotributo general, actualizá su ficha.</li>}
+                {has("PROMOTED") && <li>Hay trabajadores independientes promovidos: lo que se les compra no se deduce, aunque sean recurrentes. Si alguno ya pasó al monotributo general, actualizá su ficha.</li>}
                 {Number(cap.capitalGoods) !== 0 && <li>Hay {pesos(cap.capitalGoods)} en bienes de uso comprados a monotributistas: la app no recorta su amortización. Revisá si corresponde.</li>}
                 <li>Se reconocen por la factura C, y las fichas con «IVA Sujeto Exento» quedan sin tope. Los importes salen de lo último guardado.</li>
             </ul>

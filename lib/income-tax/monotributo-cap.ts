@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { VAT_CONDITION_MONOTRIBUTO_PROMOVIDO } from "../arca/catalogs";
 import { roundMoney, sum, ZERO } from "../decimal";
 import type { CapChoices, CAP_STATUS } from "./monotributo-cap-types";
 import { NONE } from "./types";
@@ -11,11 +12,12 @@ export interface CapRow {
 }
 
 /** Más de 23 compras o de 9 servicios en el ejercicio: recurrente (RG 4309, art. 72). */
-const RECURRENT = { GOODS: 23, SERVICES: 9 }, EXEMPT = 4, SOCIAL = 13;
+const RECURRENT = { GOODS: 23, SERVICES: 9 }, EXEMPT = 4;
 
 /**
  * Tope a lo comprado a monotributistas: 2 % por proveedor y 8 % entre todos, sobre el total de compras del ejercicio
  * (Ley 24.977, art. 29; decreto 1/2010, art. 43). Los bienes de uso cuentan en el total y no se recortan.
+ * Lo comprado a un trabajador independiente promovido no se deduce, aunque sea recurrente (arts. 29, último párrafo, y 32).
  */
 export function settleCap(rows: readonly CapRow[], choices: CapChoices) {
     const base = sum(rows.map((r) => r.amount)), one = roundMoney(base.times("0.02")), all = roundMoney(base.times("0.08"));
@@ -23,11 +25,11 @@ export function settleCap(rows: readonly CapRow[], choices: CapChoices) {
     const list = [...Map.groupBy(rows.filter((r) => r.monotributista), (r) => r.supplier)].map(([key, own]) => {
         const choice = choices[key], operations = own.filter((r) => r.monotributista!.operation).length, condition = own[0].monotributista!.condition;
         const recurrent = key !== NONE && operations > RECURRENT[choice === "SERVICES" ? "SERVICES" : "GOODS"];
-        const status: keyof typeof CAP_STATUS = choice === "NONE" ? "NONE" : !choice && condition === EXEMPT ? "EXEMPT" : !choice && condition === SOCIAL ? "SOCIAL"
+        const status: keyof typeof CAP_STATUS = choice === "NONE" ? "NONE" : !choice && condition === EXEMPT ? "EXEMPT" : condition === VAT_CONDITION_MONOTRIBUTO_PROMOVIDO ? "PROMOTED"
             : recurrent ? "RECURRENT" : !choice && key !== NONE && operations > RECURRENT.SERVICES ? "PENDING" : "CAPPED";
-        const amount = sum(own.filter((r) => !r.capitalGoods).map((r) => r.amount)), limited = (status === "CAPPED" || status === "PENDING") && amount.isPositive();
-        if (status === "CAPPED" || status === "PENDING") capitalGoods = capitalGoods.plus(sum(own.filter((r) => r.capitalGoods).map((r) => r.amount)));
-        const allowed = limited ? (amount.greaterThan(one) ? (one.isPositive() ? one : ZERO) : amount) : ZERO;
+        const amount = sum(own.filter((r) => !r.capitalGoods).map((r) => r.amount)), applies = status === "CAPPED" || status === "PENDING" || status === "PROMOTED", limited = applies && amount.isPositive();
+        if (applies) capitalGoods = capitalGoods.plus(sum(own.filter((r) => r.capitalGoods).map((r) => r.amount)));
+        const allowed = limited && status !== "PROMOTED" ? (amount.greaterThan(one) ? (one.isPositive() ? one : ZERO) : amount) : ZERO;
         return { key, name: own.find((r) => r.name)?.name ?? "", operations, status, amount, limited, allowed };
     }).sort((a, b) => b.amount.comparedTo(a.amount));
     const total = sum(list.map((s) => s.allowed));
