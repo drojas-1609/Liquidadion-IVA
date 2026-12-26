@@ -10,6 +10,7 @@ import { applyCompanyAuto, type BookMovement } from "./company-auto";
 import { computeCompany, defaultExposure, parseCompanyData } from "./company";
 import { planAdvances, type PriorYear } from "./company-advances";
 import { addMonths, EMPTY_COMPANY, isBankTax, looksLikeCar, type CompanyData } from "./company-types";
+import { loadCreditBooks } from "./credits-store";
 import { settleCap } from "./monotributo-cap";
 import { loadPurchases } from "./purchases";
 import type { PartnerShare } from "./shares";
@@ -55,7 +56,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
     const movements = { ...scope, ledger: "HISTORIC", kind: { not: "OPENING" }, date: { gte: fy.startDate, lte: fy.endDate } } satisfies Prisma.JournalEntryWhereInput;
     const [saved, plan, totals, special, indexRows, corporate, partners, run, client, disposed, priorSales, purchases, depreciable] = await Promise.all([
         db.clientIncomeTaxYear.findFirst({ where: { ...scope, year: fy.endDate.getUTCFullYear() }, select: { data: true, updatedAt: true } }),
-        db.chartAccount.findMany({ where: scope, select: { id: true, code: true, name: true, eeccEspGroup: true, eeccErGroup: true, eeccRelatedParty: true, eeccPartnerId: true } }),
+        db.chartAccount.findMany({ where: scope, select: { id: true, code: true, name: true, role: true, eeccEspGroup: true, eeccErGroup: true, eeccRelatedParty: true, eeccPartnerId: true } }),
         db.journalLine.groupBy({ by: ["accountId"], where: { entry: movements }, _sum: { debit: true, credit: true } }),
         db.journalEntry.findMany({ where: { ...scope, sourceKey: { in: [openingSourceKey(fy.id, "HISTORIC"), axiSourceKey(fy.id)] } }, select: { sourceKey: true, lines: { select: { accountId: true, debit: true, credit: true } } } }),
         db.facpceIndex.findMany({ where: { month: { gte: "2017-12", lte: close } }, select: { month: true, value: true } }),
@@ -79,7 +80,7 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
         return { preTax: sum(own.filter((l) => !isTax(l)).map((l) => l.amount)).negated().toFixed(2), tax: sum(own.filter(isTax).map((l) => l.amount)).toFixed(2) };
     };
 
-    const bankTax = (g: EspGroup) => totals.filter((t) => group(t.accountId) === g && isBankTax(byId.get(t.accountId)!.name));
+    const bankTax = (g: EspGroup) => totals.filter((t) => group(t.accountId) === g && (byId.get(t.accountId)!.role === "IDCB_COMPUTABLE" || isBankTax(byId.get(t.accountId)!.name)));
 
     const openingTotals = new Map<string, Prisma.Decimal>();
     for (const l of lines(openingSourceKey(fy.id, "HISTORIC")) ?? []) openingTotals.set(l.accountId, (openingTotals.get(l.accountId) ?? ZERO).plus(net(l)));
@@ -122,7 +123,10 @@ export async function loadCompanyTax(db: Db, scope: Scope, fiscalYearId: string,
     // Del activo, sólo los débitos: los créditos son lo ya usado.
     const bankTaxBooked = { expense: sum(bankTax("RESULT").map((t) => net(t._sum))).toFixed(2), asset: sum(bankTax("TAX_CREDITS").map((t) => D(t._sum.debit ?? 0))).toFixed(2) };
     const section = corporate?.legalForm === "SECTION_IV", cap = settleCap(purchases, data.monotributistas), representation = booked(/representaci[oó]n/i), wages = booked(/sueldos|jornales|remuneraciones/i);
-    const auto = applyCompanyAuto(data, { movements: suggested, assets, capExcess: cap.excess, bankTax: bankTaxBooked, representation, wages, simple: section && !data.opted, withoutDepreciation: !run && depreciable > 0 });
+    // Nueve anticipos mensuales desde el sexto mes (RG 5211, arts. 4 y 5); hasta el sexto del ejercicio siguiente, los atrasados.
+    const start = iso(fy.startDate).slice(0, 7), lastDay = new Date(Date.parse(`${addMonths(start, 17)}-01T00:00:00Z`) - 86_400_000);
+    const credits = await loadCreditBooks(db, scope, plan.map((a) => ({ id: a.id, name: a.name, role: a.role, group: a.eeccEspGroup })), { from: iso(fy.startDate), to: iso(fy.endDate) }, { from: `${addMonths(start, 5)}-01`, to: iso(lastDay) });
+    const auto = applyCompanyAuto(data, { credits, movements: suggested, assets, capExcess: cap.excess, bankTax: bankTaxBooked, representation, wages, simple: section && !data.opted, withoutDepreciation: !run && depreciable > 0 });
     const tax = computeCompany({
         startDate: iso(fy.startDate), endDate: iso(fy.endDate), simple: section,
         adjusted: resultOf([...historicLines, ...axiLines]), historic: resultOf(historicLines), opening,

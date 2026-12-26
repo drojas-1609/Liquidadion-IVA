@@ -5,6 +5,7 @@ import { formatMoney } from "../format";
 import { CAR_COST } from "./asset-sales-types";
 import { looksLikeCar } from "./company-types";
 import type { BookChoice, Category, YearData } from "./types";
+import { autoCredits, type AutoCreditKey, type CreditBooks } from "./withholdings";
 
 type Dec = Prisma.Decimal;
 /** Cuenta de resultados con lo registrado en el año fuera de los libros de compras y ventas. balance: debe menos haber. */
@@ -14,6 +15,9 @@ export interface BooksInput {
     accounts: readonly BookAccount[]; assets: readonly BookAsset[];
     /** Impuesto a los débitos y créditos computable a cuenta, según los libros. */
     bankTax: Dec;
+    credits: CreditBooks;
+    /** Percepciones nacionales de las compras: el comprobante no dice de qué impuesto son. */
+    nationalPerceptions: Dec;
     employees: boolean; pendingMovements: number; stock: boolean; monthsWithoutIibb: readonly number[];
     /** Compras de bienes de uso del año. */
     capitalGoods: Dec;
@@ -94,9 +98,12 @@ export function applyBooks(data: YearData, input: BooksInput, { year, indexes, d
     if (pending.length > 0) missing.unshift(`Elegí la categoría general de los gastos: hay ${pending.length} ${pending.length === 1 ? "concepto" : "conceptos"} de la contabilidad sin sumar, por $ ${formatMoney(sum(pending).toFixed(2))}.`);
 
     const credits = { ...data.credits }, deductions = { ...data.deductions };
-    if (!credits.BANK_TAX && input.bankTax.greaterThan(0) && !monotributo) credits.BANK_TAX = input.bankTax.toFixed(2);
+    const free = input.bankTax.minus(input.credits.bankTaxUsed), bankTax = free.isNegative() ? ZERO : free, auto = autoCredits(data.withholdings, monotributo ? null : input.credits);
+    if (!credits.BANK_TAX && bankTax.greaterThan(0) && !monotributo) credits.BANK_TAX = bankTax.toFixed(2);
+    for (const [k, a] of Object.entries(auto) as [AutoCreditKey, { amount: string }][]) credits[k] ??= a.amount;
     if (!deductions.SELF_EMPLOYED && selfEmployed.greaterThan(0)) deductions.SELF_EMPLOYED = selfEmployed.toFixed(2);
 
+    if (input.nationalPerceptions.greaterThan(0) && credits.PERCEPTION === undefined) missing.push(`En las compras hay $ ${formatMoney(input.nationalPerceptions.toFixed(2))} de percepciones nacionales: importá «Mis Retenciones» para tomar las de Ganancias.`);
     if (!monotributo) {
         if (input.pendingMovements > 0) missing.push(`Hay ${input.pendingMovements} movimientos de banco o tarjeta sin confirmar: sus gastos no están sumados.`);
         if (input.monthsWithoutIibb.length > 0) missing.push(`No hay asiento de Ingresos Brutos en ${input.monthsWithoutIibb.map((m) => String(m).padStart(2, "0")).join(", ")}: si es contribuyente, cerrá esos meses para que se sumen.`);
@@ -107,6 +114,6 @@ export function applyBooks(data: YearData, input: BooksInput, { year, indexes, d
     }
     if (!otherIncome.isZero()) missing.push(`La contabilidad tiene ingresos que no vienen de facturas ($ ${formatMoney(otherIncome.toFixed(2))}): si corresponde, cargalos en «Otras rentas».`);
     if (data.adjustments.some((a) => a.reason === "AMORTIZATION") && items.some((i) => i.source === "ASSETS" && i.category && Number(i.used) !== 0)) missing.push("Hay amortizaciones cargadas en «Ajustes» y también calculadas por la app: revisá que no estén dos veces.");
-    return { full: { ...data, adjustments, credits, deductions }, view: { items, missing, bankTax: input.bankTax.toFixed(2), selfEmployed: selfEmployed.toFixed(2) } };
+    return { full: { ...data, adjustments, credits, deductions }, view: { items, missing, credits: auto, bankTax: bankTax.toFixed(2), selfEmployed: selfEmployed.toFixed(2) } };
 }
 export type BooksView = ReturnType<typeof applyBooks>["view"];

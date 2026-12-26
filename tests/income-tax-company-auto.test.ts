@@ -7,7 +7,7 @@ import { CAP_NOTE } from "@/lib/income-tax/monotributo-cap-types";
 /** Datos sintéticos. */
 const asset = (over: Partial<CompanyAsset> = {}): CompanyAsset => ({ id: "f1", name: "Torno", car: false, years: 10, depreciation: "100.00", update: "300.00", noIndex: false, ...over });
 const movement = (over: Partial<BookMovement> = {}): BookMovement => ({ key: "E:e1", kind: "DIVIDEND", month: "2026-06", amount: "400.00", note: "Retiro", review: false, ...over });
-const run = (books: Partial<CompanyBooks>, data: Partial<CompanyData> = {}) => applyCompanyAuto({ ...EMPTY_COMPANY, ...data }, { movements: [], assets: [], capExcess: "0.00", bankTax: { expense: "0.00", asset: "0.00" }, representation: "0.00", wages: "0.00", simple: false, withoutDepreciation: false, ...books });
+const run = (books: Partial<CompanyBooks>, data: Partial<CompanyData> = {}) => applyCompanyAuto({ ...EMPTY_COMPANY, ...data }, { movements: [], assets: [], capExcess: "0.00", bankTax: { expense: "0.00", asset: "0.00" }, credits: { withholding: "0.00", perception: "0.00", national: "0.00", advance: "0.00", bankTaxUsed: "0.00", from: "2025-08-01", to: "2026-07-31" }, representation: "0.00", wages: "0.00", simple: false, withoutDepreciation: false, ...books });
 const adjustments = (r: ReturnType<typeof run>) => r.full.adjustments.map((a) => [a.kind, a.sign, a.amount]);
 
 describe("lo automático en sociedades", () => {
@@ -73,6 +73,6 @@ describe("lo automático en sociedades", () => {
         expect(parseCompanyData(old)).toMatchObject({ ok: true, value: { auto: {}, uncapped: [] } });
         const now = { ...EMPTY_COMPANY, auto: { CAP: "0.00", "E:abc": "1.00" }, uncapped: ["f1"], credits: { BANK_TAX: "0.00" } };
         expect(parseCompanyData(now)).toEqual({ ok: true, value: now });
-        for (const over of [{ auto: { OTRO: "1.00" } }, { auto: { CAP: "-1" } }, { uncapped: ["x y"] }, { credits: { WITHHOLDING: "0.00" } }, { representation: { amount: "x", wages: "" } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, ...over }).ok).toBe(false);
+        for (const over of [{ auto: { OTRO: "1.00" } }, { auto: { CAP: "-1" } }, { uncapped: ["x y"] }, { credits: { PRIOR_BALANCE: "0.00" } }, { representation: { amount: "x", wages: "" } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, ...over }).ok).toBe(false);
     });
 });

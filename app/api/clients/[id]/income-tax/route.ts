@@ -10,6 +10,10 @@ import { lockClientForUpdate } from "@/lib/client-lock";
 import { parseCompanyData } from "@/lib/income-tax/company";
 import { companyPapers } from "@/lib/income-tax/company-store";
 import { isHumanCuit, parseYearData } from "@/lib/income-tax/types";
+import { withholdingKey, type Withholding } from "@/lib/income-tax/withholdings";
+
+/** Todas las retenciones guardadas en una fila: las de la persona y las de cada ejercicio de la sociedad. */
+const savedWithholdings = (json: unknown) => [json, ...Object.values(companyPapers(json))].flatMap((d) => (d as { withholdings?: Withholding[] } | null)?.withholdings ?? []);
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -43,6 +47,13 @@ export const PUT = withApiAuthz(async (request: Request, ctx: Ctx) => {
         if (typeof year !== "number") throw new ValidationError("Año inválido.", "year");
         const current = await tx.clientIncomeTaxYear.findFirst({ where: { organizationId, clientId: id, year }, select: { data: true, updatedAt: true } });
         if ((current?.updatedAt.toISOString() ?? null) !== body?.version) throw new ConflictError("Otra persona guardó cambios en este año. Recargá la página para verlos antes de guardar.");
+        // El archivo de ARCA no dice de quién es: si una fila nueva ya está en otro cliente, se cargó en el lugar equivocado.
+        const known = new Set(savedWithholdings(current?.data).map(withholdingKey)), added = parsed.value.withholdings.map(withholdingKey).filter((k) => !known.has(k));
+        if (added.length > 0) {
+            const others = await tx.clientIncomeTaxYear.findMany({ where: { organizationId, clientId: { not: id } }, select: { data: true } });
+            const taken = new Set(others.flatMap((o) => savedWithholdings(o.data)).map(withholdingKey));
+            if (added.some((k) => taken.has(k))) throw new ValidationError("El archivo de «Mis Retenciones» tiene movimientos que ya están cargados en otro cliente: revisá que sea de este.", "data");
+        }
         if (fiscalYearId) data = { company: { ...companyPapers(current?.data), [fiscalYearId]: data } };
         const row = await tx.clientIncomeTaxYear.upsert({
             where: { clientId_year: { clientId: id, year } },

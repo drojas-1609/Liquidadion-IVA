@@ -10,6 +10,7 @@ import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT,
 import { inflationAdjustment } from "./inflation";
 import { isCountry, onlyTaxedAbroad } from "./treaties";
 import { CREDIT_LABEL, type CreditKey } from "./types";
+import { cleanWithholdings, isWithholdings } from "./withholdings";
 
 /**
  * Ganancias de sociedades: del resultado del balance al impositivo, en el orden del F.713 de ARCA.
@@ -251,7 +252,8 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation, monotributistas = {}, auto = {}, uncapped = [] } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation, monotributistas = {}, auto = {}, uncapped = [], withholdings = [] } = body;
+    if (!isWithholdings(withholdings)) return bad("Revisá las retenciones importadas.");
     if (!isObject(auto) || Object.keys(auto).length > 5000 || !Object.entries(auto).every(([k, a]) => /^(DEPRECIATION|CAP|BANK_TAX|[EA]:\w{1,40})$/.test(k) && isAmount(a))) return bad("Revisá los importes corregidos de lo que la app calcula sola.");
     if (!Array.isArray(uncapped) || uncapped.length > 500 || !uncapped.every((id) => typeof id === "string" && /^\w{1,40}$/.test(id))) return bad("Revisá los autos sin tope.");
     if (!isCapChoices(monotributistas)) return bad("Revisá qué venden los proveedores monotributistas.");
@@ -263,7 +265,7 @@ export function parseCompanyData(body: unknown): Result {
     if (!isAmount(donations) || !isAmount(soldAssets)) return bad("Revisá las donaciones y el valor de los bienes vendidos.");
     if (!Object.entries(exposed).every(([k, v]) => /^\w{1,40}$/.test(k) && typeof v === "boolean")) return bad("Revisá las cuentas del ajuste estático.");
     if (!Object.entries(losses).every(([m, a]) => MONTH.test(m) && isPositive(a))) return bad("Cada pérdida anterior lleva su mes de cierre y un importe mayor que cero.");
-    if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && (isPositive(a) || (k === "BANK_TAX" && a === "0.00")))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
+    if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && (isPositive(a) || (k !== "PRIOR_BALANCE" && a === "0.00")))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (!Object.entries(withdrawals).every(([k, a]) => /^\d{2}-\d{8}-\d$/.test(k) && isPositive(a))) return bad("Revisá los retiros de los socios.");
     if (!Array.isArray(cars) || cars.length > 500 || !cars.every((c) => isObject(c) && typeof c.assetId === "string" && /^\w{0,40}$/.test(c.assetId) && isNote(c.name) && isAmount(c.depreciation) && isAmount(c.expenses) && Number.isInteger(c.years) && Number(c.years) >= 1 && Number(c.years) <= 50)) return bad("Revisá los autos: cada uno lleva sus importes y una vida útil de 1 a 50 años.");
     const sold = parseSales(sales);
@@ -283,7 +285,7 @@ export function parseCompanyData(body: unknown): Result {
         sales: sold.value,
         monotributistas: { ...monotributistas },
         representation: { amount: representation.amount as string, wages: representation.wages as string },
-        auto: { ...auto } as CompanyData["auto"], uncapped: [...uncapped] as string[],
+        auto: { ...auto } as CompanyData["auto"], uncapped: [...uncapped] as string[], withholdings: cleanWithholdings(withholdings),
         advances: { base: advances.base as string, paid: Object.fromEntries(Object.entries(paid).map(([n, p]) => [n, { ...(p as object) }])) },
         opted, donations, soldAssets, exposed: { ...exposed } as CompanyData["exposed"], losses: { ...losses } as CompanyData["losses"], credits: { ...credits } as CompanyData["credits"], withdrawals: { ...withdrawals } as CompanyData["withdrawals"],
         directors: { amount: directors.amount, people: Number(directors.people), booked: directors.booked },

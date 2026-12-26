@@ -8,6 +8,7 @@ vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (H.
 import { PUT } from "@/app/api/clients/[id]/income-tax/route";
 import { loadIncomeTaxYear } from "@/lib/income-tax/store";
 import { EMPTY_YEAR, type YearData } from "@/lib/income-tax/types";
+import type { Withholding } from "@/lib/income-tax/withholdings";
 
 /** Resumen anual de Ganancias en PostgreSQL local, con datos sintéticos. */
 const url = process.env.PR17_LOCAL_PG_URL;
@@ -62,6 +63,7 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
 
     const DATA: YearData = { ...EMPTY_YEAR, activities: { "691001": 4 }, adjustments: [{ side: "INCOME", category: 4, reason: "PRIOR_YEAR", amount: "50.00", note: "" }],
         modality: "SIMPLIFIED", family: [{ kind: "CHILD", months: 3, share: 50 }], special: { personalWork: true, newProfessional: true, contributionsPaid: true }, deductions: { SELF_EMPLOYED: "10.00" }, credits: { WITHHOLDING: "20.00" } };
+    const RETENTION: Withholding = { tax: 217, regime: "78", regimeName: "Sintético", agent: "30999999995", name: "Agente", date: "2026-03-15", certificate: "1", voucher: "1", kind: "WITHHOLDING", amount: "20.00" };
 
     it("lee el año por fecha de emisión, con notas de crédito y sin IVA; el estudio asigna y recalcula", async () => {
         const before = await load();
@@ -69,7 +71,7 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect(before.summary.monthsWithoutSales).toHaveLength(11);
         expect((await put({ year: 2026, version: null, data: DATA })).status).toBe(200);
         expect((await load()).summary.categories).toEqual([{ category: 4, income: "900.00", incomeAdjustments: "50.00", expense: "300.00", expenseAdjustments: "0.00", other: "0.00", net: "650.00" }]);
-        expect(await load()).toMatchObject({ data: DATA, tax: { result: "640.00", tax: "0.00", balance: "-20.00" }, nationalPerceptions: "0.00" });
+        expect(await load()).toMatchObject({ data: DATA, tax: { result: "640.00", tax: "0.00", balance: "-20.00" } });
         expect(await db.auditLog.count({ where: { organizationId: ORG, action: "client.income_tax_year" } })).toBe(1);
     });
     it("el año siguiente propone categorías, modalidad y familia; no importes ni confirmaciones", async () => {
@@ -144,6 +146,32 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         expect((await put({ year: 2026, version: fixed.body.version, data: { ...DATA, books: { "otra cosa": {} } } })).status).toBe(422);
         expect((await put({ year: 2026, version: fixed.body.version, data: DATA })).status).toBe(200);
         await db.journalEntry.deleteMany({ where: scope }); await db.fixedAsset.deleteMany({ where: scope }); await db.chartAccount.deleteMany({ where: scope });
+    });
+    it("anticipos y retenciones: los libros en su tramo, lo importado de ARCA primero, y no pasan al año siguiente ni a otro cliente", async () => {
+        const account = (code: string, name: string, over: object = {}) => db.chartAccount.create({ data: { ...scope, code, name, imputable: true, ...over } });
+        for (const [code, name] of [["1", "Activo"], ["1.01", "Caja y bancos"], ["1.04", "Créditos fiscales"]]) await account(code, name, { imputable: false });
+        const bank = await account("1.01.01.01", "Banco"), paid = await account("1.04.03.02", "Anticipos de Impuesto a las Ganancias"), held = await account("1.04.03.04", "Retenciones de Ganancias sufridas");
+        let number = 900;
+        const entry = (accountId: string, date: string, amount: number, over: object = {}) => db.journalEntry.create({ data: { ...scope, number: ++number, kind: "TAX_PAYMENT", description: "Sintético", date: new Date(`${date}T00:00:00Z`), ...over, lines: { create: [[accountId, amount], [bank.id, -amount]].map(([id, v], position) => ({ accountId: String(id), debit: Math.max(Number(v), 0), credit: Math.max(-Number(v), 0), position, organizationId: ORG })) } } });
+        await entry(paid.id, "2026-06-15", 7); await entry(paid.id, "2026-08-14", 100); await entry(paid.id, "2027-02-15", 200); await entry(paid.id, "2027-08-13", 50);
+        await entry(paid.id, "2026-12-31", -300); await entry(paid.id, "2026-10-01", 40, { kind: "OPENING" }); await entry(held.id, "2026-05-10", 35);
+
+        const { version } = await load(), saved = await put({ year: 2026, version, data: { ...DATA, credits: {} } });
+        expect(saved.status).toBe(200);
+        expect((await load()).books.credits).toEqual({ WITHHOLDING: { amount: "35.00", source: "la contabilidad" }, ADVANCE: { amount: "300.00", source: "la contabilidad, pagos del 01/08/2026 al 31/07/2027" } });
+        expect((await load()).tax?.balance).toBe("-335.00");
+        const imported = await put({ year: 2026, version: saved.body.version, data: { ...DATA, credits: {}, withholdings: [RETENTION] } });
+        expect(imported.status).toBe(200);
+        expect((await load()).tax?.balance).toBe("-320.00");
+        expect((await load(2027)).data.withholdings).toEqual([]);
+        // El mismo movimiento no puede ser de dos clientes.
+        await db.client.create({ data: { id: "cligan0003", organizationId: ORG, name: "Otro", cuit: "27111111114", condition: "Responsable Inscripto" } });
+        const other = (w: Withholding[]) => put({ year: 2026, version: null, data: { ...DATA, withholdings: w } }, OWNER, "cligan0003");
+        expect((await other([RETENTION])).body.error.message).toContain("otro cliente");
+        expect((await other([{ ...RETENTION, certificate: "2" }])).status).toBe(200);
+        await db.client.delete({ where: { id: "cligan0003" } });
+        expect((await put({ year: 2026, version: imported.body.version, data: DATA })).status).toBe(200);
+        await db.journalEntry.deleteMany({ where: scope }); await db.chartAccount.deleteMany({ where: scope });
     });
     it("tope de compras a monotributistas: factura C, condición de la ficha y elección guardada", async () => {
         const period = await db.period.findFirstOrThrow({ where: { ...scope, year: 2026 } });

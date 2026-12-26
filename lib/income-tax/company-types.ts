@@ -1,6 +1,7 @@
 import type { CapChoices } from "./monotributo-cap-types";
 import type { AssetSale } from "./asset-sales-types";
 import type { CreditKey } from "./types";
+import type { Withholding } from "./withholdings";
 
 /** Datos de Ganancias de sociedades que carga el estudio. Sin cálculo: también los usa la pantalla. */
 export const addMonths = (month: string, n: number) => { const [y, m] = month.split("-").map(Number), t = y * 12 + m - 1 + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`; };
@@ -58,6 +59,8 @@ export interface CompanyData {
     /** Sociedad simple que optó por tributar como sociedad de capital (art. 73 inc. a) punto 8). */
     opted: boolean;
     adjustments: CompanyAdjustment[];
+    /** Importadas de «Mis Retenciones». */
+    withholdings: Withholding[];
     /** Importes que el estudio corrigió en lo que la app calcula sola. En cero: descartado. */
     auto: Record<string, string>;
     /** Bienes de uso que parecen autos y no llevan tope. */
@@ -90,4 +93,4 @@ export interface CompanyData {
     /** Sociedad simple: CUIT del socio → retiros y sueldos que el balance tomó como gasto (art. 92 inc. b). */
     withdrawals: Record<string, string>;
 }
-export const EMPTY_COMPANY: CompanyData = { auto: {}, uncapped: [], monotributistas: {}, opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, securitiesLosses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "", wages: "" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };
+export const EMPTY_COMPANY: CompanyData = { withholdings: [], auto: {}, uncapped: [], monotributistas: {}, opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, securitiesLosses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "", wages: "" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };
