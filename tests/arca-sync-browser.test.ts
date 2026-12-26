@@ -65,6 +65,20 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
         expect(result.files).toHaveLength(1);
         expect(Buffer.from(result.files[0].file, "base64")).toEqual(Buffer.from(text));
     });
+    it("retenciones propias: en el mes en curso consulta hasta hoy", async () => {
+        const envelope = sealCredential({ cuit: COMPANY, password: "sintetica" }, scope, Buffer.from(KEY, "hex"));
+        const own = { storedCredential: { targetCuit: COMPANY, envelope } };
+        const screen = () => arca({ loginCuit: COMPANY, represented: [], modernTaxExport: "direct", modernTaxLastDay: "20261009" });
+        // 23:30 del 9 en Argentina: en UTC ya es 10.
+        vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-10T02:30:00Z") });
+        try {
+            expect(await run("RETENTIONS", screen(), own)).toEqual({ files: [], empty: true });
+            // Un mes terminado sigue pidiéndose completo: esta pantalla no lo acepta y el registro dice dónde se cortó.
+            vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+            expect(await failure(run("RETENTIONS", screen(), own))).toBe("ARCA_TIMEOUT_QUERY");
+            expect(steps()).toContain("[arca-sync] timeout step=tax-modern-wait-results");
+        } finally { vi.useRealTimers(); }
+    });
     describe("Mis Retenciones, versión anterior, de una sociedad representada", () => {
         it("percepciones: completa el formulario y toma el texto que se abre en la pestaña", async () => {
             const text = syntheticTaxText([perception]);
@@ -171,6 +185,24 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
             expect(fake.log.portalImports.map(i => i.book)).toEqual(["compras", "turiva"]);
             expect(result).toEqual({ files: [], empty: true });
+        });
+
+        it("si la pestaña TurIVA de compras no importa desde ARCA y está vacía, entrega el libro general", async () => {
+            const fake = arca({ portal: { noTurivaImport: true, found: { compras: 1 }, books: { compras: csv } } });
+            const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalExports).toEqual(["compras"]);
+            expect(result).toEqual({ files: [{ file: Buffer.from(csv).toString("base64"), format: "PORTAL_CSV" }], empty: false });
+        });
+
+        const turivaRun = (source: "SALES" | "PURCHASES", noTurivaTab: true | string) => run(source,
+            arca({ portal: { draftExists: true, noTurivaTab, found: { ventas: 1, compras: 1 }, books: { ventas: csv, compras: csv } } }),
+            { ...RI, initialData: { ...none, turiva: true } });
+        it.each([["SALES", true], ["PURCHASES", "Operaciones TurIVA"]] as const)("si no reconoce la pestaña TurIVA no entrega un libro incompleto: %s", async (source, tab) => {
+            expect(await failure(turivaRun(source, tab))).toBe("ARCA_TURIVA_TAB");
+            expect(steps()).toContain("[arca-sync] fail step=ledger-turiva-missing code=ARCA_TURIVA_TAB");
+        });
+        it("compras sin ninguna pestaña TurIVA entrega el libro general", async () => {
+            expect(await turivaRun("PURCHASES", true)).toEqual({ files: [{ file: Buffer.from(csv).toString("base64"), format: "PORTAL_CSV" }], empty: false });
         });
 
         it("marca las operaciones elegidas y la forma de cómputo del crédito", async () => {

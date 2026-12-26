@@ -111,6 +111,7 @@ const ERROR_LABELS: Record<string, string> = {
     IMPORT_OTHER_CLIENT: "No se guardó nada: hay percepciones o retenciones de este archivo que ya figuran en otro cliente del estudio. Revisá en cuál están mal cargadas y volvé a importar.",
     ARCA_IMPORT: "No se pudo preparar la vista previa. Volvé a intentar.",
     ARCA_DRAFT_OTHER_PERIOD: "No se pudo verificar el borrador de otro período o faltan datos iniciales para continuar. Revisá el borrador en Portal IVA o usá la importación manual del Libro IVA Digital del mes.",
+    ARCA_TURIVA_TAB: "El período indica TurIVA, pero la app no encontró esa pestaña en el libro de ARCA. No se guardó nada. Revisá en Portal IVA que los datos iniciales del período incluyan TurIVA y volvé a importar.",
     ARCA_INITIAL_DATA_REQUIRED: "IVA Simple pidió los datos iniciales del período y no hay una elección guardada. Confirmalos arriba y volvé a intentar.",
 };
 
