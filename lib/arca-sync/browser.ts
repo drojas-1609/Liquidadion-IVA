@@ -453,10 +453,15 @@ async function fillInitialData(page: Page, data: ArcaDownloadTask["initialData"]
  * «Importar desde ARCA» trae al borrador los comprobantes registrados del mes,
  * conservando los ya incluidos. Devuelve cuántos encontró ARCA.
  */
-async function importFromArca(page: Page, task: ArcaDownloadTask) {
+async function importFromArca(page: Page, task: ArcaDownloadTask, optional = false) {
     const dates = periodDates(task);
     await traceStep("ledger-open-import", () => page.getByRole("button", { name: "Importar", exact: true }).first().click());
-    await traceStep("ledger-import-arca", () => page.getByRole("link", { name: /importar desde arca/i }).click());
+    const fromArca = page.getByRole("link", { name: /importar desde arca/i });
+    if (optional && !(await fromArca.count())) {
+        console.warn("[arca-sync] turiva tab without arca import");
+        return 0;
+    }
+    await traceStep("ledger-import-arca", () => fromArca.click());
     const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: /importar desde arca/i }) });
     await traceStep("ledger-import-dialog", () => dialog.waitFor());
     const filter = await dialog.innerText();
@@ -508,7 +513,7 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
         ? { files: [{ file, format: "PORTAL_CSV" }], empty: false } : { files: [], empty: true };
     if (!task.initialData?.turiva) return singleBook(general);
     const sales = task.source === "SALES";
-    const tab = page.getByRole("link", { name: sales ? /^ventas por turiva$/i : /^compras por turiva$/i });
+    const tab = page.getByRole("link", { name: sales ? /^ventas por turiva$/i : /^(compras por )?turiva$/i });
     const href = await traceStep("ledger-turiva-find", () => tab.getAttribute("href")).catch(async (error) => {
         if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
         // Compras puede no tener la pestaña: el libro general ya es completo. Si la pantalla
@@ -528,7 +533,8 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
     await traceStep("ledger-turiva-wait", () => page.waitForURL(target.href, { waitUntil: "domcontentloaded" }));
     await verifySession(page);
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "ledger-turiva-period");
-    const special = await downloadBookTab(context, page, task);
+    // No se vio si la pestaña de compras ofrece «Importar desde ARCA»: sin esa opción vale lo que muestra.
+    const special = await downloadBookTab(context, page, task, !sales);
     if (!special) return singleBook(general);
     const category = sales ? "SALES" : "PURCHASES";
     try {
@@ -540,10 +546,10 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
     } catch { return fail("ARCA_FORMAT", "ledger-turiva-format"); }
 }
 
-async function downloadBookTab(context: BrowserContext, page: Page, task: ArcaDownloadTask) {
+async function downloadBookTab(context: BrowserContext, page: Page, task: ArcaDownloadTask, importOptional = false) {
     // «Importar desde ARCA…» vive oculto en el desplegable «Importar» hasta abrirlo.
     if (await page.getByRole("button", { name: "Importar", exact: true }).count()) {
-        const found = await atStage("IMPORT", () => importFromArca(page, task));
+        const found = await atStage("IMPORT", () => importFromArca(page, task, importOptional));
         await page.reload({ waitUntil: "domcontentloaded" });
         await verifySession(page);
         if (found === 0 && /mostrando 0 registros de un total de 0/i.test(await page.locator("body").innerText())) return null;

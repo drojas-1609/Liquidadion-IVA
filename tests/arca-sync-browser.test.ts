@@ -187,6 +187,13 @@ describe.skipIf(process.platform !== "linux" && !process.env.ARCA_TEST_CHROMIUM)
             expect(result).toEqual({ files: [], empty: true });
         });
 
+        it("si la pestaña TurIVA de compras no importa desde ARCA y está vacía, entrega el libro general", async () => {
+            const fake = arca({ portal: { noTurivaImport: true, found: { compras: 1 }, books: { compras: csv } } });
+            const result = await run("PURCHASES", fake, { ...RI, initialData: { ...none, turiva: true } });
+            expect(fake.log.portalExports).toEqual(["compras"]);
+            expect(result).toEqual({ files: [{ file: Buffer.from(csv).toString("base64"), format: "PORTAL_CSV" }], empty: false });
+        });
+
         const turivaRun = (source: "SALES" | "PURCHASES", noTurivaTab: true | string) => run(source,
             arca({ portal: { draftExists: true, noTurivaTab, found: { ventas: 1, compras: 1 }, books: { ventas: csv, compras: csv } } }),
             { ...RI, initialData: { ...none, turiva: true } });

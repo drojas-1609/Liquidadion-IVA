@@ -52,6 +52,8 @@ export interface FakeArcaOptions {
         iconsOnly?: boolean;
         /** El libro no muestra la pestaña TurIVA; con un texto, la muestra con ese rótulo. */
         noTurivaTab?: boolean | string;
+        /** La pestaña TurIVA no ofrece «Importar desde ARCA». */
+        noTurivaImport?: boolean;
         /** Comprobantes que «Importar desde ARCA» encuentra, por libro. */
         found?: { ventas?: number; compras?: number; turiva?: number };
         /** Contenido de la exportación CSV por libro. */
@@ -340,9 +342,9 @@ export function fakeArca(options: FakeArcaOptions) {
         const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
         return livaChrome(`
         <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
-        ${options.portal?.noTurivaTab ? `<a href="otra.do">${options.portal.noTurivaTab === true ? "Otra" : options.portal.noTurivaTab}</a>` : book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verCompras.do?t=22">Compras por TurIVA</a><a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
+        ${options.portal?.noTurivaTab ? `<a href="otra.do">${options.portal.noTurivaTab === true ? "Otra" : options.portal.noTurivaTab}</a>` : book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verCompras.do?t=22">TurIVA</a><a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
         <div class="dropdown"><button type="button" id="imp">Importar</button>
-            <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
+            <ul id="menu" hidden><li><a href="#" id="arca">${turiva && options.portal?.noTurivaImport ? "Historial de importaciones..." : "Importar desde ARCA..."}</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
         <button type="button" class="btn btn-default" id="csv">CSV</button>
         <div class="dataTables_info">${total ? `Mostrando registros 1 al ${Math.min(total, 5)} de un total de ${total}` : "Mostrando 0 registros de un total de 0"}</div>
         <div role="dialog" id="dlg" hidden><h4>Importar desde ARCA</h4><ul><li>Fecha del Comprobante: <b>01/${month}/${year}</b> a <b>${last}/${month}/${year}</b></li></ul>
