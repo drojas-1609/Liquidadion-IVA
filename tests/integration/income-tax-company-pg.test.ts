@@ -184,14 +184,14 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(hidden.alerts.join()).not.toContain("Sintético");
     });
     it("al socio le llegan también exterior, retenciones, percepciones, impuesto a los débitos y donaciones", async () => {
-        const foreign = { items: [{ note: "Dividendos", income: "400.00", expenses: "0.00", tax: "60.00", booked: "-1.00" }], losses: { "2024-12": "10.00" }, credits: { "2024-12": "5.00" } };
+        const foreign = { items: [{ note: "Dividendos", income: "400.00", expenses: "0.00", tax: "60.00", booked: "-1.00", securities: false }, { note: "Venta de acciones", income: "150.00", expenses: "0.00", tax: "0.00", booked: "0.00", securities: true }], losses: { "2024-12": "10.00" }, securitiesLosses: { "2024-12": "50.00" }, credits: { "2024-12": "5.00" } };
         expect(await save(SIMPLE, { ...EMPTY_COMPANY, foreign, donations: "9.00", credits: { WITHHOLDING: "100.00", PERCEPTION: "50.00", BANK_TAX: "10.00" } })).toBe(200);
         const v = await load(SIMPLE);
         expect(v.data.foreign).toEqual(foreign);
         expect(v.tax.result).toBe("7010.00");
         const { shares, alerts } = await db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, { organizationId: ORG }));
         expect(alerts).toEqual([]);
-        expect(shares).toEqual([expect.objectContaining({ amount: "2804.00", foreign: "160.00", foreignTax: "24.00", withholding: "40.00", perception: "20.00", bankTax: "4.00", donations: "3.60" })]);
+        expect(shares).toEqual([expect.objectContaining({ amount: "2804.00", foreign: "160.00", foreignSales: "40.00", foreignTax: "24.00", withholding: "40.00", perception: "20.00", bankTax: "4.00", donations: "3.60" })]);
         const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, shares);
         // No llega a pagar impuesto: las retenciones vuelven como saldo a favor y el impuesto a los débitos no se usa.
         expect(person).toMatchObject({ data: { credits: {} }, shareBankTax: [{ used: "0.00", excess: "4.00" }], tax: { balance: "-60.00", foreignCreditsLeft: { 2026: "24.00" } } });

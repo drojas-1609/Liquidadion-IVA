@@ -137,8 +137,8 @@ describe("Ganancias de sociedades", () => {
         for (const bad of [null, {}, { ...EMPTY_COMPANY, donations: "-1" }, { ...EMPTY_COMPANY, losses: { "2025-13": "1.00" } }, { ...EMPTY_COMPANY, credits: { toString: "1.00" } }, { ...EMPTY_COMPANY, adjustments: [{ kind: "OTHER", sign: "ADD", amount: "0.00", note: "" }] }, { ...EMPTY_COMPANY, movements: [{ kind: "PURCHASE", month: "2026-00", amount: "1.00", note: "" }] }]) expect(parseCompanyData(bad).ok).toBe(false);
     });
     describe("rentas del exterior", () => {
-        const item = { note: "Dividendos", income: "400000.00", expenses: "0.00", tax: "60000.00", booked: "340000.00" };
-        const foreign = (o: Partial<CompanyData["foreign"]> = {}) => ({ foreign: { items: [item], losses: {}, credits: {}, ...o } });
+        const item = { note: "Dividendos", income: "400000.00", expenses: "0.00", tax: "60000.00", booked: "340000.00", securities: false };
+        const foreign = (o: Partial<CompanyData["foreign"]> = {}) => ({ foreign: { items: [item], losses: {}, securitiesLosses: {}, credits: {}, ...o } });
         const books = (preTax: string) => ({ adjusted: { preTax, tax: "0.00" }, historic: { preTax } });
         it("separa lo registrado, suma la ganancia antes del impuesto de allá y descuenta ese impuesto", () => {
             const r = run(books("1340000.00"), foreign());
@@ -177,7 +177,40 @@ describe("Ganancias de sociedades", () => {
             const r = run({ ...books("1340000.00"), simple: true, partners: [{ cuit: "20-11111111-2", name: "Uno", percent: "33.33" }, { cuit: "27-11111111-4", name: "Dos", percent: "66.67" }] }, foreign());
             expect(r.shares).toMatchObject([{ amount: "333300.00", foreign: "133320.00", foreignTax: "19998.00" }, { amount: "666700.00", foreign: "266680.00", foreignTax: "40002.00" }]);
         });
+        describe("acciones y títulos (art. 132)", () => {
+            const sale = (income: string, expenses = "0.00") => ({ note: "Venta", income, expenses, tax: "0.00", booked: "0.00", securities: true }), dividends = { ...item, tax: "0.00", booked: "0.00" };
+            it("su pérdida no baja otras ganancias, ni argentinas ni del exterior", () => {
+                const r = run(books("1000000.00"), foreign({ items: [dividends, sale("100000.00", "900000.00")] }));
+                expect(r.tax).toBe(run(books("1000000.00"), foreign({ items: [dividends] })).tax);
+                expect(step(r, "Resultado del exterior")).toBe("400000.00");
+                expect(r.notes.join()).toContain("acciones y títulos del exterior dan pérdida de $ 800.000,00");
+                expect(r.notes.join()).not.toContain("El exterior da pérdida");
+            });
+            it("las anteriores bajan sólo esas ventas, con IPC, y lo que queda se suma al resto", () => {
+                const r = run(books("1000000.00"), foreign({ items: [dividends, sale("500000.00")], securitiesLosses: { "2020-12": "9.00", "2024-12": "100000.00", "2025-12": "80000.00" } }));
+                // 500.000 − 100.000 − 80.000 × 200/160 = 300.000; más 400.000 y 1.000.000, al 25 %.
+                expect(r.tax).toBe("425000.00");
+                const left = run(books("1000000.00"), foreign({ items: [dividends, sale("50000.00")], securitiesLosses: { "2025-12": "80000.00" } }));
+                expect(left.tax).toBe("350000.00");
+                expect(left.notes).toContain("Acciones y títulos del exterior: quedan pérdidas para el próximo ejercicio, en pesos de su cierre: 12/2025, $ 40.000,00.");
+            });
+            it("no se cruza con las acciones argentinas; otras pérdidas del exterior sí bajan esa ganancia", () => {
+                const local = { specific: { items: [], losses: { SECURITIES: { "2024-12": "500000.00" }, DERIVATIVES: {} } } };
+                expect(run(books("0.00"), { ...foreign({ items: [sale("400000.00")] }), ...local }).tax).toBe("100000.00");
+                expect(run(books("0.00"), foreign({ items: [sale("400000.00"), { ...dividends, income: "0.00", expenses: "100000.00" }], losses: { "2024-12": "100000.00" } })).tax).toBe("50000.00");
+            });
+            it("en la sociedad simple la ganancia pasa aparte y la pérdida no pasa", () => {
+                const simple = { ...books("0.00"), simple: true, partners: [{ cuit: "20-11111111-2", name: "Uno", percent: "40" }, { cuit: "27-11111111-4", name: "Dos", percent: "60" }] };
+                expect(run(simple, foreign({ items: [dividends, sale("300000.00")], securitiesLosses: { "2024-12": "100000.00" } })).shares).toMatchObject([{ foreign: "160000.00", foreignSales: "80000.00" }, { foreign: "240000.00", foreignSales: "120000.00" }]);
+                const lost = run(simple, foreign({ items: [dividends, sale("0.00", "300000.00")] }));
+                expect(lost.shares).toMatchObject([{ foreign: "160000.00", foreignSales: "0.00" }, { foreign: "240000.00", foreignSales: "0.00" }]);
+                expect(lost.notes.join()).toContain("ni pasa a los socios");
+            });
+        });
         it("valida y acepta papeles viejos", () => {
+            const { securities, ...oldItem } = item;
+            expect(parseCompanyData({ ...EMPTY_COMPANY, foreign: { items: [oldItem], losses: {}, credits: {} } })).toEqual({ ok: true, value: { ...EMPTY_COMPANY, ...foreign({ items: [{ ...item, securities }] }) } });
+            expect(parseCompanyData({ ...EMPTY_COMPANY, ...foreign({ securitiesLosses: { "2024-12": "0.00" } }) }).ok).toBe(false);
             expect(parseCompanyData({ ...EMPTY_COMPANY, foreign: undefined })).toEqual({ ok: true, value: EMPTY_COMPANY });
             expect(parseCompanyData({ ...EMPTY_COMPANY, ...foreign({ items: [{ ...item, booked: "-1.00" }] }) }).ok).toBe(true);
             for (const f of [{ items: [{ ...item, income: "-1" }] }, { items: [{ ...item, booked: "--1" }] }, { losses: { x: "1.00" } }, { credits: { "2025-12": "0.00" } }]) expect(parseCompanyData({ ...EMPTY_COMPANY, ...foreign(f) }).ok).toBe(false);

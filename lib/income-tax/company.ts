@@ -90,7 +90,8 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     if (applies && D(sales.startValue).greaterThan(data.soldAssets)) notes.push(`Los bienes de uso vendidos valían ${money(D(sales.startValue))} al inicio: ese importe se computa en el ajuste estático (art. 106 inc. a). Cargalo abajo, en «Valor al inicio de los bienes no computados que se vendieron».`);
     const donations = D(data.donations), fees = simple ? ZERO : D(data.directors.amount);
     // Título VIII: lo del exterior sale del resultado argentino y se determina aparte.
-    const foreignBooked = sum(data.foreign.items.map((f) => f.booked)), foreignResult = sum(data.foreign.items.map((f) => D(f.income).minus(f.expenses)));
+    const foreignBooked = sum(data.foreign.items.map((f) => f.booked)), foreignNet = (securities: boolean) => sum(data.foreign.items.filter((f) => f.securities === securities).map((f) => D(f.income).minus(f.expenses)));
+    const foreignOther = foreignNet(false), foreignSales = foreignNet(true), foreignSalesGain = max(foreignSales, ZERO);
     // Art. 25: la pérdida de una clase no baja otras ganancias. Sale del resultado y queda para ganancias de su clase.
     const specific = (Object.keys(SPECIFIC_KIND) as SpecificKind[]).map((kind) => { const items = data.specific.items.filter((x) => x.kind === kind); return { kind, items, net: sum(items.map((x) => x.result)) }; });
     const specificItems = sum(specific.map((s) => sum(s.items.map((x) => D(x.result).minus(x.booked))).plus(max(s.net.negated(), ZERO))));
@@ -107,6 +108,9 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     // La sociedad simple pasa a los socios todas sus pérdidas, menos las específicas (art. 54).
     const losses = simple ? [] : current(data.losses), foreignLosses = simple ? [] : current(data.foreign.losses);
     const specificLosses = specific.map((s) => { const list = current(data.specific.losses[s.kind]), gain = max(s.net, ZERO); return { ...s, list, gain, used: min(sum(list.map((l) => l.current)), gain) }; }), specificUsed = sum(specificLosses.map((s) => s.used));
+    // Art. 132: igual con las ventas de acciones y títulos del exterior. En la sociedad simple tampoco pasan a los socios (art. 147).
+    const foreignSalesLosses = current(data.foreign.securitiesLosses), foreignSalesTaxed = max(foreignSalesGain.minus(sum(foreignSalesLosses.map((l) => l.current))), ZERO);
+    const foreignResult = foreignOther.plus(foreignSalesTaxed);
     const scale = COMPANY_SCALE[Number(input.startDate.slice(0, 4))];
     const determine = (feesAllowed: Dec) => {
         const net = beforeFees.minus(feesAllowed);
@@ -153,11 +157,12 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     if (!donations.isZero()) add(4, "Donaciones", donations.minus(t.donationsAllowed), simple ? "Las computan los socios, según su parte" : `Deducibles: ${money(t.donationsAllowed)} de ${money(donations)}. Tope: 5 % de la ganancia neta`);
     add(4, "Resultado impositivo", t.result, data.foreign.items.length > 0 ? "De fuente argentina" : undefined, true);
     for (const f of data.foreign.items) add(4, `Exterior: ${f.note || "sin detalle"}`, D(f.income).minus(f.expenses));
-    if (data.foreign.items.length > 0) add(4, "Resultado del exterior", foreignResult, undefined, true);
+    if (foreignSales.isNegative()) add(4, "Pérdida específica: acciones y títulos del exterior", foreignSales.abs(), "No baja otras ganancias: queda para las del mismo tipo en el exterior (art. 132)");
+    if (data.foreign.items.length > 0) add(4, "Resultado del exterior", foreignOther.plus(foreignSalesGain), undefined, true);
 
     const lossesLeft: Record<string, string> = {}, foreignLossesLeft: Record<string, string> = {}, foreignCreditsLeft: Record<string, string> = {};
     const specificLeft: Record<SpecificKind, Record<string, string>> = { SECURITIES: {}, DERIVATIVES: {} };
-    let shares: { cuit: string; name: string; percent: string; amount: string; withdrawals: string; total: string; foreign: string; foreignTax: string; withholding: string; perception: string; bankTax: string; donations: string }[] | null = null;
+    let shares: { cuit: string; name: string; percent: string; amount: string; withdrawals: string; total: string; foreign: string; foreignSales: string; foreignTax: string; withholding: string; perception: string; bankTax: string; donations: string }[] | null = null;
     let balance: Dec | null = null, advanceBase: Dec | null = null, bankTaxCarried = ZERO;
     const absorb = (list: typeof losses, gain: Dec, left: Record<string, string>, label: string) => {
         let available = gain;
@@ -176,6 +181,10 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         if (s.net.isNegative()) notes.push(`${SPECIFIC_KIND[s.kind]}: pérdida de ${money(s.net.abs())}. No baja otras ganancias${simple ? " ni pasa a los socios" : ""}. Cargala en los próximos ejercicios en su clase, cierre ${close.slice(5)}/${close.slice(0, 4)}: vale cinco años.`);
         carry(specificLeft[s.kind], `${SPECIFIC_KIND[s.kind]}: quedan pérdidas para el próximo ejercicio, en pesos de su cierre`);
     }
+    const foreignSalesLeft: Record<string, string> = {};
+    absorb(foreignSalesLosses, foreignSalesGain, foreignSalesLeft, "Acciones y títulos del exterior: pérdida del cierre");
+    if (foreignSales.isNegative()) notes.push(`Las ventas de acciones y títulos del exterior dan pérdida de ${money(foreignSales.abs())}. No baja otras ganancias, ni argentinas ni del exterior${simple ? ", ni pasa a los socios" : ""}. Cargala en los próximos ejercicios como pérdida de acciones y títulos del exterior, cierre ${close.slice(5)}/${close.slice(0, 4)}: vale cinco años.`);
+    carry(foreignSalesLeft, "Acciones y títulos del exterior: quedan pérdidas para el próximo ejercicio, en pesos de su cierre");
     if (simple) {
         if (!specificUsed.isZero()) add(5, "Resultado para repartir entre los socios", t.own, undefined, true);
         // Art. 54: todo el resultado, ganancia o pérdida, va a los socios. No hay impuesto de la sociedad.
@@ -184,10 +193,10 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         else {
             // El último se lleva el redondeo.
             const split = (total: Dec) => { let rest = total; return input.partners.map((p, i) => { const part = i === input.partners.length - 1 ? rest : roundMoney(total.times(p.percent!).div(100)); rest = rest.minus(part); return part.toFixed(2); }); };
-            const [amount, foreign, foreignTax, withholding, perception, bankTax, gifts] = [t.own, foreignResult, sum(data.foreign.items.map((f) => f.tax)), data.credits.WITHHOLDING, data.credits.PERCEPTION, data.credits.BANK_TAX, donations].map((v) => split(D(v ?? 0)));
+            const [amount, foreign, foreignSold, foreignTax, withholding, perception, bankTax, gifts] = [t.own, foreignOther, foreignSalesTaxed, sum(data.foreign.items.map((f) => f.tax)), data.credits.WITHHOLDING, data.credits.PERCEPTION, data.credits.BANK_TAX, donations].map((v) => split(D(v ?? 0)));
             shares = input.partners.map((p, i) => {
                 const own = D(data.withdrawals[p.cuit] ?? 0);
-                return { cuit: p.cuit, name: p.name, percent: p.percent!, amount: amount[i], withdrawals: own.toFixed(2), total: own.plus(amount[i]).toFixed(2), foreign: foreign[i], foreignTax: foreignTax[i], withholding: withholding[i], perception: perception[i], bankTax: bankTax[i], donations: gifts[i] };
+                return { cuit: p.cuit, name: p.name, percent: p.percent!, amount: amount[i], withdrawals: own.toFixed(2), total: own.plus(amount[i]).toFixed(2), foreign: foreign[i], foreignSales: foreignSold[i], foreignTax: foreignTax[i], withholding: withholding[i], perception: perception[i], bankTax: bankTax[i], donations: gifts[i] };
             });
         }
     } else {
@@ -259,15 +268,15 @@ export function parseCompanyData(body: unknown): Result {
     const sold = parseSales(sales);
     if (!sold.ok) return sold;
     if (!isObject(representation) || !isAmount(representation.amount) || !isAmount(representation.wages)) return bad("Revisá los gastos de representación.");
-    if (!isObject(foreign) || !Array.isArray(foreign.items) || foreign.items.length > 200 || !foreign.items.every((f) => isObject(f) && isNote(f.note) && isAmount(f.income) && isAmount(f.expenses) && isAmount(f.tax) && typeof f.booked === "string" && isAmount(f.booked.replace(/^-/, "")))
-        || ![foreign.losses, foreign.credits].every((map) => isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)))) return bad("Revisá las rentas del exterior: los importes van en pesos y sólo el registrado en el balance puede ser negativo.");
+    if (!isObject(foreign) || !Array.isArray(foreign.items) || foreign.items.length > 200 || !foreign.items.every((f) => isObject(f) && isNote(f.note) && isAmount(f.income) && isAmount(f.expenses) && isAmount(f.tax) && typeof f.booked === "string" && isAmount(f.booked.replace(/^-/, "")) && ["undefined", "boolean"].includes(typeof f.securities))
+        || ![foreign.losses, foreign.credits, foreign.securitiesLosses ?? {}].every((map) => isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)))) return bad("Revisá las rentas del exterior: los importes van en pesos y sólo el registrado en el balance puede ser negativo.");
     const signed = (v: unknown) => typeof v === "string" && isAmount(v.replace(/^-/, "")), classes = isObject(specific) && isObject(specific.losses) ? specific.losses : null;
     if (!isObject(specific) || !classes || !Array.isArray(specific.items) || specific.items.length > 200 || !specific.items.every((x) => isObject(x) && typeof x.kind === "string" && Object.hasOwn(SPECIFIC_KIND, x.kind) && isNote(x.note) && signed(x.result) && signed(x.booked))
         || !Object.keys(SPECIFIC_KIND).every((k) => { const map = classes[k]; return isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)); })) return bad("Revisá las acciones, títulos y derivados: cada resultado lleva su importe, y cada pérdida anterior, su cierre.");
     const paid = isObject(advances) && isObject(advances.paid) ? advances.paid : null;
     if (!isObject(advances) || !paid || !(advances.base === "" || isAmount(advances.base)) || !Object.entries(paid).every(([n, p]) => /^[1-9]$/.test(n) && isObject(p) && Object.entries(p).every(([k, a]) => Object.hasOwn(ADVANCE_KIND, k) && isPositive(a)))) return bad("Revisá la base y los importes de los anticipos.");
     return { ok: true, value: {
-        foreign: { items: (foreign.items as ForeignIncome[]).map(({ note, income, expenses, tax, booked }) => ({ note: note.trim(), income, expenses, tax, booked })), losses: { ...(foreign.losses as object) }, credits: { ...(foreign.credits as object) } },
+        foreign: { items: (foreign.items as ForeignIncome[]).map(({ note, income, expenses, tax, booked, securities = false }) => ({ note: note.trim(), income, expenses, tax, booked, securities })), losses: { ...(foreign.losses as object) }, securitiesLosses: { ...(foreign.securitiesLosses as object | undefined) }, credits: { ...(foreign.credits as object) } },
         specific: { items: (specific.items as SpecificResult[]).map(({ kind, note, result, booked }) => ({ kind, note: note.trim(), result, booked })), losses: { SECURITIES: { ...(classes.SECURITIES as object) }, DERIVATIVES: { ...(classes.DERIVATIVES as object) } } },
         cars: (cars as Car[]).map(({ assetId, name, depreciation, years, expenses }) => ({ assetId, name: name.trim(), depreciation, years, expenses })),
         sales: sold.value,

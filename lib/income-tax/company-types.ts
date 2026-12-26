@@ -42,8 +42,8 @@ export const looksLikeCar = (name: string) => /\bautos?\b|autom[oó]vil|automoto
 /** Auto con tope (art. 92 inc. l). assetId: bien de uso del que salió; vacío, cargado a mano. depreciation: amortización, alquiler o leasing que está como gasto. */
 export interface Car { assetId: string; name: string; depreciation: string; years: number; expenses: string }
 
-/** Renta del exterior, en pesos. income: antes del impuesto de allá. booked: lo que el balance ya tiene, con signo. */
-export interface ForeignIncome { note: string; income: string; expenses: string; tax: string; booked: string }
+/** Renta del exterior, en pesos. income: antes del impuesto de allá. booked: lo que el balance ya tiene, con signo. securities: venta de acciones, cuotas, fondos, títulos o monedas digitales (art. 132). */
+export interface ForeignIncome { note: string; income: string; expenses: string; tax: string; booked: string; securities: boolean }
 
 /** Clases cuyas pérdidas sólo bajan ganancias del mismo tipo (art. 25). */
 export const SPECIFIC_KIND = {
@@ -65,8 +65,8 @@ export interface CompanyData {
     monotributistas: CapChoices;
     /** Bienes de uso muebles vendidos en el ejercicio, con o sin reemplazo. */
     sales: AssetSale[];
-    /** Título VIII. losses y credits: mes de cierre → pérdida del exterior e impuesto pagado afuera que quedaron sin usar. */
-    foreign: { items: ForeignIncome[]; losses: Record<string, string>; credits: Record<string, string> };
+    /** Título VIII. losses y credits: mes de cierre → pérdida del exterior e impuesto pagado afuera que quedaron sin usar. securitiesLosses: las específicas del art. 132. */
+    foreign: { items: ForeignIncome[]; losses: Record<string, string>; securitiesLosses: Record<string, string>; credits: Record<string, string> };
     /** Resultados de naturaleza específica. losses: clase → mes de cierre → pérdida que queda, en pesos de ese cierre. */
     specific: { items: SpecificResult[]; losses: Record<SpecificKind, Record<string, string>> };
     /** Gastos de representación registrados y sueldos pagados en el ejercicio, base del tope (art. 91 inc. h). */
@@ -86,4 +86,4 @@ export interface CompanyData {
     /** Sociedad simple: CUIT del socio → retiros y sueldos que el balance tomó como gasto (art. 92 inc. b). */
     withdrawals: Record<string, string>;
 }
-export const EMPTY_COMPANY: CompanyData = { monotributistas: {}, opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };
+export const EMPTY_COMPANY: CompanyData = { monotributistas: {}, opted: false, adjustments: [], directors: { amount: "0.00", people: 0, booked: true }, cars: [], sales: [], foreign: { items: [], losses: {}, securitiesLosses: {}, credits: {} }, specific: { items: [], losses: { SECURITIES: {}, DERIVATIVES: {} } }, representation: { amount: "0.00", wages: "0.00" }, donations: "0.00", exposed: {}, soldAssets: "0.00", movements: [], losses: {}, credits: {}, advances: { base: "", paid: {} }, withdrawals: {} };

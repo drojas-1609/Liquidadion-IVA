@@ -274,12 +274,12 @@ describe("impuesto", () => {
         });
     });
     describe("participaciones en sociedades simples", () => {
-        const share = (over: Partial<PartnerShare> = {}): PartnerShare => ({ note: "Uno", amount: "1000.00", foreign: "0.00", foreignTax: "0.00", withholding: "0.00", perception: "0.00", bankTax: "0.00", donations: "0.00", ...over });
+        const share = (over: Partial<PartnerShare> = {}): PartnerShare => ({ note: "Uno", amount: "1000.00", foreign: "0.00", foreignSales: "0.00", foreignTax: "0.00", withholding: "0.00", perception: "0.00", bankTax: "0.00", donations: "0.00", ...over });
         /** Impuesto del 10 % de las participaciones. */
         const taxOf = (d: YearData) => sum(d.incomes.map((r) => D(r.amount).minus(r.expenses))).times("0.1");
         it("suma cada concepto a lo propio, con la pérdida como gasto", () => {
-            const { full } = applyShares(data({ credits: { WITHHOLDING: "1.00" }, deductions: { DONATIONS: "2.00" } }), [share({ amount: "-50.00", foreign: "70.00", foreignTax: "7.00", withholding: "10.00", perception: "3.00", donations: "4.00" })], taxOf);
-            expect(full.incomes).toEqual([{ kind: "COMPANY_SHARE", note: "Uno", amount: "0.00", expenses: "50.00" }, { kind: "FOREIGN", note: "Uno", amount: "70.00", expenses: "0.00" }]);
+            const { full } = applyShares(data({ credits: { WITHHOLDING: "1.00" }, deductions: { DONATIONS: "2.00" } }), [share({ amount: "-50.00", foreign: "70.00", foreignSales: "30.00", foreignTax: "7.00", withholding: "10.00", perception: "3.00", donations: "4.00" })], taxOf);
+            expect(full.incomes).toEqual([{ kind: "COMPANY_SHARE", note: "Uno", amount: "0.00", expenses: "50.00" }, { kind: "FOREIGN", note: "Uno", amount: "70.00", expenses: "0.00" }, { kind: "FOREIGN_SALES", note: "Uno", amount: "30.00", expenses: "0.00" }]);
             expect(full.credits).toEqual({ WITHHOLDING: "11.00", PERCEPTION: "3.00", FOREIGN_TAX: "7.00" });
             expect(full.deductions).toEqual({ DONATIONS: "6.00" });
         });
