@@ -79,7 +79,7 @@ export const POST = withApiAuthz(async (request: Request) => {
             const permitted = ["EMPTY", "AUTH_REQUIRED", "FAILED"];
             if (!permitted.includes(body.status)) return response({ error: "INVALID_STATUS" }, 400);
             const allowedErrors = ["ARCA_SESSION", "ARCA_DOWNLOAD", "ARCA_FORMAT", "ARCA_PAGE", "ARCA_PERIOD", "CREDENTIALS_MISSING", "VERIFICATION_REQUIRED", "REPRESENTATION_REQUIRED",
-                "ARCA_DRAFT_OTHER_PERIOD", "ARCA_INITIAL_DATA_REQUIRED", "ARCA_TIMEOUT_LOGIN", "ARCA_TIMEOUT_SERVICE", "ARCA_TIMEOUT_REPRESENTATION", "ARCA_TIMEOUT_QUERY", "ARCA_TIMEOUT_LEDGER", "ARCA_TIMEOUT_BOOK", "ARCA_TIMEOUT_IMPORT", "ARCA_TIMEOUT_EXPORT"];
+                "ARCA_DRAFT_OTHER_PERIOD", "ARCA_INITIAL_DATA_REQUIRED", "ARCA_TURIVA_TAB", "ARCA_TIMEOUT_LOGIN", "ARCA_TIMEOUT_SERVICE", "ARCA_TIMEOUT_REPRESENTATION", "ARCA_TIMEOUT_QUERY", "ARCA_TIMEOUT_LEDGER", "ARCA_TIMEOUT_BOOK", "ARCA_TIMEOUT_IMPORT", "ARCA_TIMEOUT_EXPORT"];
             await prisma.arcaSyncTask.updateMany({
                 where: { id: task.id, status: "RUNNING", leaseUntil: lease },
                 data: {

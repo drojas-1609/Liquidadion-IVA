@@ -6,6 +6,7 @@ import lambdaChromium from "@sparticuz/chromium";
 import { readFile } from "node:fs/promises";
 import { credentialKey, openCredential } from "./credential-crypto";
 import { syncCredentials } from "./auth";
+import { scheduleDate } from "./calendar";
 import { CREDIT_COMPUTATION_LABELS, NO_OPERATIONS_LABEL, OPERATION_FIELDS, OPERATION_LABELS, usesPortalIva, type ArcaInitialData } from "./initial-data";
 
 export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" | "LEDGER" | "BOOK" | "IMPORT" | "EXPORT"
@@ -23,6 +24,7 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  *    distinto y no se pudo verificar el descarte;
  *  - ARCA_INITIAL_DATA_REQUIRED: IVA Simple pide los datos iniciales del período
  *    y no hay una elección guardada para el cliente o el período;
+ *  - ARCA_TURIVA_TAB: el período indica TurIVA y el libro no muestra esa pestaña;
  *  - ARCA_FILING_NOT_ORIGINAL: el período no tiene un borrador original (ya se
  *    presentó o es rectificativa): la carga no toca nada;
  *  - ARCA_FILING_REJECTED: ARCA rechazó un archivo de la carga;
@@ -31,7 +33,7 @@ export type ArcaTimeoutStage = "LOGIN" | "SERVICE" | "REPRESENTATION" | "QUERY" 
  * «Sin resultados» no es un error: la tarea termina EMPTY.
  */
 export type ArcaErrorCode = "ARCA_SESSION" | "ARCA_DOWNLOAD" | "ARCA_FORMAT" | "ARCA_PAGE" | "ARCA_PERIOD" | "CREDENTIALS_MISSING"
-    | "VERIFICATION_REQUIRED" | "REPRESENTATION_REQUIRED" | "ARCA_DRAFT_OTHER_PERIOD" | "ARCA_INITIAL_DATA_REQUIRED"
+    | "VERIFICATION_REQUIRED" | "REPRESENTATION_REQUIRED" | "ARCA_DRAFT_OTHER_PERIOD" | "ARCA_INITIAL_DATA_REQUIRED" | "ARCA_TURIVA_TAB"
     | "ARCA_FILING_NOT_ORIGINAL" | "ARCA_FILING_REJECTED" | "ARCA_FILING_CHANGED" | `ARCA_TIMEOUT_${ArcaTimeoutStage}`;
 
 export class ArcaBrowserError extends Error {
@@ -507,13 +509,23 @@ async function invoiceFiles(context: BrowserContext, portal: Page, task: ArcaDow
     if (!task.initialData?.turiva) return singleBook(general);
     const sales = task.source === "SALES";
     const tab = page.getByRole("link", { name: sales ? /^ventas por turiva$/i : /^compras por turiva$/i });
-    const href = await tab.getAttribute("href");
+    const href = await traceStep("ledger-turiva-find", () => tab.getAttribute("href")).catch(async (error) => {
+        if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+        // Compras puede no tener la pestaña: el libro general ya es completo. Si la pantalla
+        // nombra TurIVA de otra forma, no se saltea: podrían faltar comprobantes.
+        if (!sales && !/turiva/i.test(await page.locator("body").innerText())) return null;
+        return fail("ARCA_TURIVA_TAB", "ledger-turiva-missing");
+    });
+    if (!sales && href === null) {
+        console.warn("[arca-sync] purchases without turiva tab");
+        return singleBook(general);
+    }
     if (!href) fail("ARCA_PAGE", "ledger-turiva-link");
     const target = new URL(href, page.url());
     if (target.origin !== LIVA_ORIGIN || target.pathname !== new URL(page.url()).pathname || !target.search || target.href === page.url()
         || (sales && target.searchParams.get("t") !== "32")) fail("ARCA_PAGE", "ledger-turiva-tab");
-    await tab.click();
-    await page.waitForURL(target.href, { waitUntil: "domcontentloaded" });
+    await traceStep("ledger-turiva-open", () => tab.click());
+    await traceStep("ledger-turiva-wait", () => page.waitForURL(target.href, { waitUntil: "domcontentloaded" }));
     await verifySession(page);
     if (!(await page.locator("body").innerText()).includes(period)) fail("ARCA_PERIOD", "ledger-turiva-period");
     const special = await downloadBookTab(context, page, task);
@@ -737,24 +749,28 @@ async function taxFiles(context: BrowserContext, portal: Page, task: ArcaDownloa
     const codes = task.source === "RETENTIONS" ? ["216", "767"] : ["767"];
     for (const [index, code] of codes.entries()) {
         await report("QUERY");
-        if (index) await page.getByRole("button", { name: "Volver a Consultar", exact: true }).click();
-        await page.getByRole("combobox", { name: "Impuesto *" }).click();
-        await page.getByRole("group", { name: "Impositivas", exact: true })
-            .getByRole("option", { name: new RegExp(`^${code} -`) }).click();
-        await page.getByRole("radio", { name: task.source === "RETENTIONS" ? "Retención" : "Percepción", exact: true }).check();
+        if (index) await traceStep("tax-modern-reopen", () => page.getByRole("button", { name: "Volver a Consultar", exact: true }).click());
+        await traceStep("tax-modern-open-codes", () => page.getByRole("combobox", { name: "Impuesto *" }).click());
+        await traceStep("tax-modern-select-code", () => page.getByRole("group", { name: "Impositivas", exact: true })
+            .getByRole("option", { name: new RegExp(`^${code} -`) }).click());
+        await traceStep("tax-modern-select-kind", () => page.getByRole("radio", { name: task.source === "RETENTIONS" ? "Retención" : "Percepción", exact: true }).check());
         const dates = page.getByPlaceholder("dd/mm/aaaa");
         const month = String(task.month).padStart(2, "0");
-        const last = new Date(Date.UTC(task.year, task.month, 0)).getUTCDate();
-        await dates.nth(0).fill("");
-        await dates.nth(0).pressSequentially(`01${month}${task.year}`);
-        await dates.nth(1).fill("");
-        await dates.nth(1).pressSequentially(`${last}${month}${task.year}`);
-        await dates.nth(1).press("Tab");
-        await page.getByRole("button", { name: "Consultar", exact: true }).click();
-        await page.getByText("Resultados de la consulta", { exact: true }).waitFor();
+        // Mes en curso: hasta hoy. Con el 31/12 pedido el 26/12, esta pantalla no respondió.
+        const today = scheduleDate(new Date());
+        const last = today.year === task.year && today.month === task.month ? today.day : new Date(Date.UTC(task.year, task.month, 0)).getUTCDate();
+        await traceStep("tax-modern-fill-dates", async () => {
+            await dates.nth(0).fill("");
+            await dates.nth(0).pressSequentially(`01${month}${task.year}`);
+            await dates.nth(1).fill("");
+            await dates.nth(1).pressSequentially(`${String(last).padStart(2, "0")}${month}${task.year}`);
+            await dates.nth(1).press("Tab");
+        });
+        await traceStep("tax-modern-submit", () => page.getByRole("button", { name: "Consultar", exact: true }).click());
+        await traceStep("tax-modern-wait-results", () => page.getByText("Resultados de la consulta", { exact: true }).waitFor());
         const noResults = page.getByRole("heading", { name: "No hay resultados para tu consulta", exact: true });
         const exportButton = page.getByRole("button", { name: /Exportar/ }).first();
-        await noResults.or(exportButton).first().waitFor({ timeout: 30000 });
+        await traceStep("tax-modern-wait-outcome", () => noResults.or(exportButton).first().waitFor({ timeout: 30000 }));
         await verifySession(page);
         if (await noResults.isVisible()) continue;
         // Elegimos el formato de aplicativo, que conserva certificado y régimen.

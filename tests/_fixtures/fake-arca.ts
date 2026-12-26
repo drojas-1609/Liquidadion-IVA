@@ -37,6 +37,8 @@ export interface FakeArcaOptions {
     /** La sesión de la versión anterior figura vencida. */
     legacySessionExpired?: boolean;
     modernTaxExport?: "direct" | "menu";
+    /** Último día (AAAAMMDD) que la pantalla nueva acepta; con uno posterior no responde. */
+    modernTaxLastDay?: string;
     /** Portal IVA / IVA Simple. */
     portal?: {
         stuck?: boolean;
@@ -48,6 +50,8 @@ export interface FakeArcaOptions {
         /** Si el borrador del período ya existe, no se piden los datos iniciales. */
         draftExists?: boolean;
         iconsOnly?: boolean;
+        /** El libro no muestra la pestaña TurIVA; con un texto, la muestra con ese rótulo. */
+        noTurivaTab?: boolean | string;
         /** Comprobantes que «Importar desde ARCA» encuentra, por libro. */
         found?: { ventas?: number; compras?: number; turiva?: number };
         /** Contenido de la exportación CSV por libro. */
@@ -336,7 +340,7 @@ export function fakeArca(options: FakeArcaOptions) {
         const last = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
         return livaChrome(`
         <h1>Libro ${book === "ventas" ? "Ventas" : "Compras"} | ${month}/${year}</h1>
-        ${book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verCompras.do?t=22">Compras por TurIVA</a><a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
+        ${options.portal?.noTurivaTab ? `<a href="otra.do">${options.portal.noTurivaTab === true ? "Otra" : options.portal.noTurivaTab}</a>` : book === "ventas" ? '<a href="verVentas.do?t=32">Ventas por TurIVA</a>' : '<a href="verCompras.do?t=22">Compras por TurIVA</a><a href="verComprasCreditoFiscalComputableGlobal.do">CF Computable Global</a>'}
         <div class="dropdown"><button type="button" id="imp">Importar</button>
             <ul id="menu" hidden><li><a href="#" id="arca">Importar desde ARCA...</a></li><li><a href="#" id="archivos">Importar Archivos...</a></li></ul></div><p>${filing?.state ?? "Original - Borrador"}</p>
         <button type="button" class="btn btn-default" id="csv">CSV</button>
@@ -585,10 +589,10 @@ export function fakeArca(options: FakeArcaOptions) {
                         headers: { "Content-Disposition": 'attachment; filename="percepciones.txt"' } });
                 }
                 return page(html(`<button role="combobox" aria-label="Impuesto *">Impuesto</button>
-                    <div role="group" aria-label="Impositivas"><button role="option">767 - SICORE</button></div>
-                    <label><input type="radio">Percepción</label><input placeholder="dd/mm/aaaa"><input placeholder="dd/mm/aaaa">
-                    <button onclick="result.hidden=false">Consultar</button><section id="result" hidden>
-                    <p>Resultados de la consulta</p><button onclick="${options.modernTaxExport === "direct"
+                    <div role="group" aria-label="Impositivas"><button role="option">216 - IVA</button><button role="option">767 - SICORE</button></div>
+                    <label><input type="radio" name="kind">Percepción</label><label><input type="radio" name="kind">Retención</label><input placeholder="dd/mm/aaaa"><input placeholder="dd/mm/aaaa">
+                    <button onclick="const d=document.querySelectorAll('input[placeholder]')[1].value;if(d.slice(4)+d.slice(2,4)+d.slice(0,2)<='${options.modernTaxLastDay ?? "99991231"}')result.hidden=false">Consultar</button><section id="result" hidden>
+                    <p>Resultados de la consulta</p>${options.modernTaxLastDay ? '<h2>No hay resultados para tu consulta</h2><button onclick="result.hidden=true">Volver a Consultar</button>' : ""}<button onclick="${options.modernTaxExport === "direct"
                         ? "location.href='/archivo'" : "setTimeout(()=>menu.hidden=false,250)"}">Exportar</button>
                     <button id="menu" hidden onclick="location.href='/archivo'">Exportar para Aplicativo</button></section>`));
             }
