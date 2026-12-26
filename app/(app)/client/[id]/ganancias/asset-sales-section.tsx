@@ -1,13 +1,13 @@
 "use client";
 
 import { formatMoney } from "@/lib/format";
+import type { DisposedAsset } from "@/lib/income-tax/asset-sales-auto";
 import type { SettledSales } from "@/lib/income-tax/asset-sales";
 import type { AssetSale, NewProperty, Property, Replacement, Work } from "@/lib/income-tax/asset-sales-types";
 
 const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" } as const;
 const check = { display: "flex", gap: "0.5rem", alignItems: "center" } as const;
 const pesos = (v: string) => `$ ${formatMoney(v)}`;
-export interface DisposedAsset { id: string; name: string; property: boolean; acquired: string; cost: string; years: number; sold: string; residual: string }
 
 /** Construcciones y mejoras: una fila por inversión. */
 function Works({ works, onChange, label }: { works: Work[]; onChange: (works: Work[]) => void; label: string }) {
@@ -34,13 +34,14 @@ export function AssetSalesSection({ sales, settled, disabled, onChange, start, e
     const setNewProperty = (i: number, patch: Partial<NewProperty>) => setNew(i, { property: { ...sales[i].replacement!.property!, ...patch } });
     const setBuilding = (i: number, patch: Partial<NonNullable<NewProperty["building"]>>) => setNewProperty(i, { building: { ...sales[i].replacement!.property!.building!, ...patch } });
     const blank: AssetSale = { id: "", name: "", acquired: "", cost: "", years: 5, sold: "", price: "", booked: "", category: 3, from: "", replace: false, replacement: null, property: null };
+    const own = (id: string) => { const r = settled.results.find((x) => x.id === id); return r ? `, costo impositivo ${pesos(r.computable)}, ${Number(r.gain) < 0 ? "pérdida" : "ganancia"} ${pesos(r.gain.replace("-", ""))}.` : "."; };
     const found = disposed.filter((a) => !sales.some((s) => s.id === a.id));
     return (
         <section className="card stack">
             <h2>Venta de bienes de uso</h2>
             <p>Autos, máquinas, equipos, muebles e inmuebles {person ? "afectados a la actividad del régimen general" : "de la empresa"}. La ganancia es el precio sin IVA menos el costo impositivo: el de compra, actualizado por IPC si es desde 2018, menos la amortización de los años usados.</p>
             {person && <p>Si el bien se usa sólo en parte para la actividad, cargá esa parte del costo y del precio. En «Ajustes», la amortización va completa: lo que baja por un reemplazo lo calcula la app. Acá van sólo los inmuebles de un comercio o empresa; los demás se cargan en «Otras rentas» (art. 99).</p>}
-            {!disabled && found.length > 0 && <ul>{found.map((a) => <li key={a.id}>{a.name}: dado de baja, valor residual contable {pesos(a.residual)}{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`Cargar la venta de ${a.name}`} onClick={() => onChange([...sales, { ...blank, id: a.id, name: a.name, acquired: a.acquired, cost: formatMoney(a.cost), years: Math.min(a.years, 50), sold: a.sold, property: a.property ? { land: "", used: a.acquired, works: [] } : null }])}>Cargar la venta</button></li>)}</ul>}
+            {found.length > 0 && <ul>{found.map((a) => <li key={a.id}>{a.name}: {a.auto && a.price ? `vendido en ${pesos(a.price)}, ya está sumado` : "dado de baja"}. Valor residual contable {pesos(a.residual)}{own(a.id)}{" "}{!disabled && <button type="button" className="btn btn-secondary btn-sm" aria-label={`${a.auto ? "Corregir" : "Cargar"} la venta de ${a.name}`} onClick={() => onChange([...sales, { ...blank, id: a.id, name: a.name, acquired: a.acquired, cost: formatMoney(a.cost), years: Math.min(Math.max(a.years, 1), 50), sold: a.sold, price: a.price ? formatMoney(a.price) : "", booked: person && Number(a.invoiced) > 0 ? formatMoney(a.invoiced) : "", property: a.property ? { land: "", used: a.acquired, works: [] } : null }])}>{a.auto ? "Corregir" : "Cargar la venta"}</button>}</li>)}</ul>}
             {sales.map((s, i) => {
                 const result = settled.results.find((r) => r.id === s.id), r = s.replacement, p = s.property, b = r?.property?.building, origins = settled.replacements.filter((x) => x.id !== s.id);
                 return (

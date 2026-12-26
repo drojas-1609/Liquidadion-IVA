@@ -688,6 +688,7 @@ model Invoice {
   /// Percepción registrada como TaxRecord a partir de este comprobante (a lo
   /// sumo una: índice único parcial). Evita contarla dos veces.
   linkedTaxRecords TaxRecord[]
+  fixedAssets      FixedAssetInvoice[]
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -2449,6 +2450,10 @@ model FixedAsset {
   disposalDate         DateTime? @db.Date
   /// Cuenta de resultado de la baja (valor residual que se da de baja).
   disposalAccountId    String?
+  /// Precio de venta sin IVA; NULL = no se vendió (rotura, robo) o falta cargarlo.
+  disposalPrice        Decimal?  @db.Decimal(15, 2)
+  /// Tope de los automóviles en Ganancias (art. 92 inc. l): NULL = sin indicar.
+  carCap               Boolean?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   createdById          String?   @db.Uuid
@@ -2458,9 +2463,27 @@ model FixedAsset {
   accumulatedAccount ChartAccount? @relation("FixedAssetAccumulated", fields: [accumulatedAccountId], references: [id], onDelete: Restrict)
   expenseAccount     ChartAccount? @relation("FixedAssetExpense", fields: [expenseAccountId], references: [id], onDelete: Restrict)
   disposalAccount    ChartAccount? @relation("FixedAssetDisposal", fields: [disposalAccountId], references: [id], onDelete: Restrict)
+  invoices           FixedAssetInvoice[]
 
   @@index([clientId, organizationId])
   @@index([organizationId])
+}
+
+/// Factura de compra (o de un gasto de la compra) o de venta de un bien, por la parte que le toca.
+model FixedAssetInvoice {
+  id             String     @id @default(cuid())
+  organizationId String
+  assetId        String
+  invoiceId      String
+  /// PURCHASE | SALE.
+  kind           String     @db.VarChar(8)
+  /// En pesos y sin el IVA computable.
+  amount         Decimal    @db.Decimal(15, 2)
+  asset          FixedAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  invoice        Invoice    @relation(fields: [invoiceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([assetId, invoiceId, kind])
+  @@index([invoiceId, organizationId])
 }
 
 /// Amortizaciones del ejercicio (etapa EECC E3a): papel de trabajo (Anexos I y II) y asiento propuesto en el libro histórico.

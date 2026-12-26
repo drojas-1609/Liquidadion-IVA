@@ -30,8 +30,9 @@ Fuentes consultadas el 24/12/2026: [ley, t.o. 2019](https://servicios.infoleg.go
 - **Retenciones, percepciones y anticipos:** las primeras, del archivo de «Mis Retenciones» (impuesto 217) o, si no se importó, de los libros. Los anticipos, de lo debitado en su cuenta desde el sexto mes del ejercicio hasta el quinto del siguiente (RG 5211, arts. 4 y 5), por fecha de pago; si se cargan uno por uno, mandan esos. La sociedad simple no tiene anticipos. Código en `lib/income-tax/withholdings.ts` y `credits-store.ts`.
 - **No se repite lo cargado a mano:** un ajuste de amortización del estudio reemplaza al automático; en monotributistas y débitos y créditos se resta lo ya sumado; un movimiento del mismo mes, importe y signo se toma como el mismo.
 - **Asientos que mueven patrimonio y resultados:** pueden ser el cierre del ejercicio. Quedan a la vista, sin computar, hasta que el estudio escriba el importe.
-- **Posibles autos:** esperan que el estudio indique si llevan tope. Mientras tanto se deduce la amortización del balance, sin actualizar.
-- **Siguen a mano, con aviso:** precio de los bienes de uso vendidos, resultado impositivo de acciones, títulos y derivados, rentas del exterior, honorarios de directores y donaciones.
+- **Posibles autos:** esperan que el estudio indique, en el bien o en este papel, si llevan tope. Mientras tanto se deduce la amortización del balance, sin actualizar.
+- **Venta de bienes de uso:** entra sola si el bien tiene la baja y el precio cargados.
+- **Siguen a mano, con aviso:** resultado impositivo de acciones, títulos y derivados, rentas del exterior, honorarios de directores y donaciones.
 
 ## Rentas del exterior
 

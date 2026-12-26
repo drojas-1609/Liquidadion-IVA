@@ -121,6 +121,15 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         await db.eeccFixedAssetRun.create({ data: { organizationId: ORG, fiscalYearId: `fy_${SAS}`, status: "POSTED", fingerprint: "0".repeat(64), blocked: false, computedById: OWNER, postedAt: new Date(), postedById: OWNER, paper: { details: [detail("fa1", "Auto sintético", "6000.00", "9000.00"), detail("fa2", "Escritorio", "100.00", "150.00")] } } });
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Sueldos y jornales" } });
         expect((await load(SAS)).suggested).toMatchObject({ wages: "2000.00", representation: "0.00", assets: [{ id: "fa1", car: true, years: 5, depreciation: "6000.00", update: "3000.00" }, { id: "fa2", car: false, update: "50.00" }] });
+        // El tope indicado en el bien se aplica sin cargar el auto en el papel: 2.000 de amortización por encima.
+        await db.fixedAsset.create({ data: { id: "fa1", organizationId: ORG, clientId: SAS, annex: "I", category: "Rodados", description: "Auto sintético", acquisitionDate: day("2025-03-01"), cost: 30000, usefulLifeYears: 5, assetAccountId: `${SAS}_${CAR}`, accumulatedAccountId: `${SAS}_${CAR}`, expenseAccountId: `${SAS}_${COSTS}`, carCap: false } });
+        const free = await load(SAS);
+        await db.fixedAsset.update({ where: { id: "fa1" }, data: { carCap: true } });
+        const capped = await load(SAS);
+        expect([free.auto.waiting, capped.auto.waiting, capped.data.cars]).toEqual([[], [], []]);
+        // Sin tope además se actualiza por IPC: 3.000 menos de ganancia.
+        expect(Number(capped.tax.result) - Number(free.tax.result)).toBe(5000);
+        await db.fixedAsset.deleteMany({ where: { organizationId: ORG } });
         const before = Number((await load(SAS)).tax.result), data: CompanyData = { ...EMPTY_COMPANY, cars: [{ assetId: "fa1", name: "Auto sintético", depreciation: "6000.00", years: 5, expenses: "7300.00" }], representation: { amount: "50.00", wages: "2000.00" } };
         expect(await save(SAS, data)).toBe(200);
         const v = await load(SAS);
@@ -133,7 +142,11 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
     it("venta y reemplazo: propone las bajas y sigue la opción en el ejercicio siguiente", async () => {
         const before = Number((await load(SAS)).tax.result);
         await db.fixedAsset.create({ data: { id: "fa3", organizationId: ORG, clientId: SAS, annex: "I", category: "Rodados", description: "Camión sintético", acquisitionDate: day("2024-05-02"), cost: 1000, usefulLifeYears: 5, assetAccountId: `${SAS}_${CAR}`, accumulatedAccountId: `${SAS}_${CAR}`, expenseAccountId: `${SAS}_${COSTS}`, disposalDate: day("2026-06-20") } });
-        expect((await load(SAS)).suggested.disposed).toEqual([{ id: "fa3", name: "Camión sintético", property: false, acquired: "2024-05-02", cost: "1000.00", years: 5, sold: "2026-06-20", residual: "600.00" }]);
+        expect((await load(SAS)).suggested.disposed).toEqual([{ id: "fa3", name: "Camión sintético", property: false, acquired: "2024-05-02", cost: "1000.00", years: 5, sold: "2026-06-20", residual: "600.00", price: null, invoiced: "0.00", auto: false }]);
+        // Con el precio cargado en el bien, la venta entra sola: 800 menos 600 de costo, lo mismo que ya tiene el balance.
+        await db.fixedAsset.update({ where: { id: "fa3" }, data: { disposalPrice: 800 } });
+        const sold = await load(SAS);
+        expect(sold).toMatchObject({ data: { sales: [] }, suggested: { disposed: [{ auto: true, price: "800.00" }] }, tax: { sales: { results: [{ id: "fa3" }], lines: [{ label: "Venta: Camión sintético" }] } } });
         // El año pasado vendió con ganancia de 30.000 (50.000 − 2/10 de 100.000) y este año compró el reemplazo.
         const sales: CompanyData["sales"] = [{ id: "v1", name: "Camión viejo", acquired: "2017-05-01", cost: "100000.00", years: 10, sold: "2025-07-01", price: "50000.00", booked: "", category: 3, from: "", replace: true, property: null, replacement: { name: "Camión nuevo", acquired: "2026-06-12", cost: "200000.00", years: 5, car: false, property: null } }];
         await db.fiscalYear.create({ data: { id: "fy25_ganso", organizationId: ORG, clientId: SAS, name: "2025", startDate: day("2025-01-01"), endDate: day("2025-12-31"), status: "CLOSED" } });
@@ -141,6 +154,9 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         const load25 = () => db.$transaction((tx) => loadCompanyTax(tx, { organizationId: ORG, clientId: SAS }, "fy25_ganso"));
         const v = await load(SAS);
         expect(v.data.sales).toEqual([]);
+        // Puede ser el reemplazo de aquél: no se suma sola.
+        expect(v.suggested.disposed[0].auto).toBe(false);
+        expect(v.auto.missing.join()).toContain("puede haber reemplazado a otro bien");
         // 30.000 / 5, por 200/160.
         expect(Number(v.tax.result) - before).toBe(7500);
         // Lo mismo con un inmueble: el edificio nuevo se amortiza por trimestre.

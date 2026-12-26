@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { DepreciationView, FixedAssetList } from "@/lib/eecc/fixed-assets-service";
@@ -7,10 +8,6 @@ import type { FaAnnex } from "@/lib/eecc/fixed-assets";
 
 const money = (s: string | null | undefined) => (s == null ? "—" : Number(s).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const dmy = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");
-type Asset = FixedAssetList["assets"][number];
-type Form = { annex: "I" | "II"; category: string; description: string; acquisitionDate: string; cost: string; usefulLifeYears: string; assetAccountId: string; accumulatedAccountId: string; expenseAccountId: string; disposalDate: string; disposalAccountId: string };
-const EMPTY: Form = { annex: "I", category: "", description: "", acquisitionDate: "", cost: "", usefulLifeYears: "", assetAccountId: "", accumulatedAccountId: "", expenseAccountId: "", disposalDate: "", disposalAccountId: "" };
-const toForm = (a: Asset): Form => ({ annex: a.annex, category: a.category, description: a.description, acquisitionDate: a.acquisitionDate, cost: a.cost, usefulLifeYears: String(a.usefulLifeYears), assetAccountId: a.assetAccountId, accumulatedAccountId: a.accumulatedAccountId ?? "", expenseAccountId: a.expenseAccountId ?? "", disposalDate: a.disposalDate ?? "", disposalAccountId: a.disposalAccountId ?? "" });
 // Copia local (lib/eecc/fixed-assets.ts arrastra Prisma al navegador).
 const FA_ANNEXES: readonly FaAnnex[] = ["I", "II"];
 const FA_ANNEX_LABEL: Record<FaAnnex, string> = { I: "Anexo I — Bienes de uso", II: "Anexo II — Activos intangibles" };
@@ -19,17 +16,14 @@ const STATUS = { ACTIVE: "Vigente", ADDED: "Alta", DISPOSED: "Baja", ADDED_DISPO
 export function FixedAssetsEditor({ clientId, view, list, canEdit }: { clientId: string; view: DepreciationView; list: FixedAssetList; canEdit: boolean }) {
     const router = useRouter();
     const runUrl = `/api/clients/${clientId}/fiscal-years/${view.fiscalYear.id}/fixed-assets`;
-    const assetsUrl = `/api/clients/${clientId}/fixed-assets`;
     const [sending, setSending] = useState(false);
     const [refreshing, startTransition] = useTransition();
     const busy = sending || refreshing;
     const inFlight = useRef(false);
     const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
     const [restated, setRestated] = useState(false);
-    const [editing, setEditing] = useState<string | null>(null); // id del bien, "new" o null
-    const [form, setForm] = useState<Form>(EMPTY);
 
-    async function send(url: string, method: string, body: unknown, okText: string, after?: () => void) {
+    async function send(url: string, method: string, body: unknown, okText: string) {
         if (inFlight.current) return;
         inFlight.current = true; setSending(true); setMsg(null);
         try {
@@ -37,7 +31,6 @@ export function FixedAssetsEditor({ clientId, view, list, canEdit }: { clientId:
             const j = await res.json().catch(() => null);
             if (!res.ok) { setMsg({ ok: false, text: res.status < 500 && j?.error?.message ? j.error.message : "No se pudo completar la operación." }); return; }
             setMsg({ ok: true, text: okText });
-            after?.();
             startTransition(() => router.refresh());
         } catch {
             setMsg({ ok: false, text: "No se pudo conectar con el servidor." });
@@ -51,15 +44,6 @@ export function FixedAssetsEditor({ clientId, view, list, canEdit }: { clientId:
     const warns = paper.issues.filter((i) => i.level === "WARN");
     const editRun = canEdit && view.editable;
     const canPost = editRun && !!saved && !saved.stale && !paper.blocked && paper.entryLines.length > 0;
-    const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
-    const accounts = (pred: (a: FixedAssetList["accounts"][number]) => boolean) => [...list.accounts.filter(pred), ...list.accounts.filter((a) => !pred(a))];
-    const group = form.annex === "I" ? "FIXED_ASSETS" : "INTANGIBLES";
-    const select = (k: keyof Form, pred: (a: FixedAssetList["accounts"][number]) => boolean, optional = false) => (
-        <select value={form[k]} onChange={set(k)} disabled={busy}>
-            <option value="">{optional ? "— ninguna —" : "— elegí una cuenta —"}</option>
-            {accounts(pred).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-        </select>
-    );
     const fig = (f: Record<string, string> | null) => f ?? null;
 
     return (
@@ -145,9 +129,9 @@ export function FixedAssetsEditor({ clientId, view, list, canEdit }: { clientId:
                 {list.lockedUntil && <p className="muted text-sm">Hay ejercicios cerrados hasta el {dmy(list.lockedUntil)}: los bienes anteriores sólo admiten cambios de rubro, descripción o una baja posterior.</p>}
                 <div style={{ overflowX: "auto" }}>
                     <table className="table">
-                        <thead><tr><th>Anexo</th><th>Rubro</th><th>Bien</th><th>Alta</th><th className="num">Costo</th><th className="num">Vida útil</th><th>Baja</th><th>En este ejercicio</th>{canEdit && <th></th>}</tr></thead>
+                        <thead><tr><th>Anexo</th><th>Rubro</th><th>Bien</th><th>Alta</th><th className="num">Costo</th><th className="num">Vida útil</th><th>Baja</th><th>En este ejercicio</th></tr></thead>
                         <tbody>
-                            {list.assets.length === 0 && <tr><td colSpan={canEdit ? 9 : 8} className="muted">Sin bienes cargados.</td></tr>}
+                            {list.assets.length === 0 && <tr><td colSpan={8} className="muted">Sin bienes cargados.</td></tr>}
                             {list.assets.map((a) => {
                                 const d = paper.details.find((x) => x.assetId === a.id);
                                 return (
@@ -156,37 +140,13 @@ export function FixedAssetsEditor({ clientId, view, list, canEdit }: { clientId:
                                         <td className="num">{money(a.cost)}</td><td className="num">{a.usefulLifeYears === 0 ? "No se amortiza" : `${a.usefulLifeYears} años`}</td>
                                         <td>{dmy(a.disposalDate)}</td>
                                         <td>{d ? `${STATUS[d.status]} · amort. ${money(d.historic.depreciation)}` : <span className="muted">fuera del ejercicio</span>}</td>
-                                        {canEdit && <td style={{ whiteSpace: "nowrap" }}>
-                                            <button type="button" className="btn" disabled={busy} onClick={() => { setEditing(a.id); setForm(toForm(a)); setMsg(null); }}>Editar</button>{" "}
-                                            <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm(`¿Eliminar «${a.description}»? Si el bien se vendió o se descartó, registrá la baja en lugar de eliminarlo.`)) send(`${assetsUrl}/${a.id}`, "DELETE", undefined, "Bien eliminado: recalculá las amortizaciones."); }}>Eliminar</button>
-                                        </td>}
                                     </tr>
                                 );
                             })}
                         </tbody>
                     </table>
                 </div>
-                {canEdit && editing === null && <button type="button" className="btn" disabled={busy} onClick={() => { setEditing("new"); setForm(EMPTY); setMsg(null); }}>Agregar un bien</button>}
-                {canEdit && editing !== null && (
-                    <form onSubmit={(e) => { e.preventDefault(); const body = { ...form, usefulLifeYears: form.usefulLifeYears }; send(editing === "new" ? assetsUrl : `${assetsUrl}/${editing}`, editing === "new" ? "POST" : "PATCH", body, editing === "new" ? "Bien agregado: recalculá las amortizaciones." : "Bien guardado: recalculá las amortizaciones.", () => setEditing(null)); }}
-                        style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(16rem, 1fr))", gap: "0.75rem", marginTop: "1rem" }}>
-                        <label>Anexo<br /><select value={form.annex} onChange={set("annex")} disabled={busy}>{FA_ANNEXES.map((a) => <option key={a} value={a}>{FA_ANNEX_LABEL[a]}</option>)}</select></label>
-                        <label>Rubro<br /><input value={form.category} onChange={set("category")} maxLength={80} placeholder="Rodados, Muebles y útiles…" disabled={busy} /></label>
-                        <label>Descripción<br /><input value={form.description} onChange={set("description")} maxLength={200} disabled={busy} /></label>
-                        <label>Fecha de alta<br /><input type="date" value={form.acquisitionDate} onChange={set("acquisitionDate")} disabled={busy} /></label>
-                        <label>Costo de origen ($)<br /><input value={form.cost} onChange={set("cost")} inputMode="decimal" disabled={busy} /></label>
-                        <label>Vida útil (años; 0 = no se amortiza)<br /><input value={form.usefulLifeYears} onChange={set("usefulLifeYears")} inputMode="numeric" size={4} disabled={busy} /></label>
-                        <label>Cuenta de origen<br />{select("assetAccountId", (a) => a.espGroup === group)}</label>
-                        <label>Amortización acumulada<br />{select("accumulatedAccountId", (a) => a.espGroup === group, form.usefulLifeYears === "0")}</label>
-                        <label>Amortización del ejercicio (resultado)<br />{select("expenseAccountId", (a) => a.expenseNature === "DEPRECIATION", form.usefulLifeYears === "0")}</label>
-                        <label>Fecha de baja (opcional)<br /><input type="date" value={form.disposalDate} onChange={set("disposalDate")} disabled={busy} /></label>
-                        {form.disposalDate && <label>Resultado de la baja (opcional: si la baja ya está contabilizada, dejalo vacío)<br />{select("disposalAccountId", (a) => a.espGroup === "RESULT", true)}</label>}
-                        <div style={{ alignSelf: "end", display: "flex", gap: "0.5rem" }}>
-                            <button type="submit" className="btn btn-primary" disabled={busy}>{editing === "new" ? "Agregar" : "Guardar"}</button>
-                            <button type="button" className="btn" disabled={busy} onClick={() => setEditing(null)}>Cancelar</button>
-                        </div>
-                    </form>
-                )}
+                <p><Link href={`/client/${clientId}/bienes-de-uso`}>Altas, bajas y facturas: ir a «Bienes de uso»</Link></p>
             </section>
         </>
     );

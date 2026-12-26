@@ -8,6 +8,8 @@ type Dec = Prisma.Decimal;
 /** simplified: del monotributo, en un año con cambio de régimen. */
 export interface IncomeRow { month: number; activity: string; amount: Dec; simplified?: boolean }
 export interface ExpenseRow extends CapRow { month: number; proratedVat: Dec; simplified?: boolean; priorYear?: boolean;
+    /** Ya es parte del costo de un bien de uso. */
+    registered?: boolean;
     /** Compra de los 12 meses anteriores al pase al régimen general, sin IVA. null: el IVA no está discriminado. */
     transition?: Dec | null }
 

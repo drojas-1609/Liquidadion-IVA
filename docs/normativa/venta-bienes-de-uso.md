@@ -48,6 +48,16 @@ El art. 92 inc. l) limita la deducción de «amortizaciones y pérdidas por desu
 
 **Terrenos:** el Tribunal Fiscal admitió el reemplazo por un campo, en fallo dividido («Santiestrella», 05/12/2006). Desde la ley 27.430, el art. 71 los incluye.
 
+## Lo que entra solo desde «Bienes de uso»
+
+*Confirmado por el titular el 26/12/2026.* Código en `lib/income-tax/asset-sales-auto.ts` y `lib/eecc/asset-invoices.ts`.
+
+- **Alta:** el costo se arma con las facturas de compra, sin el IVA computable, más el flete, el patentamiento o la instalación. Una factura se puede repartir entre varios bienes, sin superar lo que vale. Lo que se suma al costo deja de ser gasto del año en la declaración de personas. En sociedades el gasto sale de los libros: el control contra el mayor muestra la diferencia hasta que se corrija la cuenta.
+- **Venta:** con la baja y el precio cargados en el bien, la venta entra sola. En personas se resta lo que la factura asociada ya sumó en las ventas; en sociedades, el resultado que ya está en el balance.
+- **Queda con aviso, sin sumar:** inmuebles y terrenos (falta la parte del terreno), un bien que puede haber reemplazado a otro, la factura de otro año, falta de categoría y años con cambio de régimen. La venta cargada a mano manda.
+- **Autos:** el tope se indica una vez en el bien. Los gastos con tope de $ 7.200 siguen a mano.
+- **Vida útil propuesta por el estudio:** inmuebles 50 años; muebles, instalaciones y máquinas 10; rodados 5; computación 3. Se puede cambiar.
+
 ## Lo que no hace todavía
 
 Un reemplazo compuesto por varios inmuebles comprados, permutas, desuso (art. 70), siniestros (decreto, art. 205) y venta de intangibles.

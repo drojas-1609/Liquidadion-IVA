@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
+import type { DisposedAsset } from "@/lib/income-tax/asset-sales-auto";
 import type { SettledSales } from "@/lib/income-tax/asset-sales";
 import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { BooksView } from "@/lib/income-tax/books";
@@ -60,7 +61,8 @@ const mapBooks = (books: YearData["books"], fn: (v: string) => string) => Object
 
 type Supplier = IncomeTaxSummary["suppliers"][number];
 
-export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, yearClosed, currentMonotributo, monotributo, regime, shares, shareBankTax, sales, inflation, wealth, books }: {
+export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, version, copiedFromPrior, summary, tax, yearClosed, currentMonotributo, monotributo, regime, shares, shareBankTax, sales, inflation, wealth, books, disposed }: {
+    disposed: DisposedAsset[];
     books: BooksView;
     clientId: string; year: number; canEdit: boolean; descriptions: Record<string, string>; data: YearData; version: string | null; copiedFromPrior: boolean; summary: IncomeTaxSummary; tax: IncomeTax | null; yearClosed: boolean; currentMonotributo: boolean; monotributo: boolean; regime: { split: boolean; transitionFrom: string | null; suggestion: Pick<YearRegime, "kind" | "from"> | null; notes: string[] }; shares: { shares: PartnerShare[]; alerts: string[] }; shareBankTax: { note: string; used: string; excess: string }[]; sales: SettledSales; inflation: InflationView; wealth: SettledWealth & { carried: WealthItem[] };
 }) {
@@ -257,7 +259,7 @@ export function IncomeTaxForm({ clientId, year, canEdit, descriptions, data, ver
                 {draft.incomes.some((r) => r.kind === "FOREIGN") && <p>Exterior: cargá todo en pesos, al tipo de cambio del Banco Nación del día de cada operación. El ingreso va antes del impuesto de allá, y ese impuesto, en «Retenciones y pagos a cuenta».</p>}
             </section>
 
-            <AssetSalesSection person sales={draft.sales} settled={sales} disabled={!canEdit} start={`${year}-01-01`} end={`${year}-12-31`} onChange={(next) => change({ sales: next })} />
+            <AssetSalesSection person disposed={disposed} sales={draft.sales} settled={sales} disabled={!canEdit} start={`${year}-01-01`} end={`${year}-12-31`} onChange={(next) => change({ sales: next })} />
 
             <InflationSection year={year} value={draft.inflation} result={inflation} disabled={!canEdit} onChange={(next) => change({ inflation: next })} />
 

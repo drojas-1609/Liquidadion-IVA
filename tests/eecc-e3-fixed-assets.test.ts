@@ -119,7 +119,7 @@ describe("bienes de uso · ficha del bien", () => {
     const ok = { annex: "I", category: " Rodados ", description: "Utilitario", acquisitionDate: "2024-02-29", cost: "1500.5", usefulLifeYears: "5", assetAccountId: "rod", accumulatedAccountId: "amI", expenseAccountId: "gas" };
     it("normaliza los campos válidos", () => {
         const p = parseAssetFields(ok);
-        expect(p.ok && { ...p.value, cost: p.value.cost.toFixed(2) }).toEqual({ annex: "I", category: "Rodados", description: "Utilitario", acquisitionDate: "2024-02-29", cost: "1500.50", usefulLifeYears: 5, assetAccountId: "rod", accumulatedAccountId: "amI", expenseAccountId: "gas", disposalDate: null, disposalAccountId: null });
+        expect(p.ok && { ...p.value, cost: p.value.cost.toFixed(2) }).toEqual({ annex: "I", category: "Rodados", description: "Utilitario", acquisitionDate: "2024-02-29", cost: "1500.50", usefulLifeYears: 5, assetAccountId: "rod", accumulatedAccountId: "amI", expenseAccountId: "gas", disposalDate: null, disposalAccountId: null, disposalPrice: null, carCap: null, invoices: [] });
     });
     it.each([
         [{ annex: "III" }, "annex"], [{ category: "" }, "category"], [{ acquisitionDate: "2023-02-29" }, "acquisitionDate"],
