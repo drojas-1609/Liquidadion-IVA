@@ -5,12 +5,12 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useColumnFilters } from "@/app/(app)/_components/column-filters";
 import { formatMoney, parseAmountInput } from "@/lib/format";
-import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, isBankTax, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type ForeignIncome, type MovementKind, SPECIFIC_KIND, type SpecificKind, type SpecificResult } from "@/lib/income-tax/company-types";
+import { ADVANCE_KIND, addMonths, COMPANY_ADJUSTMENT_LABEL, MOVEMENT, type AdvanceKind, type Car, type CompanyAdjustmentKind, type CompanyData, type ForeignIncome, type MovementKind, SPECIFIC_KIND, type SpecificKind, type SpecificResult } from "@/lib/income-tax/company-types";
 import { mapSales } from "@/lib/income-tax/asset-sales-types";
 import type { CompanyTaxView } from "@/lib/income-tax/company-store";
 import { CREDIT_LABEL } from "@/lib/income-tax/types";
-import { CAP_NOTE } from "@/lib/income-tax/monotributo-cap-types";
 import { MonotributoCapSection } from "./monotributo-cap-section";
+import { CompanyAutoSection } from "./company-auto-section";
 import { CountryField } from "./country-field";
 import { AssetSalesSection } from "./asset-sales-section";
 
@@ -26,9 +26,9 @@ const grid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(mi
 const row = { display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" } as const;
 
 export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; canEdit: boolean; view: CompanyTaxView }) {
-    const { data, tax, fiscalYear, suggested } = view;
+    const { data, tax, fiscalYear, suggested, auto } = view;
     const router = useRouter();
-    const [initial] = useState<CompanyData>(() => ({ ...data, adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), sales: mapSales(data.sales, formatMoney), foreign: { items: data.foreign.items.map((f) => ({ ...f, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), securitiesLosses: mapValues(data.foreign.securitiesLosses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, specific: { items: data.specific.items.map((x) => ({ ...x, result: formatMoney(x.result), booked: formatMoney(x.booked) })), losses: { SECURITIES: mapValues(data.specific.losses.SECURITIES, formatMoney), DERIVATIVES: mapValues(data.specific.losses.DERIVATIVES, formatMoney) } }, representation: mapValues(data.representation, shown), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
+    const [initial] = useState<CompanyData>(() => ({ ...data, auto: mapValues(data.auto, formatMoney), adjustments: data.adjustments.map((a) => ({ ...a, amount: formatMoney(a.amount) })), movements: data.movements.map((m) => ({ ...m, amount: formatMoney(m.amount) })), directors: { ...data.directors, amount: shown(data.directors.amount) }, cars: data.cars.map((c) => ({ ...c, depreciation: shown(c.depreciation), expenses: shown(c.expenses) })), sales: mapSales(data.sales, formatMoney), foreign: { items: data.foreign.items.map((f) => ({ ...f, income: shown(f.income), expenses: shown(f.expenses), tax: shown(f.tax), booked: shown(f.booked) })), losses: mapValues(data.foreign.losses, formatMoney), securitiesLosses: mapValues(data.foreign.securitiesLosses, formatMoney), credits: mapValues(data.foreign.credits, formatMoney) }, specific: { items: data.specific.items.map((x) => ({ ...x, result: formatMoney(x.result), booked: formatMoney(x.booked) })), losses: { SECURITIES: mapValues(data.specific.losses.SECURITIES, formatMoney), DERIVATIVES: mapValues(data.specific.losses.DERIVATIVES, formatMoney) } }, representation: mapValues(data.representation, (v) => v && formatMoney(v)), donations: shown(data.donations), soldAssets: shown(data.soldAssets), losses: mapValues(data.losses, formatMoney), credits: mapValues(data.credits, formatMoney), advances: { base: data.advances.base && formatMoney(data.advances.base), paid: Object.fromEntries(Object.entries(data.advances.paid).map(([n, p]) => [n, mapValues(p, formatMoney)])) }, withdrawals: mapValues(data.withdrawals, formatMoney) }));
     const [draft, setDraft] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -48,27 +48,13 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     const monthName = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
     const simpleForm = view.legalForm === "SECTION_IV";
     const lossMonths = [...new Set([...[5, 4, 3, 2, 1].map((n) => addMonths(close, -12 * n)), ...Object.keys(data.losses), ...Object.keys(data.foreign.losses), ...Object.keys(data.foreign.securitiesLosses), ...Object.keys(data.foreign.credits), ...Object.values(data.specific.losses).flatMap((m) => Object.keys(m))])].sort();
-    const missing = suggested.movements.filter((s) => !draft.movements.some((m) => m.month === s.month && m.note === s.note.trim() && amount(m.amount) === s.amount));
     const setCar = (i: number, patch: Partial<Car>) => change({ cars: draft.cars.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
     const setForeign = (i: number, patch: Partial<ForeignIncome>) => change({ foreign: { ...draft.foreign, items: draft.foreign.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) } });
     const setSpecific = (i: number, patch: Partial<SpecificResult>) => change({ specific: { ...draft.specific, items: draft.specific.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) } });
     const addSpecific = (x: SpecificResult) => change({ specific: { ...draft.specific, items: [...draft.specific.items, x] } });
     const securities = suggested.securities.filter((x) => !draft.specific.items.some((y) => y.note.trim() === x.note));
     const isCar = (id: string) => draft.cars.some((c) => c.assetId === id);
-    const possibleCars = suggested.assets.filter((a) => a.car && !isCar(a.id));
-    // Los autos no llevan la actualización por IPC: su amortización va con el tope.
-    const updateOf = (assets: typeof suggested.assets) => assets.reduce((s, a) => s + Number(a.update), 0).toFixed(2);
-    const depreciationUpdate = updateOf(suggested.assets.filter((a) => !isCar(a.id)));
-    const depreciationWithCars = depreciationUpdate !== updateOf(suggested.assets) && draft.adjustments.some((a) => a.kind === "DEPRECIATION" && amount(a.amount) === updateOf(suggested.assets).replace("-", ""));
-    const hasDepreciation = draft.adjustments.some((a) => a.kind === "DEPRECIATION");
-
-    // Lo que falta sumar, según lo que ya está cargado en pantalla.
-    const bankTaxLeft = Number(tax.bankTaxTwice) - draft.adjustments.filter((a) => a.sign === "ADD" && isBankTax(a.note)).reduce((s, a) => s + Number(amount(a.amount)), 0);
-    const bankTaxMissing = bankTaxLeft >= 0.01 ? bankTaxLeft.toFixed(2) : null;
-
-    const capAdded = draft.adjustments.filter((a) => a.sign === "ADD" && a.note.startsWith(CAP_NOTE)).reduce((s, a) => s + Number(amount(a.amount)), 0);
-    const capLeft = Number(view.cap.excess) - capAdded, capMissing = capLeft >= 0.01 ? capLeft.toFixed(2) : null;
-
+    const possibleCars = suggested.assets.filter((a) => a.car && !isCar(a.id) && !draft.uncapped.includes(a.id));
     const cancelled = (n: number) => Object.values(draft.advances.paid[n] ?? {}).reduce((s, v) => s + (Number(amount(v)) || 0), 0);
     const advancesPaid = Object.keys(draft.advances.paid).reduce((s, n) => s + cancelled(Number(n)), 0);
     const setPaid = (n: number, k: AdvanceKind, v: string) => change({ advances: { ...draft.advances, paid: { ...draft.advances.paid, [n]: { ...draft.advances.paid[n], [k]: v } } } });
@@ -86,33 +72,29 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
     async function save() {
         setBusy(true); setError(null);
         try {
-            const body = { ...draft, adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), sales: mapSales(draft.sales, amount), foreign: { items: draft.foreign.items.map((f) => ({ ...f, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), securitiesLosses: filled(draft.foreign.securitiesLosses), credits: filled(draft.foreign.credits) }, specific: { items: draft.specific.items.map((x) => ({ ...x, result: amount(x.result), booked: amount(x.booked) })), losses: { SECURITIES: filled(draft.specific.losses.SECURITIES), DERIVATIVES: filled(draft.specific.losses.DERIVATIVES) } }, representation: mapValues(draft.representation, amount), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: filled(draft.credits), advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
+            const body = { ...draft, auto: mapValues(draft.auto, amount), adjustments: draft.adjustments.map((a) => ({ ...a, amount: amount(a.amount) })), movements: draft.movements.map((m) => ({ ...m, amount: amount(m.amount) })), directors: { ...draft.directors, amount: amount(draft.directors.amount) }, cars: draft.cars.map((c) => ({ ...c, depreciation: amount(c.depreciation), expenses: amount(c.expenses) })), sales: mapSales(draft.sales, amount), foreign: { items: draft.foreign.items.map((f) => ({ ...f, income: amount(f.income), expenses: amount(f.expenses), tax: amount(f.tax), booked: amount(f.booked) })), losses: filled(draft.foreign.losses), securitiesLosses: filled(draft.foreign.securitiesLosses), credits: filled(draft.foreign.credits) }, specific: { items: draft.specific.items.map((x) => ({ ...x, result: amount(x.result), booked: amount(x.booked) })), losses: { SECURITIES: filled(draft.specific.losses.SECURITIES), DERIVATIVES: filled(draft.specific.losses.DERIVATIVES) } }, representation: mapValues(draft.representation, (v) => (v.trim() === "" ? "" : amount(v))), donations: amount(draft.donations), soldAssets: amount(draft.soldAssets), losses: filled(draft.losses), credits: { ...filled(draft.credits), ...((draft.credits.BANK_TAX ?? "").trim() !== "" && { BANK_TAX: amount(draft.credits.BANK_TAX!) }) }, advances: { base: draft.advances.base.trim() && amount(draft.advances.base), paid: Object.fromEntries(Object.entries(draft.advances.paid).map(([n, p]) => [n, filled(p)] as const).filter(([, p]) => Object.keys(p).length > 0)) }, withdrawals: filled(draft.withdrawals) };
             const res = await fetch(`/api/clients/${encodeURIComponent(clientId)}/income-tax`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fiscalYearId: fiscalYear.id, version: view.version, data: body }) });
             if (!res.ok) { setError((await res.json().catch(() => null))?.error?.message ?? "No se pudo guardar."); return; }
             router.refresh();
         } catch { setError("No hubo conexión. Lo que cargaste sigue en pantalla: probá de nuevo."); } finally { setBusy(false); }
     }
 
+    const pending = [
+        ...auto.missing,
+        suggested.disposed.some((a) => !draft.sales.some((s) => s.id === a.id)) && "Hay bienes de uso dados de baja en el ejercicio: si se vendieron, cargalos en «Venta de bienes de uso».",
+        securities.length > 0 && "Hay cuentas de acciones, títulos o derivados en los resultados: si hubo ventas o rescates, cargalos en «Acciones, títulos y derivados».",
+        draft.specific.items.some((x) => !blank(x.result) && blank(x.booked)) && "Hay una venta de acciones o títulos sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
+        draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
+        draft.foreign.items.some((x) => !x.country) && "Elegí el país de cada renta del exterior: un convenio puede cambiar cómo se paga.",
+    ].filter((a): a is string => typeof a === "string");
     const alerts = [
         !fiscalYear.closed && "El ejercicio no está cerrado: el cálculo es provisorio.",
         !view.saved && "Todavía no guardaste este papel de trabajo. Revisá los ajustes y guardalo.",
         !view.legalForm && "Falta el tipo de sociedad en los datos de la entidad: se calcula como sociedad de capital.",
         !view.axiPosted && "El ajuste por inflación contable no está registrado: se parte del resultado histórico.",
         simpleForm && !data.opted && "Es una sociedad simple: no paga el impuesto. El resultado se reparte entre los socios, y cada uno lo declara.",
-        possibleCars.length > 0 && draft.cars.length === 0 && "Hay rodados entre los bienes de uso: si alguno es un auto, agregalo en «Autos y gastos de representación».",
-        suggested.disposed.some((a) => !draft.sales.some((s) => s.id === a.id)) && "Hay bienes de uso dados de baja en el ejercicio: si se vendieron, cargalos en «Venta de bienes de uso».",
-        depreciationWithCars && `El ajuste de amortización incluye los autos, que van con tope: sin ellos sería ${pesos(depreciationUpdate.replace("-", ""))}.`,
         (draft.cars.length > 0 || !blank(draft.representation.amount)) && draft.adjustments.some((a) => a.kind === "LIMIT") && "Hay un ajuste «Gasto con tope» cargado a mano: revisá que no repita los autos ni la representación.",
-        Number(depreciationUpdate) !== 0 && !hasDepreciation && "Falta revisar la amortización impositiva: abajo hay un importe propuesto.",
-        missing.length > 0 && tax.inflation.applies && `Hay ${missing.length} ${missing.length === 1 ? "movimiento" : "movimientos"} de los libros para revisar en el ajuste dinámico.`,
-        capMissing && `Hay compras a monotributistas por encima del tope: faltaría sumar ${pesos(capMissing)} a la ganancia.`,
-        capLeft <= -0.01 && `El ajuste por compras a monotributistas supera en ${pesos((-capLeft).toFixed(2))} lo que da el tope: corregilo.`,
-        bankTaxMissing && `El impuesto a los débitos y créditos está como gasto y también como pago a cuenta. Lo que se toma como crédito no se deduce: faltaría sumar ${pesos(bankTaxMissing)} a la ganancia.`,
-        securities.length > 0 && "Hay cuentas de acciones, títulos o derivados en los resultados: si hubo ventas o rescates, cargalos en «Acciones, títulos y derivados».",
-        draft.specific.items.some((x) => !blank(x.result) && blank(x.booked)) && "Hay una venta de acciones o títulos sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
-        draft.foreign.items.some((x) => !blank(x.income) && blank(x.booked)) && "Hay una renta del exterior sin importe registrado en el balance: se suma entera. Si ya está en los libros, completalo para no contarla dos veces.",
         draft.foreign.items.some((x) => !x.securities && /acci[oó]n|cuotaparte|fondo|t[ií]tulo|bono|cripto|bitcoin|moneda digital|\betf\b/i.test(x.note) && !/dividendo|inter[eé]s|renta/i.test(x.note)) && "Hay una renta del exterior que parece una venta de acciones, títulos o fondos y no está marcada: si lo es, marcala, porque su pérdida no baja otras ganancias.",
-        draft.foreign.items.some((x) => !x.country) && "Elegí el país de cada renta del exterior: un convenio puede cambiar cómo se paga.",
         tax.simple && draft.foreign.items.some((x) => x.securities) && "La ganancia por vender acciones y títulos del exterior pasa a los socios aparte, al 15 % (art. 94). La ley no aclara el caso de las sociedades simples: es la lectura del texto, sin respuesta de ARCA.",
         tax.simple ? "No incluye regímenes de promoción ni sucursales en el exterior. Las ventas de inmuebles del exterior no las cargues acá: van en la Ganancias de cada socio." : "No incluye regímenes de promoción ni sucursales en el exterior.",
         ...tax.notes,
@@ -167,25 +149,24 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 <p><Link href={`/client/${clientId}/eecc`}>Datos de la entidad y balance</Link></p>
             </section>
 
+            {pending.length > 0 && view.unclassified.length === 0 && (
+                <section className="card stack">
+                    <h2>Para completar</h2>
+                    <p>Lo demás ya salió de la app. Falta esto:</p>
+                    <ul>{pending.map((a) => <li key={a}>{a}</li>)}</ul>
+                </section>
+            )}
+
+            <CompanyAutoSection auto={auto} inflation={!!tax.inflation.applies} values={draft.auto} disabled={!canEdit} onChange={(next) => change({ auto: next })} />
+
             <MonotributoCapSection cap={view.cap} choices={draft.monotributistas} disabled={!canEdit} onChange={(next) => change({ monotributistas: next })}>
-                {canEdit && capMissing && (
-                    <p>Se calcula con las compras cargadas en la app, y el gasto sale de los libros: si parte quedó en existencias o es de otro ejercicio, corregí el importe.{" "}
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "NOT_DEDUCTIBLE", sign: "ADD", amount: formatMoney(capMissing), note: CAP_NOTE }] })}>Agregar ajuste de {pesos(capMissing)}</button></p>
-                )}
+                <p>El excedente ya está en «Ajustes que la app calcula sola».</p>
             </MonotributoCapSection>
 
             <section className="card stack">
                 <h2>Ajustes al resultado contable</h2>
-                <p>El impuesto registrado y el ajuste por inflación contable se sacan solos. Cargá el resto: gastos no deducibles y diferencias de valuación. Los topes de autos y de representación van en la sección que sigue.</p>
+                <p>El impuesto registrado y el ajuste por inflación contable se sacan solos, y arriba están los que la app calcula. Cargá el resto: gastos no deducibles y diferencias de valuación. Los topes de autos y de representación van en la sección que sigue.</p>
                 {simpleForm && <label style={{ display: "flex", gap: "0.5rem" }}><input type="checkbox" disabled={!canEdit} checked={draft.opted} onChange={(e) => change({ opted: e.target.checked })} /><span>Optó por tributar como sociedad de capital (la opción dura cinco ejercicios)</span></label>}
-                {canEdit && Number(depreciationUpdate) !== 0 && !hasDepreciation && (
-                    <p>Amortización de bienes comprados desde 2018, actualizada por IPC: {Number(depreciationUpdate) > 0 ? "resta" : "suma"} {pesos(depreciationUpdate.replace("-", ""))} más que la histórica. Agregá antes los autos, que llevan tope y quedan afuera de este importe.{" "}
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "DEPRECIATION", sign: Number(depreciationUpdate) > 0 ? "SUBTRACT" : "ADD", amount: formatMoney(depreciationUpdate.replace("-", "")), note: "Actualización por IPC" }] })}>Agregar</button></p>
-                )}
-                {canEdit && bankTaxMissing && (
-                    <p>Impuesto a los débitos y créditos tomado como pago a cuenta, que sigue como gasto: suma {pesos(bankTaxMissing)}. Si parte del crédito viene de otro ejercicio, corregí el importe.{" "}
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ adjustments: [...draft.adjustments, { kind: "NOT_DEDUCTIBLE", sign: "ADD", amount: formatMoney(bankTaxMissing), note: "Impuesto a los débitos y créditos tomado como pago a cuenta" }] })}>Agregar</button></p>
-                )}
                 {draft.adjustments.map((a, i) => (
                     <fieldset key={i} disabled={!canEdit} style={row}>
                         <legend>Ajuste {i + 1}</legend>
@@ -212,7 +193,8 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 <h2>Autos y gastos de representación</h2>
                 <p>De cada auto se deduce la amortización, el alquiler o el leasing que corresponde a uno de $ 20.000, y hasta $ 7.200 por año de combustible, patente, seguro y mantenimiento. El resto se suma solo a la ganancia.</p>
                 <p>No cargues camionetas de carga ni camiones, ni los autos cuando la actividad principal es alquilarlos, el taxi, el remis o los viajantes de comercio.</p>
-                {canEdit && possibleCars.length > 0 && <ul>{possibleCars.map((a) => <li key={a.id}>{a.name}: amortización {pesos(a.depreciation)}{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`Es un auto: ${a.name}`} onClick={() => change({ cars: [...draft.cars, { assetId: a.id, name: a.name.slice(0, 300), depreciation: formatMoney(a.depreciation), years: a.years, expenses: "" }] })}>Es un auto</button></li>)}</ul>}
+                {canEdit && possibleCars.length > 0 && <ul>{possibleCars.map((a) => <li key={a.id}>{a.name}: amortización {pesos(a.depreciation)}{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`Es un auto: ${a.name}`} onClick={() => change({ cars: [...draft.cars, { assetId: a.id, name: a.name.slice(0, 300), depreciation: formatMoney(a.depreciation), years: a.years, expenses: "" }] })}>Es un auto</button>{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`No lleva tope: ${a.name}`} onClick={() => change({ uncapped: [...draft.uncapped, a.id] })}>No lleva tope</button></li>)}</ul>}
+                {suggested.assets.some((x) => draft.uncapped.includes(x.id)) && <ul>{suggested.assets.filter((x) => draft.uncapped.includes(x.id)).map((x) => <li key={x.id}>{x.name}: no lleva tope{" "}{canEdit && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Cambiar: ${x.name}`} onClick={() => change({ uncapped: draft.uncapped.filter((id) => id !== x.id) })}>Cambiar</button>}</li>)}</ul>}
                 {draft.cars.map((c, i) => (
                     <fieldset key={i} disabled={!canEdit} style={row}>
                         <legend>Auto {i + 1}</legend>
@@ -227,10 +209,10 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                 <h3>Representación</h3>
                 <p>Viajes, agasajos y obsequios para representar a la empresa. Se deducen hasta el 1,5 % de los sueldos pagados en el ejercicio, sin gratificaciones extraordinarias. La publicidad y los viáticos del personal no van acá.</p>
                 <div style={grid}>{([["amount", "Gastos de representación registrados", suggested.representation], ["wages", "Sueldos pagados en el ejercicio", suggested.wages]] as const).map(([k, label, found]) => (
-                    <div key={k} className="stack">
-                        <label className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.representation[k]} onChange={(e) => change({ representation: { ...draft.representation, [k]: e.target.value } })} /></label>
-                        {canEdit && Number(found) > 0 && amount(draft.representation[k]) !== found && <p>Según los libros: {pesos(found)}{" "}<button type="button" className="btn btn-secondary btn-sm" aria-label={`Usar: ${label}`} onClick={() => change({ representation: { ...draft.representation, [k]: formatMoney(found) } })}>Usar</button></p>}
-                    </div>
+                    <label key={k} className="field"><span>{label}</span>
+                        <input inputMode="decimal" placeholder={Number(found) > 0 ? formatMoney(found) : "0,00"} disabled={!canEdit} value={draft.representation[k]} onChange={(e) => change({ representation: { ...draft.representation, [k]: e.target.value } })} />
+                        {Number(found) > 0 && (draft.representation[k].trim() === "" ? <small>Automático, según los libros. Para no usarlo, poné 0.</small> : amount(draft.representation[k]) !== found && <small role="status">Los libros dicen {pesos(found)}. Se usa el tuyo.</small>)}
+                    </label>
                 ))}</div>
             </section>
 
@@ -325,12 +307,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
                         )}
                         <label className="field"><span>Valor al inicio de los bienes no computados que se vendieron en el ejercicio</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit} value={draft.soldAssets} onChange={(e) => change({ soldAssets: e.target.value })} /></label>
                         <h3>Dinámico: movimientos del ejercicio</h3>
-                        {missing.length > 0 && (
-                            <>
-                                <p>De los libros. Revisá el tipo antes de agregarlos:</p>
-                                <ul>{missing.map((m, i) => <li key={i}>{monthName(m.month)} · {MOVEMENT[m.kind].label}: {pesos(m.amount)} ({m.note}){" "}{canEdit && <button type="button" className="btn btn-secondary btn-sm" onClick={() => change({ movements: [...draft.movements, { ...m, note: m.note.trim(), amount: formatMoney(m.amount) }] })}>Agregar</button>}</li>)}</ul>
-                            </>
-                        )}
+                        <p>Los de los libros ya están arriba, en «Ajustes que la app calcula sola». Agregá acá los que falten.</p>
                         {draft.movements.map((m, i) => (
                             <fieldset key={i} disabled={!canEdit} style={row}>
                                 <legend>Movimiento {i + 1}</legend>
@@ -391,7 +368,7 @@ export function CompanyTaxForm({ clientId, canEdit, view }: { clientId: string; 
             <section className="card stack">
                 <h2>Retenciones y pagos a cuenta</h2>
                 <p>Tomalos de «Mis Retenciones» y del sistema de cuentas tributarias de ARCA.{tax.simple && " La sociedad no los usa: se reparten entre los socios según su parte."}</p>
-                <div style={grid}>{Object.entries(CREDIT_LABEL).filter(([k]) => !tax.simple || !["ADVANCE", "PRIOR_BALANCE"].includes(k)).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder="0,00" disabled={!canEdit || (k === "ADVANCE" && advancesPaid > 0)} value={k === "ADVANCE" && advancesPaid > 0 ? formatMoney(advancesPaid.toFixed(2)) : (draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} /></label>)}</div>
+                <div style={grid}>{Object.entries(CREDIT_LABEL).filter(([k]) => !tax.simple || !["ADVANCE", "PRIOR_BALANCE"].includes(k)).map(([k, label]) => <label key={k} className="field"><span>{label}</span><input inputMode="decimal" placeholder={k === "BANK_TAX" && Number(auto.bankTax) > 0 ? formatMoney(auto.bankTax) : "0,00"} disabled={!canEdit || (k === "ADVANCE" && advancesPaid > 0)} value={k === "ADVANCE" && advancesPaid > 0 ? formatMoney(advancesPaid.toFixed(2)) : (draft.credits as Record<string, string>)[k] ?? ""} onChange={(e) => change({ credits: { ...draft.credits, [k]: e.target.value } })} />{k === "BANK_TAX" && Number(auto.bankTax) > 0 && ((draft.credits.BANK_TAX ?? "").trim() === "" ? <small>Automático, según los libros. Para no usarlo, poné 0.</small> : amount(draft.credits.BANK_TAX!) !== auto.bankTax && <small role="status">Los libros dicen {pesos(auto.bankTax)}. Se usa el tuyo.</small>)}</label>)}</div>
             </section>
 
             {error && <p role="alert">{error}</p>}

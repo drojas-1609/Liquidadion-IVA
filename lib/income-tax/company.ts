@@ -61,8 +61,6 @@ export interface CompanyInput {
     /** Índice por mes (AAAA-MM). La serie de FACPCE sigue al IPC nacional desde 2017. */
     indexes: Readonly<Record<string, string>>;
     partners: { cuit: string; name: string; percent: string | null }[];
-    /** Impuesto a los débitos y créditos del ejercicio, según el libro histórico: lo que quedó como gasto y lo que fue al activo. */
-    bankTax: { expense: string; asset: string };
     /** Ejercicios anteriores con bienes de uso vendidos: el reemplazo sigue teniendo efecto. */
     priorSales?: readonly SalePeriod[];
 }
@@ -85,7 +83,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
     // Cada auto con su propio tope: lo que le sobra a uno no cubre a otro.
     const over = (spent: string, cap: Dec) => max(D(spent).minus(cap), ZERO);
     const carDepreciation = sum(data.cars.map((c) => over(c.depreciation, roundMoney(D(CAR_COST).div(c.years))))), carExpenses = sum(data.cars.map((c) => over(c.expenses, D(CAR_EXPENSES))));
-    const representationCap = roundMoney(D(data.representation.wages).times(REPRESENTATION_PERCENT).div(100)), representation = over(data.representation.amount, representationCap);
+    const representationCap = roundMoney(D(data.representation.wages || 0).times(REPRESENTATION_PERCENT).div(100)), representation = over(data.representation.amount || "0", representationCap);
     const sales = settleSales([...input.priorSales ?? [], { start: input.startDate, end: input.endDate, sales: data.sales }], input.indexes, { adjusts: () => true, books: true });
     notes.push(...sales.notes);
     if (applies && D(sales.startValue).greaterThan(data.soldAssets)) notes.push(`Los bienes de uso vendidos valían ${money(D(sales.startValue))} al inicio: ese importe se computa en el ajuste estático (art. 106 inc. a). Cargalo abajo, en «Valor al inicio de los bienes no computados que se vendieron».`);
@@ -238,9 +236,7 @@ export function computeCompany(input: CompanyInput, data: CompanyData) {
         if (!bankTaxCarried.isZero()) notes.push(`Quedan ${money(bankTaxCarried)} del impuesto a los débitos y créditos para usar en otros ejercicios.`);
         if (feesAllowed.lessThan(fees)) notes.push("Hay honorarios por encima del tope. Esa parte puede ser no computable para quien los cobró (decreto, art. 223).");
     }
-    // Lo tomado como pago a cuenta no se deduce (decreto 380/2001, art. 13; ley 27.264, art. 6): lo que el crédito supera al activo salió del gasto.
-    const bankTaxTwice = max(min(D(data.credits.BANK_TAX ?? 0).plus(simple ? ZERO : advancesTotal(data, "BANK_TAX")).minus(input.bankTax.asset), D(input.bankTax.expense)), ZERO);
-    return { simple, steps, notes, sales, shares, bankTaxTwice: bankTaxTwice.toFixed(2), result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft, specificLeft,
+    return { simple, steps, notes, sales, shares, result: t.result.toFixed(2), tax: simple || !t.row ? null : t.tax.toFixed(2), balance: balance?.toFixed(2) ?? null, advanceBase: advanceBase?.toFixed(2) ?? null, lossesLeft, specificLeft,
         inflation: { applies, accumulated: accumulated?.toFixed(1) ?? null, exposed: exposed.toFixed(2), accounts } };
 }
 export type CompanyTax = ReturnType<typeof computeCompany>;
@@ -255,7 +251,9 @@ const isNote = (v: unknown): v is string => typeof v === "string" && v.length <=
 
 export function parseCompanyData(body: unknown): Result {
     if (!isObject(body)) return bad("Datos inválidos.");
-    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation, monotributistas = {} } = body;
+    const { opted, adjustments, directors, donations, exposed, soldAssets, movements, losses, credits, withdrawals, foreign = EMPTY_COMPANY.foreign, specific = EMPTY_COMPANY.specific, advances = EMPTY_COMPANY.advances, cars = EMPTY_COMPANY.cars, sales = EMPTY_COMPANY.sales, representation = EMPTY_COMPANY.representation, monotributistas = {}, auto = {}, uncapped = [] } = body;
+    if (!isObject(auto) || Object.keys(auto).length > 5000 || !Object.entries(auto).every(([k, a]) => /^(DEPRECIATION|CAP|BANK_TAX|[EA]:\w{1,40})$/.test(k) && isAmount(a))) return bad("Revisá los importes corregidos de lo que la app calcula sola.");
+    if (!Array.isArray(uncapped) || uncapped.length > 500 || !uncapped.every((id) => typeof id === "string" && /^\w{1,40}$/.test(id))) return bad("Revisá los autos sin tope.");
     if (!isCapChoices(monotributistas)) return bad("Revisá qué venden los proveedores monotributistas.");
     if (typeof opted !== "boolean" || !Array.isArray(adjustments) || !isObject(directors) || !isObject(exposed) || !Array.isArray(movements) || !isObject(losses) || !isObject(credits) || !isObject(withdrawals)) return bad("Datos inválidos.");
     if (adjustments.length > 200 || movements.length > 1000 || Object.keys(exposed).length > 5000 || Object.keys(losses).length > 20 || Object.keys(withdrawals).length > 200) return bad("Hay demasiados datos.");
@@ -265,12 +263,12 @@ export function parseCompanyData(body: unknown): Result {
     if (!isAmount(donations) || !isAmount(soldAssets)) return bad("Revisá las donaciones y el valor de los bienes vendidos.");
     if (!Object.entries(exposed).every(([k, v]) => /^\w{1,40}$/.test(k) && typeof v === "boolean")) return bad("Revisá las cuentas del ajuste estático.");
     if (!Object.entries(losses).every(([m, a]) => MONTH.test(m) && isPositive(a))) return bad("Cada pérdida anterior lleva su mes de cierre y un importe mayor que cero.");
-    if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && isPositive(a))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
+    if (!Object.entries(credits).every(([k, a]) => Object.hasOwn(CREDIT_LABEL, k) && (isPositive(a) || (k === "BANK_TAX" && a === "0.00")))) return bad("Cada pago a cuenta lleva un importe mayor que cero.");
     if (!Object.entries(withdrawals).every(([k, a]) => /^\d{2}-\d{8}-\d$/.test(k) && isPositive(a))) return bad("Revisá los retiros de los socios.");
     if (!Array.isArray(cars) || cars.length > 500 || !cars.every((c) => isObject(c) && typeof c.assetId === "string" && /^\w{0,40}$/.test(c.assetId) && isNote(c.name) && isAmount(c.depreciation) && isAmount(c.expenses) && Number.isInteger(c.years) && Number(c.years) >= 1 && Number(c.years) <= 50)) return bad("Revisá los autos: cada uno lleva sus importes y una vida útil de 1 a 50 años.");
     const sold = parseSales(sales);
     if (!sold.ok) return sold;
-    if (!isObject(representation) || !isAmount(representation.amount) || !isAmount(representation.wages)) return bad("Revisá los gastos de representación.");
+    if (!isObject(representation) || ![representation.amount, representation.wages].every((v) => v === "" || isAmount(v))) return bad("Revisá los gastos de representación.");
     if (!isObject(foreign) || !Array.isArray(foreign.items) || foreign.items.length > 200 || !foreign.items.every((f) => isObject(f) && isNote(f.note) && isAmount(f.income) && isAmount(f.expenses) && isAmount(f.tax) && typeof f.booked === "string" && isAmount(f.booked.replace(/^-/, "")) && ["undefined", "boolean"].includes(typeof f.securities) && isCountry(f.country))
         || ![foreign.losses, foreign.credits, foreign.securitiesLosses ?? {}].every((map) => isObject(map) && Object.keys(map).length <= 20 && Object.entries(map).every(([m, a]) => MONTH.test(m) && isPositive(a)))) return bad("Revisá las rentas del exterior: los importes van en pesos y sólo el registrado en el balance puede ser negativo.");
     const signed = (v: unknown) => typeof v === "string" && isAmount(v.replace(/^-/, "")), classes = isObject(specific) && isObject(specific.losses) ? specific.losses : null;
@@ -284,7 +282,8 @@ export function parseCompanyData(body: unknown): Result {
         cars: (cars as Car[]).map(({ assetId, name, depreciation, years, expenses }) => ({ assetId, name: name.trim(), depreciation, years, expenses })),
         sales: sold.value,
         monotributistas: { ...monotributistas },
-        representation: { amount: representation.amount, wages: representation.wages },
+        representation: { amount: representation.amount as string, wages: representation.wages as string },
+        auto: { ...auto } as CompanyData["auto"], uncapped: [...uncapped] as string[],
         advances: { base: advances.base as string, paid: Object.fromEntries(Object.entries(paid).map(([n, p]) => [n, { ...(p as object) }])) },
         opted, donations, soldAssets, exposed: { ...exposed } as CompanyData["exposed"], losses: { ...losses } as CompanyData["losses"], credits: { ...credits } as CompanyData["credits"], withdrawals: { ...withdrawals } as CompanyData["withdrawals"],
         directors: { amount: directors.amount, people: Number(directors.people), booked: directors.booked },

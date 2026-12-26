@@ -28,6 +28,8 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
     const save = async (id: string, data: CompanyData) => put({ fiscalYearId: `fy_${id}`, version: (await load(id)).version, data }, id);
     const clean = async () => {
         await db.journalEntry.deleteMany({ where: { organizationId: ORG } });
+        await db.invoice.deleteMany({ where: { organizationId: ORG } });
+        await db.period.deleteMany({ where: { organizationId: ORG } });
         await db.auditLog.deleteMany({ where: { organizationId: ORG } });
         await db.client.deleteMany({ where: { organizationId: ORG } });
         await db.organization.deleteMany({ where: { id: ORG } });
@@ -80,17 +82,29 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
 
     it("parte del balance, saca impuesto y ajuste contable, y calcula el impositivo", async () => {
         const v = await load(SAS), amounts = Object.fromEntries(v.tax.steps.map((s) => [s.label, s.amount]));
-        // Expuesto 5.000 − 1.000 = 4.000; por 25 % de inflación, pierde 1.000.
-        expect(amounts).toMatchObject({ "Resultado del ejercicio según el balance": "5800.00", "Impuesto a las ganancias registrado": "1500.00", "Se saca el ajuste por inflación contable": "700.00", "Ajuste por inflación impositivo: estático": "-1000.00", "Resultado impositivo": "7000.00", "Impuesto determinado": "1750.00" });
+        // Expuesto 5.000 − 1.000 = 4.000; por 25 % de inflación, pierde 1.000. Compra de 800 y dividendos de 400, de junio, entran solos: 25 % de 1.200.
+        expect(amounts).toMatchObject({ "Resultado del ejercicio según el balance": "5800.00", "Impuesto a las ganancias registrado": "1500.00", "Se saca el ajuste por inflación contable": "700.00", "Ajuste por inflación impositivo: estático": "-1000.00", "Ajuste por inflación impositivo: dinámico": "300.00", "Resultado impositivo": "7300.00", "Impuesto determinado": "1825.00" });
         expect(v).toMatchObject({ saved: false, version: null, unclassified: [], fiscalYear: { closed: true } });
     });
     it("propone compras y dividendos; un pase dentro del patrimonio no cuenta", async () => {
         expect((await load(SAS)).suggested.movements.map((m) => [m.kind, m.month, m.amount]).sort()).toEqual([["DIVIDEND", "2026-06", "400.00"], ["PURCHASE", "2026-06", "800.00"]]);
     });
+    it("la corrección de un movimiento se guarda y manda; el asiento de cierre no se toma como aporte", async () => {
+        const closing = await entry(SAS, "2026-06-30", "MANUAL", { [SALES]: 100, [RETAINED]: -100 });
+        const v = await load(SAS), dividend = v.auto.items.find((i) => i.auto === "400.00")!;
+        expect(v.auto.items.map((i) => [i.auto, i.used]).sort()).toEqual([["100.00", "0.00"], ["400.00", "400.00"], ["800.00", "800.00"]]);
+        const before = Number(v.tax.result);
+        expect(await save(SAS, { ...EMPTY_COMPANY, auto: { [dividend.key]: "0.00" } })).toBe(200);
+        const now = await load(SAS);
+        expect(Number(now.tax.result) - before).toBe(-100);
+        expect(now.auto.items.find((i) => i.key === dividend.key)).toMatchObject({ auto: "400.00", used: "0.00", corrected: true });
+        await db.journalEntry.delete({ where: { id: closing.id } });
+        await db.clientIncomeTaxYear.deleteMany({ where: { clientId: SAS } });
+    });
     it("guarda por ejercicio, sin pisar a otra persona ni aceptar datos cruzados", async () => {
         const data: CompanyData = { ...EMPTY_COMPANY, movements: [{ kind: "PURCHASE", month: "2026-06", amount: "800.00", note: "" }], credits: { ADVANCE: "50.00" } };
         expect(await save(SAS, data)).toBe(200);
-        expect(await load(SAS)).toMatchObject({ saved: true, data, tax: { result: "7200.00", tax: "1800.00", balance: "1750.00" } });
+        expect(await load(SAS)).toMatchObject({ saved: true, data, tax: { result: "7300.00", tax: "1825.00", balance: "1775.00" } });
         expect(await put({ fiscalYearId: `fy_${SAS}`, version: null, data }, SAS)).toBe(409);
         expect(await put({ fiscalYearId: `fy_${SIMPLE}`, version: null, data }, SAS)).toBe(404);
         expect(await put({ fiscalYearId: `fy_${SAS}`, version: null, data }, PERSON)).toBe(422);
@@ -154,13 +168,13 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(await save(SAS, data)).toBe(200);
         await db.chartAccount.update({ where: { id: `${SAS}_${COSTS}` }, data: { name: "Gastos" } });
     });
-    it("propone el tope de compras a monotributistas del ejercicio, sin cambiar el resultado", async () => {
+    it("suma solo lo que pasa el tope de compras a monotributistas del ejercicio", async () => {
         const before = await load(SAS), scope = { organizationId: ORG, clientId: SAS }, period = await db.period.create({ data: { ...scope, year: 2026, month: 12 } });
         const zero = { vatAmount: 0, taxedNetAmount: 0, totalVatAmount: 0, directComputableVatCreditAmount: 0, reportedComputableVatCreditAmount: 0, nonTaxedAmount: 0, exemptAmount: 0, vatPerceptionAmount: 0, nationalPerceptionAmount: 0, iibbPerceptionAmount: 0, municipalPerceptionAmount: 0, internalTaxesAmount: 0, otherTaxesAmount: 0 };
         for (const [number, date] of [[1, before.fiscalYear.endDate], [2, `${Number(before.fiscalYear.endDate.slice(0, 4)) + 1}-12-31`]] as const) await db.invoice.create({ data: { ...scope, ...zero, periodId: period.id, category: "PURCHASES", source: "MANUAL", pointOfSale: 1, number, voucherCode: 11, voucherDate: day(date), counterpartyDocType: 80, counterpartyDocNumber: "20999999991", counterpartyName: "Monotributista Sintético", currencyCode: "PES", exchangeRate: 1, netAmount: 1000, totalAmount: 1000, netWithoutVatBreakdownAmount: 1000, voucherTotalAmount: 1000 } });
         const now = await load(SAS);
         expect(now.cap).toMatchObject({ base: "1000.00", one: "20.00", excess: "980.00", suppliers: [{ operations: 1 }] });
-        expect(now.tax.result).toBe(before.tax.result);
+        expect(Number(now.tax.result) - Number(before.tax.result)).toBe(980);
         await db.invoice.deleteMany({ where: scope });
         await db.period.delete({ where: { id: period.id } });
     });
@@ -173,12 +187,12 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         const shares = (visible: object) => db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, visible));
         expect(await shares({ organizationId: ORG })).toMatchObject({ shares: [], alerts: [expect.stringContaining("falta completar y guardar")] });
         expect(await save(SIMPLE, { ...EMPTY_COMPANY, withdrawals: { [CUIT]: "100.00" } })).toBe(200);
-        expect((await load(SIMPLE)).tax).toMatchObject({ simple: true, tax: null, result: "7000.00" });
+        expect((await load(SIMPLE)).tax).toMatchObject({ simple: true, tax: null, result: "7300.00" });
         const { shares: mine, alerts } = await shares({ organizationId: ORG });
         expect(alerts).toEqual([]);
-        expect(mine).toMatchObject([{ amount: "2900.00", withholding: "0.00" }]);
+        expect(mine).toMatchObject([{ amount: "3020.00", withholding: "0.00" }]);
         const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, mine);
-        expect(person).toMatchObject({ data: { incomes: [] }, tax: { result: "2900.00" } });
+        expect(person).toMatchObject({ data: { incomes: [] }, tax: { result: "3020.00" } });
         const hidden = await shares({ organizationId: ORG, id: PERSON });
         expect(hidden.shares).toEqual([]);
         expect(hidden.alerts.join()).not.toContain("Sintético");
@@ -188,10 +202,10 @@ describe.skipIf(!local)("Ganancias de sociedades en PostgreSQL", () => {
         expect(await save(SIMPLE, { ...EMPTY_COMPANY, foreign, donations: "9.00", credits: { WITHHOLDING: "100.00", PERCEPTION: "50.00", BANK_TAX: "10.00" } })).toBe(200);
         const v = await load(SIMPLE);
         expect(v.data.foreign).toEqual(foreign);
-        expect(v.tax.result).toBe("7010.00");
+        expect(v.tax.result).toBe("7310.00");
         const { shares, alerts } = await db.$transaction((tx) => loadPartnerShares(tx, ORG, CUIT, 2026, { organizationId: ORG }));
         expect(alerts).toEqual([]);
-        expect(shares).toEqual([expect.objectContaining({ amount: "2804.00", foreign: "160.00", foreignSales: "40.00", foreignTax: "24.00", withholding: "40.00", perception: "20.00", bankTax: "4.00", donations: "3.60" })]);
+        expect(shares).toEqual([expect.objectContaining({ amount: "2924.00", foreign: "160.00", foreignSales: "40.00", foreignTax: "24.00", withholding: "40.00", perception: "20.00", bankTax: "4.00", donations: "3.60" })]);
         const person = await loadIncomeTaxYear(db, { organizationId: ORG, clientId: PERSON }, 2026, "2026-12-31", false, shares);
         // No llega a pagar impuesto: las retenciones vuelven como saldo a favor y el impuesto a los débitos no se usa.
         expect(person).toMatchObject({ data: { credits: {} }, shareBankTax: [{ used: "0.00", excess: "4.00" }], tax: { balance: "-60.00", foreignCreditsLeft: { 2026: "24.00" } } });
