@@ -24,7 +24,8 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         return { status: res.status, body: await res.json() };
     };
     const clean = async () => {
-        for (const m of [db.invoice, db.period, db.auditLog, db.client] as { deleteMany(a: object): Promise<unknown> }[]) await m.deleteMany({ where: { organizationId: ORG } });
+        await db.journalEntry.deleteMany({ where: { organizationId: ORG } });
+        for (const m of [db.fixedAsset, db.chartAccount, db.invoice, db.period, db.auditLog, db.client] as { deleteMany(a: object): Promise<unknown> }[]) await m.deleteMany({ where: { organizationId: ORG } });
         await db.organization.deleteMany({ where: { id: ORG } });
         await db.profile.deleteMany({ where: { id: { in: [OWNER, VIEWER] } } });
     };
@@ -112,6 +113,37 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
         await db.invoice.deleteMany({ where: { id: { in: extra.map((i) => i.id) } } });
         await db.period.delete({ where: { id: old.id } });
         expect((await load()).summary.categories[0]).toMatchObject({ income: "900.00", expense: "300.00" });
+    });
+    it("toma de la contabilidad los gastos, el impuesto al cheque y las amortizaciones, sin duplicar facturas ni cierres", async () => {
+        const account = (code: string, name: string, over: object = {}) => db.chartAccount.create({ data: { ...scope, code, name, imputable: true, ...over } });
+        for (const [code, name] of [["1", "Activo"], ["1.03", "Créditos fiscales"], ["3", "Patrimonio neto"], ["3.01", "Resultados"], ["5", "Egresos"], ["5.02", "Gastos de administración"]]) await account(code, name, { imputable: false });
+        const bank = await account("1.01.01.01", "Banco"), cheque = await account("1.03.09.01", "Ley 25.413 computable", { role: "IDCB_COMPUTABLE" }), retained = await account("3.01.01.01", "Resultados no asignados");
+        const fees = await account("5.02.01.01", "Comisiones bancarias"), purchases = await account("5.02.02.01", "Gastos varios"), car = await account("1.02.01.01", "Muebles");
+        let number = 0;
+        const entry = (kind: string, date: string, lines: [string, number, number][], over: object = {}) => db.journalEntry.create({ data: { ...scope, number: ++number, kind, description: "Sintético", date: new Date(`${date}T00:00:00Z`), ...over, lines: { create: lines.map(([accountId, debit, credit], position) => ({ accountId, debit, credit, position, organizationId: ORG })) } } });
+        await entry("BANK_STATEMENT", "2026-06-30", [[fees.id, 70, 0], [cheque.id, 30, 0], [bank.id, 0, 100]]);
+        await entry("PURCHASES_BOOK", "2026-06-30", [[purchases.id, 500, 0], [bank.id, 0, 500]]);
+        await entry("BANK_STATEMENT", "2025-12-31", [[fees.id, 11, 0], [bank.id, 0, 11]]);
+        await entry("BANK_STATEMENT", "2026-06-30", [[fees.id, 13, 0], [bank.id, 0, 13]], { ledger: "ADJUSTED" });
+        await entry("MANUAL", "2026-12-31", [[retained.id, 70, 0], [fees.id, 0, 70]]);
+        await db.fixedAsset.create({ data: { ...scope, annex: "I", category: "Muebles y útiles", description: "Escritorio", acquisitionDate: new Date("2017-03-01T00:00:00Z"), cost: 1200, usefulLifeYears: 10, assetAccountId: car.id, accumulatedAccountId: car.id, expenseAccountId: purchases.id } });
+
+        const { version } = await load(), key = `A:${fees.id}`;
+        const saved = await put({ year: 2026, version, data: DATA });
+        expect(saved.status).toBe(200);
+        const now = await load();
+        // 300 de facturas, 70 del banco y 120 de amortización.
+        expect(now.books.items.map((i) => [i.key.slice(0, 1), i.used])).toEqual([["A", "70.00"], ["F", "120.00"]]);
+        expect(now.books.bankTax).toBe("30.00");
+        expect(Number(now.summary.categories[0].expense) + Number(now.summary.categories[0].expenseAdjustments)).toBe(490);
+        expect(now.books.missing.join()).toContain("Hay compras de bienes de uso sin dar de alta");
+        const fixed = await put({ year: 2026, version: now.version, data: { ...DATA, books: { [key]: { amount: "50.00" } }, credits: { ...DATA.credits, BANK_TAX: "0.00" } } });
+        expect(fixed.status).toBe(200);
+        expect((await load()).books.items[0]).toMatchObject({ auto: "70.00", used: "50.00", corrected: true });
+        expect((await load(2027)).data.books).toEqual({});
+        expect((await put({ year: 2026, version: fixed.body.version, data: { ...DATA, books: { "otra cosa": {} } } })).status).toBe(422);
+        expect((await put({ year: 2026, version: fixed.body.version, data: DATA })).status).toBe(200);
+        await db.journalEntry.deleteMany({ where: scope }); await db.fixedAsset.deleteMany({ where: scope }); await db.chartAccount.deleteMany({ where: scope });
     });
     it("tope de compras a monotributistas: factura C, condición de la ficha y elección guardada", async () => {
         const period = await db.period.findFirstOrThrow({ where: { ...scope, year: 2026 } });

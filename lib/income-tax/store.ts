@@ -2,6 +2,8 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { D, sum, ZERO } from "../decimal";
 import { isModeled, voucherSign } from "../invoice-model";
+import { applyBooks } from "./books";
+import { loadBooks } from "./books-store";
 import { settleSales } from "./asset-sales";
 import { loadConditions, PURCHASE_SELECT, purchaseRow, VOUCHER, z } from "./purchases";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
@@ -14,10 +16,13 @@ import { carryWealth } from "./wealth-types";
 import { applyShares, type PartnerShare } from "./shares";
 import { EMPTY_YEAR, parseYearData, type YearData } from "./types";
 
-type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVatLine" | "clientIncomeTaxYear" | "facpceIndex" | "clientCounterparty">;
+type Db = Pick<Prisma.TransactionClient, "invoice" | "invoiceItem" | "invoiceVatLine" | "clientIncomeTaxYear" | "facpceIndex" | "clientCounterparty"> & Parameters<typeof loadBooks>[0];
+
+/** Los importes corregidos son de un año; la categoría y el tope del auto siguen. */
+const keepChoices = (books: YearData["books"]) => Object.fromEntries(Object.entries(books).flatMap(([k, { category, car }]) => (category === undefined && !car ? [] : [[k, { ...(category !== undefined && { category }), ...(car && { car }) }]])));
 
 /** Lo que se repite de un año a otro: categorías, modalidad y familia. Importes y confirmaciones se cargan de nuevo. */
-const fromPrior = (d: YearData): YearData => ({ ...d, regime: EMPTY_YEAR.regime, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: EMPTY_YEAR.foreign, foreignDeductions: {}, inflation: EMPTY_YEAR.inflation, wealth: carryWealth(d.wealth), deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
+const fromPrior = (d: YearData): YearData => ({ ...d, books: keepChoices(d.books), regime: EMPTY_YEAR.regime, adjustments: [], sales: [], incomes: [], losses: {}, investmentLosses: {}, derivativeLosses: {}, foreignSalesLosses: {}, foreignPropertyLosses: {}, foreign: EMPTY_YEAR.foreign, foreignDeductions: {}, inflation: EMPTY_YEAR.inflation, wealth: carryWealth(d.wealth), deductions: {}, credits: {}, family: d.family.map((r) => ({ ...r, months: 12 })), special: { personalWork: d.special.personalWork, newProfessional: false, contributionsPaid: false } });
 
 /** Resumen e impuesto del año. shares: participaciones en sociedades simples, que salen de los papeles de cada sociedad. */
 export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string; clientId: string }, year: number, today: string, currentMonotributo = false, shares: PartnerShare[] = []) {
@@ -72,10 +77,16 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     const inflation = personInflation(data, year, monthly, sales.startValue, regime.split);
     // Compras de bienes de uso por mes y proveedor, para proponerlas en el ajuste dinámico (art. 106 inc. d) I 5).
     const purchases = [...Map.groupBy(expenses.filter((e) => e.capitalGoods && !e.priorYear), (e) => `${year}-${String(e.month).padStart(2, "0")}|${e.supplier}`)].map(([key, rows]) => ({ month: key.slice(0, 7), note: rows[0].name.trim().slice(0, 300), amount: sum(rows.map((e) => e.amount)) })).filter((p) => p.amount.greaterThan(0)).map((p) => ({ ...p, amount: p.amount.toFixed(2) })).sort((a, b) => a.month.localeCompare(b.month));
-    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, year < ty ? 12 : year > ty ? 0 : tm, regime.monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
-    const { full, bankTax } = applyShares(applyTreaties(data), shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
+    const elapsed = year < ty ? 12 : year > ty ? 0 : tm;
+    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, elapsed, regime.monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
+    const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const books = applyBooks(data, {
+        ...await loadBooks(db, scope, year, { from: regime.split && data.regime.kind === "TO_GENERAL" ? data.regime.from : `${year}-01-01`, to: regime.split && data.regime.kind === "TO_MONOTRIBUTO" ? dayBefore(data.regime.from) : `${year}-12-31`, salesMonths: [...new Set(income.filter((r) => !r.simplified && (year < ty || r.month < tm)).map((r) => r.month))].sort((a, b) => a - b) }),
+        capitalGoods: sum(expenses.filter((e) => e.capitalGoods && !e.priorYear && !e.simplified).map((e) => e.amount)),
+    }, { year, indexes: monthly, defaultExpense: calculate(data).summary.defaultExpense, monotributo: regime.monotributo, generalMonths: regime.split ? regime.generalMonths : 12 });
+    const { full, bankTax } = applyShares(applyTreaties(books.full), shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
     const result = calculate(full);
     const wealth = { ...settleWealth(full, result.summary, result.tax, year, sales.wealthGap, priorData?.wealth ?? null), carried: priorData ? carryWealth(priorData.wealth).items : [] };
     const suggested = suggestRegime(data.regime, year, regime, letters);
-    return { data, monotributo: regime.monotributo, regime: { split: regime.split, transitionFrom: regime.transitionFrom, suggestion: suggested.suggestion, notes: [...(suggested.note ? [suggested.note] : []), ...regimeNotes(data, year, regime)] }, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
+    return { data, books: books.view, monotributo: regime.monotributo, regime: { split: regime.split, transitionFrom: regime.transitionFrom, suggestion: suggested.suggestion, notes: [...(suggested.note ? [suggested.note] : []), ...regimeNotes(data, year, regime)] }, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax, nationalPerceptions: nationalPerceptions.toFixed(2) };
 }
