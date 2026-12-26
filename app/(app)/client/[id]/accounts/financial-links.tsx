@@ -7,8 +7,8 @@ type LinkRow={id:string;version:string;format:string;label:string;accountRef:str
 const blank:LinkRow={id:"",version:"",format:"",label:"",accountRef:"",bankKey:null,currency:null,accountType:null,chartAccountCode:"",hasStatements:false};
 export function FinancialLinks({clientId,links,options,canEdit,missing}:{
     clientId:string;links:LinkRow[];options:{code:string;name:string}[];canEdit:boolean;
-    /** Cuenta del modelo que este plan todavía no tiene. */
-    missing:{code:string;name:string}|null
+    /** Cuentas del modelo que este plan todavía no tiene. */
+    missing:{code:string;name:string}[]
 }){
     const router=useRouter();
     const [current,set]=useState<LinkRow|null>(null);
@@ -17,13 +17,13 @@ export function FinancialLinks({clientId,links,options,canEdit,missing}:{
     const edit=(l:LinkRow|null)=>{set(l);notify("");};
     const suggest=(type:string)=>options.find(a=>(type==="CA"?/cajas? de ahorro/i:/cuentas? corriente/i).test(a.name))?.code??"";
     const pickType=(type:string)=>set({...current!,accountType:type,...(current!.id?{}:{chartAccountCode:suggest(type)})});
-    async function addMissing(){
+    async function addMissing(m:{code:string;name:string}){
         setBusy(true);notify("");
         try{
-            const res=await fetch("/api/clients/"+clientId+"/accounts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:missing!.code,name:missing!.name})});
+            const res=await fetch("/api/clients/"+clientId+"/accounts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:m.code,name:m.name})});
             const json=await res.json().catch(()=>null);
             if(!res.ok){notify(json?.error?.message??"No se pudo agregar la cuenta.");return;}
-            notify("Cuenta "+missing!.code+" · "+missing!.name+" agregada.");router.refresh();
+            notify("Cuenta "+m.code+" · "+m.name+" agregada.");router.refresh();
         }catch{notify("No se pudo confirmar. Actualizá el plan antes de volver a intentar.");}
         finally{setBusy(false);}
     }
@@ -33,7 +33,7 @@ export function FinancialLinks({clientId,links,options,canEdit,missing}:{
     return <section className="card stack">
         <h2>Bancos y billeteras virtuales</h2>
         <p>Vinculá cada cuenta con una cuenta imputable de Caja y Bancos. Para conciliar por separado, creá en el plan una subcuenta por banco y moneda dentro de cuenta corriente o caja de ahorros («Agregar subcuenta»).</p>
-        {canEdit&&missing&&<div className="callout callout-info"><p>Este plan todavía no tiene la cuenta {missing.code} · {missing.name}.</p><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void addMissing()}>Agregar {missing.name}</button></div>}
+        {canEdit&&missing.map(m=><div key={m.code} className="callout callout-info"><p>Este plan todavía no tiene la cuenta {m.code} · {m.name}.</p><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void addMissing(m)}>Agregar {m.name}</button></div>)}
         {!!links.length&&<div style={{overflowX:"auto"}}><table className="table">
             <thead><tr><th>Entidad y nombre</th><th>Tipo</th><th>Moneda</th><th>CBU / CVU</th><th>Cuenta del plan</th><th/></tr></thead>
             <tbody>{links.map(l=><tr key={l.id}>

@@ -4,6 +4,7 @@ import { formatMoney } from "../format";
 import { advancesTotal } from "./company-advances";
 import { isBankTax, MOVEMENT, type CompanyAdjustment, type CompanyData, type Movement } from "./company-types";
 import { CAP_NOTE } from "./monotributo-cap-types";
+import type { AutoRow } from "./types";
 import { autoCredits, type AutoCreditKey, type CreditBooks } from "./withholdings";
 
 type Dec = Prisma.Decimal;
@@ -21,7 +22,7 @@ export interface CompanyBooks {
     /** Hay bienes de uso y el ejercicio no tiene registrado el asiento de amortizaciones. */
     withoutDepreciation: boolean;
 }
-export interface CompanyAutoItem { key: string; movement: boolean; name: string; note?: string; adds: boolean; /** Lo que calcula la app y lo que se usa. */ auto: string; used: string; corrected: boolean }
+export interface CompanyAutoItem extends AutoRow { movement: boolean }
 
 /**
  * Lo que el papel de una sociedad toma solo de los libros, de los bienes de uso y de las compras. Entra como ajuste o

@@ -89,12 +89,51 @@ describe.skipIf(!local)("Ganancias en PostgreSQL", () => {
     it("propone las compras de bienes de uso y guarda el ajuste por inflación sin pasarlo al año siguiente", async () => {
         const { version, inflation: before } = await load();
         expect(before).toMatchObject({ business: false, loaded: false, purchases: [{ month: "2026-12", amount: "5000.00", note: "Contraparte Sintética SA" }] });
-        const inflation: YearData["inflation"] = { opening: { CASH: "1000.00", TRADE: "400.00" }, vatComputed: false, drawings: "120.00", movements: [{ kind: "PURCHASE", month: "2026-12", amount: "5000.00", note: "Contraparte Sintética SA" }] };
+        const inflation: YearData["inflation"] = { opening: { CASH: "1000.00", TRADE: "400.00" }, vatComputed: false, drawings: "120.00", auto: {}, movements: [{ kind: "PURCHASE", month: "2026-12", amount: "5000.00", note: "Contraparte Sintética SA" }] };
         const saved = await put({ year: 2026, version, data: { ...DATA, activities: { "691001": 3 }, adjustments: [], inflation } });
         expect(saved.status).toBe(200);
         expect(await load()).toMatchObject({ data: { inflation }, inflation: { business: true, loaded: true, exposed: "600.00" } });
         expect((await load(2027)).data.inflation).toEqual(EMPTY_YEAR.inflation);
         expect((await put({ year: 2026, version: saved.body.version, data: DATA })).status).toBe(200);
+    });
+    it("ajuste por inflación desde los libros: apertura anterior más movimientos, retiros, bienes y correcciones", async () => {
+        const account = (code: string, name: string, over: object = {}) => db.chartAccount.create({ data: { ...scope, code, name, imputable: true, ...over } });
+        for (const [code, name] of [["1", "Activo"], ["1.01", "Caja y bancos"], ["1.06", "Bienes de uso"], ["2", "Pasivo"], ["2.01", "Deudas comerciales"], ["3", "Patrimonio neto"], ["3.01", "Capital"], ["5", "Egresos"], ["5.02", "Gastos de administración"]]) await account(code, name, { imputable: false });
+        const bank = await account("1.01.02.01", "Banco"), oven = await account("1.06.01.01", "Máquinas"), suppliers = await account("2.01.01.01", "Proveedores", { role: "SUPPLIERS" }), capital = await account("3.01.01.01", "Capital"), own = await account("3.01.01.03", "Cuenta particular del titular"), fees = await account("5.02.01.01", "Comisiones bancarias");
+        let number = 0;
+        const entry = (kind: string, date: string, lines: [string, number, number][], over: object = {}) => db.journalEntry.create({ data: { ...scope, number: ++number, kind, description: "Sintético", date: new Date(`${date}T00:00:00Z`), ...over, lines: { create: lines.map(([accountId, debit, credit], position) => ({ accountId, debit, credit, position, organizationId: ORG })) } } });
+        const { version } = await load(), saved = await put({ year: 2026, version, data: { ...DATA, activities: { "691001": 3 }, adjustments: [] } });
+        expect(saved.status).toBe(200);
+
+        await entry("BANK_STATEMENT", "2025-06-30", [[bank.id, 50, 0], [fees.id, 0, 50]]);
+        // Sin apertura: los saldos parciales no se usan.
+        expect((await load()).inflation).toMatchObject({ business: true, opening: {}, exposed: "0.00" });
+        await entry("OPENING", "2025-07-01", [[bank.id, 1000, 0], [suppliers.id, 0, 300], [capital.id, 0, 700]]);
+        await entry("OPENING", "2025-07-01", [[bank.id, 7, 0], [capital.id, 0, 7]], { ledger: "ADJUSTED" });
+        await entry("BANK_STATEMENT", "2025-12-31", [[bank.id, 0, 100], [fees.id, 100, 0]]);
+        // El extracto del mes mezcla gastos y retiros: la cuenta particular alcanza para saber que es un retiro.
+        await entry("BANK_STATEMENT", "2026-03-31", [[fees.id, 20, 0], [own.id, 80, 0], [bank.id, 0, 100]]);
+        await entry("MANUAL", "2026-05-10", [[bank.id, 40, 0], [own.id, 0, 40]]);
+        await entry("MANUAL", "2026-12-31", [[capital.id, 5, 0], [fees.id, 0, 5]]);
+        await db.fixedAsset.create({ data: { ...scope, annex: "I", category: "Máquinas", description: "Horno", acquisitionDate: new Date("2026-12-05T00:00:00Z"), cost: 5000, usefulLifeYears: 10, assetAccountId: oven.id, accumulatedAccountId: oven.id, expenseAccountId: fees.id } });
+        const now = await load();
+        expect(now.inflation).toMatchObject({ opening: { CASH: "900.00", TRADE: "300.00" }, exposed: "600.00", purchases: [] });
+        expect(now.inflation.items.map((i) => [i.name, i.used])).toEqual([["03/2026 · Retiro del titular", "80.00"], ["05/2026 · Aporte del titular", "40.00"], ["12/2026 · Retiro del titular", "0.00"], ["12/2026 · Compra de Horno", "5000.00"]]);
+        // El gasto del extracto sigue contando aunque el asiento tenga un retiro.
+        expect(now.books.items.find((i) => i.key === `A:${fees.id}`)?.used).toBe("15.00");
+
+        // Con apertura al 1/1 se usan sólo sus saldos.
+        await entry("OPENING", "2026-01-01", [[bank.id, 950, 0], [capital.id, 0, 950]]);
+        const key = now.inflation.items[0].key, inflation: YearData["inflation"] = { ...EMPTY_YEAR.inflation, opening: { TRADE: "50.00" }, auto: { [key]: "60.00" } };
+        const fixed = await put({ year: 2026, version: now.version, data: { ...DATA, activities: { "691001": 3 }, adjustments: [], suppliers: { "80|30999999995": 0 }, inflation } });
+        expect(fixed.status).toBe(200);
+        const after = await load();
+        expect(after.inflation).toMatchObject({ opening: { CASH: "950.00" }, exposed: "900.00", items: [{ auto: "80.00", used: "60.00", corrected: true }, {}, {}, {}] });
+        // La compra personal se propone por el total pagado, con IVA.
+        expect(after.inflation.personal).toMatchObject([{ month: "2026-11", amount: "363.00" }, { month: "2026-12" }]);
+        expect((await load(2027)).data.inflation).toEqual(EMPTY_YEAR.inflation);
+        expect((await put({ year: 2026, version: fixed.body.version, data: DATA })).status).toBe(200);
+        await db.journalEntry.deleteMany({ where: scope }); await db.fixedAsset.deleteMany({ where: scope }); await db.chartAccount.deleteMany({ where: scope });
     });
     it("año con cambio de régimen: separa por fecha, suma las compras de 12 meses y no pasa al año siguiente", async () => {
         const old = await db.period.create({ data: { ...scope, year: 2025, month: 12 } });

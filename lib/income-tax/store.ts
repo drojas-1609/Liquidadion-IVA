@@ -8,7 +8,8 @@ import { settleSales } from "./asset-sales";
 import { loadConditions, PURCHASE_SELECT, purchaseRow, VOUCHER, z } from "./purchases";
 import { activityKey, summarize, type ExpenseRow, type IncomeRow } from "./summary";
 import { applyTreaties } from "./treaties";
-import { personInflation } from "./inflation";
+import { hasBusiness, personInflation } from "./inflation";
+import { applyInflationBooks } from "./inflation-books";
 import { regimeNotes, settleRegime, suggestRegime } from "./regime";
 import { computeTax } from "./tax";
 import { settleWealth } from "./wealth";
@@ -50,6 +51,7 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     const income: IncomeRow[] = [], expenses: ExpenseRow[] = [];
     const letters: { letter: string; date: string }[] = [];
     let nationalPerceptions = ZERO;
+    const personal: { month: string; note: string; amount: Prisma.Decimal }[] = [];
     for (const i of invoices) {
         const month = i.voucherDate!.getUTCMonth() + 1, modeled = isModeled(i) && i.voucherCode !== null;
         const sign = modeled ? voucherSign(i.voucherCode!) : 1;
@@ -67,6 +69,8 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
         const row = purchaseRow(i, globalVat, conditions), { amount } = row;
         // La factura B no discrimina el IVA: no se sabe el neto deducible.
         const transition = !simplified || !regime.transitionFrom ? undefined : letter === "B" ? null : modeled ? amount.minus(z(i.totalVatAmount).minus(z(i.directComputableVatCreditAmount)).minus(globalVat).times(sign)) : amount;
+        // Una compra personal pagada por la empresa es un retiro, por lo que se pagó y no por el neto (art. 106 inc. d) I 1).
+        if (!priorYear && !simplified && data.suppliers[row.supplier] === 0) personal.push({ month: `${year}-${String(month).padStart(2, "0")}`, note: row.name, amount: i.totalAmount.times(sign) });
         expenses.push({ ...row, month, simplified, priorYear, transition, proratedVat: globalVat.times(sign) });
     }
     const [ty, tm] = today.split("-").map(Number);
@@ -74,20 +78,26 @@ export async function loadIncomeTaxYear(db: Db, scope: { organizationId: string;
     const indexes = Object.fromEntries(indexRows.filter((r) => r.month.endsWith("-12")).map((r) => [r.month.slice(0, 4), r.value.toString()]));
     // El ajuste por inflación alcanza a la empresa unipersonal, no a la profesión (arts. 53 y 105).
     const sales = settleSales([...saved.filter((r) => r.year < year).map((r) => ({ year: r.year, sales: read(r.data).sales })), { year, sales: data.sales }].map((p) => ({ start: `${p.year}-01-01`, end: `${p.year}-12-31`, sales: p.sales })), monthly, { adjusts: (s) => s.category === 3 && !(regime.split && s.sold.startsWith(`${year}-`)), books: false });
-    const inflation = personInflation(data, year, monthly, sales.startValue, regime.split);
     // Compras de bienes de uso por mes y proveedor, para proponerlas en el ajuste dinámico (art. 106 inc. d) I 5).
-    const purchases = [...Map.groupBy(expenses.filter((e) => e.capitalGoods && !e.priorYear), (e) => `${year}-${String(e.month).padStart(2, "0")}|${e.supplier}`)].map(([key, rows]) => ({ month: key.slice(0, 7), note: rows[0].name.trim().slice(0, 300), amount: sum(rows.map((e) => e.amount)) })).filter((p) => p.amount.greaterThan(0)).map((p) => ({ ...p, amount: p.amount.toFixed(2) })).sort((a, b) => a.month.localeCompare(b.month));
+    const byMonth = (rows: { month: string; note: string; amount: Prisma.Decimal }[]) => [...Map.groupBy(rows, (r) => `${r.month}|${r.note}`).values()].map((g) => ({ month: g[0].month, note: g[0].note.trim().slice(0, 300), amount: sum(g.map((r) => r.amount)) })).filter((p) => p.amount.greaterThan(0)).map((p) => ({ ...p, amount: p.amount.toFixed(2) })).sort((a, b) => a.month.localeCompare(b.month));
+    const purchases = byMonth(expenses.filter((e) => e.capitalGoods && !e.priorYear).map((e) => ({ month: `${year}-${String(e.month).padStart(2, "0")}`, note: e.name, amount: e.amount })));
     const elapsed = year < ty ? 12 : year > ty ? 0 : tm;
-    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, elapsed, regime.monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
     const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const defaultExpense = summarize(income, expenses, data, elapsed, regime.monotributo).defaultExpense;
+    const input = await loadBooks(db, scope, year, { from: regime.split && data.regime.kind === "TO_GENERAL" ? data.regime.from : `${year}-01-01`, to: regime.split && data.regime.kind === "TO_MONOTRIBUTO" ? dayBefore(data.regime.from) : `${year}-12-31`, salesMonths: [...new Set(income.filter((r) => !r.simplified && (year < ty || r.month < tm)).map((r) => r.month))].sort((a, b) => a - b) });
+    // Sin empresa propia, en monotributo o con cambio de régimen no hay ajuste: no se completa solo.
+    const automatic = regime.monotributo || regime.split || !hasBusiness(data) ? null : applyInflationBooks(data, input.inflation, input.assets, year, defaultExpense);
+    const inflation = personInflation(automatic ? { ...data, inflation: automatic.inflation } : data, year, monthly, sales.startValue, regime.split);
+    const calculate = (d: YearData) => { const summary = summarize(income, expenses, d, elapsed, regime.monotributo, sales.lines, inflation); return { summary, tax: computeTax(summary, d, year, indexes) }; };
     const books = applyBooks(data, {
-        ...await loadBooks(db, scope, year, { from: regime.split && data.regime.kind === "TO_GENERAL" ? data.regime.from : `${year}-01-01`, to: regime.split && data.regime.kind === "TO_MONOTRIBUTO" ? dayBefore(data.regime.from) : `${year}-12-31`, salesMonths: [...new Set(income.filter((r) => !r.simplified && (year < ty || r.month < tm)).map((r) => r.month))].sort((a, b) => a - b) }),
+        ...input,
         capitalGoods: sum(expenses.filter((e) => e.capitalGoods && !e.priorYear && !e.simplified).map((e) => e.amount)),
         nationalPerceptions,
-    }, { year, indexes: monthly, defaultExpense: calculate(data).summary.defaultExpense, monotributo: regime.monotributo, generalMonths: regime.split ? regime.generalMonths : 12 });
+    }, { year, indexes: monthly, defaultExpense, monotributo: regime.monotributo, generalMonths: regime.split ? regime.generalMonths : 12 });
     const { full, bankTax } = applyShares(applyTreaties(books.full), shares, (d) => { const { tax } = calculate(d); return tax && D(tax.tax); });
     const result = calculate(full);
     const wealth = { ...settleWealth(full, result.summary, result.tax, year, sales.wealthGap, priorData?.wealth ?? null), carried: priorData ? carryWealth(priorData.wealth).items : [] };
     const suggested = suggestRegime(data.regime, year, regime, letters);
-    return { data, books: books.view, monotributo: regime.monotributo, regime: { split: regime.split, transitionFrom: regime.transitionFrom, suggestion: suggested.suggestion, notes: [...(suggested.note ? [suggested.note] : []), ...regimeNotes(data, year, regime)] }, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases }, shareBankTax: bankTax };
+    if (automatic && inflation.applies) books.view.missing.push(...automatic.view.missing);
+    return { data, books: books.view, monotributo: regime.monotributo, regime: { split: regime.split, transitionFrom: regime.transitionFrom, suggestion: suggested.suggestion, notes: [...(suggested.note ? [suggested.note] : []), ...regimeNotes(data, year, regime)] }, version: own?.updatedAt.toISOString() ?? null, copiedFromPrior: !own && !!prior, ...result, wealth, sales, inflation: { ...inflation, purchases: purchases.filter((p) => !input.assets.some((a) => a.acquired.startsWith(p.month) && a.cost.equals(p.amount))), personal: byMonth(personal), opening: automatic?.view.opening ?? {}, items: automatic?.view.items ?? [] }, shareBankTax: bankTax };
 }

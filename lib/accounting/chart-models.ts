@@ -57,6 +57,9 @@ export interface ModelAccount { code: string; name: string; role?: AccountRole }
 /** Agregada el 23/12/2026 a pedido del estudio; los planes anteriores la suman desde «Bancos y billeteras virtuales». */
 export const SAVINGS_ACCOUNT: ModelAccount = { code: "1.01.02.02", name: "Banco caja de ahorros" };
 
+/** Retiros y aportes del titular: sólo en planes de personas humanas. Los planes anteriores la suman desde «Plan de cuentas». */
+export const OWNER_ACCOUNT: ModelAccount = { code: "3.01.01.03", name: "Cuenta particular del titular" };
+
 /** Rubros y cuentas comunes a los dos modelos. `COMMON_*` se arman en orden de código. */
 const ASSETS_HEAD: ModelAccount[] = [
     { code: "1", name: "ACTIVO" },

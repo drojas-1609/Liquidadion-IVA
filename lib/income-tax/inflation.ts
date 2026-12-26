@@ -32,7 +32,7 @@ export function inflationAdjustment(indexes: Indexes, prior: string, close: stri
 }
 
 /** ¿Tiene empresa propia? La profesión no lleva el ajuste; la sociedad simple hace el suyo (arts. 53 y 105). */
-const hasBusiness = (d: YearData) => Object.values(d.activities).includes(3) || d.defaultExpense === 3 || d.incomes.some((r) => r.kind === "BUSINESS") || d.adjustments.some((a) => a.category === 3) || d.sales.some((s) => s.category === 3);
+export const hasBusiness = (d: YearData) => Object.values(d.activities).includes(3) || d.defaultExpense === 3 || d.incomes.some((r) => r.kind === "BUSINESS") || d.adjustments.some((a) => a.category === 3) || d.sales.some((s) => s.category === 3);
 
 /** Empresa unipersonal, sin balance en la app. split: cambió de régimen en el año, no se calcula porque no hay regla específica. startValue: valor al inicio de los bienes de uso vendidos en el año (art. 106 inc. a), anteúltimo párrafo). */
 export function personInflation(data: YearData, year: number, indexes: Indexes, startValue: string, split = false) {

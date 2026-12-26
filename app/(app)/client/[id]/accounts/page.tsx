@@ -6,7 +6,9 @@ import { ROLES_READ, ROLES_UPDATE, roleAllows } from "@/lib/auth/roles";
 import { MODULES_CLIENT_DIRECTORY } from "@/lib/auth/permissions";
 import { NotFoundError } from "@/lib/auth/errors";
 import { AccessNotice } from "@/app/_components/access-notice";
-import { CHART_MODEL_LABEL, SAVINGS_ACCOUNT, suggestedChartModel, type ChartModel } from "@/lib/accounting/chart-models";
+import { CHART_MODEL_LABEL, OWNER_ACCOUNT, SAVINGS_ACCOUNT, suggestedChartModel, type ChartModel } from "@/lib/accounting/chart-models";
+import { isOwnerAccount } from "@/lib/income-tax/inflation-books";
+import { isHumanCuit } from "@/lib/income-tax/types";
 import { idcbComputablePercent, type MipymeCategory } from "@/lib/accounting/profile";
 import { AccountingProfileForm } from "./accounting-profile-form";
 import { ChartEditor } from "./chart-editor";
@@ -22,7 +24,7 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
         const client = await prisma.client.findFirst({
             where: { id, organizationId },
             select: {
-                id: true, name: true, chartModel: true, mipymeCategory: true, mipymeManufacturing: true, mipymeValidUntil: true,
+                id: true, name: true, cuit: true, chartModel: true, mipymeCategory: true, mipymeManufacturing: true, mipymeValidUntil: true,
                 activities: { select: { nomenclator: true, code: true }, orderBy: { createdAt: "asc" } },
                 chartAccounts: { select: { id: true, code: true, name: true, imputable: true, active: true, role: true, legacyCode: true }, orderBy: { code: "asc" } },
             },
@@ -48,6 +50,12 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
     const idcb = idcbComputablePercent({ mipymeCategory: client.mipymeCategory as MipymeCategory | null, mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: until }, today);
     const suggested = suggestedChartModel(client.activities.find((a) => a.nomenclator === "ARCA")?.code ?? null);
 
+    const missing = [
+        ...(accounts.some((a) => a.code === "1.01") && !accounts.some((a) => a.code === SAVINGS_ACCOUNT.code || /cajas? de ahorro/i.test(a.name)) ? [SAVINGS_ACCOUNT] : []),
+        // Retiros y aportes de la empresa unipersonal, para el ajuste por inflación de Ganancias.
+        ...(isHumanCuit(client.cuit) && accounts.some((a) => a.code === "3.01") && !accounts.some((a) => a.code === OWNER_ACCOUNT.code || (a.code.startsWith("3.") && isOwnerAccount(a.name))) ? [OWNER_ACCOUNT] : []),
+    ];
+
     return (
         <div className="container stack-lg">
             <header className="page-header" style={{ marginBottom: 0 }}>
@@ -71,7 +79,7 @@ export default async function AccountsPage({ params }: { params: Promise<{ id: s
                 initial={{ mipymeCategory: client.mipymeCategory ?? "", mipymeManufacturing: client.mipymeManufacturing, mipymeValidUntil: until ?? "" }}
             />
             {!!accounts.length&&<FinancialLinks clientId={id}
-                missing={accounts.some(a=>a.code==="1.01")&&!accounts.some(a=>a.code===SAVINGS_ACCOUNT.code||/cajas? de ahorro/i.test(a.name))?SAVINGS_ACCOUNT:null} links={guard.data.links} canEdit={canEdit}
+                missing={missing} links={guard.data.links} canEdit={canEdit}
                 options={accounts.filter(a=>a.active&&a.imputable&&a.code.startsWith("1.01.")).map(a=>({code:a.code,name:a.name}))}/>}
             {canEdit && <ChartImport clientId={id} hasAccounts={client.chartAccounts.length > 0} />}
             {client.chartAccounts.length > 0 && <ChartEditor clientId={id} canEdit={canEdit} accounts={accounts} />}
